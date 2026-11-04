@@ -49,7 +49,8 @@ inline void Delete(const std::wstring& path)
 
 inline bool Seek(FILE* source, std::uint64_t at)
 {
-	if (at > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+	// Win32 headers define min/max macros in legacy MFC translation units.
+	if (at > static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)()))
 		return false;
 #ifdef _WIN32
 	return _fseeki64(source, static_cast<__int64>(at), SEEK_SET) == 0;
