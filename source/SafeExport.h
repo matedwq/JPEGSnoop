@@ -87,7 +87,11 @@ inline bool Publish(const std::wstring& temporary, const std::wstring& finalName
 	if (::MoveFileExW(temporary.c_str(), finalName.c_str(), MOVEFILE_WRITE_THROUGH))
 		return true;
 	const DWORD error = ::GetLastError();
-	alreadyExists = error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS;
+	// When a previous result is open for reading, Windows may return
+	// ACCESS_DENIED rather than ALREADY_EXISTS for the same collision.
+	alreadyExists = error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS ||
+		(error == ERROR_ACCESS_DENIED &&
+		::GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES);
 	return false;
 #else
 	const std::string from(temporary.begin(), temporary.end());

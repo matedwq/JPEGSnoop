@@ -2,13 +2,21 @@
 // g++ -std=c++17 -O2 tests/SafeExportSmoke.cpp -o safe_export_smoke
 #include "../source/SafeExport.h"
 
-#include <cassert>
 #include <chrono>
+#include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+
+void Require(bool okay, const char* reason)
+{
+	if (!okay) {
+		std::fprintf(stderr, "Safe export FAILED: %s\n", reason);
+		std::exit(EXIT_FAILURE);
+	}
+}
 
 int main()
 {
@@ -24,22 +32,28 @@ int main()
 		file << "1234567890";
 	}
 	FILE* file = std::fopen(input.string().c_str(), "rb");
-	assert(file);
+	Require(file != nullptr, "cannot open source file");
 	std::wstring saved;
-	assert(!safeexport::CopyRange(file, 0, 20, output.wstring(), saved));
-	assert(saved.empty());
-	assert(!fs::exists(output));
+	Require(!safeexport::CopyRange(file, 0, 20, output.wstring(), saved),
+		"truncated source was unexpectedly published");
+	Require(saved.empty(), "truncated source assigned a final name");
+	Require(!fs::exists(output), "truncated source left a final output");
 	for (const auto& entry : fs::directory_iterator(root))
-		assert(entry.path().filename().string().find(".writing.") == std::string::npos);
-	assert(safeexport::CopyRange(file, 0, 10, output.wstring(), saved));
-	assert(fs::exists(output) && fs::path(saved) == output);
+		Require(entry.path().filename().string().find(".writing.") == std::string::npos,
+			"truncated source left a temporary output");
+	Require(safeexport::CopyRange(file, 0, 10, output.wstring(), saved),
+		"failed to publish an exact ten-byte source");
+	Require(fs::exists(output) && fs::path(saved) == output,
+		"first output has wrong path");
 	std::ifstream first(output, std::ios::binary);
-	assert(std::string(std::istreambuf_iterator<char>(first),
-		std::istreambuf_iterator<char>()) == "1234567890");
-	assert(safeexport::CopyRange(file, 0, 10, output.wstring(), saved));
-	assert(fs::path(saved) != output);
-	assert(fs::exists(saved));
-	assert(fs::file_size(output) == 10 && fs::file_size(saved) == 10);
+	Require(std::string(std::istreambuf_iterator<char>(first),
+		std::istreambuf_iterator<char>()) == "1234567890", "output bytes differ");
+	Require(safeexport::CopyRange(file, 0, 10, output.wstring(), saved),
+		"second no-overwrite export failed");
+	Require(fs::path(saved) != output, "second export overwrote first");
+	Require(fs::exists(saved), "second output missing");
+	Require(fs::file_size(output) == 10 && fs::file_size(saved) == 10,
+		"output sizes differ");
 	std::fclose(file);
 	fs::remove_all(root);
 	std::puts("Safe export: short reads leave no final/partial file; exact bytes and no-overwrite passed");
