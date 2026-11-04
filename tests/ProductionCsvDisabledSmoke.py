@@ -38,13 +38,13 @@ assert "_wfopen_s(&pool.rawReport" not in active
 assert "_wfopen_s(&pool.heifReport" not in active
 assert "_wfopen_s(&pool.extraReport" not in active
 assert 'CString modernLog = pool.job.logDirectory + relative + _T("_report.txt")' in active
-assert "decoder.BuildDirPath(modernLog)" in active
+assert "BuildBatchDirectoryPath(modernLog)" in active
 assert "modernjpeg::RecoverFile((LPCTSTR)file, (LPCTSTR)prefix" in active
 assert "modernscan::ScanFile((LPCTSTR)file" in active
-assert "decoder.DoBatchFileProcess(0, false, pool.extractJpg" in active
+assert "legacyDecoder->DoBatchFileProcess(0, false, pool.extractJpg" in active
 assert "RecordUnifiedSignature(pool, file" in active  # Fast no-op if no CSV was opened.
 assert "if (!pool.unifiedReport) return;" in active
-assert '"Unified signature engine: indexed %u files, full-scan fallback %u"' in active
+assert '"Adaptive signature engine: indexed %u, direct-scan bypass %u, full-scan error fallback %u"' in active
 assert 'VALUE "FileVersion", "1.8.6.5.2"' in resource
 assert '#define VERSION_STR _T("1.8.6.5.2")' in version
 assert "_wfopen_s(&pool.unifiedReport" in source  # Old diagnostic format still archived under #if 0.

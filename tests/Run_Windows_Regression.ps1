@@ -40,6 +40,27 @@ Compile-Carver 'heif' @('source\HeifAvifRecovery.cpp', 'source\HeifBuiltinDecode
                        'tests\HeifAvifRecoveryCli.cpp')
 Compile-Carver 'extra' @('source\ExtraImageRecovery.cpp', 'tests\ExtraImageRecoveryCli.cpp')
 
+# Compile both paths from the very same production carver sources: direct
+# exhaustive scanning and the optional shared signature index. Compare exact
+# output bytes and repaired copies, not just the number of returned images.
+$sharedIndex = 'source\UnifiedSignatureScanner.cpp'
+Compile-Carver 'index_scanner' @($sharedIndex, 'tests\UnifiedSignatureScannerCli.cpp')
+Compile-Carver 'jpeg_indexed' @('source\JpegCarver.cpp', $sharedIndex,
+                              'tests\JpegCarverCli.cpp') @($jpegAvx2) @('UNIFIED_SCAN_CLI')
+Compile-Carver 'png_indexed' @('source\PngRecovery.cpp', $sharedIndex,
+                             'tests\PngRecoveryCli.cpp') @() @('UNIFIED_SCAN_CLI')
+Compile-Carver 'webp_indexed' @('source\WebpRecovery.cpp', $sharedIndex,
+                              'tests\WebpRecoveryCli.cpp') $webpLibs @('WEBP_BUNDLED_CODEC', 'UNIFIED_SCAN_CLI')
+Compile-Carver 'tiff_indexed' @('source\TiffDngRecovery.cpp', $sharedIndex,
+                              'tests\TiffDngRecoveryCli.cpp') @() @('UNIFIED_SCAN_CLI')
+Compile-Carver 'raw_indexed' @('source\CameraRawRecovery.cpp', $sharedIndex,
+                             'tests\CameraRawRecoveryCli.cpp') @() @('UNIFIED_SCAN_CLI')
+Compile-Carver 'heif_indexed' @('source\HeifAvifRecovery.cpp',
+                              'source\HeifBuiltinDecoder.cpp', $sharedIndex,
+                              'tests\HeifAvifRecoveryCli.cpp') @() @('UNIFIED_SCAN_CLI')
+Compile-Carver 'extra_indexed' @('source\ExtraImageRecovery.cpp', $sharedIndex,
+                               'tests\ExtraImageRecoveryCli.cpp') @() @('UNIFIED_SCAN_CLI')
+
 function Run-Test([string] $command, [string[]] $arguments = @()) {
     Write-Host "Test: $command $($arguments -join ' ')"
     & $command @arguments
@@ -51,6 +72,7 @@ Run-Test (Join-Path $bin 'safe_export.exe')
 # unittest.TestCase. Python 3.12 returns exit code 5 for zero discovered
 # unittest tests despite those assertions passing; run each script directly.
 foreach ($name in @('BatchCompactReportsSmoke.py',
+                    'BatchPerformancePhase2Smoke.py',
                     'BatchReliabilityWiringSmoke.py',
                     'BatchStopAndJpegLimitSmoke.py',
                     'BatchWorkerWiringSmoke.py',
@@ -84,4 +106,14 @@ Run-Test 'python' @((Join-Path $root 'tests\AllFormatsExportLimitRealSmoke.py'),
                     (Join-Path $bin 'png.exe'), (Join-Path $bin 'webp.exe'),
                     (Join-Path $bin 'tiff.exe'), (Join-Path $bin 'raw.exe'),
                     (Join-Path $bin 'heif.exe'), (Join-Path $bin 'extra.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\UnifiedSignatureScannerRealSmoke.py'),
+                    (Join-Path $bin 'index_scanner.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\UnifiedSignatureCarverParitySmoke.py'),
+                    (Join-Path $bin 'jpeg.exe'), (Join-Path $bin 'jpeg_indexed.exe'),
+                    (Join-Path $bin 'png.exe'), (Join-Path $bin 'png_indexed.exe'),
+                    (Join-Path $bin 'webp.exe'), (Join-Path $bin 'webp_indexed.exe'),
+                    (Join-Path $bin 'tiff.exe'), (Join-Path $bin 'tiff_indexed.exe'),
+                    (Join-Path $bin 'raw.exe'), (Join-Path $bin 'raw_indexed.exe'),
+                    (Join-Path $bin 'heif.exe'), (Join-Path $bin 'heif_indexed.exe'),
+                    (Join-Path $bin 'extra.exe'), (Join-Path $bin 'extra_indexed.exe'))
 Write-Host 'Windows x64 portable-carver regression: PASSED.'

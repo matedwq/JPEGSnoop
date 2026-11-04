@@ -76,7 +76,7 @@ assert "GetThreadTimes(" in source and "Batch summary: wall" in source, (
 assert "&legacyOutputs" in source and "&modernOutputs" in source, (
     "Both output lists must remain accessible for independent counting"
 )
-assert "legacy_idct_avx2" in source and "decoder.UsesLegacyAvx2Idct()" in source, (
+assert "legacy_idct_avx2" in source and "legacyDecoder->UsesLegacyAvx2Idct()" in source, (
     "The existing SIMD diagnostics and selection must remain available"
 )
 
