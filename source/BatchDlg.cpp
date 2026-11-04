@@ -24,6 +24,75 @@
 #include "BatchDlg.h"
 #include "FormatSelectDlg.h"
 
+#include <string>
+#include <vector>
+
+namespace {
+
+// Resolve existing directory junctions (including an existing ancestor of a
+// not-yet-created output directory). A lexical path comparison alone is not
+// sufficient: C:\\input and C:\\alias-to-input may be the same directory.
+std::wstring CanonicalBatchDirectory(const CString& value)
+{
+	const CStringW requested(value);
+	const DWORD needed = ::GetFullPathNameW(requested, 0, NULL, NULL);
+	if (!needed) return std::wstring();
+	std::vector<wchar_t> full(needed + 1, 0);
+	const DWORD length = ::GetFullPathNameW(requested,
+		static_cast<DWORD>(full.size()), full.data(), NULL);
+	if (!length || length >= full.size()) return std::wstring();
+	std::wstring ancestor(full.data(), length);
+	std::vector<std::wstring> missing;
+	while (::GetFileAttributesW(ancestor.c_str()) == INVALID_FILE_ATTRIBUTES) {
+		const std::size_t slash = ancestor.find_last_of(L"\\/");
+		if (slash == std::wstring::npos || slash + 1 == ancestor.size())
+			return std::wstring();
+		missing.push_back(ancestor.substr(slash + 1));
+		// Preserve the drive root C:\\; "C:" alone is drive-relative.
+		ancestor.resize(slash == 2 && ancestor.size() >= 3 &&
+			ancestor[1] == L':' ? 3 : slash);
+	}
+	HANDLE handle = ::CreateFileW(ancestor.c_str(), FILE_READ_ATTRIBUTES,
+		FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+		OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+	if (handle == INVALID_HANDLE_VALUE) return std::wstring();
+	const DWORD resolvedLength = ::GetFinalPathNameByHandleW(handle, NULL, 0,
+		FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+	std::vector<wchar_t> resolved(resolvedLength + 1, 0);
+	const DWORD copied = resolvedLength ? ::GetFinalPathNameByHandleW(handle,
+		resolved.data(), static_cast<DWORD>(resolved.size()),
+		FILE_NAME_NORMALIZED | VOLUME_NAME_DOS) : 0;
+	::CloseHandle(handle);
+	if (!copied || copied >= resolved.size()) return std::wstring();
+	std::wstring result(resolved.data(), copied);
+	if (result.compare(0, 8, L"\\\\?\\UNC\\") == 0)
+		result = L"\\\\" + result.substr(8);
+	else if (result.compare(0, 4, L"\\\\?\\") == 0)
+		result.erase(0, 4);
+	for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
+		if (!result.empty() && result.back() != L'\\') result += L'\\';
+		result += *it;
+	}
+	while (result.size() > 3 && result.back() == L'\\') result.pop_back();
+	return result;
+}
+
+bool IsSameOrSubdirectory(const std::wstring& parent,
+	const std::wstring& possibleChild)
+{
+	if (parent.empty() || possibleChild.empty()) return false;
+	if (::CompareStringOrdinal(parent.c_str(), static_cast<int>(parent.size()),
+		possibleChild.c_str(), static_cast<int>(possibleChild.size()), TRUE) == CSTR_EQUAL)
+		return true;
+	std::wstring prefix(parent);
+	if (prefix.back() != L'\\') prefix += L'\\';
+	return possibleChild.size() > prefix.size() &&
+		::CompareStringOrdinal(prefix.c_str(), static_cast<int>(prefix.size()),
+			possibleChild.c_str(), static_cast<int>(prefix.size()), TRUE) == CSTR_EQUAL;
+}
+
+} // namespace
+
 
 // CBatchDlg dialog
 
@@ -162,9 +231,18 @@ void CBatchDlg::OnOK()
 	}
 	if (m_bRepairExisting && m_strDirDst.IsEmpty())
 		m_strDirDst = m_strDirSrc; // Not used by repair; CSV goes to REPORTS.
-	if (!m_bRepairExisting && m_strDirSrc.CompareNoCase(m_strDirExtract) == 0) {
-		AfxMessageBox(_T("The extraction destination must be different from the input directory."));
-		return;
+	if (!m_bRepairExisting) {
+		const std::wstring source = CanonicalBatchDirectory(m_strDirSrc);
+		const std::wstring exportRoot = CanonicalBatchDirectory(m_strDirExtract);
+		if (source.empty() || exportRoot.empty()) {
+			AfxMessageBox(_T("Unable to resolve the input or extraction directory. Check that the paths are accessible."));
+			return;
+		}
+		if (IsSameOrSubdirectory(source, exportRoot) ||
+			IsSameOrSubdirectory(exportRoot, source)) {
+			AfxMessageBox(_T("Input and extraction directories must not overlap (including junctions and symbolic links). Choose an independent output folder."));
+			return;
+		}
 	}
 	m_bExtractAll = TRUE; // Recovery is never optional, including damaged input.
 	CDialog::OnOK();

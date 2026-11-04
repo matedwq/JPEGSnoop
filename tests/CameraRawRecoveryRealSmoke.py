@@ -157,7 +157,8 @@ def main(exe, large=False, low_stack=False):
         assert partial[1][1:3] == ("ARW", "PARTIAL_RAW")
         assert partial[0][0].read_bytes() == broken
         assert partial[1][0].read_bytes() == truncated
-        assert len(repaired) == 1 and repaired[0][1] == "REPAIRED_STRUCTURE_ONLY"
+        assert len(repaired) == 1 and repaired[0][1] in (
+            "REPAIRED_STRUCTURE_ONLY", "REPAIRED")
         assert repaired[0][0].read_bytes() == tiff_raw("NEF")
 
         # Another common IFD corruption: NextIFD points back to itself.
@@ -185,7 +186,7 @@ def main(exe, large=False, low_stack=False):
         assert raf_originals[0][0].read_bytes() == raf_broken
         assert raf_originals[0][2] == "BAD_RAF_RAW_LENGTH"
         assert len(raf_repairs) == 1, raf_repairs
-        assert raf_repairs[0][1] == "REPAIRED_STRUCTURE_ONLY"
+        assert raf_repairs[0][1] in ("REPAIRED_STRUCTURE_ONLY", "REPAIRED")
         assert raf_repairs[0][2] == "TRIM_RAF_LENGTH_TO_SURVIVING_DATA"
         expected_raf = bytearray(raf_broken)
         struct.pack_into(">I", expected_raf, 104, len(raf_broken) -

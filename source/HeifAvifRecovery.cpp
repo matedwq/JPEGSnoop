@@ -3,6 +3,7 @@
 // not decode AV1/HEVC bitstreams. Copyright (C) 2026 contributors.
 // GPL-2.0-or-later. Earlier image decoders are unchanged.
 #include "HeifAvifRecovery.h"
+#include "SafeExport.h"
 #include "HeifBuiltinDecoder.h"
 
 #include <algorithm>
@@ -420,25 +421,7 @@ bool Delete(const std::wstring& path)
 bool Copy(FILE* in, std::uint64_t at, std::uint64_t len,
           const std::wstring& wanted, std::wstring& saved)
 {
-    if (!Seek(in, at)) return false;
-    File out = OpenUnique(wanted, saved);
-    if (!out) return false;
-    std::vector<unsigned char> buffer(kBlock);
-    bool ok = true;
-    while (len) {
-        const std::size_t take = static_cast<std::size_t>(
-            std::min<std::uint64_t>(len, buffer.size()));
-        if (std::fread(buffer.data(), 1, take, in) != take ||
-            std::fwrite(buffer.data(), 1, take, out.get()) != take) {
-            ok = false;
-            break;
-        }
-        len -= take;
-    }
-    if (ok) ok = std::fflush(out.get()) == 0;
-    out.reset();
-    if (!ok) Delete(saved);
-    return ok;
+	return safeexport::CopyRange(in, at, len, wanted, saved);
 }
 
 std::wstring Wide(const std::string& value)

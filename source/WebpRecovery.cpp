@@ -2,6 +2,7 @@
 // Container reference: https://developers.google.com/speed/webp/docs/riff_container
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
 #include "WebpRecovery.h"
+#include "SafeExport.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -195,20 +196,7 @@ File OpenUnique(const std::wstring& wanted, std::wstring& actual)
 bool Copy(FILE* source, std::uint64_t from, std::uint64_t bytes,
 	const std::wstring& preferred, std::wstring& written)
 {
-	if (!Seek(source, from)) return false;
-	File out = OpenUnique(preferred, written);
-	if (!out) return false;
-	// Do not put 1 MiB on the worker thread stack (fixed in 1.8.6.4.6.0.1).
-	std::vector<unsigned char> buffer(kStep);
-	while (bytes != 0) {
-		const std::size_t amount = static_cast<std::size_t>(
-			std::min<std::uint64_t>(bytes, buffer.size()));
-		if (std::fread(buffer.data(), 1, amount, source) != amount ||
-			std::fwrite(buffer.data(), 1, amount, out.get()) != amount)
-			return false;
-		bytes -= amount;
-	}
-	return std::fflush(out.get()) == 0;
+	return safeexport::CopyRange(source, from, bytes, preferred, written);
 }
 
 Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,

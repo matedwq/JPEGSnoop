@@ -105,7 +105,9 @@ def main(exe, low_stack=False, large=False):
             assert ".export." in path.name
             assert (format_name == "DNG") == (expected == cases[3][1])
             assert verdict == ("BAD_NEXT_IFD" if expected == cases[4][1] else "STRUCTURE_OK")
-        assert repairs[0][1] == "REPAIRED_STRUCTURE_ONLY"
+        # Windows WIC may independently decode the repaired TIFF, upgrading
+        # its verdict from structural verification to full decoded proof.
+        assert repairs[0][1] in ("REPAIRED_STRUCTURE_ONLY", "REPAIRED")
         assert repairs[0][2] == "ZERO_DANGLING_NEXT_IFD"
         assert repairs[0][0].read_bytes() == cases[0][1]
         with Image.open(repairs[0][0]) as image:

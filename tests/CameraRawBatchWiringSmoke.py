@@ -19,7 +19,7 @@ assert 'modernraw::CarveFile' in doc and 'InspectAndRepairCameraRaw' in doc
 assert 'pool.job.autoRepair' in doc and 'camera_raw_integrity_report.csv' in doc
 assert '.raw.txt' not in doc and '_RECOVERED' in doc
 assert 'rawReportMutex' in doc and 'std::lock_guard<std::mutex>' in doc
-assert 'std::vector<unsigned char> buffer(kBlock)' in raw
+assert 'safeexport::CopyRange(' in raw
 assert 'L"wbx"' in raw and 'L"wbx"' in doc
 assert 'CODEC_UNAVAILABLE' in raw
 assert 'source\\CameraRawRecovery.cpp' in project

@@ -2,6 +2,7 @@
 // References: TIFF 6.0, Adobe DNG 1.7.1, LibTIFF BigTIFF design.
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
 #include "TiffDngRecovery.h"
+#include "SafeExport.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -369,19 +370,7 @@ File OpenUnique(const std::wstring& wanted, std::wstring& actual)
 bool Copy(FILE* source, std::uint64_t from, std::uint64_t length,
 	const std::wstring& desired, std::wstring& written)
 {
-	if (!Seek(source, from)) return false;
-	File out = OpenUnique(desired, written);
-	if (!out) return false;
-	// Heap only: the batch worker stack must remain small.
-	std::vector<unsigned char> buffer(kStep);
-	while (length) {
-		const std::size_t n = static_cast<std::size_t>(
-			std::min<std::uint64_t>(length, buffer.size()));
-		if (std::fread(buffer.data(), 1, n, source) != n ||
-			std::fwrite(buffer.data(), 1, n, out.get()) != n) return false;
-		length -= n;
-	}
-	return std::fflush(out.get()) == 0;
+	return safeexport::CopyRange(source, from, length, desired, written);
 }
 
 bool Remove(const std::wstring& path)

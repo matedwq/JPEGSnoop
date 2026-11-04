@@ -132,6 +132,9 @@ UpgradeLog*.htm
 App_Data/*.mdf
 App_Data/*.ldf
 
+# CI/local restore derives this large static library from libwebp.lib.gz.
+third_party/libwebp/lib/libwebp.lib
+
 
 #LightSwitch generated files
 GeneratedArtifacts/

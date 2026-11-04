@@ -2,6 +2,7 @@
 // PEF/SRW/CR3 forensic extraction. Copyright (C) 2026 contributors.
 // GPL-2.0-or-later. No previous-format decoder is called or modified here.
 #include "CameraRawRecovery.h"
+#include "SafeExport.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -511,25 +512,7 @@ bool Delete(const std::wstring& name)
 bool Copy(FILE* source, std::uint64_t at, std::uint64_t bytes,
           const std::wstring& desired, std::wstring& saved)
 {
-    if (!Seek(source, at)) return false;
-    File target = OpenUnique(desired, saved);
-    if (!target) return false;
-    std::vector<unsigned char> buffer(kBlock); // No 1 MiB worker-stack allocation.
-    bool ok = true;
-    while (bytes) {
-        const std::size_t take = static_cast<std::size_t>(
-            std::min<std::uint64_t>(bytes, buffer.size()));
-        if (std::fread(buffer.data(), 1, take, source) != take ||
-            std::fwrite(buffer.data(), 1, take, target.get()) != take) {
-            ok = false;
-            break;
-        }
-        bytes -= take;
-    }
-    if (ok) ok = std::fflush(target.get()) == 0;
-    target.reset();
-    if (!ok) Delete(saved);
-    return ok;
+	return safeexport::CopyRange(source, at, bytes, desired, saved);
 }
 
 std::wstring Wide(const std::string& value)

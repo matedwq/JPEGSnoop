@@ -25,6 +25,6 @@ assert 'InspectAndRepairWebp' in source
 assert 'WEBP_RECOVERED' in source and '\\WEBP\\' in source
 assert 'webp_integrity_report.csv' in source
 assert 'wbx' in source and 'wbx' in module
-assert 'std::vector<unsigned char> buffer(kStep)' in module
+assert 'safeexport::CopyRange(' in module
 assert 'CODEC_UNAVAILABLE' in module
 print('WebP Batch wiring smoke passed: format flag, no-overwrite, one repair checkbox')

@@ -3,6 +3,7 @@
 // Licensed under GPL-2.0-or-later (same as the upstream JPEGsnoop project).
 #include "JpegCarver.h"
 #include "JpegPerformance.h"
+#include "SafeExport.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -254,18 +255,8 @@ std::size_t FindNextFF(const unsigned char* data, std::size_t size,
 bool CopyRange(FILE* source, const std::wstring& output,
 	std::uint64_t begin, std::uint64_t end, std::wstring& actualOutput)
 {
-	if (!SeekTo(source, begin)) return false;
-	File target = OpenUniqueFile(output, actualOutput);
-	if (!target) return false;
-	std::vector<unsigned char> buffer(1024 * 1024);
-	while (begin < end) {
-		const std::size_t amount = static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(), end - begin));
-		if (std::fread(buffer.data(), 1, amount, source) != amount ||
-			std::fwrite(buffer.data(), 1, amount, target.get()) != amount)
-			return false;
-		begin += amount;
-	}
-	return std::fflush(target.get()) == 0;
+	return end > begin && safeexport::CopyRange(source, begin,
+		end - begin, output, actualOutput);
 }
 
 } // namespace

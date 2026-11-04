@@ -46,6 +46,7 @@
 #include <string>
 #include <cerrno>
 #include <chrono>
+#include <stdexcept>
 #include "CntrItem.h"
 
 #include "OffsetDlg.h"
@@ -676,6 +677,16 @@ struct BatchPool
 	std::mutex performanceMutex;
 	FILE* performanceReport;
 	CString performanceReportPath;
+	FILE* manifestReport;
+	CString manifestReportPath;
+	unsigned manifestRowsWritten;
+	std::uint64_t manifestInputBytes;
+	std::uint64_t manifestSkippedPng;
+	std::uint64_t manifestSkippedWebp;
+	std::uint64_t manifestSkippedTiff;
+	std::uint64_t manifestSkippedRaw;
+	std::uint64_t manifestSkippedHeif;
+	std::uint64_t manifestSkippedExtra;
 	std::mutex pngReportMutex;
 	FILE* pngReport;
 	CString pngReportPath;
@@ -743,7 +754,11 @@ struct BatchPool
 		  otherSizeSkipped(0), repairedSizeSkipped(0), lastNotice(0),
 		  integrityChecked(0), integrityPassed(0), repairAttempted(0),
 		  repairSaved(0), repairRejected(0), integrityReport(NULL),
-		  recoveryReport(NULL), performanceReport(NULL), pngReport(NULL),
+		  recoveryReport(NULL), performanceReport(NULL), manifestReport(NULL),
+		  manifestRowsWritten(0), manifestInputBytes(0),
+		  manifestSkippedPng(0), manifestSkippedWebp(0),
+		  manifestSkippedTiff(0), manifestSkippedRaw(0),
+		  manifestSkippedHeif(0), manifestSkippedExtra(0), pngReport(NULL),
 		  pngChecked(0), pngRepaired(0), pngExtracted(0), apngExtracted(0),
 		  webpReport(NULL), webpChecked(0), webpExtracted(0),
 		  webpAnimated(0), webpRepaired(0), tiffReport(NULL),
@@ -761,6 +776,7 @@ struct BatchPool
 		if (integrityReport) std::fclose(integrityReport);
 		if (recoveryReport) std::fclose(recoveryReport);
 		if (performanceReport) std::fclose(performanceReport);
+		if (manifestReport) std::fclose(manifestReport);
 		if (pngReport) std::fclose(pngReport);
 		if (webpReport) std::fclose(webpReport);
 		if (tiffReport) std::fclose(tiffReport);
@@ -805,6 +821,7 @@ std::string QuoteCsv(const std::string& value)
 struct BatchPerformance
 {
 	CString file;
+	CString errorDetail;
 	unsigned index = 0;
 	DWORD threadId = 0;
 	std::uint64_t inputBytes = 0;
@@ -813,6 +830,24 @@ struct BatchPerformance
 	std::uint64_t rejected = 0;
 	unsigned modernFiles = 0;
 	unsigned legacyFiles = 0;
+	unsigned pngFiles = 0;
+	unsigned apngFiles = 0;
+	unsigned webpFiles = 0;
+	unsigned tiffFiles = 0;
+	unsigned dngFiles = 0;
+	unsigned rawFiles = 0;
+	unsigned heifFiles = 0;
+	unsigned extraFiles = 0;
+	unsigned recoveredCopies = 0;
+	std::uint64_t skippedModern = 0;
+	std::uint64_t skippedLegacy = 0;
+	std::uint64_t skippedPng = 0;
+	std::uint64_t skippedWebp = 0;
+	std::uint64_t skippedTiff = 0;
+	std::uint64_t skippedRaw = 0;
+	std::uint64_t skippedHeif = 0;
+	std::uint64_t skippedExtra = 0;
+	std::uint64_t skippedRepair = 0;
 	unsigned checked = 0;
 	unsigned repaired = 0;
 	bool avx2 = false;
@@ -852,6 +887,15 @@ double CurrentThreadCpuMilliseconds()
 	return static_cast<double>(k.QuadPart + u.QuadPart) / 10000.0;
 }
 
+void MarkBatchFileError(BatchPerformance& perf, const CString& stage,
+	const CString& detail)
+{
+	perf.status = "ERROR";
+	if (!perf.errorDetail.IsEmpty()) perf.errorDetail += _T(" | ");
+	perf.errorDetail += stage;
+	if (!detail.IsEmpty()) perf.errorDetail += _T(": ") + detail;
+}
+
 void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
 {
 	std::lock_guard<std::mutex> guard(pool.performanceMutex);
@@ -871,6 +915,45 @@ void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
 	pool.legacySignatureSkipBytes += perf.legacySignatureSkipBytes;
 	pool.integrityMs += perf.integrityMs;
 	pool.repairMs += perf.repairMs;
+	pool.manifestInputBytes += perf.inputBytes;
+	pool.manifestSkippedPng += perf.skippedPng;
+	pool.manifestSkippedWebp += perf.skippedWebp;
+	pool.manifestSkippedTiff += perf.skippedTiff;
+	pool.manifestSkippedRaw += perf.skippedRaw;
+	pool.manifestSkippedHeif += perf.skippedHeif;
+	pool.manifestSkippedExtra += perf.skippedExtra;
+	// One compact manifest per batch, one row per input. It replaces the
+	// millions of optional per-format TXT/CSV diagnostic files, not the
+	// required JPEG *_report.txt files.
+	if (pool.manifestReport) {
+		const std::string row = QuoteCsv(ToUtf8(perf.file)) + "," +
+			QuoteCsv(perf.status) + "," + QuoteCsv(ToUtf8(perf.errorDetail)) + "," +
+			std::to_string(perf.inputBytes) + "," +
+			std::to_string(perf.modernFiles) + "," +
+			std::to_string(perf.legacyFiles) + "," +
+			std::to_string(perf.pngFiles) + "," +
+			std::to_string(perf.apngFiles) + "," +
+			std::to_string(perf.webpFiles) + "," +
+			std::to_string(perf.tiffFiles) + "," +
+			std::to_string(perf.dngFiles) + "," +
+			std::to_string(perf.rawFiles) + "," +
+			std::to_string(perf.heifFiles) + "," +
+			std::to_string(perf.extraFiles) + "," +
+			std::to_string(perf.recoveredCopies) + "," +
+			std::to_string(perf.skippedModern) + "," +
+			std::to_string(perf.skippedLegacy) + "," +
+			std::to_string(perf.skippedPng) + "," +
+			std::to_string(perf.skippedWebp) + "," +
+			std::to_string(perf.skippedTiff) + "," +
+			std::to_string(perf.skippedRaw) + "," +
+			std::to_string(perf.skippedHeif) + "," +
+			std::to_string(perf.skippedExtra) + "," +
+			std::to_string(perf.skippedRepair) + "," +
+			std::to_string(perf.wallMs) + "\r\n";
+		if (std::fwrite(row.data(), 1, row.size(), pool.manifestReport) != row.size() ||
+			(++pool.manifestRowsWritten % 128 == 0 &&
+			std::fflush(pool.manifestReport) != 0)) ++pool.failures;
+	}
 	if (!pool.performanceReport) return;
 	std::string row = QuoteCsv(ToUtf8(perf.file)) + "," +
 		std::to_string(perf.index) + "," + QuoteCsv(perf.status) + "," +
@@ -1028,13 +1111,15 @@ void InspectAndRepairPng(BatchPool& pool, CJPEGsnoopCore& decoder,
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernpng::AttemptRepair(image, (LPCTSTR)stem, repair,
 				ExportLimitBytes(pool))) {
-				perf.status = "ERROR";
+				MarkBatchFileError(perf, _T("PNG repair"), CString(repair.detail.c_str()));
 				++pool.failures;
 			}
 		}
-		if (repair.status == "SKIPPED_SIZE_LIMIT") ++pool.repairedSizeSkipped;
+		if (repair.status == "SKIPPED_SIZE_LIMIT") {
+			++pool.repairedSizeSkipped; ++perf.skippedRepair;
+		}
 		if (repair.status == "REPAIRED") {
-			++pool.pngRepaired;
+			++pool.pngRepaired; ++perf.recoveredCopies;
 		}
 	}
 	if (!decoded && repair.status == "NO_CHANGE")
@@ -1089,13 +1174,17 @@ void InspectAndRepairWebp(BatchPool& pool, CJPEGsnoopCore& decoder,
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernwebp::AttemptRepair(image, (LPCTSTR)stem, repair,
 				ExportLimitBytes(pool))) {
-				perf.status = "ERROR";
+				MarkBatchFileError(perf, _T("WebP repair"), CString(repair.detail.c_str()));
 				++pool.failures;
 			}
 		}
-		if (repair.status == "SKIPPED_SIZE_LIMIT") ++pool.repairedSizeSkipped;
+		if (repair.status == "SKIPPED_SIZE_LIMIT") {
+			++pool.repairedSizeSkipped; ++perf.skippedRepair;
+		}
 		if (repair.status == "REPAIRED" ||
-			repair.status == "REPAIRED_STRUCTURE_ONLY") ++pool.webpRepaired;
+			repair.status == "REPAIRED_STRUCTURE_ONLY") {
+			++pool.webpRepaired; ++perf.recoveredCopies;
+		}
 	}
 	if (decoded != "DECODE_OK" && repair.status == "NO_CHANGE")
 		repair.detail = decoded == "CODEC_UNAVAILABLE" ?
@@ -1152,13 +1241,17 @@ void InspectAndRepairTiffDng(BatchPool& pool, CJPEGsnoopCore& decoder,
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!moderntiff::AttemptRepair(image, (LPCTSTR)stem, repair,
 				ExportLimitBytes(pool))) {
-				perf.status = "ERROR";
+				MarkBatchFileError(perf, _T("TIFF/DNG repair"), CString(repair.detail.c_str()));
 				++pool.failures;
 			}
 		}
-		if (repair.status == "SKIPPED_SIZE_LIMIT") ++pool.repairedSizeSkipped;
+		if (repair.status == "SKIPPED_SIZE_LIMIT") {
+			++pool.repairedSizeSkipped; ++perf.skippedRepair;
+		}
 		if (repair.status == "REPAIRED" ||
-			repair.status == "REPAIRED_STRUCTURE_ONLY") ++pool.tiffRepaired;
+			repair.status == "REPAIRED_STRUCTURE_ONLY") {
+			++pool.tiffRepaired; ++perf.recoveredCopies;
+		}
 	}
 	if (decoded != "DECODE_OK" && repair.status == "NO_CHANGE")
 		repair.detail = decoded == "CODEC_UNAVAILABLE" ?
@@ -1213,13 +1306,17 @@ void InspectAndRepairCameraRaw(BatchPool& pool, CJPEGsnoopCore& decoder,
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernraw::AttemptRepair(image, (LPCTSTR)stem, repair,
 				ExportLimitBytes(pool))) {
-				perf.status = "ERROR";
+				MarkBatchFileError(perf, _T("RAW repair"), CString(repair.detail.c_str()));
 				++pool.failures;
 			}
 		}
-		if (repair.status == "SKIPPED_SIZE_LIMIT") ++pool.repairedSizeSkipped;
+		if (repair.status == "SKIPPED_SIZE_LIMIT") {
+			++pool.repairedSizeSkipped; ++perf.skippedRepair;
+		}
 		if (repair.status == "REPAIRED" ||
-			repair.status == "REPAIRED_STRUCTURE_ONLY") ++pool.rawRepaired;
+			repair.status == "REPAIRED_STRUCTURE_ONLY") {
+			++pool.rawRepaired; ++perf.recoveredCopies;
+		}
 	}
 	if (decoded != "DECODE_OK" && repair.status == "NO_CHANGE")
 		repair.detail = decoded == "CODEC_UNAVAILABLE" ?
@@ -1275,13 +1372,17 @@ void InspectAndRepairHeifAvif(BatchPool& pool, CJPEGsnoopCore& decoder,
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernheif::AttemptRepair(image, (LPCTSTR)stem, repair,
 				ExportLimitBytes(pool))) {
-				perf.status = "ERROR";
+				MarkBatchFileError(perf, _T("HEIF/AVIF repair"), CString(repair.detail.c_str()));
 				++pool.failures;
 			}
 		}
-		if (repair.status == "SKIPPED_SIZE_LIMIT") ++pool.repairedSizeSkipped;
+		if (repair.status == "SKIPPED_SIZE_LIMIT") {
+			++pool.repairedSizeSkipped; ++perf.skippedRepair;
+		}
 		if (repair.status == "REPAIRED" ||
-			repair.status == "REPAIRED_STRUCTURE_ONLY") ++pool.heifRepaired;
+			repair.status == "REPAIRED_STRUCTURE_ONLY") {
+			++pool.heifRepaired; ++perf.recoveredCopies;
+		}
 	}
 	if (decoded != "DECODE_OK" && repair.status == "NO_CHANGE")
 		repair.detail = decoded == "CODEC_UNAVAILABLE" ?
@@ -1331,13 +1432,17 @@ void InspectAndRepairExtraImage(BatchPool& pool, CJPEGsnoopCore& decoder,
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernextra::AttemptRepair(image, (LPCTSTR)stem, repaired,
 				ExportLimitBytes(pool))) {
-				perf.status = "ERROR";
+				MarkBatchFileError(perf, _T("Extra image repair"), CString(repaired.detail.c_str()));
 				++pool.failures;
 			}
 		}
-		if (repaired.status == "SKIPPED_SIZE_LIMIT") ++pool.repairedSizeSkipped;
+		if (repaired.status == "SKIPPED_SIZE_LIMIT") {
+			++pool.repairedSizeSkipped; ++perf.skippedRepair;
+		}
 		if (repaired.status == "REPAIRED" ||
-			repaired.status == "REPAIRED_STRUCTURE_ONLY") ++pool.extraRepaired;
+			repaired.status == "REPAIRED_STRUCTURE_ONLY") {
+			++pool.extraRepaired; ++perf.recoveredCopies;
+		}
 	}
 	if (decoded != "DECODE_OK" && repaired.status == "NO_CHANGE")
 		repaired.detail = decoded == "CODEC_UNAVAILABLE" ?
@@ -1390,8 +1495,12 @@ void InspectAndRepair(BatchPool& pool, CJPEGsnoopCore& decoder,
 	}
 	perf.repairWriteMs += repair.writeMs;
 	perf.wicMs += repair.after.decoderMs;
-	if (repair.status == "IO_ERROR") perf.status = "ERROR";
-	if (repair.status == "REPAIRED") ++perf.repaired;
+	if (repair.status == "IO_ERROR")
+		MarkBatchFileError(perf, _T("JPEG repair"), CString(repair.detail.c_str()));
+	if (repair.status == "SKIPPED_SIZE_LIMIT") ++perf.skippedRepair;
+	if (repair.status == "REPAIRED") {
+		++perf.repaired; ++perf.recoveredCopies;
+	}
 }
 
 void PostBatchThrottled(BatchPool& pool, unsigned current, const CString& file,
@@ -1553,6 +1662,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			CFileStatus status;
 			if (!CFile::GetStatus(file, status)) {
 				measure.perf.status = "MISSING";
+				measure.perf.errorDetail = _T("Input file disappeared before processing");
 				++pool.failures;
 				const unsigned done = ++pool.finished;
 				PostBatchThrottled(pool, done, file, true);
@@ -1576,7 +1686,8 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				{
 					modernjpeg::ScopedMilliseconds timer(measure.perf.repairMs);
 					if (!modernjpeg::RepairExistingJpeg((LPCTSTR)file, (LPCTSTR)stem, result)) {
-						measure.perf.status = "ERROR";
+						MarkBatchFileError(measure.perf, _T("Standalone JPEG repair"),
+							CString(result.detail.c_str()));
 						++pool.failures;
 					}
 				}
@@ -1584,7 +1695,9 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				measure.perf.structureMs += result.before.structureMs + result.after.structureMs;
 				measure.perf.wicMs += result.before.decoderMs + result.after.decoderMs;
 				measure.perf.checked++;
-				if (result.status == "REPAIRED") ++measure.perf.repaired;
+				if (result.status == "REPAIRED") {
+					++measure.perf.repaired; ++measure.perf.recoveredCopies;
+				}
 				RecordRepair(pool, file, result);
 				const unsigned done = ++pool.finished;
 				PostBatchThrottled(pool, done, file, true);
@@ -1600,7 +1713,11 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			const bool indexed = modernscan::ScanFile((LPCTSTR)file,
 				signatureIndex, signatureStats);
 			if (indexed) ++pool.unifiedScanned;
-			else ++pool.unifiedFallbacks; // Never sacrifice output for an index error.
+			else {
+				++pool.unifiedFallbacks; // Never sacrifice output for an index error.
+				measure.perf.errorDetail = _T("Signature index fallback: ") +
+					CString(signatureStats.error.c_str());
+			}
 			const modernscan::Index* signatureHints = indexed ? &signatureIndex : NULL;
 			RecordUnifiedSignature(pool, file, index, "SCAN", indexed,
 				signatureIndex, signatureStats, unifiedOutputs,
@@ -1629,11 +1746,13 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					if (!modernjpeg::RecoverFile((LPCTSTR)file, (LPCTSTR)prefix,
 						(LPCTSTR)modernLog, stats, &modernOutputs, signatureHints,
 						exportLimitBytes)) {
-						measure.perf.status = "ERROR";
+						MarkBatchFileError(measure.perf, _T("Modern JPEG"),
+							CString(stats.error.c_str()));
 						++pool.failures;
 					}
 				}
 				measure.perf.modernFiles = static_cast<unsigned>(stats.recovered + stats.incomplete);
+				measure.perf.skippedModern = stats.skippedSize;
 				pool.jpegSizeSkippedModern.fetch_add(stats.skippedSize);
 				unifiedOutputs.jpegModern = static_cast<unsigned>(modernOutputs.size());
 				measure.perf.modernBytes = stats.exportedBytes;
@@ -1664,7 +1783,8 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 						&legacyOutputs, exportLimitBytes);
 				}
 				measure.perf.legacyFiles = static_cast<unsigned>(legacyOutputs.size());
-				pool.jpegSizeSkippedLegacy.fetch_add(decoder.GetLegacySizeLimitSkipped());
+				measure.perf.skippedLegacy = decoder.GetLegacySizeLimitSkipped();
+				pool.jpegSizeSkippedLegacy.fetch_add(measure.perf.skippedLegacy);
 				unifiedOutputs.jpegLegacy = static_cast<unsigned>(legacyOutputs.size());
 				const modernjpeg::LegacyStageTimings stages = decoder.GetLegacyStageTimings();
 				measure.perf.legacyInitialMs = stages.initialMs;
@@ -1695,13 +1815,18 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					std::wstring(), pool.extractPng, pool.extractApng,
 					pool.job.autoRepair, pngStats, &pngOutputs, signatureHints,
 					exportLimitBytes)) {
-					measure.perf.status = "ERROR";
+					MarkBatchFileError(measure.perf, _T("PNG/APNG"),
+						CString(pngStats.error.c_str()));
 					++pool.failures;
 				}
+				measure.perf.skippedPng = pngStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(pngStats.skippedSize);
 				for (const auto& entry : pngOutputs) {
-					if (entry.inspection.animated) ++pool.apngExtracted;
-					else ++pool.pngExtracted;
+					if (entry.inspection.animated) {
+						++pool.apngExtracted; ++measure.perf.apngFiles;
+					} else {
+						++pool.pngExtracted; ++measure.perf.pngFiles;
+					}
 					if (pool.job.autoRepair)
 						InspectAndRepairPng(pool, decoder, file, entry, measure.perf);
 				}
@@ -1720,12 +1845,14 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				if (!modernwebp::CarveFile((LPCTSTR)file, (LPCTSTR)webpPrefix,
 					std::wstring(), pool.job.autoRepair, webpStats, &webpOutputs,
 					signatureHints, exportLimitBytes)) {
-					measure.perf.status = "ERROR";
+					MarkBatchFileError(measure.perf, _T("WebP"),
+						CString(webpStats.error.c_str()));
 					++pool.failures;
 				}
+				measure.perf.skippedWebp = webpStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(webpStats.skippedSize);
 				for (const auto& entry : webpOutputs) {
-					++pool.webpExtracted;
+					++pool.webpExtracted; ++measure.perf.webpFiles;
 					if (entry.inspection.animated) ++pool.webpAnimated;
 					if (pool.job.autoRepair)
 						InspectAndRepairWebp(pool, decoder, file, entry, measure.perf);
@@ -1751,13 +1878,18 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					pool.extractTiff, pool.extractDng,
 					pool.job.autoRepair, tiffStats, &tiffOutputs, signatureHints,
 					exportLimitBytes)) {
-					measure.perf.status = "ERROR";
+					MarkBatchFileError(measure.perf, _T("TIFF/DNG"),
+						CString(tiffStats.error.c_str()));
 					++pool.failures;
 				}
+				measure.perf.skippedTiff = tiffStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(tiffStats.skippedSize);
 				for (const auto& entry : tiffOutputs) {
-					if (entry.inspection.dng) ++pool.dngExtracted;
-					else ++pool.tiffExtracted;
+					if (entry.inspection.dng) {
+						++pool.dngExtracted; ++measure.perf.dngFiles;
+					} else {
+						++pool.tiffExtracted; ++measure.perf.tiffFiles;
+					}
 					if (pool.job.autoRepair)
 						InspectAndRepairTiffDng(pool, decoder, file, entry, measure.perf);
 				}
@@ -1781,12 +1913,14 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				if (!modernraw::CarveFile((LPCTSTR)file, (LPCTSTR)rawPrefix,
 					std::wstring(), pool.rawFormats, pool.job.autoRepair,
 					rawStats, &rawOutputs, signatureHints, exportLimitBytes)) {
-					measure.perf.status = "ERROR";
+					MarkBatchFileError(measure.perf, _T("Camera RAW"),
+						CString(rawStats.error.c_str()));
 					++pool.failures;
 				}
+				measure.perf.skippedRaw = rawStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(rawStats.skippedSize);
 				for (const auto& entry : rawOutputs) {
-					++pool.rawExtracted;
+					++pool.rawExtracted; ++measure.perf.rawFiles;
 					if (pool.job.autoRepair)
 						InspectAndRepairCameraRaw(pool, decoder, file,
 							entry, measure.perf);
@@ -1809,12 +1943,14 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				if (!modernheif::CarveFile((LPCTSTR)file, (LPCTSTR)heifPrefix,
 					std::wstring(), pool.heifFormats, pool.job.autoRepair,
 					heifStats, &heifOutputs, signatureHints, exportLimitBytes)) {
-					measure.perf.status = "ERROR";
+					MarkBatchFileError(measure.perf, _T("HEIC/HEIF/AVIF"),
+						CString(heifStats.error.c_str()));
 					++pool.failures;
 				}
+				measure.perf.skippedHeif = heifStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(heifStats.skippedSize);
 				for (const auto& entry : heifOutputs) {
-					++pool.heifExtracted;
+					++pool.heifExtracted; ++measure.perf.heifFiles;
 					if (pool.job.autoRepair)
 						InspectAndRepairHeifAvif(pool, decoder, file,
 							entry, measure.perf);
@@ -1838,12 +1974,14 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				if (!modernextra::CarveFile((LPCTSTR)file, (LPCTSTR)extraPrefix,
 					std::wstring(), pool.extraFormats, extraStats, &extraOutputs,
 					signatureHints, exportLimitBytes)) {
-					measure.perf.status = "ERROR";
+					MarkBatchFileError(measure.perf, _T("Additional images"),
+						CString(extraStats.error.c_str()));
 					++pool.failures;
 				}
+				measure.perf.skippedExtra = extraStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(extraStats.skippedSize);
 				for (const auto& entry : extraOutputs) {
-					++pool.extraExtracted;
+					++pool.extraExtracted; ++measure.perf.extraFiles;
 					if (pool.job.autoRepair)
 						InspectAndRepairExtraImage(pool, decoder, file,
 							entry, measure.perf);
@@ -1856,14 +1994,18 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				signatureIndex, signatureStats, unifiedOutputs,
 				measure.perf.status, unifiedWallMs);
 		} catch (CException* ex) {
+			TCHAR buffer[512] = {};
+			const CString detail = ex->GetErrorMessage(buffer, 512) ?
+				CString(buffer) : CString(_T("MFC exception"));
 			ex->Delete();
-			measure.perf.status = "ERROR";
+			MarkBatchFileError(measure.perf, _T("Batch input"), detail);
 			++pool.failures;
-		} catch (const std::exception&) {
-			measure.perf.status = "ERROR";
+		} catch (const std::exception& ex) {
+			MarkBatchFileError(measure.perf, _T("Batch input"), CString(ex.what()));
 			++pool.failures;
 		} catch (...) {
-			measure.perf.status = "ERROR";
+			MarkBatchFileError(measure.perf, _T("Batch input"),
+				_T("Unexpected exception during processing"));
 			++pool.failures;
 		}
 		const unsigned done = ++pool.finished;
@@ -1891,6 +2033,49 @@ struct BatchChildThreads
 	}
 	~BatchChildThreads() { Join(); }
 };
+
+void FinishBatchManifest(BatchPool& pool, bool stopped, double wallMs)
+{
+	if (!pool.manifestReport) return;
+	const unsigned completed = pool.finished.load();
+	const unsigned failures = pool.failures.load();
+	CString details;
+	details.Format(_T("Processed %u of %u input files; %u errors"),
+		completed, pool.total, failures);
+	const std::uint64_t repaired =
+		static_cast<std::uint64_t>(pool.measuredRepaired) +
+		pool.pngRepaired.load() + pool.webpRepaired.load() +
+		pool.tiffRepaired.load() + pool.rawRepaired.load() +
+		pool.heifRepaired.load() + pool.extraRepaired.load();
+	const std::string row =
+		"\"__TOTAL__\"," + std::string(stopped ? "STOPPED" :
+			(failures ? "FAILED" : "COMPLETED")) + "," +
+		QuoteCsv(ToUtf8(details)) + "," +
+		std::to_string(pool.manifestInputBytes) + "," +
+		std::to_string(pool.modernExtracted) + "," +
+		std::to_string(pool.legacyExtracted) + "," +
+		std::to_string(pool.pngExtracted.load()) + "," +
+		std::to_string(pool.apngExtracted.load()) + "," +
+		std::to_string(pool.webpExtracted.load()) + "," +
+		std::to_string(pool.tiffExtracted.load()) + "," +
+		std::to_string(pool.dngExtracted.load()) + "," +
+		std::to_string(pool.rawExtracted.load()) + "," +
+		std::to_string(pool.heifExtracted.load()) + "," +
+		std::to_string(pool.extraExtracted.load()) + "," +
+		std::to_string(repaired) + "," +
+		std::to_string(pool.jpegSizeSkippedModern.load()) + "," +
+		std::to_string(pool.jpegSizeSkippedLegacy.load()) + "," +
+		std::to_string(pool.manifestSkippedPng) + "," +
+		std::to_string(pool.manifestSkippedWebp) + "," +
+		std::to_string(pool.manifestSkippedTiff) + "," +
+		std::to_string(pool.manifestSkippedRaw) + "," +
+		std::to_string(pool.manifestSkippedHeif) + "," +
+		std::to_string(pool.manifestSkippedExtra) + "," +
+		std::to_string(pool.repairedSizeSkipped.load()) + "," +
+		std::to_string(wallMs) + "\r\n";
+	if (std::fwrite(row.data(), 1, row.size(), pool.manifestReport) != row.size() ||
+		std::fflush(pool.manifestReport) != 0) ++pool.failures;
+}
 
 // On Windows 10 / Server 2019 and earlier, newly created threads inherit
 // one processor group (at most 64 logical CPUs). A pool of 128 threads alone
@@ -2319,6 +2504,42 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 			}
 		}
 #endif // Experimental unified_signature_report.csv disabled in 1.8.6.5.
+		// Mandatory single-file audit trail for the entire batch. Every input
+		// gets one compact row, even on failure or when no image is found.
+		// Historical optional per-format CSV files remain disabled.
+		{
+			const CString path = job->extractDirectory +
+				_T("\\REPORTS\\batch_manifest.csv");
+			core.BuildDirPath(path);
+			for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
+				CString candidate = path;
+				if (attempt)
+					candidate.Format(_T("%s\\REPORTS\\batch_manifest.run%06u.csv"),
+						(LPCTSTR)job->extractDirectory, attempt);
+				const errno_t openError = _wfopen_s(&pool.manifestReport,
+					candidate, L"wbx");
+				if (!openError && pool.manifestReport) {
+					pool.manifestReportPath = candidate;
+					break;
+				}
+				if (openError != EEXIST) break;
+			}
+			if (!pool.manifestReport)
+				throw std::runtime_error("Cannot create the Batch manifest in EXTRACTED\\REPORTS");
+			const char* bom = "\xEF\xBB\xBF";
+			const char* header =
+				"source_file,status,error_detail,input_bytes,modern_jpeg,legacy_jpeg,"
+				"png,apng,webp,tiff,dng,camera_raw,heif_avif,extra,recovered_copies,"
+				"skipped_modern,skipped_legacy,skipped_png,skipped_webp,"
+				"skipped_tiff,skipped_raw,skipped_heif,skipped_extra,"
+				"skipped_repair,file_wall_ms\r\n";
+			if (std::fwrite(bom, 1, 3, pool.manifestReport) != 3 ||
+				std::fwrite(header, 1, std::strlen(header), pool.manifestReport) !=
+				std::strlen(header) || std::fflush(pool.manifestReport) != 0)
+				throw std::runtime_error("Cannot write the Batch manifest header");
+			PostBatchProgress(job->notifyWindow, 0, pool.total,
+				_T("Batch manifest: ") + pool.manifestReportPath, false, true);
+		}
 		// The supervising MFC thread counts toward the selected limit.
 		// Each child uses an independent JPEG decoder and diagnostic log.
 		BatchChildThreads children;
@@ -2369,6 +2590,8 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 		children.Join();
 		const unsigned completedSummaryFiles = pool.finished.load();
 		stopped = job->stopRequested && job->stopRequested->load();
+		FinishBatchManifest(pool, stopped,
+			modernjpeg::ElapsedMilliseconds(batchStart));
 		if (stopped) {
 			success = false;
 			error.Format(_T("Stopped by user after %u of %u input files. Existing exports and reports were preserved."),
@@ -2496,8 +2719,8 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 			error = _T("MFC file-processing exception");
 		ex->Delete();
 		success = false;
-	} catch (const std::exception&) {
-		error = _T("C++ exception during batch processing");
+	} catch (const std::exception& ex) {
+		error = CString(ex.what());
 		success = false;
 	} catch (...) {
 		error = _T("Unexpected error during batch processing");

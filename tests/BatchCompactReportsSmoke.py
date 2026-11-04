@@ -48,7 +48,9 @@ end_csv = doc.index('#endif // Historical per-format REPORTS CSV files remain di
 start_unified = doc.index('#if 0\n\t\tif (!job->repairExisting) {', end_csv)
 end_unified = doc.index('#endif // Experimental unified_signature_report.csv disabled in 1.8.6.5.', start_unified)
 active = doc[:start_heif] + doc[end_heif:start_csv] + doc[end_csv:start_unified] + doc[end_unified:]
-assert active.count('_wfopen_s(&pool.') == 0
+assert active.count('_wfopen_s(&pool.') == 1
+assert '_wfopen_s(&pool.manifestReport' in active
+assert 'batch_manifest.csv' in active
 assert '_wfopen_s(&pool.unifiedReport' not in active
 assert '_wfopen_s(&pool.unifiedReport' in doc[start_unified:end_unified]
 assert 'RecordRepair(pool, file, result)' in active

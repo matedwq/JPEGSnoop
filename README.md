@@ -1,39 +1,31 @@
-# JPEGsnoop v1.8.0
+# JPEGsnoop Modern 1.8.6.5.2 (x64)
 
-<img align="right" src="http://www.impulseadventure.com/photo/images/jpegsnoop_prog.png">
-
-JPEGsnoop is a detailed JPEG image decoder and analysis tool.
-It reports all image metadata and can even help identify if an image has been edited.
-
-Official repository for JPEGsnoop: [JPEGsnoop @ GitHub](https://github.com/ImpulseAdventure/JPEGsnoop/)
-
-## Documentation & Downloads
-- More details and support are available: [JPEGsnoop - ImpulseAdventure.com](http://www.impulseadventure.com/photo/jpeg-snoop.html)
-- Windows binary can be downloaded at: [JPEGsnoop latest releases](https://github.com/ImpulseAdventure/JPEGsnoop/releases)
-
-<img align="right" src="http://www.impulseadventure.com/photo/images/jpegsnoop-04.jpg">
+Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://github.com/ImpulseAdventure/JPEGsnoop), with independent, complementary legacy and modern JPEG extraction engines and additional forensic image carvers.
 
 ## Features
-- Decode JPEG, AVI (MJPG), PSD images
-- MCU analysis with detailed decode
-- Extract embedded JPEG images
-- Detect edited images through compression signature analysis
-- Report all image metadata (EXIF)
-- Batch file processing
-- Compression signature detection
-- Recover corrupt JPEG image data
-- No installation required
 
-## Target System
-- Windows (MFC)
-- Compilation under Visual Studio (Visual C++)
+- Batch extraction from nested input directories with 1 to 128 independent file workers.
+- Two complementary JPEG recovery paths (legacy and modern), preserving incomplete images.
+- PNG/APNG, WebP, TIFF/DNG, Camera RAW (NEF, CR2, ARW, RAF, ORF, RW2, PEF, SRW, CR3), HEIC/HEIF/AVIF, GIF, BMP, PSD/PSB, JP2/J2K and JXL extraction.
+- Independent output folders per format; original exports are never intentionally overwritten or deduplicated.
+- Optional Image Automatic Repair: the original export is preserved and a separately named repaired copy is created when verification permits it.
+- Per-input JPEG decoder reports (`*_report.txt`); other image-family reports are disabled to avoid millions of small files.
+- A compact `EXTRACTED/REPORTS/batch_manifest.csv` for each Batch run, containing one input row per source, engine counts, size-limit skips, errors and a final total. Additional runs use `batch_manifest.runNNNNNN.csv`.
+- Image-size export cap (200 MiB default). Extraction never modifies the source input.
+
+## Build (Visual Studio 2022, Release x64)
+
+1. Install Visual Studio 2022 with **Desktop development with C++**, MSVC v143, Windows SDK and **MFC/ATL for x64**.
+2. In PowerShell from the repository root, run `./Restore_WebP.ps1`. This restores the *original* static x64 `libwebp.lib` losslessly from the included `libwebp.lib.gz`; it makes no network calls. `libwebpdemux.lib` and all required WebP headers are already included.
+3. Optional for native HEIC/AVIF decoding without installed Windows codecs: run `./Setup_Codecs.cmd`. This downloads the pinned and checksum-verified vcpkg snapshot, builds libheif/de265/aom and places the local DLLs beside the Release executable. The program still compiles without these optional codec DLLs.
+4. Open `JPEGsnoop.sln`, choose **Release | x64**, and build. Or run `msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=x64` from a Visual Studio developer command prompt.
+
+The Windows GitHub Actions workflow builds the x64 MFC release and checks actual extraction using independently generated examples for all portable carvers. The workflow restores the same compressed WebP archive and does not substitute another library. The initial automatic suite is a smoke/regression suite, **not** a replacement for testing damaged real-world disk images or the Windows Batch UI.
+
+## Development / regression policy
+
+For every performance change, compare output counts, byte hashes and recovery paths against the accepted user reference sets (1,137 and 14,587 JPEG images). Changes must not silently drop partial images, deduplicate, or change `export` naming. The reference corpora are not distributed in this repository.
 
 ## License
-- JPEGsnoop is free for personal and commercial use per GNU General Public License version 2.0 (GPLv2)
-## Build  
- - project build  
-req: ms visual studio(c++) 2012  
-simple stuff
- - nmake  
- req: ms visual studio(c++) 2005  
- http://imageshack.com/i/pmym0PEnj
+
+GNU GPL version 2.0 (see source file notices). This fork retains the upstream JPEGsnoop attribution and third-party license notices.
