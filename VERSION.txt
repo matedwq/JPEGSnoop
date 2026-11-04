@@ -1,0 +1,574 @@
+// ==================================
+
+1.8.6.5.2 x64 (11/03/2026) - one configurable export cap for all image formats
+	- Developed directly from 1.8.6.5.1, preserving 1.8.6.5 and its reference
+	- Rename JPG limit to Export limit (MiB), default 200, 0 = unlimited
+	- Migrate the previous saved JPG-only setting to the general limit
+	- Extend pre-write size checks to PNG/APNG, WebP, TIFF/DNG, all camera RAW,
+	  HEIC/HEIF/AVIF, GIF/BMP/PSD/PSB/JP2/J2K/JXL
+	- Keep modern and independent legacy JPEG limits unchanged
+	- Also guard JPEG and all other Automatic Repair copies against oversize
+	- Skip candidates without truncation, preserve every already exported original
+	- Keep input TXT reports and disabled CSV diagnostics without alteration
+	- Preserve cooperative File -> Stop Batch Process and 128 worker maximum
+	- Portable tests for byte-exact no-cap parity and all-format size gates
+
+1.8.6.5.1 x64 (11/03/2026) - controllable Batch stop and configurable JPEG export cap
+	- Directly based on production 1.8.6.5 (1.8.6.4.7.2 remains reference)
+	- File -> Stop Batch Process requests a cooperative stop after active files
+	- Stop remains available while Batch is running; no new inputs are started
+	- Preserve completed exports and reports; stopped state is distinct from error
+	- Batch Processing: JPG export size limit in MiB, default 200, 0 unlimited
+	- Apply cap to modern 64-bit and independent legacy JPEG exports
+	- Oversized candidate omitted, never silently truncated; search continues
+	- PNG/APNG/WebP/TIFF/DNG/RAW/HEIF/AVIF/extra formats unchanged
+	- Standalone JPEG Repair unaffected; all old per-input TXT reports retained
+	- No production REPORTS/*.csv files added or reenabled
+	- Portable modern JPEG cap tests and old-output parity; Windows x64 build pending
+
+1.8.6.5 x64 (11/02/2026) - stable production release based on 1.8.6.4.7.2
+	- Keep user-verified 1.8.6.4.7.2 scanners, parsers, extraction and repair
+	- Disable the experimental consolidated unified_signature_report.csv
+	- Other historical REPORTS/*.csv output was already disabled in 1.8.6.4.7
+	- Keep per-input modern JPEG *_report.txt next to sources as before
+	- Preserve all original exports, recovered copies, worker controls and AVX2
+	- No Direct Signature Dispatch from experimental 1.8.6.4.7.3
+	- Windows Visual Studio 2022 x64 build and user's byte-exact check pending
+
+1.8.6.4.7.2 x64 (11/02/2026) - experimental unified signature index and diagnostics
+	- Branch from user-requested 1.8.6.4.7.1; preserve HEIF/RAW extended repairs
+	- One shared sequential 64-bit signature-discovery pass per batch input
+	- JPEG, PNG/APNG, WebP, TIFF/DNG, Camera RAW, HEIC/HEIF/AVIF and extra formats
+	- Reuse family candidate index to skip empty 1 MiB windows in seven carvers
+	- Keep independent legacy JPEG search and all existing image validators
+	- Fall back to exhaustive scans on indexing failures, size change or >1m hits
+	- Retain original files, export names, original source TXT and no-overwrite
+	- Add one temporary REPORTS/unified_signature_report.csv, exclusive names
+	- Record SCAN before decoder and DONE after per-input extraction; flush each row
+	- Log per-family candidate counts, skipped blocks, saturation, times and exports
+	- Portable tests: 7 families, cross-block, >4 GiB, dense false positives
+	- Byte-exact regression against frozen 1.8.6.4.7.1 CLIs for every family
+	- Windows VS2022 x64 and user byte-for-byte comparison still required
+// JPEGsnoop Revision History
+//   by Calvin Hass (original project)
+// ==================================
+
+1.8.6.4.7.1 x64 (11/02/2026) - conservative HEIF/AVIF and Camera RAW repair extensions
+	- Exactly based on 1.8.6.4.7: JPEG decoder and compact reporting policy frozen
+	- For open-ended final HEIF/AVIF mdat (size=0), repair an additional
+	  bounded copy only when absolute iloc media extents prove its limit
+	- The original open-ended object remains byte-exact, including its tail
+	- RAF: correct a truncated 32-bit raw-data length in a separate copy only
+	  when preview, metadata and surviving raw region have valid bounds
+	- NEF/CR2/ARW and related TIFF RAW: repair a cyclic NextIFD link in a
+	  copy, using the pre-existing, structurally revalidated link-zero method
+	- No synthesis of missing RAW mosaic or HEVC/AV1 compressed pixels
+	- Original extractions are never altered or overwritten; recoveries
+	  remain separate and never overwrite earlier recovered versions
+	- Preserve sole modern JPG *_report.txt and all disabled extra TXT/CSV logs
+	- C++ module tests: exact originals, repaired copies, cycles, negative cases
+	- Direct comparison against untouched 1.8.6.4.7 RAW/HEIF CLIs: unchanged
+	  original-image counts and byte-exact exported data
+	- Windows Visual Studio Release x64 and real-camera corpus remain user tests
+
+1.8.6.4.7 x64 (11/02/2026) - compact reports from 1.8.6.4.6.7
+	- Branch from independent offline HEIC/HEIF/AVIF pixel-decoder build 1.8.6.4.6.7
+	- Only modern 64-bit JPEG carver leaves per-input <source>_report.txt
+	- No per-input legacy JPEG, PNG, WebP, TIFF/DNG, RAW, HEIF or extra TXT
+	- All custom REPORTS CSV files disabled (performance, integrity, repair, formats)
+	- Preserve automatic checks, recoveries, output folders, formats, batch worker counts
+	- Legacy JPEG extractor still searches and carves; suppress discarded log RAM buffer
+	- Never overwrite previous reports: _report.runNNNNNN.txt on subsequent runs
+	- Prevent reprocessing new and old reports when inside input tree; verify content signatures
+	- No prior logs, CSV or recovered images are deleted, all originals preserved
+	- Keep built-in HEIC/AVIF verification and its local codec installation unchanged
+	- Windows VS2022 Release x64/user control datasets remain final acceptance tests
+
+1.8.6.4.6.7 x64 (11/02/2026) - offline HEIC/HEIF/AVIF pixel decoding
+	- Branch from 1.8.6.4.6.6 to retain GIF/BMP/PSD/PSB/JP2/J2K/JXL support
+	- Independent libheif runtime adapter with HEVC (libde265) and AV1 (libaom)
+	- Image Automatic Repair tries WIC first, then locally bundled pixel decoder
+	- No Microsoft Store, system codec installation or runtime Internet access
+	- Windows DLLs loaded only from executable's private codecs subdirectory
+	- Safe 64-bit streaming reader supports Unicode file paths and huge originals
+	- Output CSV adds decode_backend (WIC, LIBHEIF, NONE)
+	- Preserve extracted original bytes; no re-encoding, overwrite or dedupe
+	- Keep structurally repaired copies even if compressed pixel decode fails
+	- One-time Setup_Codecs.cmd builds the release DLLs with official vcpkg ports
+	- Avoid encoder-only/heavy dependencies (libheif[aom,libde265], no x265)
+	- Real AVIF decode, damaged AVIF rejection and existing carving regression pass
+	- VS2022 Windows x64 and HEIC from real cameras require user's validation
+
+1.8.6.4.6.6 x64 (11/01/2026) - additional image formats in Batch Processing
+	- Based on user-accepted 1.8.6.4.6.5; previous modules remain untouched
+	- Independent C++14 source-carving module: GIF, BMP, PSD, PSB, JP2, J2K, JXL
+	- GIF block parser and trailer repair in a separate verified copy
+	- BMP header, dimensions, pixel lengths and safe file-size repair
+	- Photoshop raw and RLE-compressed PSD/PSB image data length parsing
+	- JPEG 2000 JP2 boxes and embedded J2K SOC/SIZ/EOC codestreams
+	- JPEG XL container jxlc/jxlp boxes, standalone JXL codestream preservation
+	- Explicit limitations: embedded raw JXL, ZIP-compressed PSD and codec-level repair
+	- One Batch filter pass per selected extra format group, 64-bit source offsets
+	- Separate export folders and *_RECOVERED; no overwrite, dedupe or changes to old exports
+	- Per-input .extra.txt and REPORTS/extra_image_integrity_report.csv when Repair checked
+	- One shared Image Automatic Repair checkbox; WIC when decoder available
+	- Regression tests for seven formats, exact bytes, repair, and unchanged legacy source
+	- Windows VS2022 Release x64 and user corpus still need verification
+
+1.8.6.4.6.5 x64 (11/01/2026) - conservative HEIC/HEIF/AVIF mdat recovery
+	- Branch from user-confirmed 1.8.6.4.6.4; AVIF extraction verified
+	- Leave JPEG, PNG/APNG, WebP, TIFF/DNG, Camera RAW modules untouched
+	- Extend HEIF/AVIF forensic metadata analysis of absolute iloc extents
+	- Detect final mdat block shorter than its own referenced media extents
+	- Keep original damaged copy; additionally write corrected, revalidated copy
+	- Never extend without a declared in-bounds item extent inside last mdat
+	- Preserve existing oversized-mdat repair and codec-unavailable reporting
+	- No changes to batch UI, per-input reports, network disabling or file names
+	- Regression: real AVIF with corrupt mdat restored byte-for-byte
+	- Regression: adjacent intact image extracted independently, no overwrites
+	- Windows VS2022 Release x64 and real damaged HEIC samples need user testing
+
+1.8.6.4.6.4 x64 (11/01/2026) - independent HEIC/HEIF/AVIF extraction, offline audit
+	- Branch from user-verified 1.8.6.4.6.3 RAW build (Canon CR2 recovered)
+	- New stand-alone ISO BMFF carver, without modifying old JPEG/PNG/WebP/TIFF/RAW parsers
+	- Detect AVIF, HEIC and generic HEIF by major/compatible ftyp brands
+	- Validate top-level boxes and meta/iloc/idat item extents, including AVIF sequences
+	- Recover original compressed bytes and partial objects from raw source streams
+	- Preserve source offsets above 4 GiB, no overwrite/dedupe, always keep export
+	- Add HEIC, HEIF and AVIF output and _RECOVERED directories plus per-source .heif.txt
+	- Use existing Image Automatic Repair checkbox for structural and optional WIC checks
+	- Correct a broken final mdat size only in a separate, revalidated copy
+	- Mark codec-unavailable / first-frame-only WIC checks honestly in CSV
+	- Add REPORTS/heif_avif_integrity_report.csv and progress counters
+	- Remove File > Print, Print Preview and Print Setup from both MFC menus
+	- Remove toolbar Print action and Ctrl+P accelerators / print handlers
+	- Legacy online update requests excluded from compilation; no WinINet linker dep
+	- Legacy JPEG signature HTTP submission compiled out; local signature DB preserved
+	- Attribution/About hyperlinks still open the browser ONLY if clicked manually
+	- Portable: extraction, repair, cross-MiB, limited stack, sparse >4 GiB tests
+	- FFmpeg/libaom-av1 real AVIF tested, exact-byte extraction, ASan/UBSan tested
+	- Windows VS2022 Release x64 and real HEIC camera datasets still need user testing
+
+1.8.6.4.6.3 x64 (11/01/2026) - independent camera RAW carving
+	- Branch from user-confirmed TIFF/DNG 1.8.6.4.6.2.1
+	- Freeze the JPEG, PNG, WebP and TIFF/DNG image decoder modules
+	- Add separate C++ camera RAW module for TIFF-based NEF, CR2, ARW, PEF, SRW
+	- Recognize Olympus ORF and Panasonic RW2 nonstandard TIFF magic
+	- Recover Fujifilm RAF by JPEG/metadata/CFA offset and byte count fields
+	- Recover Canon CR3 by ISO-BMFF ftyp/moov/mdat top-level box extents
+	- Require raw-specific Make/CFA/compression or proprietary header evidence
+	- Preserve source bytes; copy partial/truncated candidates when identifiable
+	- Respect per-format selection; no deduplication or overwrites, export naming
+	- Use 64-bit input offsets and heap stream-copy buffers for huge disk dumps
+	- Add RAW_RECOVERED per format and per-input .raw.txt forensic logs
+	- Shared Automatic Repair: verify WIC first frame when RAW codec installed
+	- Safely repair dangling TIFF NextIFD pointers only, writing additional copies
+	- Add REPORTS/camera_raw_integrity_report.csv, retaining all existing logs
+	- Remove Configuration > Processing Options; disable hidden auto reprocess
+	- Disable old online JPEG signature submission and its first-run coach popup
+	- Keep user database, Report Settings, Help and batch worker options intact
+	- Standalone tests: 9 RAW formats, partial input, 256 KiB stack, >4 GiB scan
+	- Windows VS2022 Release x64 build and real-camera sample testing pending
+
+1.8.6.4.6.2.1 x64 (11/01/2026) - remove obsolete software update preferences
+	- Branch from user-confirmed 1.8.6.4.6.2 TIFF / DNG build
+	- Remove Software Updates section from Options > Configuration
+	- Compact Configuration window; preserve Processing, Report and Help controls
+	- Remove the unused automatic update enrollment from the initial license dialog
+	- Disable obsolete startup update checks even with a saved registry preference
+	- Preserve existing user database, scan error limit and batch settings
+	- Keep JPEG, PNG, WebP, TIFF, DNG extraction and automatic repair unchanged
+	- No changes to image decoder modules, worker counts, filenames or reports
+
+1.8.6.4.6.2 x64 (11/01/2026) - independent TIFF, BigTIFF and DNG recovery
+	- Branch from user-verified 1.8.6.4.6.1 WebP build; freeze JPEG/PNG/WebP modules
+	- Scan TIFF II/MM, classic IFDs, BigTIFF 64-bit IFDs and Adobe DNGVersion
+	- Determine TIFF end by referenced directory, metadata and image strip/tile spans
+	- Search arbitrary files and raw disk images using 64-bit source offsets
+	- Allow format filtering: TIFF/TIF, DNG or all; never dedupe or overwrite
+	- Add TIFF, TIFF_RECOVERED, DNG and DNG_RECOVERED export folders
+	- Preserve .tiff.txt per-source reports alongside existing forensic logs
+	- Shared JPEG / Image Automatic Repair deeply verifies image with Windows WIC
+	- Only safely repair a dangling NextIFD pointer; preserve the exported original
+	- Record WIC decoder unavailable separately (especially camera RAW DNG)
+	- Add REPORTS/tiff_dng_integrity_report.csv and repaired file status
+	- Remove the Options > Check for Updates menu entry; other menus intact
+	- Standalone tests: TIFF both endian, BigTIFF, DNG, partial, no overwrite
+	- Windows VS2022 MFC Release x64 build and user corpus test pending
+
+1.8.6.4.6.1 x64 (11/01/2026) - independent WebP image extraction and repair
+	- Branch from the user-verified 1.8.6.4.6.0.1 PNG/APNG stack hotfix
+	- Preserve every JPEG and PNG/APNG decoder module byte for byte
+	- Add stand-alone RIFF/WebP container scanning across 64-bit disk offsets
+	- Support VP8 lossy, VP8L lossless, VP8X extended and ANIM/ANMF animations
+	- Preserve all original carved WebP bytes; no overwrite or deduplication
+	- Add WEBP and WEBP_RECOVERED output directories and per-source .webp.txt
+	- The common JPEG / Image Automatic Repair checkbox also checks WebP
+	- Correct RIFF size discrepancies and absent final chunk alignment padding
+	- Bundle official static libwebp 1.6.0 /MT x64 for independent pixel decode
+	- Release x64 deep check decodes still images and ALL animated frames
+	- Mark giant skipped decodes as DECODE_SKIPPED_SIZE / REPAIRED_STRUCTURE_ONLY
+	- Never claim reconstruction of damaged compressed VP8 bitstreams
+	- Add separate REPORTS/webp_integrity_report.csv (no existing logs removed)
+	- 256 KiB stack, truncated image, animation, >4 GiB raw scan tests
+	- Windows VS2022 MFC Release x64 compilation and user data tests pending
+
+1.8.6.4.6.0.1 x64 (11/01/2026) - PNG/APNG batch worker stack overflow hotfix
+	- Fix a reproducible process crash on the first extracted PNG/APNG
+	- Allocate the 1 MiB PNG copy buffer on the heap instead of a 1 MiB thread stack
+	- Flush the per-input PNG report header and first candidate offset immediately
+	- Add a 256 KiB worker-stack regression test; byte-identical output preserved
+	- Do not change any JPEG decoder, extraction, repair or performance logic
+	- Windows Visual Studio Release x64 build and the user's input test still required
+
+1.8.6.4.6.0 x64 (11/01/2026) - independent PNG/APNG recovery module
+	- Branch from validated 1.8.6.4.4.1; leave all JPEG decoder modules untouched
+	- Stream-search PNG signatures in arbitrary inputs, including raw disk images
+	- Parse chunk length/type/CRC and recognize acTL, fcTL and fdAT animation
+	- Preserve both valid and incomplete original PNG/APNG as export files
+	- Select PNG and APNG separately or together with all chosen formats
+	- Store PNG and APNG in EXTRACTED/PNG; repaired copies in PNG_RECOVERED
+	- Protect recovered originals and reports with exclusive no-overwrite naming
+	- Add per-input .png.txt alongside original JPEG .txt/.modern.txt reports
+	- One JPEG / Image Automatic Repair checkbox runs deep CRC and WIC checks
+	- Attempt only lossless CRC correction and missing-IEND append repairs
+	- Never mutate original exports; save only structurally and WIC-verified copies
+	- Add REPORTS/png_integrity_report.csv with results for each exported image
+	- APNG WIC check covers default image, not complete animation frame decoding
+	- Portable tests: exact originals, CRC/IEND repair, APNG, 30k metadata, no-overwrite
+	- Windows x64 MFC build and full JPEG/PNG control-group testing still required
+
+1.8.6.4.4.1 x64 (11/01/2026) - legacy DHT out-of-bounds crash hotfix
+	- Fix Release x64 0xC0000005 in CjfifDecode::DecodeDHT, line 3564
+	- Reject damaged Huffman counts above 256 BEFORE indexing fixed arrays
+	- Check DHT segment length and declared code bytes before reading
+	- Stop parsing the invalid candidate; continue searching for later JPEGs
+	- Preserve the valid-DHT path, both extractors and all 1.8.6.4.4 optimizations
+	- Matching minimal guard also applied to separate 1.8.6.2.1 control branch
+	- Portable DHT guard and existing regression checks pass; Windows test pending
+
+1.8.6.4.4 x64 (11/01/2026) - skip redundant legacy candidate parsing
+	- Analyze each discovered embedded JPEG only once before export
+	- Keep the exact FF D8 FF search, reopening and ExportJpegPrepare/Do sequence
+	- Preserve the dirty-image flag and one pixel decode per found candidate
+	- Keep both independent extraction engines, repairs and all filenames
+	- Reduce legacy_parse_calls from (2*legacy_search_calls - input_files)
+	  to legacy_search_calls for normal nonempty Extract All inputs
+	- Add a source regression for search, parse, export and report ordering
+	- Requires Windows Release x64 build and byte-for-byte dataset comparisons
+
+1.8.6.4.3 x64 (11/01/2026) - exact legacy signature search and stage diagnostics
+	- Accelerate only the legacy forward FF D8 FF search using cached memchr
+	- Never skip any FF candidate, EOF probe, overlay or interactive search
+	- Preserve every JPEG marker and the original full forensic decoding path
+	- Track legacy initial analysis, exact signature search, frame parsing, export and log timings
+	- Append eight legacy-specific columns to existing performance_report.csv
+	- Record actual bytes skipped by the fast signature search per input source
+	- Portable differential regression: 557,524 exhaustive and random cases match
+	- Portable AVX2 IDCT and prior entropy-scan regressions still pass
+	- Requires Windows Release x64 build and complete byte-for-byte output comparison
+
+1.8.6.4.2 x64 (11/01/2026) - accelerate legacy JPEG scan pass with exact marker semantics
+	- Scan the current cached input block for FF by optimized memory search
+	- Avoid one per-byte Buf() call for ordinary entropy-coded JPEG data
+	- Preserve original FF 00 stuffing, FF D0..D7 restarts, and all marker offsets
+	- Keep original I/O refill path, EOF handling and damaged-file diagnostics
+	- Keep original per-byte implementation for scan dumps, overlays and fake DHT
+	- Preserve both independent JPEG extraction engines and never deduplicate
+	- Portable differential regression: 517,524 cases with identical final state
+	- JPEG content and end-to-end performance still require Windows dataset tests
+
+1.8.6.4.1 x64 (11/01/2026) - legacy JPEG decoder AVX2 IDCT acceleration
+	- Added isolated AVX2 implementation for 8x8 legacy inverse DCT
+	- Preserve per-pixel coefficient accumulation order and 0.25 scaling
+	- Transpose existing IDCT constants once per worker for vector access
+	- Runtime AVX2 CPU+OS guard and 64-block bitwise startup self-test
+	- Automatically fall back to the untouched original scalar decoder on mismatch
+	- New performance CSV column legacy_idct_avx2 records the actual selected path
+	- No changes to file discovery, JPEG marker parsing, export naming or repair
+	- Portable smoke: 10,000 random blocks match bit-for-bit; 7.59x kernel-only
+	  speedup on the Linux test host; Windows end-to-end benefit still unmeasured
+
+1.8.6.4 x64 (11/01/2026) - 128-file parallel pool and processor-group awareness
+	- Build hotfix: set x64 _WIN32_IE=0x0600 to match Windows 7+ target and MFC v143
+	- Fix C2065 TVIF_STATEEX / TVIF_EXPANDEDIMAGE / RB_* MFC header errors
+	- Keep original Win32 macro settings and all 1.8.6.4 functionality
+	- Increased Batch Processing worker limit from 32 to 128 (default remains one)
+	- Updated the saved-value validation, UI range, and actual worker pool clamp
+	- Distribute x64 child workers across processor groups when over 64 logical CPUs
+	- Use each group's real active processor mask; if affinity fails, continue normally
+	- Existing 1-32 settings and all output formats, names and reports are preserved
+	- Analysis of four user benchmarks: legacy forensic decode dominates CPU time
+	- 100 input files yielded 573 modern and 564 legacy JPEG on every benchmark
+	- With auto repair enabled, all benchmarks additionally recovered three JPEGs
+
+1.8.6.3 x64 (11/01/2026) - instrumented Performance Diagnostics and static CPU audit
+	- Always create an exclusive UTF-8 REPORTS/performance_report.csv for each batch
+	- Record one row per source file, including skipped files and standalone JPEG Repair
+	- Separate carver read, AVX2/scalar scan, JPEG parse and JPEG copy durations
+	- Measure independent legacy analysis, structure check, full WIC decode and repair
+	- Record per-file wall time and Windows thread user+kernel CPU time
+	- Report summed worker-stage timings and actual overall wall time in the main window
+	- Keep all recovered JPEGs and both extraction paths exactly as before
+	- Document suspected performance bottlenecks and safe future experiments
+
+1.8.6.2 x64 (11/01/2026) - automatic JPEG repair in the original Batch Processing
+	- Replaced the separate Deep checkbox with a single JPEG Automatic Repair toggle
+	- When enabled, Deep-inspect every exported JPEG from BOTH extractors
+	- Immediately try supported repairs within the same source-file worker
+	- Reuse the initial inspection result; do not decode intact JPEGs twice
+	- Write verified additional copies to JPG_RECOVERED without touching originals
+	- Generate both integrity_report.csv and recovery_report.csv per automatic run
+	- Capture every export even when a report cannot be created
+	- With the toggle off, do no additional inspection, repair, or CSV generation
+	- Keep the separate JPEG Repair mode for independently extracted JPEGs
+	- New BatchAutoRepair preference defaults OFF independently of old Deep setting
+	- Preserve 1-32 independent-file workers, AVX2 and exclusive output creation
+
+1.8.6 x64 (11/01/2026) - independent repair of already extracted JPEGs
+	- Added JPEG Repair mode to the existing Batch Processing dialog
+	- Processes existing .jpg/.jpeg inputs recursively without rescanning disk images
+	- Attempts to append a missing EOI or inject standard baseline MJPEG DHT
+	- Handles both corrections on a single file when necessary
+	- On Windows saves repaired copies only when WIC successfully decodes every row
+	- Never changes the original JPEG; failed candidates are removed
+	- Saves verified copies under JPG_RECOVERED with "recovered.export" filenames
+	- Writes a separate UTF-8 REPORTS/recovery_report.csv for each batch
+	- Repeated runs use unique .runNNNNNN names for JPEG and CSV outputs
+	- Keeps the parallel batch pool (1-32 workers, default one)
+	- Does not reconstruct lost photo entropy, fragments or visually damaged pixels
+
+1.8.5.1 x64 (11/01/2026) - preserve every export, even on repeat runs
+	- Fixed 1.8.5 cross-engine filename collisions (564 repeated paths in a user test)
+	- Modern outputs use *.carver.export.*.jpg, original outputs use *.legacy.export.*.jpg
+	- Both extractors atomically create new files, never truncate existing JPEGs
+	- Occupied output paths gain an incremental .run000001 suffix before .jpg
+	- The integrity inspector now receives the actual unique saved filename
+	- Preserve previous .modern.txt / .txt reports and integrity CSVs across runs
+	- No hash-based, pixel-based, or content-based duplicate filtering is applied
+
+1.8.5 x64 (11/01/2026) - optional deep integrity checking for extracted JPEGs
+	- Batch Processing has a JPEG Integrity Analysis checkbox (off by default)
+	- When enabled, check EVERY JPEG produced by the AVX2 carver or legacy extractor
+	- Parse SOI/SOF/DQT/DHT/SOS/EOI, restart order and truncated JPEG streams
+	- Validate compressed image decoding with Windows WIC in bounded pixel strips
+	- Save UTF-8 REPORTS/integrity_report.csv with status and structural error offsets
+	- Preserve all extracted bytes and use the word "export" in every JPEG filename
+	- Keep planned recovery of damaged JPEGs as an independent 1.8.6 batch mode
+
+1.8.4 x64 (11/01/2026) - correct batch worker selection
+	- Pass the worker count selected in Batch Processing to its thread pool
+	- Clamp the effective worker count to 1-32
+	- Show the requested and actually created worker count in the main log
+	- Keep all 1.8.3 fixes for zero-byte files and per-thread decoders
+
+1.8.3 x64 (11/01/2026) - parallel JPEG analysis and batch fixes
+	- Created independent decoder, configuration, and log per batch thread
+	- Removed serial lock from legacy JPEG forensic analysis and extraction
+	- Kept unique recovery filenames across independent worker cores
+	- Skip zero-byte files during recursive listing and at execution time
+	- Reset the legacy saved four-worker default once via BatchWorkersV2 key
+	- Default one worker; user-selectable 1 through 32 remains persistent
+	- Added batch startup worker-count status (corrected in 1.8.4)
+
+1.8.2 x64 (11/01/2026) - JPEG recovery preview
+	- Added independent 64-bit streaming JPEG carver for raw files and disk images
+	- Added conditional AVX2 signature scanning and SSE2 fallback on x64
+	- Added 1-32 worker pool for simultaneous file carving (default 1)
+	- Preserved the original detailed JPEG analyzer behind a concurrency lock
+	- Added recovered-file structure reports and partial JPEG output
+	- Guarded oversize in-memory pixel previews and DIB allocations
+	- Note: 64-bit large-file carving is separate from the original 32-bit analyzer
+
+1.8.1 x64 (10/31/2026) - community modernization
+	- Added separate JPEG extraction directory and configurable format selection
+	- Enabled subdirectory scanning by default in Batch Processing
+	- Moved batch work off the main UI thread to keep the window responsive
+	- Updated About dialog and x64 version resources
+	- Kept original JPEGsnoop forensic analysis and Calvin Hass attribution
+
+1.8.0 (06/26/17)
+	> Fixed vulnerability (div0) with invalid DQT
+	> Fixed vulnerability (DLL hijacking)
+	> Fixed compression stats for files with RST markers
+	> Fixes for batch file processing
+	> Fixed Photoshop 8BIM, XMP decode reporting
+	- Fixed command-line histogram output mode (-histo_y)
+	- Fixed command-line help for 'dhtexp'
+	- Fixed batch processing output with foreign characters
+	- Fixed batch processing with image decode option
+	- Fixed signature upload functionality
+	- Major code cleanup to eliminate warnings (Visual Studio 2017)
+
+1.7.5 (11/29/15)
+	> Migrated all SnoopCore functionality out of JPEGsnoopDoc
+	- Added "-offset*" command-line flags
+	- Photoshop (PSD) image rendering
+
+1.7.4-beta5b (02/04/15)
+	- Added batch progress report to window
+
+1.7.4-beta5a (02/02/15)
+	> Rewrote JPEGsnoopDoc to use JPEGsnoopCore instead of JFIF Dec, Img Dec and WBuf
+	- Added "-done" command-line flag
+
+1.7.4-beta5 (02/02/15)
+	> Rewrote command-line interface to use core processing code
+
+1.7.4-beta4	(01/28/15)
+	> Added more Debug Log mode output checkpoints
+	- Added more Photoshop PSD decode capability (layer info)
+	- Fixed user DB warning message
+	> WIP: output image preview from Photoshop decode (#define PS_IMG_DEC_EN, default off)
+	> Fixed cases where mouse position fetched from preview when JPEG wasn't decoded
+
+1.7.4-beta3	(10/06/14)
+	> Improved error reporting (SOF)
+	- Batch processing settings now saved (only directories at this point)
+	> Added Debug Log mode (hold down Control when launching app) (#define DEBUG_LOG_OUT)
+	> Added initial code for YCCK (#define DEBUG_YCCK)
+
+1.7.4-beta2	(10/05/14)
+	- Range checking is more robust for parsing corrupt files
+	- Added ITU-T standard parameter names to output
+
+1.7.4-beta1	(10/05/14)
+	- Added "Relaxed Parsing" mode
+
+1.7.3		(09/28/14)
+	- Fixed Win XP launch problem [SF-bug-023]
+	- Improved error handling with missing User Database
+	- Fixed command-line filenames with leading '-'
+	> Added DICOM parsing (disabled for this release)
+
+1.7.2		(09/18/14)
+	- Extended file size support up to 4GB
+	> Fixed file too large checks (was 128MB)
+	> Fixed offset dialog data validation
+	- Added parsing of DAC, DNL, EXP, SOFn
+	- Added progress reporting in lengthy search operations
+
+1.7.1		(09/14/14)
+	- Fixed Search Executable for DQT function
+	- Disabled warning dialogs in batch and command-line "-nogui" modes
+	- Fixes in batch command-line mode
+	- Fixed handling of long marker identifier strings [SF-bug-021]
+	- Fixed DHT/DQT indexing [SF-bug-022]
+	- Various fixes in 8BIM / IPTC decoding
+
+1.7.0		(08/24/14)
+	- Added parsing of Photoshop files (*.PSD)
+	- Added parsing of Photoshop APP13 IRB/8BIM
+
+1.6.7		(08/17/14)
+	> Fixed removal bug in Manage DB dialog
+	- Extended support for IPTC parsing (IIM v4)
+	- Extended reporting of Photoshop IRB/8BIM
+	- Fixed subsampling issues with single component scans
+	- Support for alternate destination directory in batch operations [SF-fea-040]
+	> Updated CimgDecode to use private variables
+	> Updated source code acknowledgements
+
+1.6.6		(06/18/14)
+	- Fixed subsampling decode issues [SF-bug-018]
+	- Updated JFIF decoder to use standard-based ranges and naming
+	- Fixed IFD/Makernote dumping of unsigned byte and unsigned long arrays [SF-bug-020]
+
+1.6.5		(06/14/14)
+	- Added Batch Extract All [SF-fea-039]
+	- Added command-line batch directory operation (-b, -br)
+	- Added command-line extract all JPEG operation (-ext_all, -ext_dht_avi)
+	> Fixed all code analysis warnings
+
+1.6.4		(06/11/14)
+	- Updated for unicode. Supports foreign language filenames. [SF-buf-002]
+	> Fixed all compiler warnings
+	- Error handling for 2GB+ files
+	- Command-line "nogui" mode will now run minimized [SF-bug-019]
+
+1.6.3		(05/25/14)
+	- Updated for VS 2012
+	- Fixed IPTC decoding
+	- Fixed handling of unusual DHT configuration [SF-bug-007]
+	- Fixed file open dialog compatibility
+	- Minimum version now Win XP SP1
+
+1.6.2		(02/24/13)
+	- Added Orientation flag indicator
+	- Fixed offset returned in DQT search
+
+1.6.1		(11/04/12)
+	- Added support for long filenames (>64 chars) in GUI [ID:3583822]
+	- Changed SOS component header table display format
+	- Fixed vulnerability in CSS range checks [ID:3583820]
+	- Fixed DHT expand labels for EOB [ID:3442132]
+	
+1.6.0		(06/07/12)
+	- Added batch extraction of JPEGs from file [ID: 3088849,3121081,3088818]
+	- Fixed incorrect DQT used for 2nd chroma channel [ID: 3508359]
+	- Fixed support for chroma subsampling over 2x2 (eg. 4x2) [ID: 3518288]
+	- Fixed image decode for some images during Detailed Decode
+	- Fixed GPS metadata display
+	- Fixed JFIF comment search for assessment [ID: 3466580]
+	- Improved handling of oversized files
+
+1.5.2		(02/20/11)
+	- Fixed YCC/RGB clipping statistics
+	- Disabled MCU marker array if image too large (eg. 40+ megapixel images).
+	  [Added m_bMarkedMcuMapEn. The proper solution would be to update
+	  m_abMarkedMcuMap to use a list of selected coordinates.]
+	
+1.5.1		(11/14/10)
+	- Improved robustness of batch mode operation
+	- Added average luminance report
+	- Changed batch mode log files to preserve original image file extension
+	  (eg. "IMG_2014.JPG" -> "IMG_2014.JPG.TXT" instead of "IMG_2014.TXT").
+	- Fixed crash with files that had APP1 EXIF segment but no IFDs
+	- Added extra error checking in DecodeExifIfd()
+	- Prevented Canon Makernote decoding from excessive range
+	- Added initial framework for batch mode support from commandline
+	  (not completed)
+	- Added note text to batch dialog
+
+1.5.0		(10/30/10)
+	- *** Move to Open Source ***
+	  Initial license: GPLv2
+	- Added Batch Processing capability
+	- Added "Force SOI" to Export JPEG
+	- Fixed memory leak in ExportJpegDo()
+	- Code cleanup
+	
+1.4.2		(10/13/09)
+	- Fixed bug #1002: Detailed scan decode + stuff bytes
+	- Added Detailed Decode "Load" feature (uses last 2 clicks)
+	- Fixed DRI bug #1143: don't expect RST if DRI value=0
+	- TIFF export (8b/16b RGB, 8b YCC)
+	- Increased size of MARKMCUMAP_SIZE to handle larger files (Bug Fix #1146)
+
+1.4.1		(05/28/09)
+	- Icon updated (no 256x256 Vista icon yet)
+	- License agreement updated to clarify commercial-use free
+	- Added check for data following EOI
+
+1.4.0		(04/30/09)
+	- Started adding "//CAL! BUG #xxxx" to known issues
+	- Added support for 12-bit lossy JPEGs (changed MAX_DHT_CODES 
+	  from 180 to 260, added m_nPrecision divider to bring down 
+	  to 8-bit precision)
+	- Started GPS decode
+	- Started work on rewriting EXIF parsing
+	- Fixed a number of bugs in EXIF parsing (esp. arrays, etc.)
+	- Fixed Canon makernote decode, added custom decodes
+	- Added custom decodes to EXIF
+	- Fixed unsigned byte array EXIF decode
+	- Added proper hex decodes to EXIF
+	- Limited EXIF decode (64 bytes) & makernote decodes (400 entries?)
+1.3.1 beta 1 (incl all above)
+	- Added more GPS fields
+	- Added EXIF Interoperability IFD
+	- Added "Hide Unknown EXIF tags" to disable display of unknown tags
+	- Started adding ICC decode (first marker only), and only header
+	- Added Windows XP EXIF tags (eg. XPComments)
+	- Reworked much of the EXIF displays
+	- EXIF strings displayed with quotes to end, ignore bad chars / nulls
+	- Added APP1 XMP output (Adobe metadata)

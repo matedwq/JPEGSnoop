@@ -1,0 +1,61 @@
+"""Source-level high-volume report policy, based on offline-codec 1.8.6.4.6.7."""
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+doc = (root / 'source/JPEGsnoopDoc.cpp').read_text(encoding='utf-8-sig')
+legacy = (root / 'source/JPEGsnoopCore.cpp').read_text(encoding='utf-8-sig')
+carver = (root / 'source/JpegCarver.cpp').read_text(encoding='utf-8-sig')
+menu = (root / 'source/JPEGsnoop.rc').read_text(encoding='cp1252')
+
+assert 'CString modernLog = pool.job.logDirectory + relative + _T("_report.txt")' in doc
+assert 'modernjpeg::RecoverFile((LPCTSTR)file, (LPCTSTR)prefix' in doc
+assert 'OpenUniqueFile(reportFile, stats.reportPath)' in carver
+assert 'decoder.DoBatchFileProcess(0, false, pool.extractJpg' in doc
+assert 'log.Disable();' in doc
+assert 'if (bWriteLog) {' in legacy and 'DoLogSave(strFnameLog)' in legacy
+assert 'SKIPPED_OWN_REPORT' in doc
+assert 'IsOwnBatchReport(file)' in doc and '_T("_report.run")' in doc
+assert 'JPEGsnoop Modern 64-bit JPEG recovery' in doc  # Never skip unrelated user files.
+assert 'JPEGsnoop PNG/APNG forensic recovery' in doc  # Previous-release logs.
+assert 'JPEGsnoop HEIC/HEIF/AVIF recovery' in doc
+assert ' by Calvin Hass' in doc  # Previous legacy JPEG logs.
+assert 'ReserveLegacyLogPath' not in doc
+assert 'WriteLargeInputReport' not in doc
+for name in ('.png.txt', '.webp.txt', '.tiff.txt', '.raw.txt',
+             '.heif.txt', '.extra.txt', '.modern.txt'):
+    assert f'+ _T("{name}")' not in doc, name
+
+for name, symbol in (
+    ('PngRecovery.cpp', 'modernpng'),
+    ('WebpRecovery.cpp', 'modernwebp'),
+    ('TiffDngRecovery.cpp', 'moderntiff'),
+    ('CameraRawRecovery.cpp', 'modernraw'),
+    ('HeifAvifRecovery.cpp', 'modernheif'),
+    ('ExtraImageRecovery.cpp', 'modernextra'),
+):
+    source = (root / 'source' / name).read_text(encoding='utf-8-sig')
+    assert f'{symbol}::CarveFile' in doc
+    assert 'reportFile.empty() ? File(nullptr, &std::fclose)' in source, name
+    assert 'return !report || std::fflush(report.get()) == 0' in source, name
+    assert source.count('if (report) std::fprintf(report.get()') >= 3, name
+
+# Exclude the historical and newly disabled CSV regions while preserving
+# active HEIC and extra-format selectors between them.
+start_heif = doc.index('#if 0\n\t\tif (job->autoRepair && !pool.heifFormats.empty())')
+end_heif = doc.index('#endif // HEIF integrity CSV disabled.', start_heif)
+start_csv = doc.index('#if 0\n\t\tif (job->autoRepair && !pool.extraFormats.empty())')
+end_csv = doc.index('#endif // Historical per-format REPORTS CSV files remain disabled.', start_csv)
+start_unified = doc.index('#if 0\n\t\tif (!job->repairExisting) {', end_csv)
+end_unified = doc.index('#endif // Experimental unified_signature_report.csv disabled in 1.8.6.5.', start_unified)
+active = doc[:start_heif] + doc[end_heif:start_csv] + doc[end_csv:start_unified] + doc[end_unified:]
+assert active.count('_wfopen_s(&pool.') == 0
+assert '_wfopen_s(&pool.unifiedReport' not in active
+assert '_wfopen_s(&pool.unifiedReport' in doc[start_unified:end_unified]
+assert 'RecordRepair(pool, file, result)' in active
+assert 'InspectAndRepair(pool, decoder, file, exported, measure.perf)' in active
+assert 'InspectAndRepairPng(pool, decoder, file, entry, measure.perf)' in active
+assert 'InspectAndRepairHeifAvif(pool, decoder, file' in active
+assert 'InspectAndRepairExtraImage(pool, decoder, file' in active
+assert 'HeifBuiltinDecoder.h' in (root / 'source/HeifAvifRecovery.cpp').read_text()
+assert 'VALUE "FileVersion", "1.8.6.5.2"' in menu
+print('Production Batch: original per-input JPG TXT preserved, no optional CSV output')
