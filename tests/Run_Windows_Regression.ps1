@@ -23,7 +23,13 @@ function Compile-Carver([string] $name, [string[]] $sources,
 }
 
 Compile-Carver 'safe_export' @('tests\SafeExportSmoke.cpp')
-Compile-Carver 'jpeg' @('source\JpegCarver.cpp', 'tests\JpegCarverCli.cpp')
+# Production compiles its AVX2 scanner separately; the runtime dispatcher in
+# JpegCarver never executes it on an unsupported CPU.
+$jpegAvx2 = Join-Path $bin 'JpegAvx2.obj'
+& cl.exe /nologo /EHsc /std:c++17 /O2 /arch:AVX2 /c "/Fo$jpegAvx2" `
+    (Join-Path $root 'source\JpegAvx2.cpp')
+if ($LASTEXITCODE -ne 0) { throw 'AVX2 scanner compilation failed' }
+Compile-Carver 'jpeg' @('source\JpegCarver.cpp', 'tests\JpegCarverCli.cpp') @($jpegAvx2)
 Compile-Carver 'png' @('source\PngRecovery.cpp', 'tests\PngRecoveryCli.cpp')
 $webpLibs = @((Join-Path $root 'third_party\libwebp\lib\libwebp.lib'),
               (Join-Path $root 'third_party\libwebp\lib\libwebpdemux.lib'))
