@@ -47,7 +47,29 @@ function Run-Test([string] $command, [string[]] $arguments = @()) {
 }
 
 Run-Test (Join-Path $bin 'safe_export.exe')
-Run-Test 'python' @('-m', 'unittest', 'discover', '-s', (Join-Path $root 'tests'), '-p', '*Smoke.py')
+# The older source-level smoke scripts use import-time assertions, not
+# unittest.TestCase. Python 3.12 returns exit code 5 for zero discovered
+# unittest tests despite those assertions passing; run each script directly.
+foreach ($name in @('BatchCompactReportsSmoke.py',
+                    'BatchReliabilityWiringSmoke.py',
+                    'BatchStopAndJpegLimitSmoke.py',
+                    'BatchWorkerWiringSmoke.py',
+                    'CameraRawBatchWiringSmoke.py',
+                    'ConfigurationUpdateCleanupSmoke.py',
+                    'ExtraImageBatchWiringSmoke.py',
+                    'HeifAvifBatchWiringSmoke.py',
+                    'HeifBuiltinWiringSmoke.py',
+                    'OfflineAndPrintSmoke.py',
+                    'PngBatchWiringSmoke.py',
+                    'ProductionCsvDisabledSmoke.py',
+                    'RepairExtensionWiringSmoke.py',
+                    'TiffDngBatchWiringSmoke.py',
+                    'UnifiedSignatureBatchWiringSmoke.py',
+                    'WebpBatchWiringSmoke.py',
+                    'JpegLegacyDhtSourceSmoke.py',
+                    'JpegLegacySingleParseSmoke.py')) {
+    Run-Test 'python' @((Join-Path $root ('tests\' + $name)))
+}
 Run-Test 'python' @((Join-Path $root 'tests\JpegExportLimitRealSmoke.py'), (Join-Path $bin 'jpeg.exe'))
 foreach ($item in @(@('png', 'PngRecoveryRealSmoke.py'),
                    @('tiff', 'TiffDngRecoveryRealSmoke.py'),
