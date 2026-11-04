@@ -31,6 +31,7 @@ jobs:
         shell: pwsh
         run: ./tests/Run_Windows_Regression.ps1
       - name: Build full JPEGsnoop MFC Release x64
+        if: always()
         shell: pwsh
         run: msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
       - name: Retain executable and logs

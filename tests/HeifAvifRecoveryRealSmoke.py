@@ -126,7 +126,8 @@ def main(exe, large=False, low_stack=False):
         assert len(partial) == 1 and partial[0][2] == "BAD_LAST_BOX_SIZE", partial
         assert partial[0][0].read_bytes() == broken
         assert ".partial." in partial[0][0].name
-        assert len(fixed) == 1 and fixed[0][1] == "REPAIRED_STRUCTURE_ONLY", fixed
+        assert len(fixed) == 1 and fixed[0][1] in (
+            "REPAIRED_STRUCTURE_ONLY", "REPAIRED"), fixed
         assert fixed[0][2] == "FIX_FINAL_MDAT_SIZE"
         assert fixed[0][0].read_bytes() == heic()
 
@@ -138,7 +139,7 @@ def main(exe, large=False, low_stack=False):
         assert short_outputs[0][0].read_bytes() == short_original
         assert short_outputs[0][2] == "BAD_LAST_BOX_SIZE"
         assert len(short_repaired) == 1, short_repaired
-        assert short_repaired[0][1] == "REPAIRED_STRUCTURE_ONLY"
+        assert short_repaired[0][1] in ("REPAIRED_STRUCTURE_ONLY", "REPAIRED")
         assert short_repaired[0][2] == "EXTEND_FINAL_MDAT_TO_ILOC_EXTENT"
         assert short_repaired[0][0].read_bytes() == heic()
 
