@@ -10,7 +10,7 @@ menu = (root / 'source/JPEGsnoop.rc').read_text(encoding='cp1252')
 assert 'CString modernLog = pool.job.logDirectory + relative + _T("_report.txt")' in doc
 assert 'modernjpeg::RecoverFile((LPCTSTR)file, (LPCTSTR)prefix' in doc
 assert 'OpenUniqueFile(reportFile, stats.reportPath)' in carver
-assert 'decoder.DoBatchFileProcess(0, false, pool.extractJpg' in doc
+assert 'legacyDecoder->DoBatchFileProcess(0, false, pool.extractJpg' in doc
 assert 'log.Disable();' in doc
 assert 'if (bWriteLog) {' in legacy and 'DoLogSave(strFnameLog)' in legacy
 assert 'SKIPPED_OWN_REPORT' in doc
@@ -54,10 +54,10 @@ assert 'batch_manifest.csv' in active
 assert '_wfopen_s(&pool.unifiedReport' not in active
 assert '_wfopen_s(&pool.unifiedReport' in doc[start_unified:end_unified]
 assert 'RecordRepair(pool, file, result)' in active
-assert 'InspectAndRepair(pool, decoder, file, exported, measure.perf)' in active
-assert 'InspectAndRepairPng(pool, decoder, file, entry, measure.perf)' in active
-assert 'InspectAndRepairHeifAvif(pool, decoder, file' in active
-assert 'InspectAndRepairExtraImage(pool, decoder, file' in active
+assert 'InspectAndRepair(pool, file, exported, measure.perf)' in active
+assert 'InspectAndRepairPng(pool, file, entry, measure.perf)' in active
+assert 'InspectAndRepairHeifAvif(pool, file' in active
+assert 'InspectAndRepairExtraImage(pool, file' in active
 assert 'HeifBuiltinDecoder.h' in (root / 'source/HeifAvifRecovery.cpp').read_text()
 assert 'VALUE "FileVersion", "1.8.6.5.2"' in menu
 print('Production Batch: original per-input JPG TXT preserved, no optional CSV output')

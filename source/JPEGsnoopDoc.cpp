@@ -622,6 +622,17 @@ struct DecoderThreadScope
 	}
 };
 
+// Exactly the same filesystem operation as CJPEGsnoopCore::BuildDirPath,
+// without constructing the entire legacy JPEG parser to create folders for
+// PNG/RAW/HEIF-only batches.
+void BuildBatchDirectoryPath(const CString& outputFile)
+{
+	std::vector<TCHAR> path(static_cast<std::size_t>(outputFile.GetLength()) + 1, 0);
+	_tcscpy_s(path.data(), path.size(), static_cast<LPCTSTR>(outputFile));
+	::PathRemoveFileSpec(path.data());
+	::SHCreateDirectoryEx(NULL, path.data(), NULL);
+}
+
 void PostBatchProgress(HWND window, unsigned current, unsigned total,
 	const CString& file, bool finishedFile, bool diagnostic = false)
 {
@@ -655,6 +666,7 @@ struct BatchPool
 	CString unifiedReportPath;
 	std::atomic<unsigned> unifiedScanned;
 	std::atomic<unsigned> unifiedFallbacks;
+	std::atomic<unsigned> unifiedBypasses;
 	std::atomic<unsigned> next;
 	std::atomic<unsigned> finished;
 	std::atomic<unsigned> failures;
@@ -735,6 +747,13 @@ struct BatchPool
 	double measuredWallMs;
 	double modernMs;
 	double legacyMs;
+	double indexMs;
+	double pngMs;
+	double webpMs;
+	double tiffMs;
+	double rawMs;
+	double heifMs;
+	double extraMs;
 	double legacyInitialMs;
 	double legacySearchMs;
 	double legacyParseMs;
@@ -749,6 +768,7 @@ struct BatchPool
 		  extractJpg(false), extractPng(false), extractApng(false), extractWebp(false),
 		  extractTiff(false), extractDng(false),
 		  unifiedReport(NULL), unifiedScanned(0), unifiedFallbacks(0),
+		  unifiedBypasses(0),
 		  next(0), finished(0), failures(0),
 		  jpegSizeSkippedModern(0), jpegSizeSkippedLegacy(0),
 		  otherSizeSkipped(0), repairedSizeSkipped(0), lastNotice(0),
@@ -769,7 +789,9 @@ struct BatchPool
 		  startedWorkers(0),
 		  measuredFiles(0), modernExtracted(0), legacyExtracted(0),
 		  measuredRepaired(0), measuredCpuMs(0), measuredWallMs(0),
-		  modernMs(0), legacyMs(0), legacyInitialMs(0), legacySearchMs(0),
+		  modernMs(0), legacyMs(0), indexMs(0), pngMs(0), webpMs(0),
+		  tiffMs(0), rawMs(0), heifMs(0), extraMs(0),
+		  legacyInitialMs(0), legacySearchMs(0),
 		  legacyParseMs(0), legacyExportMs(0), legacyLogMs(0),
 		  legacySignatureSkipBytes(0), integrityMs(0), repairMs(0) {}
 	~BatchPool() {
@@ -790,6 +812,25 @@ struct BatchPool
 std::uint64_t ExportLimitBytes(const BatchPool& pool)
 {
 	return static_cast<std::uint64_t>(pool.job.maxExportMb) * 1024ULL * 1024ULL;
+}
+
+// Index construction itself reads the whole input once. For a small file or
+// a single selected image family it usually adds work rather than saving it.
+// A null index is explicitly supported by every carver and means that its
+// original exhaustive scanner runs; there is no loss-prone fast-path filter.
+bool ShouldBuildSignatureIndex(const BatchPool& pool, std::uint64_t inputBytes)
+{
+	const std::uint64_t minimumBytes = 8ULL * 1024 * 1024;
+	if (inputBytes < minimumBytes) return false;
+	const unsigned selectedFamilies =
+		(pool.extractJpg ? 1u : 0u) +
+		(pool.extractPng || pool.extractApng ? 1u : 0u) +
+		(pool.extractWebp ? 1u : 0u) +
+		(pool.extractTiff || pool.extractDng ? 1u : 0u) +
+		(!pool.rawFormats.empty() ? 1u : 0u) +
+		(!pool.heifFormats.empty() ? 1u : 0u) +
+		(!pool.extraFormats.empty() ? 1u : 0u);
+	return selectedFamilies >= 2;
 }
 
 std::string ToUtf8(const CString& value)
@@ -822,6 +863,7 @@ struct BatchPerformance
 {
 	CString file;
 	CString errorDetail;
+	std::string indexMode = "DIRECT_SCAN";
 	unsigned index = 0;
 	DWORD threadId = 0;
 	std::uint64_t inputBytes = 0;
@@ -854,6 +896,13 @@ struct BatchPerformance
 	bool legacyIdctAvx2 = false;
 	std::string status = "OK";
 	double modernMs = 0;
+	double indexMs = 0;
+	double pngMs = 0;
+	double webpMs = 0;
+	double tiffMs = 0;
+	double rawMs = 0;
+	double heifMs = 0;
+	double extraMs = 0;
 	double modernReadMs = 0;
 	double modernScanMs = 0;
 	double modernParseMs = 0;
@@ -907,6 +956,13 @@ void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
 	pool.measuredWallMs += perf.wallMs;
 	pool.modernMs += perf.modernMs;
 	pool.legacyMs += perf.legacyMs;
+	pool.indexMs += perf.indexMs;
+	pool.pngMs += perf.pngMs;
+	pool.webpMs += perf.webpMs;
+	pool.tiffMs += perf.tiffMs;
+	pool.rawMs += perf.rawMs;
+	pool.heifMs += perf.heifMs;
+	pool.extraMs += perf.extraMs;
 	pool.legacyInitialMs += perf.legacyInitialMs;
 	pool.legacySearchMs += perf.legacySearchMs;
 	pool.legacyParseMs += perf.legacyParseMs;
@@ -949,7 +1005,19 @@ void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
 			std::to_string(perf.skippedHeif) + "," +
 			std::to_string(perf.skippedExtra) + "," +
 			std::to_string(perf.skippedRepair) + "," +
-			std::to_string(perf.wallMs) + "\r\n";
+			std::to_string(perf.wallMs) + "," +
+			QuoteCsv(perf.indexMode) + "," +
+			std::to_string(perf.indexMs) + "," +
+			std::to_string(perf.modernMs) + "," +
+			std::to_string(perf.legacyMs) + "," +
+			std::to_string(perf.pngMs) + "," +
+			std::to_string(perf.webpMs) + "," +
+			std::to_string(perf.tiffMs) + "," +
+			std::to_string(perf.rawMs) + "," +
+			std::to_string(perf.heifMs) + "," +
+			std::to_string(perf.extraMs) + "," +
+			std::to_string(perf.integrityMs) + "," +
+			std::to_string(perf.repairMs) + "\r\n";
 		if (std::fwrite(row.data(), 1, row.size(), pool.manifestReport) != row.size() ||
 			(++pool.manifestRowsWritten % 128 == 0 &&
 			std::fflush(pool.manifestReport) != 0)) ++pool.failures;
@@ -1088,7 +1156,7 @@ void RecordPng(BatchPool& pool, const CString& source,
 		++pool.failures;
 }
 
-void InspectAndRepairPng(BatchPool& pool, CJPEGsnoopCore& decoder,
+void InspectAndRepairPng(BatchPool& pool,
 	const CString& source, const modernpng::Recovered& image,
 	BatchPerformance& perf)
 {
@@ -1106,7 +1174,7 @@ void InspectAndRepairPng(BatchPool& pool, CJPEGsnoopCore& decoder,
 		stem.Format(_T("%s\\PNG_RECOVERED\\%s.recovered.export"),
 			(LPCTSTR)pool.job.extractDirectory,
 			(LPCTSTR)CString(PathFindFileName(image.path.c_str())));
-		decoder.BuildDirPath(stem + _T(".png"));
+		BuildBatchDirectoryPath(stem + _T(".png"));
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernpng::AttemptRepair(image, (LPCTSTR)stem, repair,
@@ -1151,7 +1219,7 @@ void RecordWebp(BatchPool& pool, const CString& source,
 		++pool.failures;
 }
 
-void InspectAndRepairWebp(BatchPool& pool, CJPEGsnoopCore& decoder,
+void InspectAndRepairWebp(BatchPool& pool,
 	const CString& source, const modernwebp::Recovered& image,
 	BatchPerformance& perf)
 {
@@ -1169,7 +1237,7 @@ void InspectAndRepairWebp(BatchPool& pool, CJPEGsnoopCore& decoder,
 		stem.Format(_T("%s\\WEBP_RECOVERED\\%s.recovered.export"),
 			(LPCTSTR)pool.job.extractDirectory,
 			(LPCTSTR)CString(PathFindFileName(image.path.c_str())));
-		decoder.BuildDirPath(stem + _T(".webp"));
+		BuildBatchDirectoryPath(stem + _T(".webp"));
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernwebp::AttemptRepair(image, (LPCTSTR)stem, repair,
@@ -1218,7 +1286,7 @@ void RecordTiffDng(BatchPool& pool, const CString& source,
 		++pool.failures;
 }
 
-void InspectAndRepairTiffDng(BatchPool& pool, CJPEGsnoopCore& decoder,
+void InspectAndRepairTiffDng(BatchPool& pool,
 	const CString& source, const moderntiff::Recovered& image,
 	BatchPerformance& perf)
 {
@@ -1236,7 +1304,7 @@ void InspectAndRepairTiffDng(BatchPool& pool, CJPEGsnoopCore& decoder,
 			(LPCTSTR)pool.job.extractDirectory,
 			image.inspection.dng ? _T("DNG_RECOVERED") : _T("TIFF_RECOVERED"),
 			(LPCTSTR)CString(PathFindFileName(image.path.c_str())));
-		decoder.BuildDirPath(stem + (image.inspection.dng ? _T(".dng") : _T(".tif")));
+		BuildBatchDirectoryPath(stem + (image.inspection.dng ? _T(".dng") : _T(".tif")));
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!moderntiff::AttemptRepair(image, (LPCTSTR)stem, repair,
@@ -1283,7 +1351,7 @@ void RecordCameraRaw(BatchPool& pool, const CString& source,
 		++pool.failures;
 }
 
-void InspectAndRepairCameraRaw(BatchPool& pool, CJPEGsnoopCore& decoder,
+void InspectAndRepairCameraRaw(BatchPool& pool,
 	const CString& source, const modernraw::Recovered& image,
 	BatchPerformance& perf)
 {
@@ -1301,7 +1369,7 @@ void InspectAndRepairCameraRaw(BatchPool& pool, CJPEGsnoopCore& decoder,
 		stem.Format(_T("%s\\%s_RECOVERED\\%s.recovered.export"),
 			(LPCTSTR)pool.job.extractDirectory, (LPCTSTR)kind,
 			(LPCTSTR)CString(PathFindFileName(image.path.c_str())));
-		decoder.BuildDirPath(stem + _T(".raw"));
+		BuildBatchDirectoryPath(stem + _T(".raw"));
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernraw::AttemptRepair(image, (LPCTSTR)stem, repair,
@@ -1349,7 +1417,7 @@ void RecordHeifAvif(BatchPool& pool, const CString& source,
 		++pool.failures;
 }
 
-void InspectAndRepairHeifAvif(BatchPool& pool, CJPEGsnoopCore& decoder,
+void InspectAndRepairHeifAvif(BatchPool& pool,
 	const CString& source, const modernheif::Recovered& image,
 	BatchPerformance& perf)
 {
@@ -1367,7 +1435,7 @@ void InspectAndRepairHeifAvif(BatchPool& pool, CJPEGsnoopCore& decoder,
 		stem.Format(_T("%s\\%s_RECOVERED\\%s.recovered.export"),
 			(LPCTSTR)pool.job.extractDirectory, (LPCTSTR)type,
 			(LPCTSTR)CString(PathFindFileName(image.path.c_str())));
-		decoder.BuildDirPath(stem + _T(".heif"));
+		BuildBatchDirectoryPath(stem + _T(".heif"));
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernheif::AttemptRepair(image, (LPCTSTR)stem, repair,
@@ -1410,7 +1478,7 @@ void RecordExtraImage(BatchPool& pool, const CString& source,
 		++pool.failures;
 }
 
-void InspectAndRepairExtraImage(BatchPool& pool, CJPEGsnoopCore& decoder,
+void InspectAndRepairExtraImage(BatchPool& pool,
 	const CString& source, const modernextra::Recovered& image,
 	BatchPerformance& perf)
 {
@@ -1427,7 +1495,7 @@ void InspectAndRepairExtraImage(BatchPool& pool, CJPEGsnoopCore& decoder,
 		stem.Format(_T("%s\\%s_RECOVERED\\%s.recovered.export"),
 			(LPCTSTR)pool.job.extractDirectory, (LPCTSTR)type,
 			(LPCTSTR)CString(PathFindFileName(image.path.c_str())));
-		decoder.BuildDirPath(stem + _T(".extra"));
+		BuildBatchDirectoryPath(stem + _T(".extra"));
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernextra::AttemptRepair(image, (LPCTSTR)stem, repaired,
@@ -1454,7 +1522,7 @@ void InspectAndRepairExtraImage(BatchPool& pool, CJPEGsnoopCore& decoder,
 // Called immediately after EACH extraction, inside the same worker thread.
 // The Deep result is reused: a valid JPEG is inspected only once, and a
 // candidate is fully decoded only when an actual repair was attempted.
-modernjpeg::RepairResult TryAutoRepair(BatchPool& pool, CJPEGsnoopCore& decoder,
+modernjpeg::RepairResult TryAutoRepair(BatchPool& pool,
 	const CString& exported,
 	const modernjpeg::IntegrityResult& inspection)
 {
@@ -1463,7 +1531,7 @@ modernjpeg::RepairResult TryAutoRepair(BatchPool& pool, CJPEGsnoopCore& decoder,
 		(LPCTSTR)pool.job.extractDirectory,
 		(LPCTSTR)CString(PathFindFileName(exported)));
 	// Directory creation is idempotent across independent batch workers.
-	decoder.BuildDirPath(stem + _T(".jpg"));
+	BuildBatchDirectoryPath(stem + _T(".jpg"));
 	modernjpeg::RepairResult repair;
 	if (!modernjpeg::RepairExistingJpeg((LPCTSTR)exported, (LPCTSTR)stem,
 		repair, &inspection, ExportLimitBytes(pool)))
@@ -1477,7 +1545,7 @@ modernjpeg::RepairResult TryAutoRepair(BatchPool& pool, CJPEGsnoopCore& decoder,
 
 // A decoded image is checked once here, then the immutable inspection result
 // is passed to the repair engine. Time both actions separately for diagnostics.
-void InspectAndRepair(BatchPool& pool, CJPEGsnoopCore& decoder,
+void InspectAndRepair(BatchPool& pool,
 	const CString& source, const CString& exported, BatchPerformance& perf)
 {
 	modernjpeg::IntegrityResult inspection;
@@ -1491,7 +1559,7 @@ void InspectAndRepair(BatchPool& pool, CJPEGsnoopCore& decoder,
 	modernjpeg::RepairResult repair;
 	{
 		modernjpeg::ScopedMilliseconds timer(perf.repairMs);
-		repair = TryAutoRepair(pool, decoder, exported, inspection);
+		repair = TryAutoRepair(pool, exported, inspection);
 	}
 	perf.repairWriteMs += repair.writeMs;
 	perf.wicMs += repair.after.decoderMs;
@@ -1625,11 +1693,18 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 {
 	BatchPool& pool = *static_cast<BatchPool*>(parameter);
 	try {
-	DecoderThreadScope decoderScope;
-	CJPEGsnoopCore decoder;
-	decoder.SetStatusBar(NULL);
-	decoder.B_SetStatusBar(NULL);
-	const bool legacyIdctAvx2 = decoder.UsesLegacyAvx2Idct();
+	// Non-JPEG batches only use standalone carvers. Allocating the legacy
+	// parser, its window buffer, pixel decoder, and thread-local log for each
+	// PNG/RAW/HEIF worker adds no output and wastes RAM/initialization time.
+	std::unique_ptr<DecoderThreadScope> decoderScope;
+	std::unique_ptr<CJPEGsnoopCore> legacyDecoder;
+	if (pool.extractJpg || pool.job.repairExisting) {
+		decoderScope.reset(new DecoderThreadScope());
+		legacyDecoder.reset(new CJPEGsnoopCore());
+		legacyDecoder->SetStatusBar(NULL);
+		legacyDecoder->B_SetStatusBar(NULL);
+	}
+	const bool legacyIdctAvx2 = legacyDecoder && legacyDecoder->UsesLegacyAvx2Idct();
 	for (;;) {
 		if (pool.job.stopRequested && pool.job.stopRequested->load()) break;
 		const unsigned index = pool.next.fetch_add(1);
@@ -1681,7 +1756,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				stem.Format(_T("%s\\JPG_RECOVERED\\%08u_%s.recovered.export"),
 					(LPCTSTR)pool.job.extractDirectory, index,
 					(LPCTSTR)CString(PathFindFileName(file)));
-				decoder.BuildDirPath(stem + _T(".jpg"));
+				BuildBatchDirectoryPath(stem + _T(".jpg"));
 				modernjpeg::RepairResult result;
 				{
 					modernjpeg::ScopedMilliseconds timer(measure.perf.repairMs);
@@ -1710,18 +1785,30 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			modernscan::Index signatureIndex;
 			modernscan::Statistics signatureStats;
 			UnifiedOutputCounts unifiedOutputs;
-			const bool indexed = modernscan::ScanFile((LPCTSTR)file,
-				signatureIndex, signatureStats);
-			if (indexed) ++pool.unifiedScanned;
-			else {
-				++pool.unifiedFallbacks; // Never sacrifice output for an index error.
-				measure.perf.errorDetail = _T("Signature index fallback: ") +
-					CString(signatureStats.error.c_str());
+			const bool attemptIndex = ShouldBuildSignatureIndex(pool,
+				measure.perf.inputBytes);
+			bool indexed = false;
+			if (attemptIndex) {
+				modernjpeg::ScopedMilliseconds timer(measure.perf.indexMs);
+				indexed = modernscan::ScanFile((LPCTSTR)file,
+					signatureIndex, signatureStats);
+				if (indexed) {
+					++pool.unifiedScanned;
+					measure.perf.indexMode = "UNIFIED";
+				} else {
+					++pool.unifiedFallbacks; // Full scans preserve every candidate.
+					measure.perf.indexMode = "INDEX_FAILED_FULL_SCAN";
+					measure.perf.errorDetail = _T("Signature index fallback: ") +
+						CString(signatureStats.error.c_str());
+				}
+			} else {
+				++pool.unifiedBypasses;
+				signatureStats.inputBytes = measure.perf.inputBytes;
 			}
 			const modernscan::Index* signatureHints = indexed ? &signatureIndex : NULL;
 			RecordUnifiedSignature(pool, file, index, "SCAN", indexed,
 				signatureIndex, signatureStats, unifiedOutputs,
-				indexed ? "INDEX_READY" : "INDEX_FAILED_FULL_SCAN", 0);
+				indexed ? "INDEX_READY" : measure.perf.indexMode, 0);
 			// The ONLY per-input TXT: the modern 64-bit JPEG carver's report.
 			// No report is created if JPG was not selected.
 			CString modernLog = pool.job.logDirectory + relative + _T("_report.txt");
@@ -1733,9 +1820,9 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			// Every worker owns an independent decoder. Folder creation is
 			// idempotent even when workers encounter the same subdirectory.
 			if (pool.extractJpg)
-				decoder.BuildDirPath(modernLog);
+				BuildBatchDirectoryPath(modernLog);
 			if (pool.extractJpg)
-				decoder.BuildDirPath(prefix + _T(".jpg"));
+				BuildBatchDirectoryPath(prefix + _T(".jpg"));
 
 			modernjpeg::Statistics stats;
 			std::vector<std::wstring> modernOutputs;
@@ -1768,25 +1855,25 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				if (pool.job.autoRepair) {
 					for (std::size_t i = 0; i < modernOutputs.size(); ++i) {
 						const CString exported(modernOutputs[i].c_str());
-						InspectAndRepair(pool, decoder, file, exported, measure.perf);
+						InspectAndRepair(pool, file, exported, measure.perf);
 					}
 				}
 			}
 
-			if (status.m_size <= 0xFFFFFFFFULL) {
+			if (pool.extractJpg && status.m_size <= 0xFFFFFFFFULL) {
 				// Keep legacy forensic extraction, suppress its duplicate TXT.
 				{
 					modernjpeg::ScopedMilliseconds timer(measure.perf.legacyMs);
-					decoder.SetBatchSingleFile(file, modernLog);
-					decoder.DoBatchFileProcess(0, false, pool.extractJpg,
+					legacyDecoder->SetBatchSingleFile(file, modernLog);
+					legacyDecoder->DoBatchFileProcess(0, false, pool.extractJpg,
 						pool.job.extractDirectory, pool.job.formats, index,
 						&legacyOutputs, exportLimitBytes);
 				}
 				measure.perf.legacyFiles = static_cast<unsigned>(legacyOutputs.size());
-				measure.perf.skippedLegacy = decoder.GetLegacySizeLimitSkipped();
+				measure.perf.skippedLegacy = legacyDecoder->GetLegacySizeLimitSkipped();
 				pool.jpegSizeSkippedLegacy.fetch_add(measure.perf.skippedLegacy);
 				unifiedOutputs.jpegLegacy = static_cast<unsigned>(legacyOutputs.size());
-				const modernjpeg::LegacyStageTimings stages = decoder.GetLegacyStageTimings();
+				const modernjpeg::LegacyStageTimings stages = legacyDecoder->GetLegacyStageTimings();
 				measure.perf.legacyInitialMs = stages.initialMs;
 				measure.perf.legacySearchMs = stages.searchMs;
 				measure.perf.legacyParseMs = stages.parseMs;
@@ -1798,7 +1885,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			}
 			if (pool.job.autoRepair) {
 				for (std::size_t i = 0; i < legacyOutputs.size(); ++i) {
-					InspectAndRepair(pool, decoder, file, legacyOutputs[i], measure.perf);
+					InspectAndRepair(pool, file, legacyOutputs[i], measure.perf);
 				}
 			}
 			// New independent PNG/APNG module. Runs only when selected and only
@@ -1808,9 +1895,11 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				pngPrefix.Format(_T("%s\\PNG\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
 					(LPCTSTR)CString(PathFindFileName(file)));
-				decoder.BuildDirPath(pngPrefix + _T(".png"));
+				BuildBatchDirectoryPath(pngPrefix + _T(".png"));
 				modernpng::Statistics pngStats;
 				std::vector<modernpng::Recovered> pngOutputs;
+				{
+				modernjpeg::ScopedMilliseconds timer(measure.perf.pngMs);
 				if (!modernpng::CarveFile((LPCTSTR)file, (LPCTSTR)pngPrefix,
 					std::wstring(), pool.extractPng, pool.extractApng,
 					pool.job.autoRepair, pngStats, &pngOutputs, signatureHints,
@@ -1818,6 +1907,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					MarkBatchFileError(measure.perf, _T("PNG/APNG"),
 						CString(pngStats.error.c_str()));
 					++pool.failures;
+				}
 				}
 				measure.perf.skippedPng = pngStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(pngStats.skippedSize);
@@ -1828,7 +1918,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 						++pool.pngExtracted; ++measure.perf.pngFiles;
 					}
 					if (pool.job.autoRepair)
-						InspectAndRepairPng(pool, decoder, file, entry, measure.perf);
+						InspectAndRepairPng(pool, file, entry, measure.perf);
 				}
 				unifiedOutputs.pngApng = static_cast<unsigned>(pngOutputs.size());
 			}
@@ -1839,9 +1929,11 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				webpPrefix.Format(_T("%s\\WEBP\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
 					(LPCTSTR)CString(PathFindFileName(file)));
-				decoder.BuildDirPath(webpPrefix + _T(".webp"));
+				BuildBatchDirectoryPath(webpPrefix + _T(".webp"));
 				modernwebp::Statistics webpStats;
 				std::vector<modernwebp::Recovered> webpOutputs;
+				{
+				modernjpeg::ScopedMilliseconds timer(measure.perf.webpMs);
 				if (!modernwebp::CarveFile((LPCTSTR)file, (LPCTSTR)webpPrefix,
 					std::wstring(), pool.job.autoRepair, webpStats, &webpOutputs,
 					signatureHints, exportLimitBytes)) {
@@ -1849,13 +1941,14 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 						CString(webpStats.error.c_str()));
 					++pool.failures;
 				}
+				}
 				measure.perf.skippedWebp = webpStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(webpStats.skippedSize);
 				for (const auto& entry : webpOutputs) {
 					++pool.webpExtracted; ++measure.perf.webpFiles;
 					if (entry.inspection.animated) ++pool.webpAnimated;
 					if (pool.job.autoRepair)
-						InspectAndRepairWebp(pool, decoder, file, entry, measure.perf);
+						InspectAndRepairWebp(pool, file, entry, measure.perf);
 				}
 				unifiedOutputs.webp = static_cast<unsigned>(webpOutputs.size());
 			}
@@ -1869,10 +1962,12 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				dngPrefix.Format(_T("%s\\DNG\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
 					(LPCTSTR)CString(PathFindFileName(file)));
-				if (pool.extractTiff) decoder.BuildDirPath(tiffPrefix + _T(".tif"));
-				if (pool.extractDng) decoder.BuildDirPath(dngPrefix + _T(".dng"));
+				if (pool.extractTiff) BuildBatchDirectoryPath(tiffPrefix + _T(".tif"));
+				if (pool.extractDng) BuildBatchDirectoryPath(dngPrefix + _T(".dng"));
 				moderntiff::Statistics tiffStats;
 				std::vector<moderntiff::Recovered> tiffOutputs;
+				{
+				modernjpeg::ScopedMilliseconds timer(measure.perf.tiffMs);
 				if (!moderntiff::CarveFile((LPCTSTR)file, (LPCTSTR)tiffPrefix,
 					(LPCTSTR)dngPrefix, std::wstring(),
 					pool.extractTiff, pool.extractDng,
@@ -1881,6 +1976,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					MarkBatchFileError(measure.perf, _T("TIFF/DNG"),
 						CString(tiffStats.error.c_str()));
 					++pool.failures;
+				}
 				}
 				measure.perf.skippedTiff = tiffStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(tiffStats.skippedSize);
@@ -1891,7 +1987,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 						++pool.tiffExtracted; ++measure.perf.tiffFiles;
 					}
 					if (pool.job.autoRepair)
-						InspectAndRepairTiffDng(pool, decoder, file, entry, measure.perf);
+						InspectAndRepairTiffDng(pool, file, entry, measure.perf);
 				}
 				unifiedOutputs.tiffDng = static_cast<unsigned>(tiffOutputs.size());
 			}
@@ -1906,10 +2002,12 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					const CString type(fmt.c_str());
 					const CString folder = pool.job.extractDirectory + _T("\\") +
 						type + _T("\\dummy.export.raw");
-					decoder.BuildDirPath(folder);
+					BuildBatchDirectoryPath(folder);
 				}
 				modernraw::Statistics rawStats;
 				std::vector<modernraw::Recovered> rawOutputs;
+				{
+				modernjpeg::ScopedMilliseconds timer(measure.perf.rawMs);
 				if (!modernraw::CarveFile((LPCTSTR)file, (LPCTSTR)rawPrefix,
 					std::wstring(), pool.rawFormats, pool.job.autoRepair,
 					rawStats, &rawOutputs, signatureHints, exportLimitBytes)) {
@@ -1917,12 +2015,13 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 						CString(rawStats.error.c_str()));
 					++pool.failures;
 				}
+				}
 				measure.perf.skippedRaw = rawStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(rawStats.skippedSize);
 				for (const auto& entry : rawOutputs) {
 					++pool.rawExtracted; ++measure.perf.rawFiles;
 					if (pool.job.autoRepair)
-						InspectAndRepairCameraRaw(pool, decoder, file,
+						InspectAndRepairCameraRaw(pool, file,
 							entry, measure.perf);
 				}
 				unifiedOutputs.cameraRaw = static_cast<unsigned>(rawOutputs.size());
@@ -1935,11 +2034,13 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					(LPCTSTR)CString(PathFindFileName(file)));
 				for (const auto& fmt : pool.heifFormats) {
 					const CString type(fmt.c_str());
-					decoder.BuildDirPath(pool.job.extractDirectory + _T("\\") +
+					BuildBatchDirectoryPath(pool.job.extractDirectory + _T("\\") +
 						type + _T("\\dummy.export.heif"));
 				}
 				modernheif::Statistics heifStats;
 				std::vector<modernheif::Recovered> heifOutputs;
+				{
+				modernjpeg::ScopedMilliseconds timer(measure.perf.heifMs);
 				if (!modernheif::CarveFile((LPCTSTR)file, (LPCTSTR)heifPrefix,
 					std::wstring(), pool.heifFormats, pool.job.autoRepair,
 					heifStats, &heifOutputs, signatureHints, exportLimitBytes)) {
@@ -1947,12 +2048,13 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 						CString(heifStats.error.c_str()));
 					++pool.failures;
 				}
+				}
 				measure.perf.skippedHeif = heifStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(heifStats.skippedSize);
 				for (const auto& entry : heifOutputs) {
 					++pool.heifExtracted; ++measure.perf.heifFiles;
 					if (pool.job.autoRepair)
-						InspectAndRepairHeifAvif(pool, decoder, file,
+						InspectAndRepairHeifAvif(pool, file,
 							entry, measure.perf);
 				}
 				unifiedOutputs.heifAvif = static_cast<unsigned>(heifOutputs.size());
@@ -1966,11 +2068,13 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					(LPCTSTR)CString(PathFindFileName(file)));
 				for (const auto& fmt : pool.extraFormats) {
 					const CString type(fmt.c_str());
-					decoder.BuildDirPath(pool.job.extractDirectory + _T("\\") +
+					BuildBatchDirectoryPath(pool.job.extractDirectory + _T("\\") +
 						type + _T("\\dummy.export.extra"));
 				}
 				modernextra::Statistics extraStats;
 				std::vector<modernextra::Recovered> extraOutputs;
+				{
+				modernjpeg::ScopedMilliseconds timer(measure.perf.extraMs);
 				if (!modernextra::CarveFile((LPCTSTR)file, (LPCTSTR)extraPrefix,
 					std::wstring(), pool.extraFormats, extraStats, &extraOutputs,
 					signatureHints, exportLimitBytes)) {
@@ -1978,12 +2082,13 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 						CString(extraStats.error.c_str()));
 					++pool.failures;
 				}
+				}
 				measure.perf.skippedExtra = extraStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(extraStats.skippedSize);
 				for (const auto& entry : extraOutputs) {
 					++pool.extraExtracted; ++measure.perf.extraFiles;
 					if (pool.job.autoRepair)
-						InspectAndRepairExtraImage(pool, decoder, file,
+						InspectAndRepairExtraImage(pool, file,
 							entry, measure.perf);
 				}
 				unifiedOutputs.extra = static_cast<unsigned>(extraOutputs.size());
@@ -2072,7 +2177,18 @@ void FinishBatchManifest(BatchPool& pool, bool stopped, double wallMs)
 		std::to_string(pool.manifestSkippedHeif) + "," +
 		std::to_string(pool.manifestSkippedExtra) + "," +
 		std::to_string(pool.repairedSizeSkipped.load()) + "," +
-		std::to_string(wallMs) + "\r\n";
+		std::to_string(wallMs) + ",\"TOTAL\"," +
+		std::to_string(pool.indexMs) + "," +
+		std::to_string(pool.modernMs) + "," +
+		std::to_string(pool.legacyMs) + "," +
+		std::to_string(pool.pngMs) + "," +
+		std::to_string(pool.webpMs) + "," +
+		std::to_string(pool.tiffMs) + "," +
+		std::to_string(pool.rawMs) + "," +
+		std::to_string(pool.heifMs) + "," +
+		std::to_string(pool.extraMs) + "," +
+		std::to_string(pool.integrityMs) + "," +
+		std::to_string(pool.repairMs) + "\r\n";
 	if (std::fwrite(row.data(), 1, row.size(), pool.manifestReport) != row.size() ||
 		std::fflush(pool.manifestReport) != 0) ++pool.failures;
 }
@@ -2532,7 +2648,9 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 				"png,apng,webp,tiff,dng,camera_raw,heif_avif,extra,recovered_copies,"
 				"skipped_modern,skipped_legacy,skipped_png,skipped_webp,"
 				"skipped_tiff,skipped_raw,skipped_heif,skipped_extra,"
-				"skipped_repair,file_wall_ms\r\n";
+				"skipped_repair,file_wall_ms,index_mode,index_ms,modern_ms,"
+				"legacy_ms,png_ms,webp_ms,tiff_ms,raw_ms,heif_ms,extra_ms,"
+				"integrity_ms,repair_ms\r\n";
 			if (std::fwrite(bom, 1, 3, pool.manifestReport) != 3 ||
 				std::fwrite(header, 1, std::strlen(header), pool.manifestReport) !=
 				std::strlen(header) || std::fflush(pool.manifestReport) != 0)
@@ -2610,6 +2728,15 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 			pool.measuredRepaired);
 		PostBatchProgress(job->notifyWindow, completedSummaryFiles, pool.total,
 			performanceSummary, false, true);
+		CString carverStageSummary;
+		carverStageSummary.Format(
+			_T("Batch stages (sum across workers): index %.2f s, PNG %.2f s, WebP %.2f s, TIFF/DNG %.2f s, RAW %.2f s, HEIF/AVIF %.2f s, extra %.2f s"),
+			pool.indexMs / 1000.0, pool.pngMs / 1000.0,
+			pool.webpMs / 1000.0, pool.tiffMs / 1000.0,
+			pool.rawMs / 1000.0, pool.heifMs / 1000.0,
+			pool.extraMs / 1000.0);
+		PostBatchProgress(job->notifyWindow, completedSummaryFiles, pool.total,
+			carverStageSummary, false, true);
 		if (!job->repairExisting) {
 			CString exportLimitSummary;
 			exportLimitSummary.Format(
@@ -2633,8 +2760,9 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 		if (!job->repairExisting) {
 			CString unifiedSummary;
 			unifiedSummary.Format(
-				_T("Unified signature engine: indexed %u files, full-scan fallback %u"),
-				pool.unifiedScanned.load(), pool.unifiedFallbacks.load());
+				_T("Adaptive signature engine: indexed %u, direct-scan bypass %u, full-scan error fallback %u"),
+				pool.unifiedScanned.load(), pool.unifiedBypasses.load(),
+				pool.unifiedFallbacks.load());
 			PostBatchProgress(job->notifyWindow, completedSummaryFiles, pool.total,
 				unifiedSummary, false, true);
 		}

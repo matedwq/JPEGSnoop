@@ -15,7 +15,7 @@ assert 'if (pool.extractPng || pool.extractApng)' in source
 assert 'modernpng::CarveFile(' in source
 assert 'JPEG / Image Automatic Repair' in resources
 assert 'pool.job.autoRepair, pngStats, &pngOutputs' in source
-assert 'InspectAndRepairPng(pool, decoder, file, entry, measure.perf)' in source
+assert 'InspectAndRepairPng(pool, file, entry, measure.perf)' in source
 assert 'modernpng::AttemptRepair(' in source
 assert 'PNG_RECOVERED' in source
 assert 'png_integrity_report.csv' in source
@@ -31,7 +31,7 @@ assert 'ChunkCrc(file, pos, length, crc)' in png
 assert 'VerifyDefaultImage(candidatePath' in png
 
 current = source.index('if (pool.extractPng || pool.extractApng) {')
-legacy = source.index('decoder.DoBatchFileProcess(0, false, pool.extractJpg')
+legacy = source.index('legacyDecoder->DoBatchFileProcess(0, false, pool.extractJpg')
 assert legacy < current, "PNG additions must not reorder the JPEG engines"
 
 print("PNG/APNG Batch wiring smoke passed: independent module, one repair flag")
