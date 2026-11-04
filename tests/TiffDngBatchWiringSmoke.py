@@ -21,7 +21,7 @@ assert 'tiff_dng_integrity_report.csv' in batch
 assert 'TIFF_RECOVERED' in batch and 'DNG_RECOVERED' in batch
 assert '\\TIFF\\' in batch and '\\DNG\\' in batch
 assert '.tiff.txt' not in batch
-assert 'std::vector<unsigned char> buffer(kStep)' in module
+assert 'safeexport::CopyRange(' in module
 assert 'wbx' in module and 'L"wbx"' in batch
 assert 'MENUITEM "Check for Updates' not in menu
 assert 'VALUE "FileVersion", "1.8.6.5.2"' in menu

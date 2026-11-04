@@ -1,0 +1,59 @@
+# Portable production-carver tests compiled with the same MSVC x64 toolchain
+# as the MFC application. Run after ilammy/msvc-dev-cmd sets up cl.exe.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$bin = Join-Path $root '_test_bin'
+New-Item -ItemType Directory -Force -Path $bin | Out-Null
+
+function Compile-Carver([string] $name, [string[]] $sources,
+                        [string[]] $libraries = @(), [string[]] $defines = @()) {
+    Write-Host "Compiling $name with MSVC x64..."
+    $output = Join-Path $bin "$name.exe"
+    $arguments = @('/nologo', '/EHsc', '/std:c++17', '/O2', '/W3',
+                   "/I$root\source", "/Fo$bin\", "/Fe$output")
+    foreach ($definition in $defines) { $arguments += "/D$definition" }
+    foreach ($file in $sources) { $arguments += (Join-Path $root $file) }
+    if ($libraries.Count -gt 0) {
+        $arguments += '/link'
+        foreach ($lib in $libraries) { $arguments += $lib }
+    }
+    & cl.exe @arguments
+    if ($LASTEXITCODE -ne 0) { throw "$name failed MSVC compilation ($LASTEXITCODE)" }
+}
+
+Compile-Carver 'safe_export' @('tests\SafeExportSmoke.cpp')
+Compile-Carver 'jpeg' @('source\JpegCarver.cpp', 'tests\JpegCarverCli.cpp')
+Compile-Carver 'png' @('source\PngRecovery.cpp', 'tests\PngRecoveryCli.cpp')
+$webpLibs = @((Join-Path $root 'third_party\libwebp\lib\libwebp.lib'),
+              (Join-Path $root 'third_party\libwebp\lib\libwebpdemux.lib'))
+Compile-Carver 'webp' @('source\WebpRecovery.cpp', 'tests\WebpRecoveryCli.cpp') $webpLibs @('WEBP_BUNDLED_CODEC')
+Compile-Carver 'tiff' @('source\TiffDngRecovery.cpp', 'tests\TiffDngRecoveryCli.cpp')
+Compile-Carver 'raw' @('source\CameraRawRecovery.cpp', 'tests\CameraRawRecoveryCli.cpp')
+Compile-Carver 'heif' @('source\HeifAvifRecovery.cpp', 'source\HeifBuiltinDecoder.cpp',
+                       'tests\HeifAvifRecoveryCli.cpp')
+Compile-Carver 'extra' @('source\ExtraImageRecovery.cpp', 'tests\ExtraImageRecoveryCli.cpp')
+
+function Run-Test([string] $command, [string[]] $arguments = @()) {
+    Write-Host "Test: $command $($arguments -join ' ')"
+    & $command @arguments
+    if ($LASTEXITCODE -ne 0) { throw "$command failed with exit code $LASTEXITCODE" }
+}
+
+Run-Test (Join-Path $bin 'safe_export.exe')
+Run-Test 'python' @('-m', 'unittest', 'discover', '-s', (Join-Path $root 'tests'), '-p', '*Smoke.py')
+Run-Test 'python' @((Join-Path $root 'tests\JpegExportLimitRealSmoke.py'), (Join-Path $bin 'jpeg.exe'))
+foreach ($item in @(@('png', 'PngRecoveryRealSmoke.py'),
+                   @('tiff', 'TiffDngRecoveryRealSmoke.py'),
+                   @('raw', 'CameraRawRecoveryRealSmoke.py'),
+                   @('heif', 'HeifAvifRecoveryRealSmoke.py'),
+                   @('extra', 'ExtraImageRecoveryRealSmoke.py'))) {
+    Run-Test 'python' @((Join-Path $root ('tests\' + $item[1])), (Join-Path $bin ($item[0] + '.exe')))
+}
+Run-Test 'python' @((Join-Path $root 'tests\WebpRecoveryRealSmoke.py'),
+                    (Join-Path $bin 'webp.exe'), '--bundled-codec')
+Run-Test 'python' @((Join-Path $root 'tests\AllFormatsExportLimitRealSmoke.py'),
+                    (Join-Path $bin 'png.exe'), (Join-Path $bin 'webp.exe'),
+                    (Join-Path $bin 'tiff.exe'), (Join-Path $bin 'raw.exe'),
+                    (Join-Path $bin 'heif.exe'), (Join-Path $bin 'extra.exe'))
+Write-Host 'Windows x64 portable-carver regression: PASSED.'

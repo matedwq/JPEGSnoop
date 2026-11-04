@@ -2,6 +2,7 @@
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
 // PNG (Third Edition): https://www.w3.org/TR/png/
 #include "PngRecovery.h"
+#include "SafeExport.h"
 
 #include <algorithm>
 #include <array>
@@ -188,23 +189,8 @@ File OpenUnique(const std::wstring& preferred, std::wstring& actual)
 bool CopyRange(FILE* input, const std::wstring& wanted,
 	std::uint64_t start, std::uint64_t end, std::wstring& written)
 {
-	if (end <= start || !Seek(input, start)) return false;
-	File output = OpenUnique(wanted, written);
-	if (!output) return false;
-	// MFC batch workers commonly have a 1 MiB stack. A 1 MiB automatic
-	// buffer here exhausted that stack on the first PNG candidate and
-	// terminated JPEGsnoop before any extraction or buffered log survived.
-	// Keep the copy window on the heap, independently for each worker.
-	std::vector<unsigned char> buffer(1024 * 1024);
-	while (start < end) {
-		const std::size_t amount = static_cast<std::size_t>(
-			std::min<std::uint64_t>(end - start, buffer.size()));
-		if (std::fread(buffer.data(), 1, amount, input) != amount ||
-			std::fwrite(buffer.data(), 1, amount, output.get()) != amount)
-			return false;
-		start += amount;
-	}
-	return std::fflush(output.get()) == 0;
+	return end > start && safeexport::CopyRange(input, start,
+		end - start, wanted, written);
 }
 
 Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,

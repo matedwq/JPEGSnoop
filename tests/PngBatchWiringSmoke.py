@@ -24,7 +24,7 @@ assert 'JPG_RECOVERED' in source
 assert 'source\\PngRecovery.cpp' in project
 assert 'source\\PngRecovery.h' in project
 assert '<PrecompiledHeader>NotUsing</PrecompiledHeader>' in project
-assert 'OpenUnique(wanted, written)' in png
+assert 'safeexport::CopyRange(' in png
 assert 'info.animated && !selectApng' in png
 assert '!info.animated && !selectPng' in png
 assert 'ChunkCrc(file, pos, length, crc)' in png

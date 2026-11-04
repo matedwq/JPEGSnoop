@@ -4,6 +4,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $MyInvocation.MyCommand.Path
+& (Join-Path $project 'Restore_WebP.ps1')
 $revision = '9a5dfef5d1a0438a7d24856a85bd60f309d355e9'
 $expectedHash = '6f24b9f2ba5ebb46aad809c8e3488f61edf8d02f59fc24f521c276b7cecaaacb'
 $cacheParent = Join-Path $env:LOCALAPPDATA 'JPEGsnoopModern'

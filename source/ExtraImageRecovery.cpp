@@ -1,6 +1,7 @@
 // JPEGsnoop Modern 1.8.6.4.6.6 - independent image-family carver.
 // GPL-2.0-or-later. Legacy JPEG, PNG, WebP, TIFF and RAW code is unchanged.
 #include "ExtraImageRecovery.h"
+#include "SafeExport.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -215,25 +216,7 @@ bool Delete(const std::wstring& path)
 bool Copy(FILE* source, std::uint64_t offset, std::uint64_t length,
           const std::wstring& wanted, std::wstring& result)
 {
-    if (!Seek(source, offset)) return false;
-    File out = OpenUnique(wanted, result);
-    if (!out) return false;
-    std::vector<unsigned char> buffer(kBlock);
-    bool ok = true;
-    while (length) {
-        const std::size_t take = static_cast<std::size_t>(
-            std::min<std::uint64_t>(length, buffer.size()));
-        if (std::fread(buffer.data(), 1, take, source) != take ||
-            std::fwrite(buffer.data(), 1, take, out.get()) != take) {
-            ok = false;
-            break;
-        }
-        length -= take;
-    }
-    if (ok) ok = std::fflush(out.get()) == 0;
-    out.reset();
-    if (!ok) Delete(result);
-    return ok;
+	return safeexport::CopyRange(source, offset, length, wanted, result);
 }
 
 bool Selected(const std::vector<std::string>& formats, const std::string& format)

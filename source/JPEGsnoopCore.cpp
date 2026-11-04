@@ -547,6 +547,12 @@ void CJPEGsnoopCore::GenBatchFileListRecurse(CString strSrcRootName,CString strD
 		if (finder.IsDirectory())
 		{
 			if (bSubdirs) {
+				// Reparse-point directories can point back to an ancestor or
+				// into EXTRACTED and cause a recursive loop or repeated exports.
+				const DWORD attributes = ::GetFileAttributes(strPath);
+				if (attributes == INVALID_FILE_ATTRIBUTES ||
+					(attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+					continue;
 				GenBatchFileListRecurse(strSrcRootName,strDstRootName,strSubPath,bSubdirs,bExtractAll);
 			}
 		} else {
@@ -581,7 +587,7 @@ void CJPEGsnoopCore::GenBatchFileListRecurse(CString strSrcRootName,CString strD
 void CJPEGsnoopCore::GenBatchFileListSingle(CString strSrcRootName,CString strDstRootName,CString strPathName,bool bExtractAll)
 {
 	//bool		bDoSubmit = false;
-	unsigned	nInd;
+	int		nInd;
 
 	CString		strFnameSrc;
 	CString		strFnameDst;
@@ -604,12 +610,11 @@ void CJPEGsnoopCore::GenBatchFileListSingle(CString strSrcRootName,CString strDs
 	// -----------
 	strFnameOnly = strFnameSrc.Mid(strFnameSrc.ReverseFind('\\')+1);
 	nInd = strFnameOnly.ReverseFind('.');
-	strFnameOnly = strFnameOnly.Mid(0,nInd);
-
-
-	// Extract the file extension
-	nInd = strFnameSrc.ReverseFind('.');
-	strFnameExt = strFnameSrc.Mid(nInd);
+	// Extensionless files are normal in forensic input. Never pass -1 to
+	// CString::Mid or accidentally treat a dot in a parent directory as
+	// the file's extension.
+	strFnameExt = nInd >= 0 ? strFnameOnly.Mid(nInd) : _T("");
+	if (nInd >= 0) strFnameOnly = strFnameOnly.Left(nInd);
 	strFnameExt.MakeLower();
 	// -----------
 #else

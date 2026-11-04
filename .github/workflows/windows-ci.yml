@@ -1,0 +1,44 @@
+name: Windows x64 build and extraction regressions
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  portable-and-mfc:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Restore bundled static WebP library
+        shell: pwsh
+        run: ./Restore_WebP.ps1
+      - name: Install independent test image generator
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+      - name: Compile and test all portable image carvers
+        shell: pwsh
+        run: ./tests/Run_Windows_Regression.ps1
+      - name: Build full JPEGsnoop MFC Release x64
+        shell: pwsh
+        run: msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+      - name: Retain executable and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-release
+          if-no-files-found: ignore
+          path: |
+            x64/Release/*.exe
+            x64/Release/*.pdb

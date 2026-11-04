@@ -104,8 +104,8 @@ assert "%08u_%s.legacy.export.jpg" in core, "Legacy JPEGs need a distinct name"
 assert "CREATE_NEW" in legacy and "new CFile(handle)" in legacy, (
     "Legacy exports must atomically create a new JPEG, never truncate an existing one"
 )
-assert "OpenUniqueFile(output, actualOutput)" in carver, (
-    "The 64-bit JPEG carver must atomically allocate fresh output names"
+assert "safeexport::CopyRange(" in carver, (
+    "The 64-bit JPEG carver must atomically publish complete, unique outputs"
 )
 assert "L\"wbx\"" in source and "L\"wbx\"" in carver, (
     "Recovery reports must also use exclusive file creation"
