@@ -54,6 +54,10 @@ int main()
 	Require(fs::exists(saved), "second output missing");
 	Require(fs::file_size(output) == 10 && fs::file_size(saved) == 10,
 		"output sizes differ");
+	// Unlike POSIX, Windows does not permit deleting a file still held open
+	// by an ordinary std::ifstream. Keep it open during collision testing,
+	// then release it before cleaning the temporary test directory.
+	first.close();
 	std::fclose(file);
 	fs::remove_all(root);
 	std::puts("Safe export: short reads leave no final/partial file; exact bytes and no-overwrite passed");
