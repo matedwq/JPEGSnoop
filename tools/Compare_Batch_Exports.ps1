@@ -124,10 +124,9 @@ foreach ($key in $allKeys) {
     $groups[$sample.Group].Candidate += $newCount
     if ($oldCount -ne $newCount) {
         $different++
-        $rows.Add((New-Row 'DIFF' $sample.Group $sample.SHA256 $sample.Bytes
-            $oldCount $newCount
-            $(if ($null -ne $left) { $left.Example } else { '' })
-            $(if ($null -ne $right) { $right.Example } else { '' })))
+        $oldExample = if ($null -ne $left) { $left.Example } else { '' }
+        $newExample = if ($null -ne $right) { $right.Example } else { '' }
+        $rows.Add((New-Row 'DIFF' $sample.Group $sample.SHA256 $sample.Bytes $oldCount $newCount $oldExample $newExample))
     }
 }
 foreach ($group in @($groups.Keys | Sort-Object)) {
