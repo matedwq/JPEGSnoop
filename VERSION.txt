@@ -1,5 +1,13 @@
 // ==================================
 
+1.8.6.5.7a x64 (11/05/2026) - ALPHA: HEIC/HEIF/AVIF per-worker integrity decoder resources
+	- Reuse COM apartment and WIC imaging factory for HEIF/AVIF integrity verification in each Batch worker
+	- Resize scratch to actual decode scanline height, keeping the original 8 MiB maximum
+	- Cache reference-counted libheif initialization per worker; allocate separate contexts/images for every file
+	- Preserve full pixel decoding, WIC-to-libheif fallback, all output bytes and individual repair decisions
+	- Add a 96-image HEIC/AVIF repetition stress test crossing a signature-index block boundary
+	- Windows Release x64 CI publishes only JPEGsnoop-1.8.6.5.7a.exe; SSD reference comparison pending
+
 1.8.6.5.6a x64 (11/05/2026) - ALPHA: PNG/APNG chunk IO and extra-family scanner/WIC optimization
 	- Reuse validated PNG IHDR header and read stored chunk CRC directly after payload in one sequential stream pass
 	- Keep complete CRC coverage, APNG sequence handling, original bytes, automatic repair and partial extraction unchanged

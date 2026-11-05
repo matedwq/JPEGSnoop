@@ -1,8 +1,8 @@
-# JPEGsnoop Modern 1.8.6.5.6a (x64, alpha test build)
+# JPEGsnoop Modern 1.8.6.5.7a (x64, alpha test build)
 
 Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://github.com/ImpulseAdventure/JPEGsnoop), with independent, complementary legacy and modern JPEG extraction engines and additional forensic image carvers.
 
-**Alpha:** The `a` suffix identifies a test build. The user confirmed both `1.8.6.5.4a` and `1.8.6.5.5a` preserved counts and exact bytes on an additional real-SSD Batch corpus (13,705 inputs). `1.8.6.5.6a` requires its own comparison, including the private 1,137/14,587-image reference sets. The stable `main` build retains version `1.8.6.5.2`.
+**Alpha:** The `a` suffix identifies a test build. The user confirmed `1.8.6.5.4a`, `1.8.6.5.5a` and `1.8.6.5.6a` preserved output counts and exact bytes on real-SSD Batch corpora. `1.8.6.5.7a` requires its own comparison, including the private 1,137/14,587-image reference sets. The stable `main` build retains version `1.8.6.5.2`.
 
 ## Features
 
@@ -19,6 +19,7 @@ Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://g
 - Per-format integrity timing (`jpeg_integrity_ms`, `png_integrity_ms`, etc.) appended to the single Batch manifest. The total `integrity_ms` remains unchanged; timings are summed across workers. PNG verification now reuses each worker thread's Windows COM apartment, WIC factory and bounded scanline buffer while independently decoding every extracted file.
 - PNG/APNG carving reuses the already validated IHDR header and reads the CRC field sequentially after each chunk's payload, avoiding redundant seeks while retaining full CRC/animation checks. WIC scanline allocation is capped by actual image height, including tiny images.
 - GIF/BMP/PSD/PSB/JP2/J2K/JXL carving filters impossible signature positions using x64 SSE2 candidate-byte discovery (portable scalar fallback); every plausible candidate still uses its original forensic parser. Their Windows integrity checks now reuse a per-worker COM/WIC factory and height-bounded pixel buffer, independently decoding each image.
+- HEIC/HEIF/AVIF integrity checks reuse the COM apartment, WIC factory, height-bounded scratch buffer, and reference-counted libheif initialization per worker. Each candidate still creates a fresh decoder/context and decodes its complete pixel content; the WIC-to-libheif fallback and original files are unchanged.
 - Legacy JPEG output uses cached-span block copying when no overlay changes the bytes; the original byte-by-byte path remains for overlays, cache refills and truncated input. JPEG parsing/marker handling is unchanged.
 - Configurable minimum extracted file size (2048 B default) and maximum size (200 MiB default), each with selectable Bytes / KiB / MiB / GiB units. Files outside the inclusive range are skipped before writing; zero maximum is unlimited. Both bounds apply to all image carvers and automatically repaired copies. Existing Batch size settings are carried forward when possible. Extraction never modifies the source input.
 

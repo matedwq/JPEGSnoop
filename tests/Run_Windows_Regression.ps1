@@ -94,6 +94,7 @@ foreach ($name in @('BatchCompactReportsSmoke.py',
                     'ExtraImageBatchWiringSmoke.py',
                     'HeifAvifBatchWiringSmoke.py',
                     'HeifBuiltinWiringSmoke.py',
+                    'HeifWorkerCacheSmoke.py',
                     'OfflineAndPrintSmoke.py',
                     'PngBatchWiringSmoke.py',
                     'PngExtraPerformanceSmoke.py',
@@ -109,6 +110,7 @@ foreach ($name in @('BatchCompactReportsSmoke.py',
 Run-Test 'python' @((Join-Path $root 'tests\JpegExportLimitRealSmoke.py'), (Join-Path $bin 'jpeg.exe'))
 Run-Test 'python' @((Join-Path $root 'tests\PngWicCacheRealSmoke.py'), (Join-Path $bin 'png.exe'))
 Run-Test 'python' @((Join-Path $root 'tests\ExtraWicCacheRealSmoke.py'), (Join-Path $bin 'extra.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\HeifWorkerCacheRealSmoke.py'), (Join-Path $bin 'heif.exe'))
 foreach ($item in @(@('png', 'PngRecoveryRealSmoke.py'),
                    @('tiff', 'TiffDngRecoveryRealSmoke.py'),
                    @('raw', 'CameraRawRecoveryRealSmoke.py'),

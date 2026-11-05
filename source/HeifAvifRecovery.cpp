@@ -535,21 +535,50 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     return !report || std::fflush(report.get()) == 0;
 }
 
+#ifdef _WIN32
+namespace {
+// One WIC factory and bounded scratch buffer per Batch worker. Each image
+// still owns its own decoder, frame and converter, so failures cannot leak
+// state into later recovery candidates.
+struct HeifWicThreadState {
+    HRESULT initialized;
+    IWICImagingFactory* factory = nullptr;
+    std::vector<BYTE> pixels;
+
+    HeifWicThreadState() : initialized(::CoInitializeEx(NULL, COINIT_MULTITHREADED)) {}
+    ~HeifWicThreadState() {
+        if (factory) factory->Release();
+        if (SUCCEEDED(initialized)) ::CoUninitialize();
+    }
+    IWICImagingFactory* Factory() {
+        if (!factory && (SUCCEEDED(initialized) || initialized == RPC_E_CHANGED_MODE))
+            ::CoCreateInstance(CLSID_WICImagingFactory, NULL,
+                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+        return factory;
+    }
+};
+
+HeifWicThreadState& WicThreadState()
+{
+    static thread_local HeifWicThreadState state;
+    return state;
+}
+} // namespace
+#endif
+
 std::string VerifyImage(const std::wstring& path, std::string* backend)
 {
     if (backend) *backend = "NONE";
     std::string wicStatus = "CODEC_UNAVAILABLE";
 #ifdef _WIN32
-    const HRESULT initialized = ::CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    const bool uninitialize = SUCCEEDED(initialized);
-    IWICImagingFactory* factory = nullptr;
+    HeifWicThreadState& context = WicThreadState();
+    IWICImagingFactory* factory = context.Factory();
     IWICBitmapDecoder* decoder = nullptr;
     IWICBitmapFrameDecode* frame = nullptr;
     IWICFormatConverter* converter = nullptr;
     std::string status = "DECODE_FAILED";
     do {
-        if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, NULL,
-            CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) break;
+        if (!factory) break;
         const HRESULT created = factory->CreateDecoderFromFilename(path.c_str(),
             NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder);
         if (created == WINCODEC_ERR_COMPONENTNOTFOUND ||
@@ -569,23 +598,22 @@ std::string VerifyImage(const std::wstring& path, std::string* backend)
             break;
         }
         const UINT stride = static_cast<UINT>(stride64);
-        const UINT rows = std::max(1u, (8u * 1024u * 1024u) / stride);
-        std::vector<BYTE> pixels(static_cast<std::size_t>(stride) * rows);
+        const UINT rows = std::min(h,
+            std::max(1u, (8u * 1024u * 1024u) / stride));
+        context.pixels.resize(static_cast<std::size_t>(stride) * rows);
         bool okay = true;
         for (UINT y = 0; y < h; y += rows) {
             const UINT take = std::min(rows, h - y);
             const WICRect rect = {0, static_cast<INT>(y),
                 static_cast<INT>(w), static_cast<INT>(take)};
             if (FAILED(converter->CopyPixels(&rect, stride, stride * take,
-                pixels.data()))) { okay = false; break; }
+                context.pixels.data()))) { okay = false; break; }
         }
         if (okay) status = "DECODE_OK";
     } while (false);
     if (converter) converter->Release();
     if (frame) frame->Release();
     if (decoder) decoder->Release();
-    if (factory) factory->Release();
-    if (uninitialize) ::CoUninitialize();
     if (status == "DECODE_OK") {
         if (backend) *backend = "WIC";
         return status;

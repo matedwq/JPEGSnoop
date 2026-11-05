@@ -2,6 +2,7 @@
 #include "UnifiedIndexCliSupport.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -31,6 +32,11 @@ int main(int argc, char** argv)
         std::printf("original %s %s %s %llu\n", path.c_str(),
             entry.inspection.format.c_str(), entry.inspection.verdict.c_str(),
             static_cast<unsigned long long>(entry.inspection.sourceOffset));
+        if (std::getenv("JPEGSNOOP_TEST_VERIFY_EXPORTED_HEIF")) {
+            std::string backend;
+            const std::string verified = modernheif::VerifyImage(entry.path, &backend);
+            std::printf("verified %s %s\n", verified.c_str(), backend.c_str());
+        }
         modernheif::RepairResult repair;
         if (!modernheif::AttemptRepair(entry, Wide(argv[4]), repair,
             TestExportLimitBytes(), TestMinExportBytes())) return 3;

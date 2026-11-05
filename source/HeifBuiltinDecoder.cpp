@@ -125,6 +125,36 @@ const Api& Library()
     return api;
 }
 
+// libheif's public heif_init/heif_deinit API is reference-counted. Keep one
+// matching pair per worker instead of unloading/reinitializing codec plugins
+// for every recovered AVIF/HEIF file. Context, image handle and decoded
+// pixel plane are still allocated and released independently for each file.
+struct WorkerLibraryInit {
+    const Api* api = nullptr;
+    bool active = false;
+
+    Error Acquire(const Api& library) {
+        if (active) return {0, 0, nullptr};
+        const Error result = library.init(nullptr);
+        if (result.code == 0) {
+            api = &library;
+            active = true;
+        }
+        // A transient init error is retried on the next candidate, exactly
+        // as with the old per-file initialization.
+        return result;
+    }
+    ~WorkerLibraryInit() {
+        if (active) api->deinit();
+    }
+};
+
+WorkerLibraryInit& LibraryThreadState()
+{
+    static thread_local WorkerLibraryInit state;
+    return state;
+}
+
 bool Seek(FILE* file, std::int64_t offset)
 {
     if (offset < 0) return false;
@@ -229,8 +259,7 @@ BuiltinDecodeResult DecodeWithBuiltin(const std::wstring& path)
     Source source = {file, length};
     const Reader reader = {1, &GetPosition, &ReadBytes, &SeekPosition, &WaitForSize};
 
-    // heif_init/deinit are refcounted and are safe across independent workers.
-    const Error init = api.init(nullptr);
+    const Error init = LibraryThreadState().Acquire(api);
     if (init.code != 0) {
         result.detail = Describe(init);
         std::fclose(file);
@@ -284,7 +313,6 @@ BuiltinDecodeResult DecodeWithBuiltin(const std::wstring& path)
     if (decoded) api.freeImage(decoded);
     if (handle) api.freeHandle(handle);
     if (ctx) api.freeContext(ctx);
-    api.deinit();
     std::fclose(file);
     return result;
 }
