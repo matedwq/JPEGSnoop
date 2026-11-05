@@ -2,9 +2,9 @@ name: Windows x64 build and extraction regressions
 
 on:
   push:
-    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index]
+    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56]
   pull_request:
-    branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache]
+    branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index]
 
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.5.5a-x64
+          name: JPEGsnoopModern-1.8.6.5.6a-x64
           if-no-files-found: ignore
           path: |
             x64/Release/*.exe

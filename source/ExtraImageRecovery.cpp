@@ -13,6 +13,13 @@
 #include <memory>
 #include <vector>
 
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
+#endif
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -32,6 +39,50 @@ constexpr std::size_t kBlock = 1024 * 1024;
 constexpr std::uint64_t kObjectLimit = 128ULL * 1024 * 1024 * 1024;
 constexpr std::uint64_t kUnknownLimit = 64ULL * 1024 * 1024;
 constexpr unsigned kBoxLimit = 1000000;
+
+// These are the only possible first bytes of GIF, BMP, PSD/PSB, boxed
+// JP2/JXL, JPEG 2000 codestream and standalone raw JXL. Filtering just the
+// first byte cannot discard a valid candidate, including damaged images.
+bool MayStartExtra(unsigned char byte)
+{
+    return byte == 'G' || byte == 'B' || byte == '8' ||
+        byte == 0 || byte == 0xff;
+}
+
+std::size_t NextSignatureLead(const unsigned char* data, std::size_t start,
+                              std::size_t limit)
+{
+#if defined(_M_X64) || defined(__SSE2__)
+    const __m128i gif = _mm_set1_epi8('G');
+    const __m128i bmp = _mm_set1_epi8('B');
+    const __m128i psd = _mm_set1_epi8('8');
+    const __m128i boxed = _mm_setzero_si128();
+    const __m128i raw = _mm_set1_epi8(static_cast<char>(0xff));
+    while (start + 16 <= limit) {
+        const __m128i bytes = _mm_loadu_si128(
+            reinterpret_cast<const __m128i*>(data + start));
+        const __m128i hits = _mm_or_si128(
+            _mm_or_si128(_mm_cmpeq_epi8(bytes, gif),
+                         _mm_cmpeq_epi8(bytes, bmp)),
+            _mm_or_si128(_mm_cmpeq_epi8(bytes, psd),
+                _mm_or_si128(_mm_cmpeq_epi8(bytes, boxed),
+                             _mm_cmpeq_epi8(bytes, raw))));
+        const unsigned mask = static_cast<unsigned>(_mm_movemask_epi8(hits));
+        if (mask != 0) {
+#ifdef _MSC_VER
+            unsigned long position = 0;
+            _BitScanForward(&position, mask);
+            return start + static_cast<std::size_t>(position);
+#else
+            return start + static_cast<std::size_t>(__builtin_ctz(mask));
+#endif
+        }
+        start += 16;
+    }
+#endif
+    while (start < limit && !MayStartExtra(data[start])) ++start;
+    return start;
+}
 
 File Open(const std::wstring& path, const wchar_t* mode, int* error = nullptr)
 {
@@ -580,7 +631,13 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
         }
         const std::size_t valid = loaded == buffer.size() ? kBlock :
             (loaded >= 32 ? std::min<std::size_t>(kBlock, loaded - 31) : 0);
-        for (std::size_t i = 0; i < valid; ++i) {
+        std::size_t next = 0;
+        while (next < valid) {
+            const std::size_t i = NextSignatureLead(buffer.data(), next, valid);
+            if (i == valid) break;
+            // Advance before parsing: all existing rejection paths use
+            // continue, and overlapping candidates must remain independent.
+            next = i + 1;
             const unsigned char* p = buffer.data() + i;
             std::string candidate;
             if (p[0] == 'G' && !std::memcmp(p, "GIF8", 4)) candidate = "GIF";
@@ -657,19 +714,48 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     return !report || std::fflush(report.get()) == 0;
 }
 
+#ifdef _WIN32
+namespace {
+// Every Batch worker verifies many GIF/BMP/PSD/etc. images in sequence.
+// COM, the factory and bounded pixel scratch live only on that worker;
+// decoder/frame/converter objects remain independent for every image.
+struct ExtraWicThreadState {
+    HRESULT initialized;
+    IWICImagingFactory* factory = nullptr;
+    std::vector<BYTE> pixels;
+
+    ExtraWicThreadState() : initialized(::CoInitializeEx(NULL, COINIT_MULTITHREADED)) {}
+    ~ExtraWicThreadState() {
+        if (factory) factory->Release();
+        if (SUCCEEDED(initialized)) ::CoUninitialize();
+    }
+    IWICImagingFactory* Factory() {
+        if (!factory && (SUCCEEDED(initialized) || initialized == RPC_E_CHANGED_MODE))
+            ::CoCreateInstance(CLSID_WICImagingFactory, NULL,
+                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+        return factory;
+    }
+};
+
+ExtraWicThreadState& WicThreadState()
+{
+    static thread_local ExtraWicThreadState state;
+    return state;
+}
+} // namespace
+#endif
+
 std::string VerifyImage(const std::wstring& path)
 {
 #ifdef _WIN32
-    const HRESULT initialized = ::CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    const bool uninitialize = SUCCEEDED(initialized);
-    IWICImagingFactory* factory = nullptr;
+    ExtraWicThreadState& context = WicThreadState();
+    IWICImagingFactory* factory = context.Factory();
     IWICBitmapDecoder* decoder = nullptr;
     IWICBitmapFrameDecode* frame = nullptr;
     IWICFormatConverter* converter = nullptr;
     std::string status = "DECODE_FAILED";
     do {
-        if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, NULL,
-            CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) break;
+        if (!factory) break;
         const HRESULT created = factory->CreateDecoderFromFilename(path.c_str(),
             NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder);
         if (created == WINCODEC_ERR_COMPONENTNOTFOUND ||
@@ -689,23 +775,22 @@ std::string VerifyImage(const std::wstring& path)
             break;
         }
         const UINT stride = static_cast<UINT>(stride64);
-        const UINT rows = std::max(1u, (8u * 1024u * 1024u) / stride);
-        std::vector<BYTE> pixels(static_cast<std::size_t>(stride) * rows);
+        const UINT rows = std::min(h,
+            std::max(1u, (8u * 1024u * 1024u) / stride));
+        context.pixels.resize(static_cast<std::size_t>(stride) * rows);
         bool okay = true;
         for (UINT y = 0; y < h; y += rows) {
             const UINT take = std::min(rows, h - y);
             const WICRect rect = {0, static_cast<INT>(y),
                 static_cast<INT>(w), static_cast<INT>(take)};
             if (FAILED(converter->CopyPixels(&rect, stride, stride * take,
-                pixels.data()))) { okay = false; break; }
+                context.pixels.data()))) { okay = false; break; }
         }
         if (okay) status = "DECODE_OK";
     } while (false);
     if (converter) converter->Release();
     if (frame) frame->Release();
     if (decoder) decoder->Release();
-    if (factory) factory->Release();
-    if (uninitialize) ::CoUninitialize();
     return status;
 #else
     (void)path;

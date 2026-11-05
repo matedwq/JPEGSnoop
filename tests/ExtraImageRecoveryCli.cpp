@@ -2,6 +2,7 @@
 #include "UnifiedIndexCliSupport.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -31,6 +32,8 @@ int main(int argc, char** argv)
         std::printf("original %s %s %s %llu\n", original.c_str(),
             image.inspection.format.c_str(), image.inspection.verdict.c_str(),
             static_cast<unsigned long long>(image.inspection.sourceOffset));
+        if (std::getenv("JPEGSNOOP_TEST_VERIFY_EXPORTED_EXTRA"))
+            std::printf("verified %s\n", modernextra::VerifyImage(image.path).c_str());
         modernextra::RepairResult repaired;
         if (!modernextra::AttemptRepair(image, Wide(argv[4]), repaired,
             TestExportLimitBytes(), TestMinExportBytes())) return 3;

@@ -1,5 +1,14 @@
 // ==================================
 
+1.8.6.5.6a x64 (11/05/2026) - ALPHA: PNG/APNG chunk IO and extra-family scanner/WIC optimization
+	- Reuse validated PNG IHDR header and read stored chunk CRC directly after payload in one sequential stream pass
+	- Keep complete CRC coverage, APNG sequence handling, original bytes, automatic repair and partial extraction unchanged
+	- Use x64 SSE2 lead-byte discovery for GIF/BMP/PSD/PSB/JP2/J2K/JXL, with scalar fallback and full parsing
+	- Reuse per-worker COM/WIC factory and bounded scratch for extra formats; create fresh decoders/frames for every image
+	- Limit PNG and extra WIC scanline buffers to actual image height, avoiding 8 MiB scratch for tiny images
+	- Add 96-image GIF/BMP duplicate/decode stress test to Windows Release x64 CI; keep only EXE in artifact
+	- Stacked on user-validated 1.8.6.5.5a; private reference comparison remains mandatory before merging
+
 1.8.6.5.5a x64 (11/05/2026) - ALPHA: signature-free input fast path and adaptive signature indexing
 	- Use the shared full-file index from 512 KiB (four or more selected families), 1 MiB (three), or 8 MiB (two)
 	- Skip only auxiliary format carvers whose index is complete and has no candidate signature

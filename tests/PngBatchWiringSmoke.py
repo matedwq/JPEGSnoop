@@ -27,7 +27,7 @@ assert '<PrecompiledHeader>NotUsing</PrecompiledHeader>' in project
 assert 'safeexport::CopyRange(' in png
 assert 'info.animated && !selectApng' in png
 assert '!info.animated && !selectPng' in png
-assert 'ChunkCrc(file, pos, length, crc)' in png
+assert 'ChunkCrc(file, pos, length, crc, stored)' in png
 assert 'VerifyDefaultImage(candidatePath' in png
 
 current = source.index('if (pool.extractPng || pool.extractApng) {')

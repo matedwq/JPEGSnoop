@@ -148,7 +148,7 @@ std::uint32_t CrcUpdate(std::uint32_t crc, const unsigned char* data, std::size_
 }
 
 bool ChunkCrc(FILE* file, std::uint64_t pos, std::uint32_t length,
-	std::uint32_t& result)
+	std::uint32_t& result, unsigned char* stored = nullptr)
 {
 	if (!Seek(file, pos + 4)) return false;
 	unsigned char buffer[65536];
@@ -162,7 +162,9 @@ bool ChunkCrc(FILE* file, std::uint64_t pos, std::uint32_t length,
 		left -= amount;
 	}
 	result = crc ^ 0xFFFFFFFFu;
-	return true;
+	// The CRC field follows the chunk data. Read it sequentially while the
+	// stream is already positioned there, avoiding a seek for every chunk.
+	return !stored || std::fread(stored, 1, 4, file) == 4;
 }
 
 File OpenUnique(const std::wstring& preferred, std::wstring& actual)
@@ -218,7 +220,9 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 	bool seenFrameControl = false;
 	std::uint32_t nextSequence = 0;
 	for (unsigned count = 0; count < 1000000; ++count) {
-		if (size - pos < 12 || !ReadAt(file, pos, h, sizeof(h))) break;
+		// The first IHDR header was validated above; do not read it twice.
+		if (size - pos < 12 ||
+			(count != 0 && !ReadAt(file, pos, h, sizeof(h)))) break;
 		const std::uint32_t length = U32(h);
 		const std::uint64_t chunkBytes = static_cast<std::uint64_t>(length) + 12;
 		if (length > 0x7FFFFFFF || chunkBytes > size - pos || !TypeLooksValid(h)) {
@@ -233,8 +237,7 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 		if (crcChecks) {
 			std::uint32_t crc = 0;
 			unsigned char stored[4] = {};
-			if (!ChunkCrc(file, pos, length, crc) ||
-				!ReadAt(file, pos + 8 + length, stored, 4)) break;
+			if (!ChunkCrc(file, pos, length, crc, stored)) break;
 			if (crc != U32(stored)) {
 				++r.crcErrors;
 				if (Type(h, "fdAT")) ++r.animationDataCrcErrors;
@@ -301,8 +304,8 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 		// the header is genuine. Otherwise avoid speculative false positives.
 		std::uint32_t crc = 0;
 		unsigned char stored[4] = {};
-		if (!ChunkCrc(file, start + 8, 13, crc) ||
-			!ReadAt(file, start + 29, stored, 4) || crc != U32(stored)) {
+		if (!ChunkCrc(file, start + 8, 13, crc, stored) ||
+			crc != U32(stored)) {
 			r.verdict = "REJECTED_NO_IDAT";
 			return r;
 		}
@@ -516,7 +519,10 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 		const std::uint64_t stride64 = static_cast<std::uint64_t>(w) * 4;
 		if (!stride64 || stride64 > 8ULL * 1024 * 1024) break;
 		const UINT stride = static_cast<UINT>(stride64);
-		const UINT rows = std::max(1u, (8u * 1024u * 1024u) / stride);
+		// Never allocate 8 MiB just to decode a tiny image. The number of
+		// CopyPixels calls and the decoded bytes remain exactly the same.
+		const UINT rows = std::min(h,
+			std::max(1u, (8u * 1024u * 1024u) / stride));
 		context.pixels.resize(static_cast<std::size_t>(stride) * rows);
 		okay = true;
 		for (UINT y = 0; y < h; y += rows) {
