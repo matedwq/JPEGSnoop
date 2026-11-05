@@ -64,7 +64,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& formats,
     bool deepCheck, Statistics& stats, std::vector<Recovered>* exported,
     const modernscan::Index* signatures = nullptr,
-    std::uint64_t maxExportBytes = 0);
+    std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
 
 // WIC is tried first. If not usable, a bundled libheif codec is tried.
 // backend receives "WIC", "LIBHEIF" or "NONE" for report diagnostics.
@@ -74,6 +74,7 @@ std::string VerifyImage(const std::wstring& path, std::string* backend = nullptr
 // An underestimated size requires an explicit iloc extent beyond the box;
 // revalidate the reconstructed container and optionally decode with WIC.
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
-    RepairResult& result, std::uint64_t maxExportBytes = 0);
+    RepairResult& result, std::uint64_t maxExportBytes = 0,
+    std::uint64_t minExportBytes = 0);
 
 } // namespace modernheif

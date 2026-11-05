@@ -18,7 +18,7 @@ int main(int argc, char* argv[])
 	const auto signatures = ConfigureUnifiedIndex(input, index);
 	std::vector<modernwebp::Recovered> images;
 	if (!modernwebp::CarveFile(input, prefix, report, true, stats, &images,
-		signatures, TestExportLimitBytes())) {
+		signatures, TestExportLimitBytes(), TestMinExportBytes())) {
 		std::fprintf(stderr, "carve failed: %s\n", stats.error.c_str());
 		return 2;
 	}
@@ -32,7 +32,7 @@ int main(int argc, char* argv[])
 			image.inspection.height, image.inspection.frames, decoded.c_str());
 		modernwebp::RepairResult repair;
 		if (!modernwebp::AttemptRepair(image, repairPrefix, repair,
-			TestExportLimitBytes())) return 3;
+			TestExportLimitBytes(), TestMinExportBytes())) return 3;
 		if (repair.status == "REPAIRED" || repair.status == "REPAIRED_STRUCTURE_ONLY") {
 			const std::string repaired(repair.outputPath.begin(), repair.outputPath.end());
 			std::printf("repaired %s %s %s\n", repaired.c_str(),

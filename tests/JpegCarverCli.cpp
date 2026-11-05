@@ -21,7 +21,7 @@ int main(int argc, char** argv)
 	const std::uint64_t maxJpegBytes = argc == 5 ?
 		static_cast<std::uint64_t>(std::strtoull(argv[4], nullptr, 10)) : 0;
 	if (!modernjpeg::RecoverFile(wide(argv[1]), wide(argv[2]), wide(argv[3]),
-		stats, nullptr, signatures, maxJpegBytes)) {
+		stats, nullptr, signatures, maxJpegBytes, TestMinExportBytes())) {
 		std::fprintf(stderr, "Carver I/O failure\n");
 		return 1;
 	}

@@ -1,4 +1,4 @@
-# JPEGsnoop Modern 1.8.6.5.2a (x64, alpha test build)
+# JPEGsnoop Modern 1.8.6.5.3a (x64, alpha test build)
 
 Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://github.com/ImpulseAdventure/JPEGsnoop), with independent, complementary legacy and modern JPEG extraction engines and additional forensic image carvers.
 
@@ -16,7 +16,7 @@ Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://g
 - Adaptive signature indexing for inputs of at least 8 MiB when two or more format families are selected; otherwise the original per-format full scanners run. Index errors also fall back to the original scanners.
 - Per-input stage durations in the manifest (`index_ms`, individual carver times, JPEG times, integrity and repair), with cumulative stage timing in the final row.
 - Legacy JPEG output uses cached-span block copying when no overlay changes the bytes; the original byte-by-byte path remains for overlays, cache refills and truncated input. JPEG parsing/marker handling is unchanged.
-- Image-size export cap (200 MiB default). Extraction never modifies the source input.
+- Configurable minimum extracted file size (2048 B default) and maximum size (200 MiB default), each with selectable Bytes / KiB / MiB / GiB units. Files outside the inclusive range are skipped before writing; zero maximum is unlimited. Both bounds apply to all image carvers and automatically repaired copies. Existing Batch size settings are carried forward when possible. Extraction never modifies the source input.
 
 ## Build (Visual Studio 2022, Release x64)
 

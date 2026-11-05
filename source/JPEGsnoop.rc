@@ -524,13 +524,13 @@ BEGIN
     EDITTEXT        IDC_EDIT_FNAME,66,12,120,14,ES_AUTOHSCROLL | ES_READONLY
 END
 
-IDD_BATCHDLG DIALOGEX 0, 0, 300, 283
+IDD_BATCHDLG DIALOGEX 0, 0, 300, 332
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Batch Processing"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
 BEGIN
-    DEFPUSHBUTTON   "OK",IDOK,234,260,50,16
-    PUSHBUTTON      "Cancel",IDCANCEL,174,260,50,16
+    DEFPUSHBUTTON   "OK",IDOK,234,308,50,16
+    PUSHBUTTON      "Cancel",IDCANCEL,174,308,50,16
     CONTROL         "Process subdirectories?",IDC_CHECK_SUBDIRS,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,24,174,110,10
     LTEXT           "Input Image Directory:",IDC_STATIC,12,36,72,8
     LTEXT           "NOTE 1: Recommend for use on backup copy of files only",IDC_STATIC,6,6,186,8
@@ -548,11 +548,15 @@ BEGIN
     PUSHBUTTON      "Choose...",IDC_BTN_FORMATS,194,144,72,14
     LTEXT           "Parallel files:",IDC_STATIC,12,190,68,8
     EDITTEXT        IDC_EDIT_WORKERS,82,188,28,13,ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT           "Max export (MiB, 0=unlimited):",IDC_STATIC,119,190,120,8
-    EDITTEXT        IDC_EDIT_EXPORT_LIMIT_MB,242,188,42,13,ES_NUMBER | ES_AUTOHSCROLL
-    CONTROL         "JPEG / Image Automatic Repair (Deep check + repair)",IDC_CHECK_JPEG_AUTO_REPAIR,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,24,210,270,12
-    CONTROL         "Standalone JPEG Repair (already extracted JPG files)",IDC_CHECK_REPAIR_EXISTING,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,24,227,260,12
-    LTEXT           "Standalone: Input = JPG folder, Extracted = output root. No originals changed.",IDC_STATIC,24,244,270,9
+    LTEXT           "Minimum extracted file size:",IDC_STATIC,24,208,150,8
+    EDITTEXT        IDC_EDIT_MIN_EXPORT_VALUE,178,205,52,13,ES_NUMBER | ES_AUTOHSCROLL
+    COMBOBOX        IDC_COMBO_MIN_EXPORT_UNIT,236,204,52,92,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Maximum extracted file size (0=unlimited):",IDC_STATIC,24,227,154,8
+    EDITTEXT        IDC_EDIT_EXPORT_LIMIT_MB,178,224,52,13,ES_NUMBER | ES_AUTOHSCROLL
+    COMBOBOX        IDC_COMBO_MAX_EXPORT_UNIT,236,223,52,92,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL         "JPEG / Image Automatic Repair (Deep check + repair)",IDC_CHECK_JPEG_AUTO_REPAIR,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,24,252,270,12
+    CONTROL         "Standalone JPEG Repair (already extracted JPG files)",IDC_CHECK_REPAIR_EXISTING,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,24,270,260,12
+    LTEXT           "Standalone: Input = JPG folder, Extracted = output root. No originals changed.",IDC_STATIC,24,288,270,9
 END
 
 IDD_FORMATSELECTDLG DIALOGEX 0, 0, 220, 247
@@ -585,8 +589,8 @@ END
 //
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,8,6,552
- PRODUCTVERSION 1,8,6,552
+ FILEVERSION 1,8,6,553
+ PRODUCTVERSION 1,8,6,553
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x3L
@@ -603,12 +607,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "ImpulseAdventure"
             VALUE "FileDescription", "JPEGsnoop Modern x64 (ALPHA)"
-            VALUE "FileVersion", "1.8.6.5.2a"
-            VALUE "InternalName", "JPEGsnoop-1.8.6.5.2a.exe"
+            VALUE "FileVersion", "1.8.6.5.3a"
+            VALUE "InternalName", "JPEGsnoop-1.8.6.5.3a.exe"
             VALUE "LegalCopyright", "(c) 2017 Calvin Hass.  All rights reserved."
-            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.5.2a.exe"
+            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.5.3a.exe"
             VALUE "ProductName", "JPEGsnoop"
-            VALUE "ProductVersion", "1.8.6.5.2a"
+            VALUE "ProductVersion", "1.8.6.5.3a"
         END
     END
     BLOCK "VarFileInfo"

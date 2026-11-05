@@ -94,6 +94,10 @@ CSnoopConfig::CSnoopConfig(void)
 	strBatchRecoverFormats = _T("*");
 	nBatchWorkers = 1;
 	nBatchExportLimitMb = 200;
+	nBatchMinExportValue = 2048;
+	nBatchMinExportUnit = 0;
+	nBatchMaxExportValue = 200;
+	nBatchMaxExportUnit = 2;
 	bBatchAutoRepair = false;
 	strBatchExtensions = _T(".jpg,.jpeg");	// Default batch extension list
 
@@ -240,6 +244,14 @@ void CSnoopConfig::RegistryLoad()
 	RegistryLoadUint(_T("General\\BatchJpegExportLimitMb"), 200, nBatchExportLimitMb);
 	RegistryLoadUint(_T("General\\BatchExportLimitMb"), nBatchExportLimitMb, nBatchExportLimitMb);
 	if (nBatchExportLimitMb > 1048576) nBatchExportLimitMb = 200;
+	// Preserve the old saved MiB maximum on upgrade. New keys are independent
+	// so switching a display unit never silently multiplies an old setting.
+	RegistryLoadUint(_T("General\\BatchMinExportValue"), 2048, nBatchMinExportValue);
+	RegistryLoadUint(_T("General\\BatchMinExportUnit"), 0, nBatchMinExportUnit);
+	RegistryLoadUint(_T("General\\BatchMaxExportValue"), nBatchExportLimitMb, nBatchMaxExportValue);
+	RegistryLoadUint(_T("General\\BatchMaxExportUnit"), 2, nBatchMaxExportUnit);
+	if (nBatchMinExportUnit > 3) nBatchMinExportUnit = 0;
+	if (nBatchMaxExportUnit > 3) nBatchMaxExportUnit = 2;
 	// Independent key: a saved 1.8.5 Deep-analysis preference must NOT
 	// silently enable the new automatic repair feature after an upgrade.
 	RegistryLoadBool(_T("General\\BatchAutoRepair"), 0, bBatchAutoRepair);
@@ -294,6 +306,10 @@ void CSnoopConfig::RegistryStore()
 	RegistryStoreStr( _T("General\\BatchRecoverFormats"), strBatchRecoverFormats);
 	RegistryStoreUint(_T("General\\BatchWorkersV2"), nBatchWorkers);
 	RegistryStoreUint(_T("General\\BatchExportLimitMb"), nBatchExportLimitMb);
+	RegistryStoreUint(_T("General\\BatchMinExportValue"), nBatchMinExportValue);
+	RegistryStoreUint(_T("General\\BatchMinExportUnit"), nBatchMinExportUnit);
+	RegistryStoreUint(_T("General\\BatchMaxExportValue"), nBatchMaxExportValue);
+	RegistryStoreUint(_T("General\\BatchMaxExportUnit"), nBatchMaxExportUnit);
 	RegistryStoreBool(_T("General\\BatchAutoRepair"), bBatchAutoRepair);
 	RegistryStoreStr( _T("General\\BatchExtensions"), strBatchExtensions);
 

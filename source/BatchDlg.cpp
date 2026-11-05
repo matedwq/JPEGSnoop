@@ -23,6 +23,7 @@
 #include "JPEGsnoop.h"
 #include "BatchDlg.h"
 #include "FormatSelectDlg.h"
+#include "ExportSizeRange.h"
 
 #include <string>
 #include <vector>
@@ -106,7 +107,10 @@ CBatchDlg::CBatchDlg(CWnd* pParent /*=NULL*/)
 	, m_strDirExtract(_T(""))
 	, m_strFormats(_T("*"))
 	, m_nWorkers(1)
-	, m_nExportLimitMb(200)
+	, m_nMinExportValue(2048)
+	, m_nMaxExportValue(200)
+	, m_nMinExportUnit(modernexport::Bytes)
+	, m_nMaxExportUnit(modernexport::MiB)
 	, m_bAutoRepair(FALSE)
 	, m_bRepairExisting(FALSE)
 {
@@ -126,8 +130,10 @@ void CBatchDlg::DoDataExchange(CDataExchange* pDX)
 	DDX_Text(pDX, IDC_EDIT_FORMATS, m_strFormats);
 	DDX_Text(pDX, IDC_EDIT_WORKERS, m_nWorkers);
 	DDV_MinMaxUInt(pDX, m_nWorkers, 1, 128);
-	DDX_Text(pDX, IDC_EDIT_EXPORT_LIMIT_MB, m_nExportLimitMb);
-	DDV_MinMaxUInt(pDX, m_nExportLimitMb, 0, 1048576);
+	DDX_Text(pDX, IDC_EDIT_MIN_EXPORT_VALUE, m_nMinExportValue);
+	DDX_Text(pDX, IDC_EDIT_EXPORT_LIMIT_MB, m_nMaxExportValue);
+	DDX_CBIndex(pDX, IDC_COMBO_MIN_EXPORT_UNIT, m_nMinExportUnit);
+	DDX_CBIndex(pDX, IDC_COMBO_MAX_EXPORT_UNIT, m_nMaxExportUnit);
 	DDX_Check(pDX, IDC_CHECK_JPEG_AUTO_REPAIR, m_bAutoRepair);
 	DDX_Check(pDX, IDC_CHECK_REPAIR_EXISTING, m_bRepairExisting);
 }
@@ -141,6 +147,21 @@ BEGIN_MESSAGE_MAP(CBatchDlg, CDialog)
 	ON_BN_CLICKED(IDC_CHECK_REPAIR_EXISTING, &CBatchDlg::OnBnClickedRepairExisting)
 END_MESSAGE_MAP()
 
+BOOL CBatchDlg::OnInitDialog()
+{
+	CDialog::OnInitDialog();
+	const TCHAR* const labels[] = { _T("Bytes (B)"), _T("KiB"), _T("MiB"), _T("GiB") };
+	CComboBox* const minimum = static_cast<CComboBox*>(GetDlgItem(IDC_COMBO_MIN_EXPORT_UNIT));
+	CComboBox* const maximum = static_cast<CComboBox*>(GetDlgItem(IDC_COMBO_MAX_EXPORT_UNIT));
+	for (unsigned i = 0; i < 4; ++i) {
+		minimum->AddString(labels[i]);
+		maximum->AddString(labels[i]);
+	}
+	minimum->SetCurSel(m_nMinExportUnit);
+	maximum->SetCurSel(m_nMaxExportUnit);
+	return TRUE;
+}
+
 
 // CBatchDlg message handlers
 
@@ -151,6 +172,9 @@ void CBatchDlg::OnBnClickedRepairExisting()
 	GetDlgItem(IDC_CHECK_JPEG_AUTO_REPAIR)->EnableWindow(!m_bRepairExisting);
 	GetDlgItem(IDC_EDIT_FORMATS)->EnableWindow(!m_bRepairExisting);
 	GetDlgItem(IDC_EDIT_EXPORT_LIMIT_MB)->EnableWindow(!m_bRepairExisting);
+	GetDlgItem(IDC_EDIT_MIN_EXPORT_VALUE)->EnableWindow(!m_bRepairExisting);
+	GetDlgItem(IDC_COMBO_MIN_EXPORT_UNIT)->EnableWindow(!m_bRepairExisting);
+	GetDlgItem(IDC_COMBO_MAX_EXPORT_UNIT)->EnableWindow(!m_bRepairExisting);
 }
 
 
@@ -219,6 +243,20 @@ void CBatchDlg::OnOK()
 {
 	if (!UpdateData(TRUE))
 		return;
+	if (m_nMinExportUnit < 0 || m_nMaxExportUnit < 0 ||
+		!modernexport::ValidUnit(m_nMinExportUnit) ||
+		!modernexport::ValidUnit(m_nMaxExportUnit)) {
+		AfxMessageBox(_T("Select a valid export size unit for both limits."));
+		return;
+	}
+	const std::uint64_t minimumBytes = modernexport::ToBytes(
+		m_nMinExportValue, m_nMinExportUnit);
+	const std::uint64_t maximumBytes = modernexport::ToBytes(
+		m_nMaxExportValue, m_nMaxExportUnit);
+	if (!m_bRepairExisting && maximumBytes && minimumBytes > maximumBytes) {
+		AfxMessageBox(_T("Minimum extracted file size cannot exceed the maximum."));
+		return;
+	}
 	m_strDirSrc.Trim();
 	m_strDirDst.Trim();
 	m_strDirExtract.Trim();

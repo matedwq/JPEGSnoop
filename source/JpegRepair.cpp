@@ -1,6 +1,7 @@
 // JPEGsnoop Modern 1.8.6 - conservative JPEG stream repair.
 // GPL-2.0-or-later. Does not reconstruct lost compressed pixels.
 #include "JpegRepair.h"
+#include "ExportSizeRange.h"
 #include "JpegPerformance.h"
 
 #include <algorithm>
@@ -168,7 +169,8 @@ FILE* OpenUnique(const std::wstring& stem, const std::wstring& suffix,
 
 bool RepairExistingJpeg(const std::wstring& source,
 	const std::wstring& desiredStem, RepairResult& result,
-	const IntegrityResult* priorIntegrity, std::uint64_t maxExportBytes)
+	const IntegrityResult* priorIntegrity, std::uint64_t maxExportBytes,
+	std::uint64_t minExportBytes)
 {
 	result = RepairResult();
 	ScopedMilliseconds totalTimer(result.totalMs);
@@ -214,6 +216,12 @@ bool RepairExistingJpeg(const std::wstring& source,
 	if (insertDht && appendEoi) result.method += "+APPEND_EOI";
 	const std::uint64_t extraBytes = (insertDht ? sizeof(kStandardDht) : 0) +
 		(appendEoi ? 2 : 0);
+	if (modernexport::BelowMinimumAfterAppend(result.before.bytes,
+		extraBytes, minExportBytes)) {
+		result.status = "SKIPPED_SIZE_LIMIT";
+		result.detail = "Repaired JPEG would fall below the minimum export size";
+		return true;
+	}
 	if (maxExportBytes && (result.before.bytes > maxExportBytes ||
 		extraBytes > maxExportBytes - result.before.bytes)) {
 		result.status = "SKIPPED_SIZE_LIMIT";

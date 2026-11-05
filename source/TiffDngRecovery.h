@@ -61,7 +61,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefixTiff,
 	bool selectTiff, bool selectDng, bool deepCheck, Statistics& stats,
 	std::vector<Recovered>* exported,
 	const modernscan::Index* signatures = nullptr,
-	std::uint64_t maxExportBytes = 0);
+	std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
 
 // Native Windows WIC generally supports TIFF. DNG requires a codec;
 // missing decode support is reported, never silently marked DECODE_OK.
@@ -71,6 +71,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 // Conservative repair: remove one impossible trailing NextIFD link in a
 // separate copy, structurally reparse, then optionally decode pixels.
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
-	RepairResult& result, std::uint64_t maxExportBytes = 0);
+	RepairResult& result, std::uint64_t maxExportBytes = 0,
+	std::uint64_t minExportBytes = 0);
 
 } // namespace moderntiff

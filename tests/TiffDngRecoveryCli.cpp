@@ -23,7 +23,7 @@ int main(int argc, char* argv[])
 	std::vector<moderntiff::Recovered> images;
 	if (!moderntiff::CarveFile(input, tiffPrefix, dngPrefix, report,
 		argv[6][0] == '1', argv[7][0] == '1', true, stats, &images,
-		signatures, TestExportLimitBytes())) {
+		signatures, TestExportLimitBytes(), TestMinExportBytes())) {
 		std::fprintf(stderr, "carve failed: %s\n", stats.error.c_str());
 		return 2;
 	}
@@ -34,7 +34,7 @@ int main(int argc, char* argv[])
 			i.dng ? "DNG" : "TIFF", i.verdict.c_str(), i.width, i.height);
 		moderntiff::RepairResult fix;
 		if (!moderntiff::AttemptRepair(image, repaired, fix,
-			TestExportLimitBytes())) return 3;
+			TestExportLimitBytes(), TestMinExportBytes())) return 3;
 		if (fix.status == "REPAIRED" || fix.status == "REPAIRED_STRUCTURE_ONLY") {
 			const std::string pathFixed(fix.outputPath.begin(), fix.outputPath.end());
 			std::printf("repaired %s %s %s\n", pathFixed.c_str(),

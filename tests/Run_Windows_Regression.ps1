@@ -23,6 +23,7 @@ function Compile-Carver([string] $name, [string[]] $sources,
 }
 
 Compile-Carver 'safe_export' @('tests\SafeExportSmoke.cpp')
+Compile-Carver 'export_size_range' @('tests\ExportSizeRangeSmoke.cpp')
 Compile-Carver 'legacy_export_span' @('tests\JpegLegacyExportSpanSmoke.cpp')
 Compile-Carver 'legacy_scan_fast' @('tests\JpegLegacyScanFastSmoke.cpp')
 Compile-Carver 'legacy_signature_search' @('tests\JpegLegacySignatureSearchSmoke.cpp')
@@ -72,6 +73,7 @@ function Run-Test([string] $command, [string[]] $arguments = @()) {
 }
 
 Run-Test (Join-Path $bin 'safe_export.exe')
+Run-Test (Join-Path $bin 'export_size_range.exe')
 Run-Test (Join-Path $bin 'legacy_export_span.exe')
 Run-Test (Join-Path $bin 'legacy_scan_fast.exe')
 Run-Test (Join-Path $bin 'legacy_signature_search.exe')

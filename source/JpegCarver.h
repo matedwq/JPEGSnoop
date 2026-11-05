@@ -37,7 +37,8 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 	const std::wstring& reportFile, Statistics& statistics,
 	std::vector<std::wstring>* exportedPaths = nullptr,
 	const modernscan::Index* signatures = nullptr,
-	std::uint64_t maxJpegBytes = 0); // 0 = unlimited, including existing CLI callers.
+	std::uint64_t maxJpegBytes = 0,
+	std::uint64_t minJpegBytes = 0); // Zero bounds retain all prior CLI behavior.
 
 bool HasAvx2();
 

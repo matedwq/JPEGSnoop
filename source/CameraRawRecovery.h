@@ -60,7 +60,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& selectedFormats,
     bool deepCheck, Statistics& stats, std::vector<Recovered>* exported,
     const modernscan::Index* signatures = nullptr,
-    std::uint64_t maxExportBytes = 0);
+    std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
 
 // WIC checks pixel decoding when a camera RAW codec is installed.
 // CODEC_UNAVAILABLE is distinct from an invalid file.
@@ -69,6 +69,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width, unsigned heigh
 // Repair a proven dangling TIFF NextIFD pointer or truncated RAF raw-data
 // length in a separate, revalidated copy. Never synthesize missing pixels.
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
-    RepairResult& result, std::uint64_t maxExportBytes = 0);
+    RepairResult& result, std::uint64_t maxExportBytes = 0,
+    std::uint64_t minExportBytes = 0);
 
 } // namespace modernraw

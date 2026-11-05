@@ -786,7 +786,8 @@ BOOL CJPEGsnoopCore::DoAnalyzeOffset(CString strFname)
 //
 void CJPEGsnoopCore::DoBatchFileProcess(unsigned nFileInd,bool bWriteLog,bool bExtractAll,
 	CString strExtractRoot,CString strRecoverFormats,unsigned uniqueRecoveryId,
-	std::vector<CString>* exportedPaths,std::uint64_t maxJpegBytes)
+	std::vector<CString>* exportedPaths,std::uint64_t maxJpegBytes,
+	std::uint64_t minJpegBytes)
 {
 	m_legacyStages = modernjpeg::LegacyStageTimings();
 	m_legacyOversizeSkipped = 0;
@@ -874,7 +875,7 @@ void CJPEGsnoopCore::DoBatchFileProcess(unsigned nFileInd,bool bWriteLog,bool bE
 		bool		bDhtAviInsert		= false;
 		CString		strOutPath			= _T("");	// unused
 			
-		DoExtractEmbeddedJPEG(strInputFname,strExportFname,bOverlayEn,bForceSoi,bForceEoi,bIgnoreEoi,bExtractAllEn,bDhtAviInsert,strOutPath,exportedPaths,maxJpegBytes);
+		DoExtractEmbeddedJPEG(strInputFname,strExportFname,bOverlayEn,bForceSoi,bForceEoi,bIgnoreEoi,bExtractAllEn,bDhtAviInsert,strOutPath,exportedPaths,maxJpegBytes,minJpegBytes);
 	}
 
 
@@ -952,7 +953,8 @@ void CJPEGsnoopCore::DoExtractEmbeddedJPEGCmdLine()
 void CJPEGsnoopCore::DoExtractEmbeddedJPEG(CString strInputFname,CString strOutputFname,
 											bool bOverlayEn,bool bForceSoi,bool bForceEoi,bool bIgnoreEoi,bool bExtractAllEn,bool bDhtAviInsert,
 											CString strOutPath,std::vector<CString>* exportedPaths,
-											std::uint64_t maxJpegBytes)
+											std::uint64_t maxJpegBytes,
+											std::uint64_t minJpegBytes)
 {
 	unsigned int	nFileSize = 0;
 	BOOL			bRet;
@@ -1097,7 +1099,9 @@ void CJPEGsnoopCore::DoExtractEmbeddedJPEG(CString strInputFname,CString strOutp
 				const std::uint64_t jpegEnd = m_pJfifDec->GetPosEmbedEnd();
 				const bool exceedsExportLimit = maxJpegBytes &&
 					jpegEnd >= jpegStart && jpegEnd - jpegStart > maxJpegBytes;
-				if (exceedsExportLimit) {
+				const bool belowExportMinimum = minJpegBytes &&
+					jpegEnd >= jpegStart && jpegEnd - jpegStart < minJpegBytes;
+				if (exceedsExportLimit || belowExportMinimum) {
 					++m_legacyOversizeSkipped;
 					// Keep searching subsequent JPEG signatures. No partial JPEG is written.
 				} else if (m_lFileSize > 0xFFFFFFFFULL) {

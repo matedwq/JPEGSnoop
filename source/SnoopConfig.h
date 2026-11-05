@@ -128,6 +128,10 @@ public:
 	CString		strBatchRecoverFormats;	// '*' or selected image extensions
 	unsigned		nBatchWorkers;			// Worker count for the modern carving engine
 	unsigned		nBatchExportLimitMb;	// Shared format limit; 0 = unlimited, default 200 MiB
+	unsigned		nBatchMinExportValue;	// Default 2048 bytes
+	unsigned		nBatchMinExportUnit;	// 0=B, 1=KiB, 2=MiB, 3=GiB
+	unsigned		nBatchMaxExportValue;	// Default 200 MiB
+	unsigned		nBatchMaxExportUnit;	// 0=B, 1=KiB, 2=MiB, 3=GiB
 	bool		bBatchAutoRepair;	// Check and attempt repair of every exported JPEG
 	CString		strBatchExtensions;		// Extension list for batch processing (eg. ".jpg,.jpeg")
 

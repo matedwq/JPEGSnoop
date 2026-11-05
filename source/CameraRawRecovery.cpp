@@ -2,6 +2,7 @@
 // PEF/SRW/CR3 forensic extraction. Copyright (C) 2026 contributors.
 // GPL-2.0-or-later. No previous-format decoder is called or modified here.
 #include "CameraRawRecovery.h"
+#include "ExportSizeRange.h"
 #include "SafeExport.h"
 
 #include <algorithm>
@@ -530,7 +531,8 @@ bool Enabled(const std::vector<std::string>& types, const std::string& format)
 bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& selectedFormats,
     bool /*deepCheck*/, Statistics& stats, std::vector<Recovered>* exported,
-    const modernscan::Index* signatures, std::uint64_t maxExportBytes)
+    const modernscan::Index* signatures, std::uint64_t maxExportBytes,
+    std::uint64_t minExportBytes)
 {
     stats = Statistics();
     File scan = Open(input, L"rb"), probe = Open(input, L"rb");
@@ -585,12 +587,13 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
                 ++stats.rejected;
                 continue;
             }
-            if (maxExportBytes && info.bytes > maxExportBytes) {
+            if (modernexport::OutsideRange(info.bytes, minExportBytes, maxExportBytes)) {
                 ++stats.skippedSize;
                 if (report) std::fprintf(report.get(),
-                    "SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu limit=%llu\n",
+                    "SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu min=%llu max=%llu\n",
                     info.format.c_str(), static_cast<unsigned long long>(at),
                     static_cast<unsigned long long>(info.bytes),
+                    static_cast<unsigned long long>(minExportBytes),
                     static_cast<unsigned long long>(maxExportBytes));
                 continue;
             }
@@ -698,13 +701,19 @@ std::string VerifyImage(const std::wstring& path, unsigned width, unsigned heigh
 }
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
-                   RepairResult& repair, std::uint64_t maxExportBytes)
+                   RepairResult& repair, std::uint64_t maxExportBytes,
+                   std::uint64_t minExportBytes)
 {
     repair = RepairResult();
     const Inspection& info = original.inspection;
     if (maxExportBytes && info.bytes > maxExportBytes) {
         repair.status = "SKIPPED_SIZE_LIMIT";
         repair.detail = "Repaired camera RAW would exceed the batch export limit";
+        return true;
+    }
+    if (modernexport::BelowMinimum(info.bytes, minExportBytes)) {
+        repair.status = "SKIPPED_SIZE_LIMIT";
+        repair.detail = "Repaired camera RAW would fall below the minimum export size";
         return true;
     }
     if (info.format == "RAF" && info.invalidRafLength) {

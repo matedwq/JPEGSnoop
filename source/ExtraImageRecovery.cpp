@@ -1,6 +1,7 @@
 // JPEGsnoop Modern 1.8.6.4.6.6 - independent image-family carver.
 // GPL-2.0-or-later. Legacy JPEG, PNG, WebP, TIFF and RAW code is unchanged.
 #include "ExtraImageRecovery.h"
+#include "ExportSizeRange.h"
 #include "SafeExport.h"
 
 #include <algorithm>
@@ -535,7 +536,8 @@ Inspection Inspect(const Reader& r, const std::string& format, bool standalone)
 bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& formats,
     Statistics& stats, std::vector<Recovered>* exported,
-    const modernscan::Index* signatures, std::uint64_t maxExportBytes)
+    const modernscan::Index* signatures, std::uint64_t maxExportBytes,
+    std::uint64_t minExportBytes)
 {
     stats = Statistics();
     File scan = Open(input, L"rb"), probe = Open(input, L"rb");
@@ -602,13 +604,14 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
                 ++stats.rejected;
                 continue;
             }
-            if (maxExportBytes && info.bytes > maxExportBytes) {
+            if (modernexport::OutsideRange(info.bytes, minExportBytes, maxExportBytes)) {
                 ++stats.skippedSize;
                 if (report) std::fprintf(report.get(),
-                    "SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu limit=%llu\n",
+                    "SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu min=%llu max=%llu\n",
                     info.format.c_str(),
                     static_cast<unsigned long long>(base + i),
                     static_cast<unsigned long long>(info.bytes),
+                    static_cast<unsigned long long>(minExportBytes),
                     static_cast<unsigned long long>(maxExportBytes));
                 continue;
             }
@@ -711,7 +714,8 @@ std::string VerifyImage(const std::wstring& path)
 }
 
 bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
-    RepairResult& result, std::uint64_t maxExportBytes)
+    RepairResult& result, std::uint64_t maxExportBytes,
+    std::uint64_t minExportBytes)
 {
     result = RepairResult();
     if (!input.inspection.repairable) return true;
@@ -721,6 +725,12 @@ bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
         appendBytes > maxExportBytes - originalBytes)) {
         result.status = "SKIPPED_SIZE_LIMIT";
         result.detail = "Repaired extra image would exceed the batch export limit";
+        return true;
+    }
+    if (modernexport::BelowMinimumAfterAppend(originalBytes, appendBytes,
+        minExportBytes)) {
+        result.status = "SKIPPED_SIZE_LIMIT";
+        result.detail = "Repaired extra image would fall below the minimum export size";
         return true;
     }
     File source = Open(input.path, L"rb");

@@ -1,5 +1,11 @@
 // ==================================
 
+1.8.6.5.3a x64 (11/05/2026) - ALPHA: configurable minimum and maximum extracted-file sizes
+	- Minimum 2048 bytes (default), maximum 200 MiB (default), independent B / KiB / MiB / GiB controls
+	- Apply both bounds before extraction and automatic repair across JPEG and all other image engines
+	- Add exact-boundary and skipped-output Windows regression tests; preserve all source files
+	- Stacked on unmerged alpha 1.8.6.5.2a; not a stable production release
+
 1.8.6.5.2a x64 (11/05/2026) - ALPHA: cached-span legacy JPEG export
 	- Test build; never replace the stable 1.8.6.5.2 without reference parity
 	- Preserve original legacy marker search, parsing and overlay processing

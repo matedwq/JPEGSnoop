@@ -2,6 +2,7 @@
 // Copyright (C) 2026 JPEGsnoop Modern contributors.
 // Licensed under GPL-2.0-or-later (same as the upstream JPEGsnoop project).
 #include "JpegCarver.h"
+#include "ExportSizeRange.h"
 #include "JpegPerformance.h"
 #include "SafeExport.h"
 
@@ -279,7 +280,7 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 	const std::wstring& reportFile, Statistics& stats,
 	std::vector<std::wstring>* exportedPaths,
 	const modernscan::Index* signatures,
-	std::uint64_t maxJpegBytes)
+	std::uint64_t maxJpegBytes, std::uint64_t minJpegBytes)
 {
 	stats = Statistics();
 	ScopedMilliseconds totalTimer(stats.totalMs);
@@ -346,12 +347,14 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 					const std::uint64_t partialLimit = 8ULL * 1024 * 1024 * 1024;
 					const bool capped = !complete && image.end - offset > partialLimit;
 					if (capped) image.end = offset + partialLimit;
-					if (maxJpegBytes && image.end - offset > maxJpegBytes) {
+					if (modernexport::OutsideRange(image.end - offset,
+						minJpegBytes, maxJpegBytes)) {
 						++stats.skippedSize;
 						std::fprintf(report.get(),
-							"SKIPPED_JPG_SIZE_LIMIT start=%llu bytes=%llu limit=%llu\n",
+							"SKIPPED_JPG_SIZE_LIMIT start=%llu bytes=%llu min=%llu max=%llu\n",
 							static_cast<unsigned long long>(offset),
 							static_cast<unsigned long long>(image.end - offset),
+							static_cast<unsigned long long>(minJpegBytes),
 							static_cast<unsigned long long>(maxJpegBytes));
 						++pos;
 						continue; // Continue seeking JPEGs; never write a truncated copy.

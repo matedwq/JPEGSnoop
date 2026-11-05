@@ -127,6 +127,9 @@
 #define IDC_CHECK_JPEG_AUTO_REPAIR      1139
 #define IDC_CHECK_REPAIR_EXISTING       1140
 #define IDC_EDIT_EXPORT_LIMIT_MB        1141
+#define IDC_EDIT_MIN_EXPORT_VALUE       1142
+#define IDC_COMBO_MIN_EXPORT_UNIT       1143
+#define IDC_COMBO_MAX_EXPORT_UNIT       1144
 #define ID_CANCEL_EDIT_CNTR             32768
 #define ID_TOOLS_DECODE                 32771
 #define ID_FILE_OFFSET                  32772

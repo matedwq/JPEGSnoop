@@ -23,7 +23,7 @@ def image_bytes(fmt):
     return out.getvalue()
 
 
-def carve(cli, kind, source, target, limit):
+def carve(cli, kind, source, target, limit, minimum=0):
     target.mkdir()
     fix = target / "fix"
     fix.mkdir()
@@ -43,6 +43,7 @@ def carve(cli, kind, source, target, limit):
     }
     env = os.environ.copy()
     env["JPEGSNOOP_TEST_EXPORT_LIMIT_BYTES"] = str(limit)
+    env["JPEGSNOOP_TEST_EXPORT_MIN_BYTES"] = str(minimum)
     result = subprocess.run(commands[kind], capture_output=True,
                             text=True, check=True, env=env)
     originals = [Path(line.split(" ", 2)[1]).read_bytes()
@@ -80,7 +81,14 @@ def main(paths):
             assert "SKIPPED_SIZE_LIMIT" in report, (kind, "skip not reported")
             assert "SkippedBySizeLimit=1" in report, (kind, "skip count")
             assert not list((parent / "blocked").rglob("*.export.*")), kind
-            print(f"{kind.upper()}: no limit/exact match; oversize skipped before output")
+            exact_min, _ = carve(cli, kind, source, parent / "min_exact", 0, len(sample))
+            assert exact_min == [sample], (kind, "min exact", len(exact_min))
+            too_small, report = carve(cli, kind, source, parent / "min_blocked", 0, len(sample)+1)
+            assert too_small == [], (kind, "below minimum retained", len(too_small))
+            assert "SKIPPED_SIZE_LIMIT" in report, (kind, "min skip not reported")
+            assert "SkippedBySizeLimit=1" in report, (kind, "min skip count")
+            assert not list((parent / "min_blocked").rglob("*.export.*")), kind
+            print(f"{kind.upper()}: exact bytes; both upper and lower bounds enforced before output")
 
 
 if __name__ == "__main__":

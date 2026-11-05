@@ -25,7 +25,7 @@ int main(int argc, char** argv)
     const auto signatures = ConfigureUnifiedIndex(input, index);
     std::vector<modernraw::Recovered> outputs;
     if (!modernraw::CarveFile(input, prefix, log, formats, true, stats, &outputs,
-        signatures, TestExportLimitBytes())) {
+        signatures, TestExportLimitBytes(), TestMinExportBytes())) {
         std::fprintf(stderr, "RAW carving failed: %s\n", stats.error.c_str());
         return 1;
     }
@@ -36,7 +36,7 @@ int main(int argc, char** argv)
             static_cast<unsigned long long>(entry.inspection.sourceOffset));
         modernraw::RepairResult result;
         if (!modernraw::AttemptRepair(entry, repairPrefix, result,
-            TestExportLimitBytes())) return 3;
+            TestExportLimitBytes(), TestMinExportBytes())) return 3;
         if (!result.outputPath.empty()) {
             const std::string recovered(result.outputPath.begin(), result.outputPath.end());
             std::printf("repaired %s %s %s\n", recovered.c_str(),

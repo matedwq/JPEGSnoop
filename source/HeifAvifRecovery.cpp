@@ -3,6 +3,7 @@
 // not decode AV1/HEVC bitstreams. Copyright (C) 2026 contributors.
 // GPL-2.0-or-later. Earlier image decoders are unchanged.
 #include "HeifAvifRecovery.h"
+#include "ExportSizeRange.h"
 #include "SafeExport.h"
 #include "HeifBuiltinDecoder.h"
 
@@ -439,7 +440,8 @@ bool Selected(const std::vector<std::string>& formats, const std::string& format
 bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& formats,
     bool /*deepCheck*/, Statistics& stats, std::vector<Recovered>* exported,
-    const modernscan::Index* signatures, std::uint64_t maxExportBytes)
+    const modernscan::Index* signatures, std::uint64_t maxExportBytes,
+    std::uint64_t minExportBytes)
 {
     stats = Statistics();
     File scan = Open(input, L"rb"), probe = Open(input, L"rb");
@@ -481,13 +483,14 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
                 ++stats.rejected;
                 continue;
             }
-            if (maxExportBytes && info.bytes > maxExportBytes) {
+            if (modernexport::OutsideRange(info.bytes, minExportBytes, maxExportBytes)) {
                 ++stats.skippedSize;
                 if (report) std::fprintf(report.get(),
-                    "SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu limit=%llu\n",
+                    "SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu min=%llu max=%llu\n",
                     info.format.c_str(),
                     static_cast<unsigned long long>(base + i),
                     static_cast<unsigned long long>(info.bytes),
+                    static_cast<unsigned long long>(minExportBytes),
                     static_cast<unsigned long long>(maxExportBytes));
                 continue;
             }
@@ -600,7 +603,8 @@ std::string VerifyImage(const std::wstring& path, std::string* backend)
 }
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
-                   RepairResult& result, std::uint64_t maxExportBytes)
+                   RepairResult& result, std::uint64_t maxExportBytes,
+                   std::uint64_t minExportBytes)
 {
     result = RepairResult();
     const Inspection& info = original.inspection;
@@ -619,6 +623,11 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
     if (maxExportBytes && fixedLength > maxExportBytes) {
         result.status = "SKIPPED_SIZE_LIMIT";
         result.detail = "Repaired HEIF/AVIF would exceed the batch export limit";
+        return true;
+    }
+    if (modernexport::BelowMinimum(fixedLength, minExportBytes)) {
+        result.status = "SKIPPED_SIZE_LIMIT";
+        result.detail = "Repaired HEIF/AVIF would fall below the minimum export size";
         return true;
     }
     const std::uint64_t corrected = fixedLength - boxStart;

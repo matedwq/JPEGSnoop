@@ -21,7 +21,8 @@ int main(int argc, char** argv)
     const auto signatures = ConfigureUnifiedIndex(Wide(argv[1]), index);
     std::vector<modernextra::Recovered> recovered;
     if (!modernextra::CarveFile(Wide(argv[1]), Wide(argv[2]), Wide(argv[3]),
-        formats, stats, &recovered, signatures, TestExportLimitBytes())) {
+        formats, stats, &recovered, signatures, TestExportLimitBytes(),
+        TestMinExportBytes())) {
         std::fprintf(stderr, "%s\n", stats.error.c_str());
         return 1;
     }
@@ -32,7 +33,7 @@ int main(int argc, char** argv)
             static_cast<unsigned long long>(image.inspection.sourceOffset));
         modernextra::RepairResult repaired;
         if (!modernextra::AttemptRepair(image, Wide(argv[4]), repaired,
-            TestExportLimitBytes())) return 3;
+            TestExportLimitBytes(), TestMinExportBytes())) return 3;
         if (!repaired.outputPath.empty()) {
             const std::string fixed(repaired.outputPath.begin(),
                 repaired.outputPath.end());

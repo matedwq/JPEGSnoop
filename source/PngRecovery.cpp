@@ -2,6 +2,7 @@
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
 // PNG (Third Edition): https://www.w3.org/TR/png/
 #include "PngRecovery.h"
+#include "ExportSizeRange.h"
 #include "SafeExport.h"
 
 #include <algorithm>
@@ -342,7 +343,8 @@ bool DeleteCandidate(const std::wstring& path)
 bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 	const std::wstring& reportFile, bool selectPng, bool selectApng,
 	bool deepCheck, Statistics& stats, std::vector<Recovered>* exported,
-	const modernscan::Index* signatures, std::uint64_t maxExportBytes)
+	const modernscan::Index* signatures, std::uint64_t maxExportBytes,
+	std::uint64_t minExportBytes)
 {
 	stats = Statistics();
 	File scan = Open(source, L"rb");
@@ -397,13 +399,14 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 				++stats.rejected;
 				continue;
 			}
-			if (maxExportBytes && info.bytes > maxExportBytes) {
+			if (modernexport::OutsideRange(info.bytes, minExportBytes, maxExportBytes)) {
 				++stats.skippedSize;
 				if (report) std::fprintf(report.get(),
-					"SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu limit=%llu\n",
+					"SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu min=%llu max=%llu\n",
 					info.animated ? "APNG" : "PNG",
 					static_cast<unsigned long long>(absolute),
 					static_cast<unsigned long long>(info.bytes),
+					static_cast<unsigned long long>(minExportBytes),
 					static_cast<unsigned long long>(maxExportBytes));
 				continue;
 			}
@@ -510,7 +513,8 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 }
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
-	RepairResult& result, std::uint64_t maxExportBytes)
+	RepairResult& result, std::uint64_t maxExportBytes,
+	std::uint64_t minExportBytes)
 {
 	result = RepairResult();
 	const Inspection& initial = original.inspection;
@@ -526,6 +530,12 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		return true;
 	}
 	const std::uint64_t repairExtra = addIend ? 12 : 0;
+	if (modernexport::BelowMinimumAfterAppend(initial.bytes, repairExtra,
+		minExportBytes)) {
+		result.status = "SKIPPED_SIZE_LIMIT";
+		result.detail = "Repaired PNG/APNG would fall below the minimum export size";
+		return true;
+	}
 	if (maxExportBytes && (initial.bytes > maxExportBytes ||
 		repairExtra > maxExportBytes - initial.bytes)) {
 		result.status = "SKIPPED_SIZE_LIMIT";

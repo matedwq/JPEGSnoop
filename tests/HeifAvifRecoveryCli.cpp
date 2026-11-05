@@ -21,7 +21,8 @@ int main(int argc, char** argv)
     const auto signatures = ConfigureUnifiedIndex(Wide(argv[1]), index);
     std::vector<modernheif::Recovered> outputs;
     if (!modernheif::CarveFile(Wide(argv[1]), Wide(argv[2]), Wide(argv[3]),
-        formats, true, stats, &outputs, signatures, TestExportLimitBytes())) {
+        formats, true, stats, &outputs, signatures, TestExportLimitBytes(),
+        TestMinExportBytes())) {
         std::fprintf(stderr, "%s\n", stats.error.c_str());
         return 1;
     }
@@ -32,7 +33,7 @@ int main(int argc, char** argv)
             static_cast<unsigned long long>(entry.inspection.sourceOffset));
         modernheif::RepairResult repair;
         if (!modernheif::AttemptRepair(entry, Wide(argv[4]), repair,
-            TestExportLimitBytes())) return 3;
+            TestExportLimitBytes(), TestMinExportBytes())) return 3;
         if (!repair.outputPath.empty()) {
             const std::string fixed(repair.outputPath.begin(), repair.outputPath.end());
             std::printf("repaired %s %s %s\n", fixed.c_str(),

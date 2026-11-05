@@ -47,6 +47,7 @@ public:
 
 protected:
 	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
+	virtual BOOL OnInitDialog();
 	virtual void OnOK();
 
 	DECLARE_MESSAGE_MAP()
@@ -64,7 +65,10 @@ public:
 	CString			m_strDirExtract;
 	CString			m_strFormats;
 	UINT			m_nWorkers;
-	UINT			m_nExportLimitMb;
+	UINT			m_nMinExportValue;
+	UINT			m_nMaxExportValue;
+	int				m_nMinExportUnit;
+	int				m_nMaxExportUnit;
 	BOOL			m_bAutoRepair;
 	BOOL			m_bRepairExisting;
 };

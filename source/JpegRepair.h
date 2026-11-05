@@ -28,6 +28,7 @@ struct RepairResult {
 bool RepairExistingJpeg(const std::wstring& source,
 	const std::wstring& desiredStem, RepairResult& report,
 	const IntegrityResult* priorIntegrity = nullptr,
-	std::uint64_t maxExportBytes = 0);
+	std::uint64_t maxExportBytes = 0,
+	std::uint64_t minExportBytes = 0);
 
 } // namespace modernjpeg

@@ -18,7 +18,7 @@ int main(int argc, char** argv)
 	std::vector<modernpng::Recovered> originals;
 	if (!modernpng::CarveFile(wide(argv[1]), wide(argv[2]), wide(argv[3]),
 		argv[5][0] == '1', argv[6][0] == '1', true, stats, &originals,
-		signatures, TestExportLimitBytes())) {
+		signatures, TestExportLimitBytes(), TestMinExportBytes())) {
 		std::fprintf(stderr, "Error: %s\n", stats.error.c_str());
 		return 1;
 	}
@@ -35,7 +35,7 @@ int main(int argc, char** argv)
 		const std::wstring prefix = wide(argv[4]) +
 			entry.path.substr(entry.path.find_last_of(L"/\\") + 1);
 		if (!modernpng::AttemptRepair(entry, prefix, repair,
-			TestExportLimitBytes())) return 3;
+			TestExportLimitBytes(), TestMinExportBytes())) return 3;
 		if (repair.status == "REPAIRED") {
 			const std::string restored(repair.outputPath.begin(), repair.outputPath.end());
 			std::printf("repaired %s %s\n", restored.c_str(), repair.method.c_str());

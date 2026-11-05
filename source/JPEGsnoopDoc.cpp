@@ -36,6 +36,7 @@
 #include "HeifAvifRecovery.h" // Independent HEIC/HEIF/AVIF ISO BMFF module.
 #include "ExtraImageRecovery.h" // GIF/BMP/PSD/PSB/JPEG 2000/JPEG XL module.
 #include "UnifiedSignatureScanner.h" // Shared conservative candidate index.
+#include "ExportSizeRange.h"
 #include <memory>
 #include <exception>
 #include <atomic>
@@ -589,7 +590,8 @@ struct BatchWorkerContext
 	CString formats;
 	bool recurse;
 	unsigned workers;
-	unsigned maxExportMb;
+	std::uint64_t minExportBytes;
+	std::uint64_t maxExportBytes;
 	bool autoRepair;
 	bool repairExisting;
 };
@@ -811,7 +813,12 @@ struct BatchPool
 
 std::uint64_t ExportLimitBytes(const BatchPool& pool)
 {
-	return static_cast<std::uint64_t>(pool.job.maxExportMb) * 1024ULL * 1024ULL;
+	return pool.job.maxExportBytes;
+}
+
+std::uint64_t ExportMinBytes(const BatchPool& pool)
+{
+	return pool.job.minExportBytes;
 }
 
 // Index construction itself reads the whole input once. For a small file or
@@ -1178,7 +1185,7 @@ void InspectAndRepairPng(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernpng::AttemptRepair(image, (LPCTSTR)stem, repair,
-				ExportLimitBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool))) {
 				MarkBatchFileError(perf, _T("PNG repair"), CString(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1241,7 +1248,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernwebp::AttemptRepair(image, (LPCTSTR)stem, repair,
-				ExportLimitBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool))) {
 				MarkBatchFileError(perf, _T("WebP repair"), CString(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1308,7 +1315,7 @@ void InspectAndRepairTiffDng(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!moderntiff::AttemptRepair(image, (LPCTSTR)stem, repair,
-				ExportLimitBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool))) {
 				MarkBatchFileError(perf, _T("TIFF/DNG repair"), CString(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1373,7 +1380,7 @@ void InspectAndRepairCameraRaw(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernraw::AttemptRepair(image, (LPCTSTR)stem, repair,
-				ExportLimitBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool))) {
 				MarkBatchFileError(perf, _T("RAW repair"), CString(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1439,7 +1446,7 @@ void InspectAndRepairHeifAvif(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernheif::AttemptRepair(image, (LPCTSTR)stem, repair,
-				ExportLimitBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool))) {
 				MarkBatchFileError(perf, _T("HEIF/AVIF repair"), CString(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1499,7 +1506,7 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernextra::AttemptRepair(image, (LPCTSTR)stem, repaired,
-				ExportLimitBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool))) {
 				MarkBatchFileError(perf, _T("Extra image repair"), CString(repaired.detail.c_str()));
 				++pool.failures;
 			}
@@ -1534,7 +1541,7 @@ modernjpeg::RepairResult TryAutoRepair(BatchPool& pool,
 	BuildBatchDirectoryPath(stem + _T(".jpg"));
 	modernjpeg::RepairResult repair;
 	if (!modernjpeg::RepairExistingJpeg((LPCTSTR)exported, (LPCTSTR)stem,
-		repair, &inspection, ExportLimitBytes(pool)))
+		repair, &inspection, ExportLimitBytes(pool), ExportMinBytes(pool)))
 		++pool.failures;
 	if (repair.status == "SKIPPED_SIZE_LIMIT") ++pool.repairedSizeSkipped;
 	// The recovery report refers to the extracted JPEG, NOT the raw disk
@@ -1751,6 +1758,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			}
 			measure.perf.inputBytes = static_cast<std::uint64_t>(status.m_size);
 			const std::uint64_t exportLimitBytes = ExportLimitBytes(pool);
+			const std::uint64_t minExportBytes = ExportMinBytes(pool);
 			if (pool.job.repairExisting) {
 				CString stem;
 				stem.Format(_T("%s\\JPG_RECOVERED\\%08u_%s.recovered.export"),
@@ -1832,7 +1840,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					modernjpeg::ScopedMilliseconds timer(measure.perf.modernMs);
 					if (!modernjpeg::RecoverFile((LPCTSTR)file, (LPCTSTR)prefix,
 						(LPCTSTR)modernLog, stats, &modernOutputs, signatureHints,
-						exportLimitBytes)) {
+						exportLimitBytes, minExportBytes)) {
 						MarkBatchFileError(measure.perf, _T("Modern JPEG"),
 							CString(stats.error.c_str()));
 						++pool.failures;
@@ -1867,7 +1875,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					legacyDecoder->SetBatchSingleFile(file, modernLog);
 					legacyDecoder->DoBatchFileProcess(0, false, pool.extractJpg,
 						pool.job.extractDirectory, pool.job.formats, index,
-						&legacyOutputs, exportLimitBytes);
+						&legacyOutputs, exportLimitBytes, minExportBytes);
 				}
 				measure.perf.legacyFiles = static_cast<unsigned>(legacyOutputs.size());
 				measure.perf.skippedLegacy = legacyDecoder->GetLegacySizeLimitSkipped();
@@ -1903,7 +1911,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				if (!modernpng::CarveFile((LPCTSTR)file, (LPCTSTR)pngPrefix,
 					std::wstring(), pool.extractPng, pool.extractApng,
 					pool.job.autoRepair, pngStats, &pngOutputs, signatureHints,
-					exportLimitBytes)) {
+					exportLimitBytes, minExportBytes)) {
 					MarkBatchFileError(measure.perf, _T("PNG/APNG"),
 						CString(pngStats.error.c_str()));
 					++pool.failures;
@@ -1936,7 +1944,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				modernjpeg::ScopedMilliseconds timer(measure.perf.webpMs);
 				if (!modernwebp::CarveFile((LPCTSTR)file, (LPCTSTR)webpPrefix,
 					std::wstring(), pool.job.autoRepair, webpStats, &webpOutputs,
-					signatureHints, exportLimitBytes)) {
+					signatureHints, exportLimitBytes, minExportBytes)) {
 					MarkBatchFileError(measure.perf, _T("WebP"),
 						CString(webpStats.error.c_str()));
 					++pool.failures;
@@ -1972,7 +1980,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					(LPCTSTR)dngPrefix, std::wstring(),
 					pool.extractTiff, pool.extractDng,
 					pool.job.autoRepair, tiffStats, &tiffOutputs, signatureHints,
-					exportLimitBytes)) {
+					exportLimitBytes, minExportBytes)) {
 					MarkBatchFileError(measure.perf, _T("TIFF/DNG"),
 						CString(tiffStats.error.c_str()));
 					++pool.failures;
@@ -2010,7 +2018,8 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				modernjpeg::ScopedMilliseconds timer(measure.perf.rawMs);
 				if (!modernraw::CarveFile((LPCTSTR)file, (LPCTSTR)rawPrefix,
 					std::wstring(), pool.rawFormats, pool.job.autoRepair,
-					rawStats, &rawOutputs, signatureHints, exportLimitBytes)) {
+					rawStats, &rawOutputs, signatureHints, exportLimitBytes,
+					minExportBytes)) {
 					MarkBatchFileError(measure.perf, _T("Camera RAW"),
 						CString(rawStats.error.c_str()));
 					++pool.failures;
@@ -2043,7 +2052,8 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				modernjpeg::ScopedMilliseconds timer(measure.perf.heifMs);
 				if (!modernheif::CarveFile((LPCTSTR)file, (LPCTSTR)heifPrefix,
 					std::wstring(), pool.heifFormats, pool.job.autoRepair,
-					heifStats, &heifOutputs, signatureHints, exportLimitBytes)) {
+					heifStats, &heifOutputs, signatureHints, exportLimitBytes,
+					minExportBytes)) {
 					MarkBatchFileError(measure.perf, _T("HEIC/HEIF/AVIF"),
 						CString(heifStats.error.c_str()));
 					++pool.failures;
@@ -2077,7 +2087,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				modernjpeg::ScopedMilliseconds timer(measure.perf.extraMs);
 				if (!modernextra::CarveFile((LPCTSTR)file, (LPCTSTR)extraPrefix,
 					std::wstring(), pool.extraFormats, extraStats, &extraOutputs,
-					signatureHints, exportLimitBytes)) {
+					signatureHints, exportLimitBytes, minExportBytes)) {
 					MarkBatchFileError(measure.perf, _T("Additional images"),
 						CString(extraStats.error.c_str()));
 					++pool.failures;
@@ -2740,8 +2750,9 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 		if (!job->repairExisting) {
 			CString exportLimitSummary;
 			exportLimitSummary.Format(
-				_T("Export size limit: %u MiB (0=unlimited); skipped oversized candidates: modern JPEG %I64u, legacy JPEG %I64u, other images %I64u, repaired copies %I64u"),
-				job->maxExportMb,
+				_T("Export size range: minimum %I64u bytes, maximum %I64u bytes (0=unlimited); skipped outside range: modern JPEG %I64u, legacy JPEG %I64u, other images %I64u, repaired copies %I64u"),
+				static_cast<unsigned __int64>(job->minExportBytes),
+				static_cast<unsigned __int64>(job->maxExportBytes),
 				static_cast<unsigned __int64>(pool.jpegSizeSkippedModern.load()),
 				static_cast<unsigned __int64>(pool.jpegSizeSkippedLegacy.load()),
 				static_cast<unsigned __int64>(pool.otherSizeSkipped.load()),
@@ -2887,7 +2898,10 @@ void CJPEGsnoopDoc::DoBatchProcess(CString strBatchDir,bool bRecSubdir,bool bExt
 	myBatchDlg.m_strDirExtract = m_pAppConfig->strBatchExtractOutput;
 	myBatchDlg.m_strFormats = m_pAppConfig->strBatchRecoverFormats;
 	myBatchDlg.m_nWorkers = m_pAppConfig->nBatchWorkers;
-	myBatchDlg.m_nExportLimitMb = m_pAppConfig->nBatchExportLimitMb;
+	myBatchDlg.m_nMinExportValue = m_pAppConfig->nBatchMinExportValue;
+	myBatchDlg.m_nMinExportUnit = static_cast<int>(m_pAppConfig->nBatchMinExportUnit);
+	myBatchDlg.m_nMaxExportValue = m_pAppConfig->nBatchMaxExportValue;
+	myBatchDlg.m_nMaxExportUnit = static_cast<int>(m_pAppConfig->nBatchMaxExportUnit);
 	myBatchDlg.m_bAutoRepair = m_pAppConfig->bBatchAutoRepair ? TRUE : FALSE;
 	myBatchDlg.m_bExtractAll = TRUE;
 	if (myBatchDlg.DoModal() != IDOK)
@@ -2898,7 +2912,12 @@ void CJPEGsnoopDoc::DoBatchProcess(CString strBatchDir,bool bRecSubdir,bool bExt
 	m_pAppConfig->strBatchExtractOutput = myBatchDlg.m_strDirExtract;
 	m_pAppConfig->strBatchRecoverFormats = myBatchDlg.m_strFormats;
 	m_pAppConfig->nBatchWorkers = myBatchDlg.m_nWorkers;
-	m_pAppConfig->nBatchExportLimitMb = myBatchDlg.m_nExportLimitMb;
+	m_pAppConfig->nBatchMinExportValue = myBatchDlg.m_nMinExportValue;
+	m_pAppConfig->nBatchMinExportUnit = myBatchDlg.m_nMinExportUnit;
+	m_pAppConfig->nBatchMaxExportValue = myBatchDlg.m_nMaxExportValue;
+	m_pAppConfig->nBatchMaxExportUnit = myBatchDlg.m_nMaxExportUnit;
+	if (myBatchDlg.m_nMaxExportUnit == modernexport::MiB)
+		m_pAppConfig->nBatchExportLimitMb = myBatchDlg.m_nMaxExportValue;
 	m_pAppConfig->bBatchAutoRepair = myBatchDlg.m_bAutoRepair != FALSE;
 	m_pAppConfig->Dirty(true);
 
@@ -2911,7 +2930,10 @@ void CJPEGsnoopDoc::DoBatchProcess(CString strBatchDir,bool bRecSubdir,bool bExt
 	job->formats = myBatchDlg.m_strFormats;
 	job->recurse = (myBatchDlg.m_bProcessSubdir != 0);
 	job->workers = myBatchDlg.m_nWorkers;
-	job->maxExportMb = myBatchDlg.m_nExportLimitMb;
+	job->minExportBytes = modernexport::ToBytes(myBatchDlg.m_nMinExportValue,
+		myBatchDlg.m_nMinExportUnit);
+	job->maxExportBytes = modernexport::ToBytes(myBatchDlg.m_nMaxExportValue,
+		myBatchDlg.m_nMaxExportUnit);
 	job->autoRepair = myBatchDlg.m_bAutoRepair != FALSE;
 	job->repairExisting = myBatchDlg.m_bRepairExisting != FALSE;
 	if (job->repairExisting) job->autoRepair = false;

@@ -25,7 +25,11 @@ assert '#define VERSION_STR _T("' in code("source/snoop.h")
 assert 'MENUITEM "Stop Batch Process",           ID_FILE_STOPBATCHPROCESS' in resources
 assert 'ID_FILE_STOPBATCHPROCESS        32887' in ids
 assert 'IDC_EDIT_EXPORT_LIMIT_MB        1141' in ids
-assert '"Max export (MiB, 0=unlimited):"' in resources
+assert '"Minimum extracted file size:"' in resources
+assert '"Maximum extracted file size (0=unlimited):"' in resources
+assert 'IDC_EDIT_MIN_EXPORT_VALUE' in ids
+assert 'IDC_COMBO_MIN_EXPORT_UNIT' in ids
+assert 'IDC_COMBO_MAX_EXPORT_UNIT' in ids
 assert 'ON_COMMAND(ID_FILE_STOPBATCHPROCESS' in frame
 assert 'ON_UPDATE_COMMAND_UI(ID_FILE_STOPBATCHPROCESS' in frame
 assert 'nID != ID_APP_ABOUT && nID != ID_FILE_STOPBATCHPROCESS' in frame
@@ -40,19 +44,28 @@ assert doc.count('pool.job.stopRequested && pool.job.stopRequested->load()') >= 
 assert 'children.Join();' in doc
 assert 'completedSummaryFiles = pool.finished.load()' in doc
 
-assert 'm_nExportLimitMb(200)' in dlg
-assert 'DDX_Text(pDX, IDC_EDIT_EXPORT_LIMIT_MB, m_nExportLimitMb)' in dlg
-assert 'DDV_MinMaxUInt(pDX, m_nExportLimitMb, 0, 1048576)' in dlg
+assert 'm_nMinExportValue(2048)' in dlg
+assert 'm_nMinExportUnit(modernexport::Bytes)' in dlg
+assert 'm_nMaxExportValue(200)' in dlg
+assert 'm_nMaxExportUnit(modernexport::MiB)' in dlg
+assert 'DDX_Text(pDX, IDC_EDIT_MIN_EXPORT_VALUE, m_nMinExportValue)' in dlg
+assert 'DDX_Text(pDX, IDC_EDIT_EXPORT_LIMIT_MB, m_nMaxExportValue)' in dlg
+assert 'DDX_CBIndex(pDX, IDC_COMBO_MIN_EXPORT_UNIT, m_nMinExportUnit)' in dlg
+assert 'DDX_CBIndex(pDX, IDC_COMBO_MAX_EXPORT_UNIT, m_nMaxExportUnit)' in dlg
 assert 'GetDlgItem(IDC_EDIT_EXPORT_LIMIT_MB)->EnableWindow(!m_bRepairExisting)' in dlg
 assert 'nBatchExportLimitMb = 200;' in config
+assert 'nBatchMinExportValue = 2048;' in config
+assert 'nBatchMaxExportUnit = 2;' in config
 assert 'RegistryLoadUint(_T("General\\\\BatchJpegExportLimitMb"), 200' in config
 assert 'RegistryStoreUint(_T("General\\\\BatchExportLimitMb")' in config
-assert 'm_pAppConfig->nBatchExportLimitMb = myBatchDlg.m_nExportLimitMb' in doc
-assert 'static_cast<std::uint64_t>(pool.job.maxExportMb) * 1024ULL * 1024ULL' in doc
+assert 'm_pAppConfig->nBatchMinExportValue = myBatchDlg.m_nMinExportValue' in doc
+assert 'm_pAppConfig->nBatchMaxExportValue = myBatchDlg.m_nMaxExportValue' in doc
+assert 'modernexport::ToBytes(myBatchDlg.m_nMinExportValue' in doc
+assert 'modernexport::ToBytes(myBatchDlg.m_nMaxExportValue' in doc
 assert 'modernOutputs, signatureHints,' in doc or '&modernOutputs, signatureHints,' in doc
-assert '&legacyOutputs, exportLimitBytes' in doc
+assert '&legacyOutputs, exportLimitBytes, minExportBytes' in doc
 
-assert 'image.end - offset > maxJpegBytes' in modern
+assert 'modernexport::OutsideRange(image.end - offset' in modern
 assert 'SKIPPED_JPG_SIZE_LIMIT' in modern
 assert modern.index('SKIPPED_JPG_SIZE_LIMIT') < modern.index('CopyRange(probe.get(), dest')
 assert 'const bool exceedsExportLimit = maxJpegBytes' in legacy
@@ -63,11 +76,11 @@ assert 'repairedSizeSkipped' in doc
 for module in ('PngRecovery', 'WebpRecovery', 'TiffDngRecovery',
                'CameraRawRecovery', 'HeifAvifRecovery', 'ExtraImageRecovery'):
     contents = code('source/' + module + '.cpp')
-    assert 'maxExportBytes && info.bytes > maxExportBytes' in contents
+    assert 'modernexport::OutsideRange(info.bytes, minExportBytes, maxExportBytes)' in contents
     assert 'SKIPPED_SIZE_LIMIT' in contents
     assert 'SkippedBySizeLimit=' in contents
     assert 'maxExportBytes' in code('source/' + module + '.h')
 assert 'Repaired JPEG would exceed the batch export limit' in code('source/JpegRepair.cpp')
 assert 'CString modernLog = pool.job.logDirectory + relative + _T("_report.txt")' in doc
 assert '#endif // Experimental unified_signature_report.csv disabled in 1.8.6.5.' in doc
-print("Batch Stop: menu/UI/atomic workers; 200 MiB cap across image engines and repairs; TXT/CSV policy preserved")
+print("Batch Stop: workers/stop; 2048 B min and 200 MiB max across all engines; compact reports preserved")

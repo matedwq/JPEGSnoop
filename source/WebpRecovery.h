@@ -58,7 +58,7 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 	const std::wstring& reportFile, bool deepCheck, Statistics& stats,
 	std::vector<Recovered>* exported,
 	const modernscan::Index* signatures = nullptr,
-	std::uint64_t maxExportBytes = 0);
+	std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
 
 // Release x64 statically links Google's libwebp to decode every animation
 // frame, with no system codec dependency. Other builds may fall back to WIC.
@@ -69,6 +69,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 // Repair only RIFF length and an absent odd-byte chunk pad; never rewrite
 // compressed VP8/VP8L payload. Originals are preserved.
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
-	RepairResult& result, std::uint64_t maxExportBytes = 0);
+	RepairResult& result, std::uint64_t maxExportBytes = 0,
+	std::uint64_t minExportBytes = 0);
 
 }  // namespace modernwebp

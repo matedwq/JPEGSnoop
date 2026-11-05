@@ -67,7 +67,7 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 	const std::wstring& reportFile, bool selectPng, bool selectApng,
 	bool deepCheck, Statistics& stats, std::vector<Recovered>* output,
 	const modernscan::Index* signatures = nullptr,
-	std::uint64_t maxExportBytes = 0);
+	std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
 
 // WIC decodes the default PNG image completely on Windows. APNG animation
 // frames receive structural/CRC checks; WIC does not verify every frame.
@@ -77,6 +77,7 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 // Lossless-only attempts: correct CRC metadata and/or append an absent IEND.
 // Never modify source files; verify a new candidate before keeping it.
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
-	RepairResult& result, std::uint64_t maxExportBytes = 0);
+	RepairResult& result, std::uint64_t maxExportBytes = 0,
+	std::uint64_t minExportBytes = 0);
 
 } // namespace modernpng

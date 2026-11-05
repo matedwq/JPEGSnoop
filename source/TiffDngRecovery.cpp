@@ -2,6 +2,7 @@
 // References: TIFF 6.0, Adobe DNG 1.7.1, LibTIFF BigTIFF design.
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
 #include "TiffDngRecovery.h"
+#include "ExportSizeRange.h"
 #include "SafeExport.h"
 
 #include <algorithm>
@@ -388,7 +389,8 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefixTiff,
 	const std::wstring& outputPrefixDng, const std::wstring& reportFile,
 	bool selectTiff, bool selectDng, bool deepCheck, Statistics& stats,
 	std::vector<Recovered>* exported,
-	const modernscan::Index* signatures, std::uint64_t maxExportBytes)
+	const modernscan::Index* signatures, std::uint64_t maxExportBytes,
+	std::uint64_t minExportBytes)
 {
 	stats = Statistics();
 	File scan = Open(input, L"rb");
@@ -436,13 +438,14 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefixTiff,
 				++stats.rejected;
 				continue;
 			}
-			if (maxExportBytes && info.bytes > maxExportBytes) {
+			if (modernexport::OutsideRange(info.bytes, minExportBytes, maxExportBytes)) {
 				++stats.skippedSize;
 				if (report) std::fprintf(report.get(),
-					"SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu limit=%llu\n",
+					"SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu min=%llu max=%llu\n",
 					info.dng ? "DNG" : "TIFF",
 					static_cast<unsigned long long>(offset),
 					static_cast<unsigned long long>(info.bytes),
+					static_cast<unsigned long long>(minExportBytes),
 					static_cast<unsigned long long>(maxExportBytes));
 				continue;
 			}
@@ -555,7 +558,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 
 bool AttemptRepair(const Recovered& original,
 	const std::wstring& outputPrefix, RepairResult& result,
-	std::uint64_t maxExportBytes)
+	std::uint64_t maxExportBytes, std::uint64_t minExportBytes)
 {
 	result = RepairResult();
 	const Inspection& info = original.inspection;
@@ -567,6 +570,11 @@ bool AttemptRepair(const Recovered& original,
 	if (maxExportBytes && info.bytes > maxExportBytes) {
 		result.status = "SKIPPED_SIZE_LIMIT";
 		result.detail = "Repaired TIFF/DNG would exceed the batch export limit";
+		return true;
+	}
+	if (modernexport::BelowMinimum(info.bytes, minExportBytes)) {
+		result.status = "SKIPPED_SIZE_LIMIT";
+		result.detail = "Repaired TIFF/DNG would fall below the minimum export size";
 		return true;
 	}
 	File source = Open(original.path, L"rb");

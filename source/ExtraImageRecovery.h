@@ -51,7 +51,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& formats,
     Statistics& stats, std::vector<Recovered>* exported,
     const modernscan::Index* signatures = nullptr,
-    std::uint64_t maxExportBytes = 0);
+    std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
 
 // WIC check of the first frame, when a matching Windows codec is installed.
 std::string VerifyImage(const std::wstring& path);
@@ -59,6 +59,7 @@ std::string VerifyImage(const std::wstring& path);
 // Only changes an unambiguous BMP size header or appends a missing GIF trailer.
 // The original is always kept, and the copy must pass a structural recheck.
 bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
-    RepairResult& result, std::uint64_t maxExportBytes = 0);
+    RepairResult& result, std::uint64_t maxExportBytes = 0,
+    std::uint64_t minExportBytes = 0);
 
 } // namespace modernextra

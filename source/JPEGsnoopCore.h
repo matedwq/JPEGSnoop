@@ -68,7 +68,8 @@ public:
 							CString strExtractRoot=CString(),CString strRecoverFormats=_T("*"),
 							unsigned uniqueRecoveryId=0xFFFFFFFFu,
 							std::vector<CString>* exportedPaths=NULL,
-							std::uint64_t maxJpegBytes=0);
+							std::uint64_t maxJpegBytes=0,
+							std::uint64_t minJpegBytes=0);
 	CString			GetBatchFileInfo(unsigned nFileInd);
 
 	void			BuildDirPath(CString strPath);
@@ -76,7 +77,8 @@ public:
 	void			DoExtractEmbeddedJPEG(CString strInputFname,CString strOutputFname,
 							bool bOverlayEn,bool bForceSoi,bool bForceEoi,bool bIgnoreEoi,bool bExtractAllEn,bool bDhtAviInsert,
 							CString strOutPath,std::vector<CString>* exportedPaths=NULL,
-							std::uint64_t maxJpegBytes=0);
+							std::uint64_t maxJpegBytes=0,
+							std::uint64_t minJpegBytes=0);
 
 
 	// Accessor wrappers for CjfifDecode

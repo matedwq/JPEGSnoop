@@ -15,6 +15,12 @@ inline std::uint64_t TestExportLimitBytes()
     return requested ? static_cast<std::uint64_t>(std::strtoull(requested, nullptr, 10)) : 0;
 }
 
+inline std::uint64_t TestMinExportBytes()
+{
+    const char* requested = std::getenv("JPEGSNOOP_TEST_EXPORT_MIN_BYTES");
+    return requested ? static_cast<std::uint64_t>(std::strtoull(requested, nullptr, 10)) : 0;
+}
+
 inline const modernscan::Index* ConfigureUnifiedIndex(
     const std::wstring& path, modernscan::Index& index)
 {
