@@ -82,6 +82,7 @@ Run-Test (Join-Path $bin 'legacy_dht_bounds.exe')
 # unittest.TestCase. Python 3.12 returns exit code 5 for zero discovered
 # unittest tests despite those assertions passing; run each script directly.
 foreach ($name in @('BatchCompactReportsSmoke.py',
+                    'BatchIntegrityTimingSmoke.py',
                     'BuildVersionSmoke.py',
                     'BatchPerformancePhase2Smoke.py',
                     'BatchReliabilityWiringSmoke.py',
@@ -104,6 +105,7 @@ foreach ($name in @('BatchCompactReportsSmoke.py',
     Run-Test 'python' @((Join-Path $root ('tests\' + $name)))
 }
 Run-Test 'python' @((Join-Path $root 'tests\JpegExportLimitRealSmoke.py'), (Join-Path $bin 'jpeg.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\PngWicCacheRealSmoke.py'), (Join-Path $bin 'png.exe'))
 foreach ($item in @(@('png', 'PngRecoveryRealSmoke.py'),
                    @('tiff', 'TiffDngRecoveryRealSmoke.py'),
                    @('raw', 'CameraRawRecoveryRealSmoke.py'),

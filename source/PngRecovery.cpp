@@ -461,20 +461,50 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 	return !report || std::fflush(report.get()) == 0;
 }
 
+#ifdef _WIN32
+namespace {
+// A Batch worker checks many PNGs in sequence. Keep its COM apartment, WIC
+// factory and bounded scanline buffer alive for the lifetime of that thread.
+// The decoder, frame and converter are still created per image: their state
+// must never be shared between distinct exported files or worker threads.
+struct PngWicThreadState {
+	HRESULT initialized;
+	IWICImagingFactory* factory = nullptr;
+	std::vector<BYTE> pixels;
+
+	PngWicThreadState() : initialized(::CoInitializeEx(NULL, COINIT_MULTITHREADED)) {}
+	~PngWicThreadState() {
+		if (factory) factory->Release();
+		if (SUCCEEDED(initialized)) ::CoUninitialize();
+	}
+	IWICImagingFactory* Factory() {
+		if (!factory && (SUCCEEDED(initialized) || initialized == RPC_E_CHANGED_MODE))
+			::CoCreateInstance(CLSID_WICImagingFactory, NULL,
+				CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+		return factory;
+	}
+};
+
+PngWicThreadState& WicThreadState()
+{
+	static thread_local PngWicThreadState state;
+	return state;
+}
+} // namespace
+#endif
+
 bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 	unsigned height, std::string& detail)
 {
 #ifdef _WIN32
-	const HRESULT initialized = ::CoInitializeEx(NULL, COINIT_MULTITHREADED);
-	const bool uninitialize = SUCCEEDED(initialized);
-	IWICImagingFactory* factory = nullptr;
+	PngWicThreadState& context = WicThreadState();
+	IWICImagingFactory* factory = context.Factory();
 	IWICBitmapDecoder* decoder = nullptr;
 	IWICBitmapFrameDecode* frame = nullptr;
 	IWICFormatConverter* converter = nullptr;
 	bool okay = false;
 	do {
-		if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, NULL,
-			CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) break;
+		if (!factory) break;
 		if (FAILED(factory->CreateDecoderFromFilename(file.c_str(), NULL,
 			GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder))) break;
 		if (FAILED(decoder->GetFrame(0, &frame))) break;
@@ -487,12 +517,13 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 		if (!stride64 || stride64 > 8ULL * 1024 * 1024) break;
 		const UINT stride = static_cast<UINT>(stride64);
 		const UINT rows = std::max(1u, (8u * 1024u * 1024u) / stride);
-		std::vector<BYTE> pixels(static_cast<std::size_t>(stride) * rows);
+		context.pixels.resize(static_cast<std::size_t>(stride) * rows);
 		okay = true;
 		for (UINT y = 0; y < h; y += rows) {
 			const UINT count = std::min(rows, h - y);
 			WICRect rect = {0, static_cast<INT>(y), static_cast<INT>(w), static_cast<INT>(count)};
-			if (FAILED(converter->CopyPixels(&rect, stride, stride * count, pixels.data()))) {
+			if (FAILED(converter->CopyPixels(&rect, stride, stride * count,
+				context.pixels.data()))) {
 				okay = false;
 				break;
 			}
@@ -501,8 +532,6 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 	if (converter) converter->Release();
 	if (frame) frame->Release();
 	if (decoder) decoder->Release();
-	if (factory) factory->Release();
-	if (uninitialize) ::CoUninitialize();
 	detail = okay ? "WIC default image fully decoded" : "WIC default image decode failed/unsupported";
 	return okay;
 #else

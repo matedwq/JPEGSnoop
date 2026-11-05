@@ -763,6 +763,13 @@ struct BatchPool
 	double legacyLogMs;
 	std::uint64_t legacySignatureSkipBytes;
 	double integrityMs;
+	double jpegIntegrityMs;
+	double pngIntegrityMs;
+	double webpIntegrityMs;
+	double tiffIntegrityMs;
+	double rawIntegrityMs;
+	double heifIntegrityMs;
+	double extraIntegrityMs;
 	double repairMs;
 
 	BatchPool(BatchWorkerContext& owner, CJPEGsnoopCore& core)
@@ -795,7 +802,10 @@ struct BatchPool
 		  tiffMs(0), rawMs(0), heifMs(0), extraMs(0),
 		  legacyInitialMs(0), legacySearchMs(0),
 		  legacyParseMs(0), legacyExportMs(0), legacyLogMs(0),
-		  legacySignatureSkipBytes(0), integrityMs(0), repairMs(0) {}
+		  legacySignatureSkipBytes(0), integrityMs(0),
+		  jpegIntegrityMs(0), pngIntegrityMs(0), webpIntegrityMs(0),
+		  tiffIntegrityMs(0), rawIntegrityMs(0), heifIntegrityMs(0),
+		  extraIntegrityMs(0), repairMs(0) {}
 	~BatchPool() {
 		if (integrityReport) std::fclose(integrityReport);
 		if (recoveryReport) std::fclose(recoveryReport);
@@ -924,6 +934,13 @@ struct BatchPerformance
 	std::uint64_t legacyParseCalls = 0;
 	std::uint64_t legacySignatureSkipBytes = 0;
 	double integrityMs = 0;
+	double jpegIntegrityMs = 0;
+	double pngIntegrityMs = 0;
+	double webpIntegrityMs = 0;
+	double tiffIntegrityMs = 0;
+	double rawIntegrityMs = 0;
+	double heifIntegrityMs = 0;
+	double extraIntegrityMs = 0;
 	double structureMs = 0;
 	double wicMs = 0;
 	double repairMs = 0;
@@ -977,6 +994,13 @@ void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
 	pool.legacyLogMs += perf.legacyLogMs;
 	pool.legacySignatureSkipBytes += perf.legacySignatureSkipBytes;
 	pool.integrityMs += perf.integrityMs;
+	pool.jpegIntegrityMs += perf.jpegIntegrityMs;
+	pool.pngIntegrityMs += perf.pngIntegrityMs;
+	pool.webpIntegrityMs += perf.webpIntegrityMs;
+	pool.tiffIntegrityMs += perf.tiffIntegrityMs;
+	pool.rawIntegrityMs += perf.rawIntegrityMs;
+	pool.heifIntegrityMs += perf.heifIntegrityMs;
+	pool.extraIntegrityMs += perf.extraIntegrityMs;
 	pool.repairMs += perf.repairMs;
 	pool.manifestInputBytes += perf.inputBytes;
 	pool.manifestSkippedPng += perf.skippedPng;
@@ -1024,7 +1048,14 @@ void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
 			std::to_string(perf.heifMs) + "," +
 			std::to_string(perf.extraMs) + "," +
 			std::to_string(perf.integrityMs) + "," +
-			std::to_string(perf.repairMs) + "\r\n";
+			std::to_string(perf.repairMs) + "," +
+			std::to_string(perf.jpegIntegrityMs) + "," +
+			std::to_string(perf.pngIntegrityMs) + "," +
+			std::to_string(perf.webpIntegrityMs) + "," +
+			std::to_string(perf.tiffIntegrityMs) + "," +
+			std::to_string(perf.rawIntegrityMs) + "," +
+			std::to_string(perf.heifIntegrityMs) + "," +
+			std::to_string(perf.extraIntegrityMs) + "\r\n";
 		if (std::fwrite(row.data(), 1, row.size(), pool.manifestReport) != row.size() ||
 			(++pool.manifestRowsWritten % 128 == 0 &&
 			std::fflush(pool.manifestReport) != 0)) ++pool.failures;
@@ -1142,6 +1173,25 @@ void RecordRepair(BatchPool& pool, const CString& source,
 
 // Independent PNG/APNG integrity and repair reporting. JPEG's existing
 // recovery/integrity CSV format and behavior are not modified.
+// Every integrity decode contributes to the existing total AND its own
+// format column in the one-file Batch manifest. These are elapsed timings
+// summed across workers, not additional work and not global wall time.
+struct ScopedBatchIntegrity
+{
+	double& total;
+	double& family;
+	modernjpeg::PerfClock::time_point start;
+	ScopedBatchIntegrity(double& totalMs, double& familyMs)
+		: total(totalMs), family(familyMs), start(modernjpeg::PerfClock::now()) {}
+	~ScopedBatchIntegrity() {
+		const double duration = modernjpeg::ElapsedMilliseconds(start);
+		total += duration;
+		family += duration;
+	}
+	ScopedBatchIntegrity(const ScopedBatchIntegrity&) = delete;
+	ScopedBatchIntegrity& operator=(const ScopedBatchIntegrity&) = delete;
+};
+
 void RecordPng(BatchPool& pool, const CString& source,
 	const modernpng::Recovered& image, const std::string& decode,
 	const modernpng::RepairResult& repair)
@@ -1171,7 +1221,7 @@ void InspectAndRepairPng(BatchPool& pool,
 	std::string decodeDetail;
 	bool decoded = false;
 	{
-		modernjpeg::ScopedMilliseconds timer(perf.integrityMs);
+		ScopedBatchIntegrity timer(perf.integrityMs, perf.pngIntegrityMs);
 		decoded = modernpng::VerifyDefaultImage(image.path,
 			image.inspection.width, image.inspection.height, decodeDetail);
 	}
@@ -1233,7 +1283,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 	++pool.webpChecked;
 	std::string decoded;
 	{
-		modernjpeg::ScopedMilliseconds timer(perf.integrityMs);
+		ScopedBatchIntegrity timer(perf.integrityMs, perf.webpIntegrityMs);
 		decoded = modernwebp::VerifyImage(image.path,
 			image.inspection.width, image.inspection.height,
 			image.inspection.animated, image.inspection.frames);
@@ -1300,7 +1350,7 @@ void InspectAndRepairTiffDng(BatchPool& pool,
 	++pool.tiffChecked;
 	std::string decoded;
 	{
-		modernjpeg::ScopedMilliseconds timer(perf.integrityMs);
+		ScopedBatchIntegrity timer(perf.integrityMs, perf.tiffIntegrityMs);
 		decoded = moderntiff::VerifyImage(image.path,
 			image.inspection.width, image.inspection.height);
 	}
@@ -1365,7 +1415,7 @@ void InspectAndRepairCameraRaw(BatchPool& pool,
 	++pool.rawChecked;
 	std::string decoded;
 	{
-		modernjpeg::ScopedMilliseconds timer(perf.integrityMs);
+		ScopedBatchIntegrity timer(perf.integrityMs, perf.rawIntegrityMs);
 		decoded = modernraw::VerifyImage(image.path,
 			image.inspection.width, image.inspection.height);
 	}
@@ -1432,7 +1482,7 @@ void InspectAndRepairHeifAvif(BatchPool& pool,
 	std::string decoded;
 	std::string decodeBackend;
 	{
-		modernjpeg::ScopedMilliseconds timer(perf.integrityMs);
+		ScopedBatchIntegrity timer(perf.integrityMs, perf.heifIntegrityMs);
 		decoded = modernheif::VerifyImage(image.path, &decodeBackend);
 	}
 	modernheif::RepairResult repair;
@@ -1492,7 +1542,7 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 	++pool.extraChecked;
 	std::string decoded;
 	{
-		modernjpeg::ScopedMilliseconds timer(perf.integrityMs);
+		ScopedBatchIntegrity timer(perf.integrityMs, perf.extraIntegrityMs);
 		decoded = modernextra::VerifyImage(image.path);
 	}
 	modernextra::RepairResult repaired;
@@ -1557,7 +1607,7 @@ void InspectAndRepair(BatchPool& pool,
 {
 	modernjpeg::IntegrityResult inspection;
 	{
-		modernjpeg::ScopedMilliseconds timer(perf.integrityMs);
+		ScopedBatchIntegrity timer(perf.integrityMs, perf.jpegIntegrityMs);
 		inspection = CheckRecoveredJpeg(pool, source, exported);
 	}
 	++perf.checked;
@@ -2198,7 +2248,14 @@ void FinishBatchManifest(BatchPool& pool, bool stopped, double wallMs)
 		std::to_string(pool.heifMs) + "," +
 		std::to_string(pool.extraMs) + "," +
 		std::to_string(pool.integrityMs) + "," +
-		std::to_string(pool.repairMs) + "\r\n";
+		std::to_string(pool.repairMs) + "," +
+		std::to_string(pool.jpegIntegrityMs) + "," +
+		std::to_string(pool.pngIntegrityMs) + "," +
+		std::to_string(pool.webpIntegrityMs) + "," +
+		std::to_string(pool.tiffIntegrityMs) + "," +
+		std::to_string(pool.rawIntegrityMs) + "," +
+		std::to_string(pool.heifIntegrityMs) + "," +
+		std::to_string(pool.extraIntegrityMs) + "\r\n";
 	if (std::fwrite(row.data(), 1, row.size(), pool.manifestReport) != row.size() ||
 		std::fflush(pool.manifestReport) != 0) ++pool.failures;
 }
@@ -2660,7 +2717,9 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 				"skipped_tiff,skipped_raw,skipped_heif,skipped_extra,"
 				"skipped_repair,file_wall_ms,index_mode,index_ms,modern_ms,"
 				"legacy_ms,png_ms,webp_ms,tiff_ms,raw_ms,heif_ms,extra_ms,"
-				"integrity_ms,repair_ms\r\n";
+				"integrity_ms,repair_ms,jpeg_integrity_ms,png_integrity_ms,"
+				"webp_integrity_ms,tiff_integrity_ms,raw_integrity_ms,"
+				"heif_integrity_ms,extra_integrity_ms\r\n";
 			if (std::fwrite(bom, 1, 3, pool.manifestReport) != 3 ||
 				std::fwrite(header, 1, std::strlen(header), pool.manifestReport) !=
 				std::strlen(header) || std::fflush(pool.manifestReport) != 0)

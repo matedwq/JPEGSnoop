@@ -1,5 +1,12 @@
 // ==================================
 
+1.8.6.5.4a x64 (11/05/2026) - ALPHA: per-format integrity profiling and PNG WIC resource reuse
+	- Append seven measured integrity stage durations to the single Batch manifest
+	- Cache COM initialization, WIC factory and bounded pixel scratch per PNG Batch worker thread
+	- Decode every image independently; retain all original and repaired output bytes and names
+	- Add Windows WIC verification test of 96 identical PNGs, without deduplication
+	- Alpha on top of unmerged 1.8.6.5.3a, pending private reference comparisons
+
 1.8.6.5.3a x64 (11/05/2026) - ALPHA: configurable minimum and maximum extracted-file sizes
 	- Minimum 2048 bytes (default), maximum 200 MiB (default), independent B / KiB / MiB / GiB controls
 	- Apply both bounds before extraction and automatic repair across JPEG and all other image engines

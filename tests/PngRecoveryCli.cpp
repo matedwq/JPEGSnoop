@@ -2,6 +2,7 @@
 #include "../source/PngRecovery.h"
 #include "UnifiedIndexCliSupport.h"
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,13 @@ int main(int argc, char** argv)
 		static_cast<unsigned long long>(stats.partial),
 		static_cast<unsigned long long>(stats.rejected));
 	for (const auto& entry : originals) {
+		if (std::getenv("JPEGSNOOP_TEST_VERIFY_EXPORTED_PNG")) {
+			std::string decodeDetail;
+			if (!modernpng::VerifyDefaultImage(entry.path,
+				entry.inspection.width, entry.inspection.height, decodeDetail))
+				return 4;
+			std::printf("verified %s\n", decodeDetail.c_str());
+		}
 		const std::string name(entry.path.begin(), entry.path.end());
 		std::printf("original %s %s %u\n", name.c_str(),
 			entry.inspection.verdict.c_str(), entry.inspection.crcErrors);
