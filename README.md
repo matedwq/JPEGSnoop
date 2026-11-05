@@ -28,6 +28,18 @@ The Windows GitHub Actions workflow builds the x64 MFC release and checks actual
 
 For every performance change, compare output counts, byte hashes and recovery paths against the accepted user reference sets (1,137 and 14,587 JPEG images). Changes must not silently drop partial images, deduplicate, or change `export` naming. The reference corpora are not distributed in this repository.
 
+### Compare the old and new Batch results
+
+Before changing the legacy JPEG decoder, run the same inputs through the accepted build and a candidate build, selecting **different, empty output folders**. Keep the original extraction files unchanged. On Windows, double-click `tools/Compare_Batch_Exports.cmd` and enter the two `EXTRACTED` paths when prompted, or run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Compare_Batch_Exports.ps1 -ReferenceDirectory "D:\reference\EXTRACTED" -CandidateDirectory "D:\candidate\EXTRACTED" -FailOnDifference
+```
+
+The read-only comparison hashes every `*.export.*` file with SHA-256 and checks its output family, bytes and **duplicate multiplicity**. Renaming a file does not create a false difference. A compact `BatchComparison_*.csv` is written beside the comparison script, never inside the inputs; differences list the affected format/engine and an example path. A missing duplicate or even a one-byte difference fails the comparison. The manifest `REPORTS/batch_manifest.csv` additionally records which *input files* were processed, errors, limits and stage times. Both artifacts are needed for a complete Batch regression.
+
+**Release gate:** neither the generated CI fixtures nor this comparator substitute for running the private 1,137/14,587-image reference sets on Windows. Never declare a legacy JPEG performance change output-equivalent until both sets pass and their missing/partial-image cases are inspected.
+
 ## License
 
 GNU GPL version 2.0 (see source file notices). This fork retains the upstream JPEGsnoop attribution and third-party license notices.

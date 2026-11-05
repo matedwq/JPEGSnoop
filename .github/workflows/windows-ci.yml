@@ -30,6 +30,9 @@ jobs:
       - name: Compile and test all portable image carvers
         shell: pwsh
         run: ./tests/Run_Windows_Regression.ps1
+      - name: Verify byte-exact Batch output comparator
+        shell: pwsh
+        run: ./tests/RegressionComparatorSmoke.ps1
       - name: Build full JPEGsnoop MFC Release x64
         if: always()
         shell: pwsh
