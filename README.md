@@ -1,6 +1,8 @@
-# JPEGsnoop Modern 1.8.6.5.2 (x64)
+# JPEGsnoop Modern 1.8.6.5.2a (x64, alpha test build)
 
 Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://github.com/ImpulseAdventure/JPEGsnoop), with independent, complementary legacy and modern JPEG extraction engines and additional forensic image carvers.
+
+**Alpha:** The `a` suffix identifies a test build. This version has not yet passed the private 1,137/14,587-image reference comparison. The stable `main` build retains version `1.8.6.5.2`.
 
 ## Features
 
