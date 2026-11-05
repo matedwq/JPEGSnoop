@@ -45,4 +45,3 @@ jobs:
           if-no-files-found: ignore
           path: |
             x64/Release/*.exe
-            x64/Release/*.pdb

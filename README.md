@@ -25,7 +25,7 @@ Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://g
 3. Optional for native HEIC/AVIF decoding without installed Windows codecs: run `./Setup_Codecs.cmd`. This downloads the pinned and checksum-verified vcpkg snapshot, builds libheif/de265/aom and places the local DLLs beside the Release executable. The program still compiles without these optional codec DLLs.
 4. Open `JPEGsnoop.sln`, choose **Release | x64**, and build. Or run `msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=x64` from a Visual Studio developer command prompt.
 
-The Windows GitHub Actions workflow builds the x64 MFC release and checks actual extraction using independently generated examples for all portable carvers. The workflow restores the same compressed WebP archive and does not substitute another library. The initial automatic suite is a smoke/regression suite, **not** a replacement for testing damaged real-world disk images or the Windows Batch UI.
+The Windows GitHub Actions workflow builds the x64 MFC release and checks actual extraction using independently generated examples for all portable carvers. The workflow restores the same compressed WebP archive and does not substitute another library. Downloadable build artifacts contain only the executable (`.exe`); Visual Studio debug-symbol `.pdb` files stay in the build environment. The initial automatic suite is a smoke/regression suite, **not** a replacement for testing damaged real-world disk images or the Windows Batch UI.
 
 ## Development / regression policy
 
