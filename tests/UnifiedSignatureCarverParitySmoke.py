@@ -14,12 +14,15 @@ from ExtraImageRecoveryRealSmoke import gif
 from HeifAvifRecoveryRealSmoke import heic
 
 
-def jpeg_run(exe, source, parent):
+def jpeg_run(exe, source, parent, expect_empty=False):
     parent.mkdir()
     result = subprocess.run(
         [str(exe), str(source), str(parent / "photo.export"),
          str(parent / "source_report.txt")],
-        capture_output=True, text=True, check=True)
+        capture_output=True, text=True, check=False)
+    # This diagnostic CLI deliberately uses exit code 1 for *zero* JPEG
+    # candidates, unlike Batch where an empty input is a normal success.
+    assert result.returncode == (1 if expect_empty else 0), result.stderr
     assert "Complete=" in result.stdout
     return [path.read_bytes() for path in sorted(parent.glob("*.jpg"))]
 
@@ -63,8 +66,8 @@ def main(paths):
             old = root / f"{kind}_empty_reference"
             new = root / f"{kind}_empty_indexed"
             if kind == "jpeg":
-                base = jpeg_run(paths[2 * i], no_signatures, old)
-                indexed = jpeg_run(paths[2 * i + 1], no_signatures, new)
+                base = jpeg_run(paths[2 * i], no_signatures, old, expect_empty=True)
+                indexed = jpeg_run(paths[2 * i + 1], no_signatures, new, expect_empty=True)
             else:
                 old.mkdir()
                 new.mkdir()
