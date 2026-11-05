@@ -76,6 +76,10 @@ public:
 	void			BufFileSet(CFile* inFile);
 	void			BufFileUnset();
 	BYTE			Buf(unsigned long nOffset,bool bClean=false);
+	// Accelerate contiguous export copies only when no overlay affects bytes;
+	// otherwise retain the original per-byte Buf() behavior.
+	void			BufReadExportSpan(unsigned long nOffset, BYTE* pOut,
+						unsigned long nLength, bool bClean=false);
 	// Count consecutive non-FF bytes in the existing file-cache window.
 	// This is an optional scan shortcut: returns zero when overlays are present,
 	// the cache is invalid, or the offset is beyond EOF.

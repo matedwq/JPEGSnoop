@@ -13,6 +13,7 @@ Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://g
 - A compact `EXTRACTED/REPORTS/batch_manifest.csv` for each Batch run, containing one input row per source, engine counts, size-limit skips, errors and a final total. Additional runs use `batch_manifest.runNNNNNN.csv`.
 - Adaptive signature indexing for inputs of at least 8 MiB when two or more format families are selected; otherwise the original per-format full scanners run. Index errors also fall back to the original scanners.
 - Per-input stage durations in the manifest (`index_ms`, individual carver times, JPEG times, integrity and repair), with cumulative stage timing in the final row.
+- Legacy JPEG output uses cached-span block copying when no overlay changes the bytes; the original byte-by-byte path remains for overlays, cache refills and truncated input. JPEG parsing/marker handling is unchanged.
 - Image-size export cap (200 MiB default). Extraction never modifies the source input.
 
 ## Build (Visual Studio 2022, Release x64)

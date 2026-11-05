@@ -20,6 +20,7 @@
 
 #include "WindowBuf.h"
 #include "LegacyScanFast.h"
+#include "LegacyExportSpan.h"
 
 // Reset the main state
 //
@@ -664,6 +665,38 @@ unsigned long CwindowBuf::BufSkipNonFF(unsigned long nOffset)
 	const unsigned long nAvailable = m_nBufWinSize - nRel;
 	return static_cast<unsigned long>(
 		modernjpeg::SkipNonFF(m_pBuffer + nRel, nAvailable));
+}
+
+// Legacy JPEG export previously requested every output byte through Buf().
+// A cache hit without overlays is a read-only memcpy-equivalent operation.
+// Cache misses still call the original Buf() to preserve refill behavior;
+// active overlays continue through Buf() for every byte in original order.
+void CwindowBuf::BufReadExportSpan(unsigned long nOffset, BYTE* pOut,
+    unsigned long nLength, bool bClean)
+{
+	if (!pOut || !nLength)
+		return;
+	if (!bClean && m_nOverlayNum != 0) {
+		for (unsigned long i = 0; i < nLength; ++i)
+			pOut[i] = Buf(nOffset + i, bClean);
+		return;
+	}
+
+	unsigned long done = 0;
+	while (done < nLength) {
+		const unsigned long position = nOffset + done;
+		if (m_pBufFile && m_bBufOK) {
+			const std::size_t copied = modernjpeg::CopyLegacyCacheSpan(
+				m_pBuffer, m_nBufWinStart, m_nBufWinSize,
+				position, pOut + done, nLength - done);
+			if (copied) {
+				done += static_cast<unsigned long>(copied);
+				continue;
+			}
+		}
+		pOut[done] = Buf(position, bClean);
+		++done;
+	}
 }
 
 // Replaces the direct buffer access with a managed refillable window/cache.

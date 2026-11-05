@@ -23,6 +23,7 @@ function Compile-Carver([string] $name, [string[]] $sources,
 }
 
 Compile-Carver 'safe_export' @('tests\SafeExportSmoke.cpp')
+Compile-Carver 'legacy_export_span' @('tests\JpegLegacyExportSpanSmoke.cpp')
 # Production compiles its AVX2 scanner separately; the runtime dispatcher in
 # JpegCarver never executes it on an unsupported CPU.
 $jpegAvx2 = Join-Path $bin 'JpegAvx2.obj'
@@ -68,6 +69,7 @@ function Run-Test([string] $command, [string[]] $arguments = @()) {
 }
 
 Run-Test (Join-Path $bin 'safe_export.exe')
+Run-Test (Join-Path $bin 'legacy_export_span.exe')
 # The older source-level smoke scripts use import-time assertions, not
 # unittest.TestCase. Python 3.12 returns exit code 5 for zero discovered
 # unittest tests despite those assertions passing; run each script directly.

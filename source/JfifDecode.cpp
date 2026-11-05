@@ -7791,9 +7791,7 @@ bool CjfifDecode::ExportJpegDo(CString strFileIn, CString& strFileOut,
 	while (ind<nCopyEnd) {
 		nCopyLeft = nCopyEnd-ind+1;
 		if (nCopyLeft>EXPORT_BUF_SIZE) { nCopyLeft = EXPORT_BUF_SIZE; }
-		for (unsigned ind1=0;ind1<nCopyLeft;ind1++) {
-			pBuf[ind1] = Buf(ind+ind1,!bOverlayEn);
-		}
+		m_pWBuf->BufReadExportSpan(ind, pBuf, nCopyLeft, !bOverlayEn);
 		pFileOutput->Write(pBuf,nCopyLeft);
 		ind += nCopyLeft;
 		// NOTE: We ensure nFileLen != 0 earlier
@@ -7818,9 +7816,7 @@ bool CjfifDecode::ExportJpegDo(CString strFileIn, CString& strFileOut,
 	while (ind<nCopyEnd) {
 		nCopyLeft = nCopyEnd-ind+1;
 		if (nCopyLeft>EXPORT_BUF_SIZE) { nCopyLeft = EXPORT_BUF_SIZE; }
-		for (unsigned ind1=0;ind1<nCopyLeft;ind1++) {
-			pBuf[ind1] = Buf(ind+ind1,!bOverlayEn);
-		}
+		m_pWBuf->BufReadExportSpan(ind, pBuf, nCopyLeft, !bOverlayEn);
 		pFileOutput->Write(pBuf,nCopyLeft);
 		ind += nCopyLeft;
 		// NOTE: We ensure nFileLen != 0 earlier
@@ -7925,9 +7921,7 @@ bool CjfifDecode::ExportJpegDoRange(CString strFileIn, CString strFileOut,
 	while (ind<nCopyEnd) {
 		nCopyLeft = nCopyEnd-ind+1;
 		if (nCopyLeft>EXPORT_BUF_SIZE) { nCopyLeft = EXPORT_BUF_SIZE; }
-		for (unsigned ind1=0;ind1<nCopyLeft;ind1++) {
-			pBuf[ind1] = Buf(ind+ind1,false);
-		}
+		m_pWBuf->BufReadExportSpan(ind, pBuf, nCopyLeft, false);
 		pFileOutput->Write(pBuf,nCopyLeft);
 		ind += nCopyLeft;
 		strTmp.Format(_T("Exporting %3u%%..."),ind*100/(nCopyEnd-nCopyStart));
