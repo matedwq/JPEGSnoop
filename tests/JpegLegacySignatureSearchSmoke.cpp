@@ -49,7 +49,8 @@ struct Result {
 };
 
 static Result search(const std::vector<unsigned char>& bytes, std::size_t initial,
-                     bool fast, std::size_t cacheLimit, std::size_t reverse)
+                     bool fast, std::size_t cacheLimit, std::size_t reverse,
+                     bool cachedSoi = false)
 {
     TestBuffer cache{bytes};
     cache.limit = cacheLimit;
@@ -72,8 +73,16 @@ static Result search(const std::vector<unsigned char>& bytes, std::size_t initia
 
         ++pos;
         if (pos + 2 >= bytes.size()) done = true;
-        const unsigned value = (cache.byteAt(pos) << 16) +
-                               (cache.byteAt(pos + 1) << 8) + cache.byteAt(pos + 2);
+        bool available = false;
+        bool matches = false;
+        if (fast && cachedSoi && cache.ok) {
+            matches = modernjpeg::MatchCachedJpegSoi(
+                cache.bytes.data() + cache.start, cache.start, cache.count,
+                pos, available);
+        }
+        const unsigned value = available ? (matches ? 0xFFD8FF : 0) :
+            (cache.byteAt(pos) << 16) +
+            (cache.byteAt(pos + 1) << 8) + cache.byteAt(pos + 2);
         if (value == 0xFFD8FF) {
             found = true;
             done = true;
@@ -88,15 +97,22 @@ static bool equivalent(const std::vector<unsigned char>& bytes, std::size_t star
 {
     const Result original = search(bytes, start, false, window, reverse);
     const Result accelerated = search(bytes, start, true, window, reverse);
+    const Result cached = search(bytes, start, true, window, reverse, true);
     totalSkipped += accelerated.skipped;
     if (original.found == accelerated.found &&
         original.position == accelerated.position &&
-        original.bufferOk == accelerated.bufferOk) return true;
+        original.bufferOk == accelerated.bufferOk &&
+        original.found == cached.found &&
+        original.position == cached.position &&
+        original.bufferOk == cached.bufferOk &&
+        accelerated.skipped == cached.skipped) return true;
     std::cerr << "Mismatch len=" << bytes.size() << " start=" << start
               << " win=" << window << " rev=" << reverse
               << " original=" << original.found << "/" << original.position
               << "/" << original.bufferOk << " fast=" << accelerated.found
-              << "/" << accelerated.position << "/" << accelerated.bufferOk << '\n';
+              << "/" << accelerated.position << "/" << accelerated.bufferOk
+              << " cached=" << cached.found << "/" << cached.position
+              << "/" << cached.bufferOk << '\n';
     return false;
 }
 
@@ -148,16 +164,18 @@ int main()
     bytes[bytes.size() - 3] = 0xFF;
     bytes[bytes.size() - 2] = 0xD8;
     bytes[bytes.size() - 1] = 0xFF;
-    for (const bool fast : {false, true}) {
+    for (unsigned mode = 0; mode < 3; ++mode) {
         const auto begin = std::chrono::steady_clock::now();
         for (unsigned trial = 0; trial < 3; ++trial) {
-            const Result result = search(bytes, 0, fast, 131072, 16384);
+            const Result result = search(bytes, 0, mode != 0, 131072,
+                                         16384, mode == 2);
             // The legacy loop's final starting position is EOF-2; a signature
             // beginning at EOF-3 is reachable (and must still be found).
             if (!result.found || result.position != bytes.size() - 3) return 2;
         }
         const auto end = std::chrono::steady_clock::now();
-        std::cout << (fast ? "cached memchr" : "original per-position search")
+        std::cout << (mode == 2 ? "cached 3-byte probe" :
+                      (mode == 1 ? "cached memchr" : "original per-position search"))
                   << ": " << std::chrono::duration<double, std::milli>(end - begin).count()
                   << " ms (3 x 16 MiB simulated cache)\n";
     }

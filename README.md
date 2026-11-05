@@ -1,8 +1,8 @@
-# JPEGsnoop Modern 1.8.6.5.7a (x64, alpha test build)
+# JPEGsnoop Modern 1.8.6.5.8a (x64, alpha test build)
 
 Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://github.com/ImpulseAdventure/JPEGsnoop), with independent, complementary legacy and modern JPEG extraction engines and additional forensic image carvers.
 
-**Alpha:** The `a` suffix identifies a test build. The user confirmed `1.8.6.5.4a`, `1.8.6.5.5a` and `1.8.6.5.6a` preserved output counts and exact bytes on real-SSD Batch corpora. `1.8.6.5.7a` requires its own comparison, including the private 1,137/14,587-image reference sets. The stable `main` build retains version `1.8.6.5.2`.
+**Alpha:** The `a` suffix identifies a test build. The user confirmed `1.8.6.5.4a` through `1.8.6.5.7a` preserved output counts and exact bytes on real-SSD Batch corpora. `1.8.6.5.8a` requires its own comparison, including the private 1,137/14,587-image reference sets. The stable `main` build retains version `1.8.6.5.2`.
 
 ## Features
 
@@ -21,6 +21,7 @@ Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://g
 - GIF/BMP/PSD/PSB/JP2/J2K/JXL carving filters impossible signature positions using x64 SSE2 candidate-byte discovery (portable scalar fallback); every plausible candidate still uses its original forensic parser. Their Windows integrity checks now reuse a per-worker COM/WIC factory and height-bounded pixel buffer, independently decoding each image.
 - HEIC/HEIF/AVIF integrity checks reuse the COM apartment, WIC factory, height-bounded scratch buffer, and reference-counted libheif initialization per worker. Each candidate still creates a fresh decoder/context and decodes its complete pixel content; the WIC-to-libheif fallback and original files are unchanged.
 - Legacy JPEG output uses cached-span block copying when no overlay changes the bytes; the original byte-by-byte path remains for overlays, cache refills and truncated input. JPEG parsing/marker handling is unchanged.
+- Legacy JPEG Batch SOI search compares three signature bytes directly only when the entire probe is already inside the valid unmodified file cache. Cross-window, overlay, EOF and interactive cases retain the original per-byte logic. The Batch manifest includes per-input and total legacy initial/search/parse/export/log timing, signature-search/parse call counts, and skipped non-FF bytes for targeted profiling.
 - Configurable minimum extracted file size (2048 B default) and maximum size (200 MiB default), each with selectable Bytes / KiB / MiB / GiB units. Files outside the inclusive range are skipped before writing; zero maximum is unlimited. Both bounds apply to all image carvers and automatically repaired copies. Existing Batch size settings are carried forward when possible. Extraction never modifies the source input.
 
 ## Build (Visual Studio 2022, Release x64)

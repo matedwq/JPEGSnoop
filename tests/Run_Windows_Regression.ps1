@@ -104,6 +104,7 @@ foreach ($name in @('BatchCompactReportsSmoke.py',
                     'UnifiedSignatureBatchWiringSmoke.py',
                     'WebpBatchWiringSmoke.py',
                     'JpegLegacyDhtSourceSmoke.py',
+                    'JpegLegacyCachedProbeSmoke.py',
                     'JpegLegacySingleParseSmoke.py')) {
     Run-Test 'python' @((Join-Path $root ('tests\' + $name)))
 }

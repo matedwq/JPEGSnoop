@@ -207,7 +207,22 @@ bool CwindowBuf::BufSearch(unsigned long nStartPos, unsigned nSearchVal, unsigne
 			}
 		}
 
-		if (nSearchLen == 4) {
+		// The common Batch SOI probe is often fully inside the current
+		// read-only window. In that case three Buf() calls would each check
+		// the same cache bounds and overlay list. Read the cached bytes
+		// directly, but only when ALL three are available, preserving the
+		// original boundary/refill/EOF side effects for every other probe.
+		bool cachedSoiProbe = false;
+		if (bDirFwd && nSearchLen == 3 && nSearchVal == 0xFFD8FF &&
+			m_pStatBar == NULL && m_nOverlayNum == 0 && m_pBufFile && m_bBufOK) {
+			const bool matches = modernjpeg::MatchCachedJpegSoi(
+				m_pBuffer, m_nBufWinStart, m_nBufWinSize, nCurPos,
+				cachedSoiProbe);
+			if (cachedSoiProbe) nCurVal = matches ? 0xFFD8FF : 0;
+		}
+		if (cachedSoiProbe) {
+			// A read-only cache hit has exactly the original Buf() result.
+		} else if (nSearchLen == 4) {
 			nCurVal = (Buf(nCurPos+0)<<24) + (Buf(nCurPos+1)<<16) + (Buf(nCurPos+2)<<8) + Buf(nCurPos+3);
 		} else if (nSearchLen == 3) {
 			nCurVal = (Buf(nCurPos+0)<<16) + (Buf(nCurPos+1)<<8) + Buf(nCurPos+2);

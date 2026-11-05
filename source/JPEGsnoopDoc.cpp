@@ -761,6 +761,8 @@ struct BatchPool
 	double legacyParseMs;
 	double legacyExportMs;
 	double legacyLogMs;
+	std::uint64_t legacySearchCalls;
+	std::uint64_t legacyParseCalls;
 	std::uint64_t legacySignatureSkipBytes;
 	double integrityMs;
 	double jpegIntegrityMs;
@@ -802,6 +804,7 @@ struct BatchPool
 		  tiffMs(0), rawMs(0), heifMs(0), extraMs(0),
 		  legacyInitialMs(0), legacySearchMs(0),
 		  legacyParseMs(0), legacyExportMs(0), legacyLogMs(0),
+		  legacySearchCalls(0), legacyParseCalls(0),
 		  legacySignatureSkipBytes(0), integrityMs(0),
 		  jpegIntegrityMs(0), pngIntegrityMs(0), webpIntegrityMs(0),
 		  tiffIntegrityMs(0), rawIntegrityMs(0), heifIntegrityMs(0),
@@ -994,6 +997,8 @@ void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
 	pool.legacyParseMs += perf.legacyParseMs;
 	pool.legacyExportMs += perf.legacyExportMs;
 	pool.legacyLogMs += perf.legacyLogMs;
+	pool.legacySearchCalls += perf.legacySearchCalls;
+	pool.legacyParseCalls += perf.legacyParseCalls;
 	pool.legacySignatureSkipBytes += perf.legacySignatureSkipBytes;
 	pool.integrityMs += perf.integrityMs;
 	pool.jpegIntegrityMs += perf.jpegIntegrityMs;
@@ -1057,7 +1062,15 @@ void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
 			std::to_string(perf.tiffIntegrityMs) + "," +
 			std::to_string(perf.rawIntegrityMs) + "," +
 			std::to_string(perf.heifIntegrityMs) + "," +
-			std::to_string(perf.extraIntegrityMs) + "\r\n";
+			std::to_string(perf.extraIntegrityMs) + "," +
+			std::to_string(perf.legacyInitialMs) + "," +
+			std::to_string(perf.legacySearchMs) + "," +
+			std::to_string(perf.legacyParseMs) + "," +
+			std::to_string(perf.legacyExportMs) + "," +
+			std::to_string(perf.legacyLogMs) + "," +
+			std::to_string(perf.legacySearchCalls) + "," +
+			std::to_string(perf.legacyParseCalls) + "," +
+			std::to_string(perf.legacySignatureSkipBytes) + "\r\n";
 		if (std::fwrite(row.data(), 1, row.size(), pool.manifestReport) != row.size() ||
 			(++pool.manifestRowsWritten % 128 == 0 &&
 			std::fflush(pool.manifestReport) != 0)) ++pool.failures;
@@ -2268,7 +2281,15 @@ void FinishBatchManifest(BatchPool& pool, bool stopped, double wallMs)
 		std::to_string(pool.tiffIntegrityMs) + "," +
 		std::to_string(pool.rawIntegrityMs) + "," +
 		std::to_string(pool.heifIntegrityMs) + "," +
-		std::to_string(pool.extraIntegrityMs) + "\r\n";
+		std::to_string(pool.extraIntegrityMs) + "," +
+		std::to_string(pool.legacyInitialMs) + "," +
+		std::to_string(pool.legacySearchMs) + "," +
+		std::to_string(pool.legacyParseMs) + "," +
+		std::to_string(pool.legacyExportMs) + "," +
+		std::to_string(pool.legacyLogMs) + "," +
+		std::to_string(pool.legacySearchCalls) + "," +
+		std::to_string(pool.legacyParseCalls) + "," +
+		std::to_string(pool.legacySignatureSkipBytes) + "\r\n";
 	if (std::fwrite(row.data(), 1, row.size(), pool.manifestReport) != row.size() ||
 		std::fflush(pool.manifestReport) != 0) ++pool.failures;
 }
@@ -2732,7 +2753,10 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 				"legacy_ms,png_ms,webp_ms,tiff_ms,raw_ms,heif_ms,extra_ms,"
 				"integrity_ms,repair_ms,jpeg_integrity_ms,png_integrity_ms,"
 				"webp_integrity_ms,tiff_integrity_ms,raw_integrity_ms,"
-				"heif_integrity_ms,extra_integrity_ms\r\n";
+				"heif_integrity_ms,extra_integrity_ms,"
+				"legacy_initial_ms,legacy_search_ms,legacy_parse_ms,"
+				"legacy_export_ms,legacy_log_ms,legacy_search_calls,"
+				"legacy_parse_calls,legacy_signature_skip_bytes\r\n";
 			if (std::fwrite(bom, 1, 3, pool.manifestReport) != 3 ||
 				std::fwrite(header, 1, std::strlen(header), pool.manifestReport) !=
 				std::strlen(header) || std::fflush(pool.manifestReport) != 0)
