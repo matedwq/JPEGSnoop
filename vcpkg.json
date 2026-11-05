@@ -1,0 +1,11 @@
+{
+  "name": "jpegsnoop-modern-codecs",
+  "version-string": "1.8.6.4.6.7",
+  "dependencies": [
+    {
+      "name": "libheif",
+      "default-features": false,
+      "features": ["aom", "libde265"]
+    }
+  ]
+}

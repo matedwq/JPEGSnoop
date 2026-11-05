@@ -1,0 +1,833 @@
+// JPEGsnoop Modern 1.8.6.4.6.3: independent NEF/CR2/ARW/RAF/ORF/RW2/
+// PEF/SRW/CR3 forensic extraction. Copyright (C) 2026 contributors.
+// GPL-2.0-or-later. No previous-format decoder is called or modified here.
+#include "CameraRawRecovery.h"
+#include "SafeExport.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <limits>
+#include <memory>
+#include <set>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
+#include <wincodec.h>
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "windowscodecs.lib")
+#endif
+
+namespace modernraw {
+namespace {
+
+using File = std::unique_ptr<FILE, int(*)(FILE*)>;
+constexpr std::size_t kBlock = 1024 * 1024;
+constexpr std::uint64_t kMaxObject = 128ULL * 1024 * 1024 * 1024;
+constexpr unsigned kMaxIfds = 1024;
+constexpr std::uint64_t kMaxEntries = 8192;
+constexpr std::uint64_t kMaxArray = 500000;
+
+File Open(const std::wstring& path, const wchar_t* mode, int* code = nullptr)
+{
+    FILE* f = nullptr;
+#ifdef _WIN32
+    const errno_t err = _wfopen_s(&f, path.c_str(), mode);
+    if (code) *code = static_cast<int>(err);
+#else
+    const std::string narrow(path.begin(), path.end());
+    const std::wstring wm(mode);
+    f = std::fopen(narrow.c_str(), std::string(wm.begin(), wm.end()).c_str());
+    if (code) *code = f ? 0 : errno;
+#endif
+    return File(f, &std::fclose);
+}
+
+bool Seek(FILE* f, std::uint64_t off)
+{
+    if (off > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+        return false;
+#ifdef _WIN32
+    return _fseeki64(f, static_cast<__int64>(off), SEEK_SET) == 0;
+#else
+    return fseeko(f, static_cast<off_t>(off), SEEK_SET) == 0;
+#endif
+}
+
+bool Size(FILE* f, std::uint64_t& n)
+{
+#ifdef _WIN32
+    if (_fseeki64(f, 0, SEEK_END)) return false;
+    const __int64 end = _ftelli64(f);
+#else
+    if (fseeko(f, 0, SEEK_END)) return false;
+    const off_t end = ftello(f);
+#endif
+    if (end < 0) return false;
+    n = static_cast<std::uint64_t>(end);
+    return Seek(f, 0);
+}
+
+bool Read(FILE* f, std::uint64_t off, unsigned char* b, std::size_t n)
+{
+    return Seek(f, off) && std::fread(b, 1, n, f) == n;
+}
+
+std::uint64_t Num(const unsigned char* b, unsigned n, bool little)
+{
+    std::uint64_t value = 0;
+    for (unsigned i = 0; i < n; ++i)
+        value = (value << 8) | b[little ? n - 1 - i : i];
+    return value;
+}
+
+unsigned Unit(unsigned type)
+{
+    switch (type) {
+    case 1: case 2: case 6: case 7: return 1;
+    case 3: case 8: return 2;
+    case 4: case 9: case 11: case 13: return 4;
+    case 5: case 10: case 12: case 16: case 17: case 18: return 8;
+    default: return 0;
+    }
+}
+
+bool Integer(unsigned type)
+{
+    return type == 1 || type == 3 || type == 4 || type == 13 ||
+        type == 16 || type == 18;
+}
+
+struct Reader {
+    FILE* file;
+    std::uint64_t start;
+    std::uint64_t limit;
+    bool little;
+    bool big;
+    Reader(FILE* f, std::uint64_t pos, std::uint64_t available,
+           bool le, bool bt) : file(f), start(pos),
+        limit(std::min(available, kMaxObject)), little(le), big(bt) {}
+    bool Get(std::uint64_t at, unsigned char* b, std::size_t n) const {
+        return at <= limit && n <= limit - at && Read(file, start + at, b, n);
+    }
+    std::uint64_t Value(const unsigned char* b, unsigned n) const {
+        return Num(b, n, little);
+    }
+};
+
+struct Follow {
+    std::uint64_t at;
+    std::uint64_t link;
+    unsigned linkSize;
+    bool next;
+};
+
+void Reference(Inspection& result, std::uint64_t& end,
+               std::uint64_t off, std::uint64_t bytes, std::uint64_t limit)
+{
+    if (!off || !bytes) return;
+    if (off >= limit) { result.damaged = true; return; }
+    if (bytes > limit - off) {
+        result.damaged = true;
+        end = std::max(end, limit);
+    } else end = std::max(end, off + bytes);
+}
+
+bool Array(const Reader& r, const unsigned char* e, unsigned type,
+           std::uint64_t count, std::uint64_t bytes, std::uint64_t offset,
+           unsigned inlineBytes, std::vector<std::uint64_t>& output)
+{
+    if (!Integer(type) || !count || count > kMaxArray ||
+        count > std::numeric_limits<std::uint64_t>::max() / Unit(type) ||
+        count * Unit(type) != bytes) return false;
+    std::vector<unsigned char> raw(static_cast<std::size_t>(bytes));
+    if (bytes <= inlineBytes)
+        std::memcpy(raw.data(), e + (r.big ? 12 : 8), raw.size());
+    else if (!r.Get(offset, raw.data(), raw.size())) return false;
+    output.reserve(static_cast<std::size_t>(count));
+    for (std::uint64_t i = 0; i < count; ++i)
+        output.push_back(r.Value(raw.data() + i * Unit(type), Unit(type)));
+    return true;
+}
+
+void Segments(Inspection& result, std::uint64_t& end,
+              const std::vector<std::uint64_t>& offsets,
+              const std::vector<std::uint64_t>& lengths, std::uint64_t limit)
+{
+    if (offsets.empty() && lengths.empty()) return;
+    if (offsets.empty() || offsets.size() != lengths.size()) {
+        result.damaged = true;
+        return;
+    }
+    for (std::size_t i = 0; i < offsets.size(); ++i) {
+        if (!offsets[i] || !lengths[i]) continue;
+        if (offsets[i] >= limit) { result.damaged = true; continue; }
+        Reference(result, end, offsets[i], lengths[i], limit);
+        result.hasRawData = true;
+        ++result.segments;
+    }
+}
+
+std::string Upper(std::string v)
+{
+    for (char& c : v) if (c >= 'a' && c <= 'z') c -= ('a' - 'A');
+    return v;
+}
+
+std::string Identify(const std::string& make, bool cfa,
+                     const std::set<std::uint64_t>& compression)
+{
+    const std::string vendor = Upper(make);
+    if (compression.count(34713)) return "NEF";
+    if (compression.count(32767)) return "ARW";
+    if (compression.count(65535)) return "PEF";
+    if (compression.count(32770)) return "SRW";
+    if (!cfa) return std::string();
+    if (vendor.find("NIKON") != std::string::npos) return "NEF";
+    if (vendor.find("SONY") != std::string::npos) return "ARW";
+    if (vendor.find("PENTAX") != std::string::npos ||
+        vendor.find("RICOH") != std::string::npos) return "PEF";
+    if (vendor.find("SAMSUNG") != std::string::npos) return "SRW";
+    return std::string();
+}
+
+Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length)
+{
+    Inspection r;
+    r.sourceOffset = at;
+    if (at > length || length - at < 8) return r;
+    unsigned char h[16] = {};
+    if (!Read(file, at, h, 8)) return r;
+    if (!((h[0] == 'I' && h[1] == 'I') ||
+          (h[0] == 'M' && h[1] == 'M'))) return r;
+    const bool little = h[0] == 'I';
+    const unsigned magic = static_cast<unsigned>(Num(h + 2, 2, little));
+    const bool customOrf = (magic == 0x4f52 || magic == 0x5352);
+    const bool rw2 = magic == 85;
+    const bool big = magic == 43;
+    if (!big && magic != 42 && !customOrf && !rw2) return r;
+    if (big && (length - at < 16 || !Read(file, at, h, 16) ||
+        Num(h + 4, 2, little) != 8 || Num(h + 6, 2, little))) return r;
+    const bool cr2 = magic == 42 && length - at >= 16 &&
+        Read(file, at + 8, h + 8, 8) && h[8] == 'C' &&
+        h[9] == 'R' && h[10] == 2;
+    const unsigned header = big ? 16 : 8;
+    Reader reader(file, at, length - at, little, big);
+    const std::uint64_t first = Num(h + (big ? 8 : 4), big ? 8 : 4, little);
+    if (first < header || first >= reader.limit) return r;
+    r.format = cr2 ? "CR2" : (customOrf ? "ORF" : (rw2 ? "RW2" : ""));
+    std::vector<Follow> pending;
+    pending.push_back({first, 0, 0, false});
+    if (cr2) {
+        const std::uint64_t rawIfd = Num(h + 12, 4, little);
+        if (rawIfd >= 16 && rawIfd < reader.limit)
+            pending.push_back({rawIfd, 0, 0, false});
+    }
+    const unsigned countSize = big ? 8 : 2;
+    const unsigned entrySize = big ? 20 : 12;
+    const unsigned inlineSize = big ? 8 : 4;
+    const unsigned pointerSize = big ? 8 : 4;
+    std::set<std::uint64_t> visited, compressions;
+    std::string make;
+    bool cfa = false;
+    bool isDng = false;
+    std::uint64_t end = cr2 ? 16 : header;
+    while (!pending.empty() && r.ifds < kMaxIfds) {
+        const Follow job = pending.back();
+        pending.pop_back();
+        if (!visited.insert(job.at).second) {
+            // A NextIFD link pointing back into an already visited IFD
+            // creates a cycle. Unlike a broken SubIFD pointer, we know the
+            // exact trailing link field and can safely zero it in a COPY.
+            if (job.next && !r.invalidNextIfd) {
+                r.invalidNextIfd = true;
+                r.brokenNextPointerOffset = job.link;
+                r.brokenNextPointerBytes = job.linkSize;
+            } else if (job.next) {
+                r.damaged = true;
+            }
+            continue;
+        }
+        unsigned char countRaw[8] = {};
+        const bool countRead = reader.Get(job.at, countRaw, countSize);
+        const std::uint64_t entries = countRead ? reader.Value(countRaw, countSize) : 0;
+        const bool bound = countRead && entries && entries <= kMaxEntries &&
+            job.at <= reader.limit && countSize <= reader.limit - job.at &&
+            entries <= (reader.limit - job.at - countSize) / entrySize &&
+            reader.limit - job.at - countSize - entries * entrySize >= pointerSize;
+        if (!bound) {
+            if (job.next && !r.invalidNextIfd) {
+                r.invalidNextIfd = true;
+                r.brokenNextPointerOffset = job.link;
+                r.brokenNextPointerBytes = job.linkSize;
+            } else r.damaged = true;
+            continue;
+        }
+        const std::size_t size = static_cast<std::size_t>(entries * entrySize + pointerSize);
+        std::vector<unsigned char> table(size);
+        if (!reader.Get(job.at + countSize, table.data(), size)) {
+            r.damaged = true;
+            continue;
+        }
+        ++r.ifds;
+        Reference(r, end, job.at, countSize + size, reader.limit);
+        std::vector<std::uint64_t> strips, stripSize, tiles, tileSize;
+        std::uint64_t jpegOffset = 0, jpegSize = 0, rw2Offset = 0;
+        for (std::uint64_t i = 0; i < entries; ++i) {
+            const unsigned char* e = table.data() + i * entrySize;
+            const unsigned tag = static_cast<unsigned>(reader.Value(e, 2));
+            const unsigned type = static_cast<unsigned>(reader.Value(e + 2, 2));
+            const unsigned unit = Unit(type);
+            const std::uint64_t count = reader.Value(e + 4, big ? 8 : 4);
+            const std::uint64_t off = reader.Value(e + (big ? 12 : 8), inlineSize);
+            if (!unit || !count) continue;
+            if (count > std::numeric_limits<std::uint64_t>::max() / unit) {
+                r.damaged = true;
+                continue;
+            }
+            const std::uint64_t bytes = count * unit;
+            if (bytes > inlineSize) Reference(r, end, off, bytes, reader.limit);
+            if (tag == 50706 && type == 1 && count == 4) isDng = true;
+            if (tag == 271 && type == 2 && count >= 2 && count < 256) {
+                std::vector<unsigned char> raw(static_cast<std::size_t>(count));
+                if (bytes <= inlineSize) std::memcpy(raw.data(), e + (big ? 12 : 8), raw.size());
+                else if (!reader.Get(off, raw.data(), raw.size())) continue;
+                make.assign(reinterpret_cast<const char*>(raw.data()), raw.size());
+                const std::size_t nul = make.find('\0');
+                if (nul != std::string::npos) make.resize(nul);
+            }
+            if ((rw2 && (tag == 2 || tag == 3 || tag == 0x118)) ||
+                tag == 256 || tag == 257 || tag == 259 || tag == 262 ||
+                tag == 513 || tag == 514 || tag == 273 || tag == 279 ||
+                tag == 324 || tag == 325 || tag == 330 || tag == 34665 ||
+                tag == 34853) {
+                std::vector<std::uint64_t> values;
+                if (!Array(reader, e, type, count, bytes, off, inlineSize, values)) {
+                    r.damaged = true;
+                    continue;
+                }
+                if (tag == 256 && values[0] <= 0xffffffffULL && !r.width)
+                    r.width = static_cast<unsigned>(values[0]);
+                if (tag == 257 && values[0] <= 0xffffffffULL && !r.height)
+                    r.height = static_cast<unsigned>(values[0]);
+                if (rw2 && tag == 2 && values[0] <= 0xffffffffULL && !r.width)
+                    r.width = static_cast<unsigned>(values[0]);
+                if (rw2 && tag == 3 && values[0] <= 0xffffffffULL && !r.height)
+                    r.height = static_cast<unsigned>(values[0]);
+                if (rw2 && tag == 0x118 && values.size() == 1)
+                    rw2Offset = values[0];
+                if (tag == 259) compressions.insert(values[0]);
+                if (tag == 262 && (values[0] == 32803 || values[0] == 34892)) cfa = true;
+                if (tag == 513) jpegOffset = values[0];
+                if (tag == 514) jpegSize = values[0];
+                if (tag == 273) strips = std::move(values);
+                if (tag == 279) stripSize = std::move(values);
+                if (tag == 324) tiles = std::move(values);
+                if (tag == 325) tileSize = std::move(values);
+                if (tag == 330 || tag == 34665 || tag == 34853)
+                    for (std::uint64_t v : values)
+                        if (v >= header) pending.push_back({v, 0, 0, false});
+            }
+        }
+        // Some Panasonic RW2 files store the raw strip offset in tag 0x118
+        // instead of the ordinary StripOffsets field (0x111).
+        if (rw2 && strips.empty() && rw2Offset && stripSize.size() == 1)
+            strips.push_back(rw2Offset);
+        Segments(r, end, strips, stripSize, reader.limit);
+        Segments(r, end, tiles, tileSize, reader.limit);
+        if (jpegOffset && jpegSize && jpegOffset < reader.limit) {
+            Reference(r, end, jpegOffset, jpegSize, reader.limit);
+            ++r.segments;
+        }
+        const std::uint64_t nextAt = job.at + countSize + entries * entrySize;
+        const std::uint64_t next = reader.Value(table.data() + entries * entrySize,
+                                                pointerSize);
+        if (next) pending.push_back({next, nextAt, pointerSize, true});
+    }
+    if (!pending.empty()) r.damaged = true;
+    if (isDng) return Inspection(); // The earlier DNG module owns these outputs.
+    if (r.format.empty()) r.format = Identify(make, cfa, compressions);
+    if (r.format.empty() || !r.ifds || !r.hasRawData) return Inspection();
+    r.bytes = end;
+    r.complete = !r.damaged && !r.invalidNextIfd && r.width && r.height;
+    r.verdict = r.invalidNextIfd ? "BAD_NEXT_IFD" :
+        (r.complete ? "STRUCTURE_OK" : "PARTIAL_RAW");
+    r.detail = r.invalidNextIfd ? "Invalid trailing TIFF directory pointer" :
+        (r.complete ? "RAW IFD and referenced data spans present" :
+         "Damaged or incomplete metadata/pixel references; original bytes preserved");
+    return r;
+}
+
+std::uint64_t Big32(const unsigned char* b)
+{
+    return Num(b, 4, false);
+}
+
+Inspection ParseRaf(FILE* file, std::uint64_t at, std::uint64_t length)
+{
+    Inspection r;
+    r.sourceOffset = at;
+    if (at > length || length - at < 108) return r;
+    unsigned char h[108] = {};
+    if (!Read(file, at, h, sizeof(h)) ||
+        std::memcmp(h, "FUJIFILMCCD-RAW ", 16)) return r;
+    r.format = "RAF";
+    const std::uint64_t jpeg = Big32(h + 84), jpegLen = Big32(h + 88);
+    const std::uint64_t meta = Big32(h + 92), metaLen = Big32(h + 96);
+    const std::uint64_t raw = Big32(h + 100), rawLen = Big32(h + 104);
+    Reader reader(file, at, length - at, false, false);
+    std::uint64_t end = 108;
+    if (!raw || !rawLen || raw >= reader.limit || raw < 108)
+        return Inspection();
+    // A truncated RAF has a 32-bit raw-length field which still describes
+    // the original full mosaic. If the surviving stream ends inside that
+    // extent and the independent JPEG/CFA-header ranges are intact, an
+    // additional copy may adjust the length to the surviving byte count.
+    // This does NOT recover missing pixel data.
+    const bool rawPastEnd = rawLen > reader.limit - raw;
+    const bool jpegInBounds = !jpegLen || (jpeg >= 108 &&
+        jpeg < reader.limit && jpegLen <= reader.limit - jpeg);
+    const bool metaInBounds = !metaLen || (meta >= 108 &&
+        meta < reader.limit && metaLen <= reader.limit - meta);
+    if (rawPastEnd && jpegInBounds && metaInBounds &&
+        reader.limit - raw >= 64 && reader.limit - raw <= 0xffffffffULL) {
+        r.invalidRafLength = true;
+        r.rafCorrectedLength = reader.limit - raw;
+    }
+    Reference(r, end, raw, rawLen, reader.limit);
+    if (jpeg && jpegLen) Reference(r, end, jpeg, jpegLen, reader.limit);
+    if (meta && metaLen) Reference(r, end, meta, metaLen, reader.limit);
+    r.hasRawData = true;
+    r.segments = 1 + (jpeg && jpegLen ? 1u : 0u);
+    r.complete = !r.damaged;
+    r.bytes = end;
+    r.verdict = r.invalidRafLength ? "BAD_RAF_RAW_LENGTH" :
+        (r.complete ? "STRUCTURE_OK" : "PARTIAL_RAW");
+    r.detail = r.invalidRafLength ?
+        "RAF raw length exceeds surviving data; header-only repair possible" :
+        (r.complete ? "RAF JPEG/metadata/CFA extents present" :
+        "RAF offset/length exceeds available data; surviving bytes preserved");
+    return r;
+}
+
+bool BoxName(const unsigned char* b)
+{
+    for (unsigned i = 0; i < 4; ++i)
+        if (b[i] < 0x20 || b[i] > 0x7e) return false;
+    return true;
+}
+
+Inspection ParseCr3(FILE* file, std::uint64_t at, std::uint64_t length)
+{
+    Inspection r;
+    r.sourceOffset = at;
+    if (at > length || length - at < 24) return r;
+    Reader reader(file, at, length - at, false, false);
+    unsigned char h[32] = {};
+    if (!reader.Get(0, h, 24) || std::memcmp(h + 4, "ftyp", 4) ||
+        std::memcmp(h + 8, "crx ", 4)) return r;
+    const std::uint64_t ftyp = Big32(h);
+    if (ftyp < 16 || ftyp > 1024 * 1024 || ftyp > reader.limit) return r;
+    r.format = "CR3";
+    bool moov = false, mdat = false;
+    std::uint64_t end = 0;
+    for (unsigned boxes = 0; boxes < 1000000 && end + 8 <= reader.limit; ++boxes) {
+        unsigned char b[16] = {};
+        if (!reader.Get(end, b, 8) || !BoxName(b + 4)) break;
+        std::uint64_t size = Big32(b);
+        unsigned header = 8;
+        if (size == 1) {
+            if (!reader.Get(end, b, 16)) { r.damaged = true; break; }
+            size = Num(b + 8, 8, false);
+            header = 16;
+        }
+        if (size == 0) {
+            // Length zero means EOF. This cannot be resolved when carving
+            // an embedded file out of an arbitrary disk stream.
+            r.damaged = true;
+            break;
+        }
+        if (size < header || size > kMaxObject) { r.damaged = true; break; }
+        if (boxes == 0 && (std::memcmp(b + 4, "ftyp", 4) || size != ftyp))
+            return Inspection();
+        if (std::memcmp(b + 4, "moov", 4) == 0) moov = true;
+        if (std::memcmp(b + 4, "mdat", 4) == 0) mdat = true;
+        if (size > reader.limit - end) {
+            r.damaged = true;
+            if (mdat || moov) end = reader.limit;
+            break;
+        }
+        end += size;
+    }
+    if (!moov || !mdat || end <= ftyp) return Inspection();
+    r.hasRawData = true;
+    r.segments = 1;
+    r.bytes = end;
+    r.complete = !r.damaged;
+    r.verdict = r.complete ? "CONTAINER_OK" : "PARTIAL_RAW";
+    r.detail = r.complete ? "Canon CR3 ftyp/moov/mdat box extents present" :
+        "Incomplete CR3 box; surviving original bytes preserved";
+    return r;
+}
+
+File OpenUnique(const std::wstring& wanted, std::wstring& path)
+{
+    const std::size_t dot = wanted.find_last_of(L'.');
+    for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
+        std::wstring name = wanted;
+        if (attempt) {
+            wchar_t suffix[32] = {};
+#ifdef _WIN32
+            swprintf_s(suffix, sizeof(suffix) / sizeof(suffix[0]), L".run%06u", attempt);
+#else
+            std::swprintf(suffix, sizeof(suffix) / sizeof(suffix[0]), L".run%06u", attempt);
+#endif
+            name.insert(dot == std::wstring::npos ? name.size() : dot, suffix);
+        }
+        int err = 0;
+        File out = Open(name, L"wbx", &err);
+        if (out) { path = name; return out; }
+        if (err != EEXIST) break;
+    }
+    return File(nullptr, &std::fclose);
+}
+
+bool Delete(const std::wstring& name)
+{
+#ifdef _WIN32
+    return _wremove(name.c_str()) == 0;
+#else
+    return std::remove(std::string(name.begin(), name.end()).c_str()) == 0;
+#endif
+}
+
+bool Copy(FILE* source, std::uint64_t at, std::uint64_t bytes,
+          const std::wstring& desired, std::wstring& saved)
+{
+	return safeexport::CopyRange(source, at, bytes, desired, saved);
+}
+
+std::wstring Wide(const std::string& value)
+{
+    return std::wstring(value.begin(), value.end());
+}
+
+bool Enabled(const std::vector<std::string>& types, const std::string& format)
+{
+    return std::find(types.begin(), types.end(), format) != types.end();
+}
+
+} // anonymous namespace
+
+bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
+    const std::wstring& reportFile, const std::vector<std::string>& selectedFormats,
+    bool /*deepCheck*/, Statistics& stats, std::vector<Recovered>* exported,
+    const modernscan::Index* signatures, std::uint64_t maxExportBytes)
+{
+    stats = Statistics();
+    File scan = Open(input, L"rb"), probe = Open(input, L"rb");
+    File report = reportFile.empty() ? File(nullptr, &std::fclose) :
+        OpenUnique(reportFile, stats.reportPath);
+    if (!scan || !probe || (!reportFile.empty() && !report) ||
+        !Size(scan.get(), stats.inputBytes)) {
+        stats.error = "Cannot open RAW input or per-source report";
+        return false;
+    }
+    if (signatures && signatures->inputBytes != stats.inputBytes)
+        signatures = nullptr;
+    if (report) std::fprintf(report.get(), "JPEGsnoop camera RAW recovery\nInput bytes: %llu\n",
+        static_cast<unsigned long long>(stats.inputBytes));
+    if (report && std::fflush(report.get())) return false;
+    const std::size_t sep = outputPrefix.find_last_of(L"\\/");
+    const std::wstring root = sep == std::wstring::npos ? L"." : outputPrefix.substr(0, sep);
+    const std::wstring name = sep == std::wstring::npos ?
+        outputPrefix : outputPrefix.substr(sep + 1);
+    std::vector<unsigned char> window(kBlock + 31);
+    for (std::uint64_t base = 0; base < stats.inputBytes; base += kBlock) {
+        if (signatures && !signatures->MayContain(modernscan::Family::Raw,
+            base, std::min<std::uint64_t>(stats.inputBytes, base + kBlock)))
+            continue;
+        const std::size_t length = static_cast<std::size_t>(
+            std::min<std::uint64_t>(window.size(), stats.inputBytes - base));
+        if (!Read(scan.get(), base, window.data(), length)) {
+            stats.error = "RAW stream read failure";
+            return false;
+        }
+        const std::size_t valid = length == window.size() ? kBlock :
+            (length >= 8 ? std::min(kBlock, length - 7) : 0);
+        for (std::size_t i = 0; i < valid; ++i) {
+            const unsigned char* b = window.data() + i;
+            const bool isTiff = (b[0] == 'I' && b[1] == 'I' &&
+                (((b[2] == 42 || b[2] == 43 || b[2] == 85) && b[3] == 0) ||
+                 (b[2] == 'R' && b[3] == 'O') || (b[2] == 'S' && b[3] == 'R'))) ||
+                (b[0] == 'M' && b[1] == 'M' && b[2] == 0 &&
+                 (b[3] == 42 || b[3] == 43 || b[3] == 'O'));
+            const bool isRaf = length - i >= 16 &&
+                b[0] == 'F' && !std::memcmp(b, "FUJIFILMCCD-RAW ", 16);
+            const bool isCr3 = length - i >= 24 && b[4] == 'f' &&
+                !std::memcmp(b + 4, "ftyp", 4) && !std::memcmp(b + 8, "crx ", 4);
+            if (!isTiff && !isRaf && !isCr3) continue;
+            ++stats.candidates;
+            const std::uint64_t at = base + i;
+            Inspection info = isRaf ? ParseRaf(probe.get(), at, stats.inputBytes) :
+                (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes) :
+                         ParseTiff(probe.get(), at, stats.inputBytes));
+            if (info.format.empty() || !info.hasRawData || info.bytes < 8 ||
+                !Enabled(selectedFormats, info.format)) {
+                ++stats.rejected;
+                continue;
+            }
+            if (maxExportBytes && info.bytes > maxExportBytes) {
+                ++stats.skippedSize;
+                if (report) std::fprintf(report.get(),
+                    "SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu limit=%llu\n",
+                    info.format.c_str(), static_cast<unsigned long long>(at),
+                    static_cast<unsigned long long>(info.bytes),
+                    static_cast<unsigned long long>(maxExportBytes));
+                continue;
+            }
+            std::wstring extension = Wide(info.format);
+            for (wchar_t& c : extension)
+                if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+            wchar_t suffix[96] = {};
+#ifdef _WIN32
+            swprintf_s(suffix, sizeof(suffix) / sizeof(suffix[0]),
+                L".export.%06u%ls.%ls", static_cast<unsigned>(
+                    stats.complete + stats.partial + 1),
+                info.complete ? L"" : L".partial", extension.c_str());
+#else
+            std::swprintf(suffix, sizeof(suffix) / sizeof(suffix[0]),
+                L".export.%06u%ls.%ls", static_cast<unsigned>(
+                    stats.complete + stats.partial + 1),
+                info.complete ? L"" : L".partial", extension.c_str());
+#endif
+            std::wstring path;
+            // File name ends in the conventional lowercase RAW extension.
+            const std::wstring desired = root + L"/" + Wide(info.format) +
+                L"/" + name + suffix;
+            if (!Copy(probe.get(), at, info.bytes, desired, path)) {
+                stats.error = "Cannot save extracted RAW original";
+                return false;
+            }
+            stats.exportedBytes += info.bytes;
+            if (info.complete) ++stats.complete;
+            else ++stats.partial;
+            if (report) std::fprintf(report.get(), "%s offset=%llu bytes=%llu complete=%u ifds=%u segments=%u verdict=%s\n",
+                info.format.c_str(), static_cast<unsigned long long>(at),
+                static_cast<unsigned long long>(info.bytes), info.complete ? 1u : 0u,
+                info.ifds, info.segments, info.verdict.c_str());
+            if (exported) exported->push_back({path, std::move(info)});
+        }
+    }
+    if (report) std::fprintf(report.get(), "Candidates=%llu Rejected=%llu Complete=%llu Partial=%llu\n",
+        static_cast<unsigned long long>(stats.candidates),
+        static_cast<unsigned long long>(stats.rejected),
+        static_cast<unsigned long long>(stats.complete),
+        static_cast<unsigned long long>(stats.partial));
+    if (report && stats.skippedSize) std::fprintf(report.get(),
+        "SkippedBySizeLimit=%llu\n", static_cast<unsigned long long>(stats.skippedSize));
+    return !report || std::fflush(report.get()) == 0;
+}
+
+std::string VerifyImage(const std::wstring& path, unsigned width, unsigned height)
+{
+#ifdef _WIN32
+    const HRESULT initialized = ::CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    const bool uninitialize = SUCCEEDED(initialized);
+    IWICImagingFactory* factory = nullptr;
+    IWICBitmapDecoder* decoder = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICFormatConverter* converter = nullptr;
+    std::string status = "DECODE_FAILED";
+    do {
+        if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, NULL,
+            CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) break;
+        const HRESULT created = factory->CreateDecoderFromFilename(path.c_str(),
+            NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder);
+        if (created == WINCODEC_ERR_COMPONENTNOTFOUND ||
+            created == WINCODEC_ERR_UNKNOWNIMAGEFORMAT) {
+            status = "CODEC_UNAVAILABLE";
+            break;
+        }
+        if (FAILED(created) || FAILED(decoder->GetFrame(0, &frame))) break;
+        UINT w = 0, h = 0;
+        if (FAILED(frame->GetSize(&w, &h))) break;
+        // Some RAW formats expose a scaled embedded preview as WIC frame 0.
+        // Do not misclassify its dimensions as a corrupt mosaic.
+        if (!w || !h) break;
+        if (FAILED(factory->CreateFormatConverter(&converter))) break;
+        if (FAILED(converter->Initialize(frame, GUID_WICPixelFormat32bppBGRA,
+            WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))) break;
+        const std::uint64_t stride64 = static_cast<std::uint64_t>(w) * 4;
+        if (!stride64 || stride64 > 8ULL * 1024 * 1024) {
+            status = "DECODE_SKIPPED_SIZE";
+            break;
+        }
+        const UINT stride = static_cast<UINT>(stride64);
+        const UINT rows = std::max(1u, (8u * 1024u * 1024u) / stride);
+        std::vector<BYTE> pixels(static_cast<std::size_t>(stride) * rows);
+        bool okay = true;
+        for (UINT y = 0; y < h; y += rows) {
+            const UINT take = std::min(rows, h - y);
+            const WICRect rect = {0, static_cast<INT>(y),
+                static_cast<INT>(w), static_cast<INT>(take)};
+            if (FAILED(converter->CopyPixels(&rect, stride, stride * take,
+                pixels.data()))) { okay = false; break; }
+        }
+        if (okay) status = "DECODE_OK";
+    } while (false);
+    if (converter) converter->Release();
+    if (frame) frame->Release();
+    if (decoder) decoder->Release();
+    if (factory) factory->Release();
+    if (uninitialize) ::CoUninitialize();
+    (void)width; (void)height;
+    return status;
+#else
+    (void)path; (void)width; (void)height;
+    return "CODEC_UNAVAILABLE";
+#endif
+}
+
+bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
+                   RepairResult& repair, std::uint64_t maxExportBytes)
+{
+    repair = RepairResult();
+    const Inspection& info = original.inspection;
+    if (maxExportBytes && info.bytes > maxExportBytes) {
+        repair.status = "SKIPPED_SIZE_LIMIT";
+        repair.detail = "Repaired camera RAW would exceed the batch export limit";
+        return true;
+    }
+    if (info.format == "RAF" && info.invalidRafLength) {
+        if (!info.rafCorrectedLength || info.rafCorrectedLength > 0xffffffffULL)
+            return true;
+        File source = Open(original.path, L"rb");
+        std::uint64_t length = 0;
+        unsigned char header[108] = {};
+        if (!source || !Size(source.get(), length) || length != info.bytes ||
+            !Read(source.get(), 0, header, sizeof(header))) {
+            repair.status = "IO_ERROR";
+            return false;
+        }
+        if (std::memcmp(header, "FUJIFILMCCD-RAW ", 16)) return true;
+        const std::uint64_t start = Big32(header + 100);
+        const std::uint64_t declared = Big32(header + 104);
+        if (start < 108 || start >= length ||
+            info.rafCorrectedLength != length - start ||
+            declared <= info.rafCorrectedLength) return true;
+        std::wstring saved;
+        if (!Copy(source.get(), 0, length, outputPrefix +
+            L".raf_length.export.raf", saved)) {
+            repair.status = "IO_ERROR";
+            return false;
+        }
+        File patched = Open(saved, L"r+b");
+        const std::uint32_t newLength =
+            static_cast<std::uint32_t>(info.rafCorrectedLength);
+        const unsigned char bytes[4] = {
+            static_cast<unsigned char>((newLength >> 24) & 255),
+            static_cast<unsigned char>((newLength >> 16) & 255),
+            static_cast<unsigned char>((newLength >> 8) & 255),
+            static_cast<unsigned char>(newLength & 255)
+        };
+        const bool wrote = patched && Seek(patched.get(), 104) &&
+            std::fwrite(bytes, 1, sizeof(bytes), patched.get()) == sizeof(bytes) &&
+            std::fflush(patched.get()) == 0;
+        patched.reset();
+        if (!wrote) {
+            Delete(saved);
+            repair.status = "IO_ERROR";
+            return false;
+        }
+        File proof = Open(saved, L"rb");
+        std::uint64_t checkedBytes = 0;
+        Inspection after;
+        if (proof && Size(proof.get(), checkedBytes))
+            after = ParseRaf(proof.get(), 0, checkedBytes);
+        proof.reset();
+        if (!after.complete || after.format != "RAF" ||
+            after.bytes != info.bytes || after.segments != info.segments ||
+            after.invalidRafLength) {
+            Delete(saved);
+            repair.status = "UNVERIFIED";
+            repair.detail = "RAF header-length correction failed validation";
+            return true;
+        }
+        const std::string decoded = VerifyImage(saved, after.width, after.height);
+        repair.status = decoded == "DECODE_OK" ?
+            "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";
+        repair.method = "TRIM_RAF_LENGTH_TO_SURVIVING_DATA";
+        repair.outputPath = saved;
+        repair.detail = decoded == "DECODE_OK" ?
+            "RAF data length corrected; a RAW/preview frame decoded" :
+            "RAF length corrected; missing sensor pixels were NOT reconstructed";
+        return true;
+    }
+    if (!info.invalidNextIfd || info.damaged ||
+        info.brokenNextPointerBytes == 0 ||
+        info.brokenNextPointerOffset >= info.bytes ||
+        info.brokenNextPointerBytes > info.bytes - info.brokenNextPointerOffset)
+        return true;
+    File source = Open(original.path, L"rb");
+    std::uint64_t length = 0;
+    if (!source || !Size(source.get(), length) || length != info.bytes) {
+        repair.status = "IO_ERROR";
+        return false;
+    }
+    std::wstring saved;
+    if (!Copy(source.get(), 0, length, outputPrefix + L".ifd_link.export." +
+        Wide(info.format), saved)) {
+        repair.status = "IO_ERROR";
+        return false;
+    }
+    File patched = Open(saved, L"r+b");
+    unsigned char zero[8] = {};
+    const bool wrote = patched && Seek(patched.get(), info.brokenNextPointerOffset) &&
+        std::fwrite(zero, 1, info.brokenNextPointerBytes, patched.get()) ==
+        info.brokenNextPointerBytes && std::fflush(patched.get()) == 0;
+    patched.reset();
+    if (!wrote) {
+        Delete(saved);
+        repair.status = "IO_ERROR";
+        return false;
+    }
+    File proof = Open(saved, L"rb");
+    std::uint64_t candidateBytes = 0;
+    Inspection after;
+    if (proof && Size(proof.get(), candidateBytes))
+        after = ParseTiff(proof.get(), 0, candidateBytes);
+    proof.reset();
+    if (!after.complete || after.format != info.format ||
+        after.width != info.width || after.height != info.height ||
+        after.segments != info.segments) {
+        Delete(saved);
+        repair.status = "UNVERIFIED";
+        repair.detail = "Repaired IFD structure could not be revalidated";
+        return true;
+    }
+    const std::string check = VerifyImage(saved, after.width, after.height);
+    if (check == "DECODE_FAILED") {
+        Delete(saved);
+        repair.status = "UNVERIFIED";
+        repair.detail = "Pixel decoding failed after the structural correction";
+        return true;
+    }
+    repair.status = check == "DECODE_OK" ? "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";
+    repair.method = "ZERO_DANGLING_NEXT_IFD";
+    repair.outputPath = saved;
+    repair.detail = check == "DECODE_OK" ?
+        "Dangling NextIFD removed; WIC decoded first frame" :
+        "Dangling NextIFD removed; directory structure verified without RAW codec";
+    return true;
+}
+
+} // namespace modernraw

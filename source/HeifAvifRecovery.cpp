@@ -1,0 +1,684 @@
+// JPEGsnoop Modern 1.8.6.4.6.5 - HEIC / HEIF / AVIF ISO BMFF carver.
+// Uses on-disk file type boxes, top-level boxes and item extents; does
+// not decode AV1/HEVC bitstreams. Copyright (C) 2026 contributors.
+// GPL-2.0-or-later. Earlier image decoders are unchanged.
+#include "HeifAvifRecovery.h"
+#include "SafeExport.h"
+#include "HeifBuiltinDecoder.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <limits>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
+#include <wincodec.h>
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "windowscodecs.lib")
+#endif
+
+namespace modernheif {
+namespace {
+
+using File = std::unique_ptr<FILE, int(*)(FILE*)>;
+constexpr std::size_t kBlock = 1024 * 1024;
+constexpr std::uint64_t kMaxObject = 128ULL * 1024 * 1024 * 1024;
+constexpr unsigned kMaxBoxCount = 1000000;
+constexpr unsigned kMaxItems = 100000;
+constexpr unsigned kMaxExtents = 100000;
+
+File Open(const std::wstring& path, const wchar_t* mode, int* code = nullptr)
+{
+    FILE* file = nullptr;
+#ifdef _WIN32
+    const errno_t err = _wfopen_s(&file, path.c_str(), mode);
+    if (code) *code = static_cast<int>(err);
+#else
+    const std::string narrow(path.begin(), path.end());
+    const std::wstring wm(mode);
+    file = std::fopen(narrow.c_str(), std::string(wm.begin(), wm.end()).c_str());
+    if (code) *code = file ? 0 : errno;
+#endif
+    return File(file, &std::fclose);
+}
+
+bool Seek(FILE* file, std::uint64_t off)
+{
+    if (off > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+        return false;
+#ifdef _WIN32
+    return _fseeki64(file, static_cast<__int64>(off), SEEK_SET) == 0;
+#else
+    return fseeko(file, static_cast<off_t>(off), SEEK_SET) == 0;
+#endif
+}
+
+bool Size(FILE* file, std::uint64_t& bytes)
+{
+#ifdef _WIN32
+    if (_fseeki64(file, 0, SEEK_END)) return false;
+    const __int64 last = _ftelli64(file);
+#else
+    if (fseeko(file, 0, SEEK_END)) return false;
+    const off_t last = ftello(file);
+#endif
+    if (last < 0) return false;
+    bytes = static_cast<std::uint64_t>(last);
+    return Seek(file, 0);
+}
+
+bool Read(FILE* file, std::uint64_t at, unsigned char* out, std::size_t count)
+{
+    return Seek(file, at) && std::fread(out, 1, count, file) == count;
+}
+
+std::uint64_t BE(const unsigned char* b, unsigned n)
+{
+    std::uint64_t v = 0;
+    for (unsigned i = 0; i < n; ++i) v = (v << 8) | b[i];
+    return v;
+}
+
+void WriteBE(unsigned char* b, std::uint64_t v, unsigned n)
+{
+    for (unsigned i = 0; i < n; ++i) {
+        b[n - i - 1] = static_cast<unsigned char>(v & 0xff);
+        v >>= 8;
+    }
+}
+
+struct Reader {
+    FILE* file;
+    std::uint64_t start;
+    std::uint64_t limit;
+    Reader(FILE* stream, std::uint64_t s, std::uint64_t len) :
+        file(stream), start(s), limit(std::min(len, kMaxObject)) {}
+    bool Get(std::uint64_t rel, unsigned char* b, std::size_t n) const {
+        return rel <= limit && n <= limit - rel &&
+            Read(file, start + rel, b, n);
+    }
+};
+
+struct Box {
+    std::uint64_t at = 0;
+    std::uint64_t bytes = 0;
+    unsigned header = 8;
+    char type[5] = {};
+    bool toEnd = false;
+};
+
+bool Name(const unsigned char* c)
+{
+    for (unsigned i = 0; i < 4; ++i)
+        if (c[i] < 0x20 || c[i] > 0x7e) return false;
+    return true;
+}
+
+bool BoxAt(const Reader& r, std::uint64_t at, Box& box)
+{
+    unsigned char h[16] = {};
+    if (!r.Get(at, h, 8) || !Name(h + 4)) return false;
+    box = Box();
+    box.at = at;
+    std::memcpy(box.type, h + 4, 4);
+    box.bytes = BE(h, 4);
+    if (box.bytes == 1) {
+        if (!r.Get(at, h, 16)) return false;
+        box.header = 16;
+        box.bytes = BE(h + 8, 8);
+    }
+    if (box.bytes == 0) {
+        box.toEnd = true;
+        return true;
+    }
+    return box.bytes >= box.header;
+}
+
+bool Is(const Box& box, const char* type)
+{
+    return std::memcmp(box.type, type, 4) == 0;
+}
+
+bool Brand(const std::string& b, const char* names)
+{
+    for (const char* s = names; *s; s += 5)
+        if (b.compare(0, 4, s, 4) == 0) return true;
+    return false;
+}
+
+std::string Classify(const std::vector<std::string>& brands)
+{
+    bool heic = false, avif = false, heif = false;
+    for (const auto& b : brands) {
+        if (Brand(b, "avif avis ")) avif = true;
+        if (Brand(b, "heic heix hevc hevx heis heim hevm hevs ")) heic = true;
+        if (Brand(b, "mif1 msf1 miaf heif ")) heif = true;
+    }
+    return avif ? "AVIF" : (heic ? "HEIC" : (heif ? "HEIF" : ""));
+}
+
+struct Iloc {
+    std::uint64_t at;
+    std::uint64_t bytes;
+};
+
+bool Pull(const Reader& r, std::uint64_t& cursor, std::uint64_t end,
+          unsigned width, std::uint64_t& value)
+{
+    if (width > 8 || cursor > end || width > end - cursor) return false;
+    value = 0;
+    if (width) {
+        unsigned char raw[8] = {};
+        if (!r.Get(cursor, raw, width)) return false;
+        value = BE(raw, width);
+    }
+    cursor += width;
+    return true;
+}
+
+bool CheckIloc(const Reader& r, const Iloc& loc,
+               std::uint64_t idatBytes, Inspection& result)
+{
+    const std::uint64_t end = loc.at + loc.bytes;
+    std::uint64_t pos = loc.at;
+    std::uint64_t vf = 0, sizes = 0, flags = 0;
+    if (!Pull(r, pos, end, 1, vf) || !Pull(r, pos, end, 3, flags) ||
+        !Pull(r, pos, end, 2, sizes)) return false;
+    if (vf > 2) return true; // New syntax: do not declare corrupt.
+    const unsigned os = static_cast<unsigned>((sizes >> 12) & 15);
+    const unsigned ls = static_cast<unsigned>((sizes >> 8) & 15);
+    const unsigned bs = static_cast<unsigned>((sizes >> 4) & 15);
+    const unsigned is = vf ? static_cast<unsigned>(sizes & 15) : 0;
+    if (os > 8 || ls > 8 || bs > 8 || is > 8) return false;
+    std::uint64_t items = 0;
+    if (!Pull(r, pos, end, vf == 2 ? 4 : 2, items) || items > kMaxItems)
+        return false;
+    for (std::uint64_t i = 0; i < items; ++i) {
+        std::uint64_t ignored = 0, method = 0, base = 0, count = 0;
+        if (!Pull(r, pos, end, vf == 2 ? 4 : 2, ignored)) return false;
+        if (vf && !Pull(r, pos, end, 2, method)) return false;
+        method &= 15;
+        if (!Pull(r, pos, end, 2, ignored) ||
+            !Pull(r, pos, end, bs, base) ||
+            !Pull(r, pos, end, 2, count) || count > kMaxExtents) return false;
+        for (std::uint64_t j = 0; j < count; ++j) {
+            std::uint64_t offset = 0, bytes = 0;
+            if (vf && is && !Pull(r, pos, end, is, ignored)) return false;
+            if (!Pull(r, pos, end, os, offset) ||
+                !Pull(r, pos, end, ls, bytes)) return false;
+            ++result.itemExtents;
+            if (!bytes || method > 1) continue; // Open-ended or derived items.
+            const std::uint64_t limit = method ? idatBytes : r.limit;
+            if (base > limit || offset > limit - base ||
+                bytes > limit - base - offset) {
+                result.damaged = true;
+            } else if (method == 0) {
+                const std::uint64_t start = base + offset;
+                const std::uint64_t extentEnd = start + bytes;
+                if (extentEnd > result.highestExtentEnd) {
+                    result.highestExtentStart = start;
+                    result.highestExtentEnd = extentEnd;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool ParseMeta(const Reader& r, const Box& meta, Inspection& result,
+               bool& idat)
+{
+    const std::uint64_t end = meta.at + meta.bytes;
+    if (meta.bytes < meta.header + 4) return false;
+    std::uint64_t pos = meta.at + meta.header + 4; // FullBox header
+    std::uint64_t idatBytes = 0;
+    std::vector<Iloc> ilocs;
+    for (unsigned n = 0; n < kMaxBoxCount && pos + 8 <= end; ++n) {
+        Box child;
+        if (!BoxAt(r, pos, child) || child.toEnd || child.bytes > end - pos)
+            return false;
+        ++result.metaBoxes;
+        if (Is(child, "idat")) {
+            idat = true;
+            idatBytes = child.bytes - child.header;
+        }
+        if (Is(child, "iloc"))
+            ilocs.push_back({pos + child.header, child.bytes - child.header});
+        pos += child.bytes;
+    }
+    if (pos != end) return false;
+    for (const Iloc& loc : ilocs) {
+        if (!CheckIloc(r, loc, idatBytes, result))
+            return false;
+    }
+    return true;
+}
+
+Inspection Parse(FILE* file, std::uint64_t at, std::uint64_t length)
+{
+    Inspection result;
+    result.sourceOffset = at;
+    if (at > length || length - at < 24) return result;
+    Reader reader(file, at, length - at);
+    Box first;
+    if (!BoxAt(reader, 0, first) || !Is(first, "ftyp") || first.toEnd ||
+        first.bytes > 1024 * 1024 || first.bytes > reader.limit ||
+        first.bytes < first.header + 8 ||
+        (first.bytes - first.header - 8) % 4) return result;
+    std::vector<std::string> brands;
+    unsigned char value[4] = {};
+    if (!reader.Get(first.header, value, 4)) return result;
+    result.majorBrand.assign(reinterpret_cast<const char*>(value), 4);
+    brands.push_back(result.majorBrand);
+    for (std::uint64_t pos = first.header + 8; pos < first.bytes; pos += 4) {
+        if (!reader.Get(pos, value, 4)) return Inspection();
+        brands.emplace_back(reinterpret_cast<const char*>(value), 4);
+    }
+    result.format = Classify(brands);
+    if (result.format.empty()) return Inspection();
+    bool meta = false, moov = false, mdat = false, idat = false;
+    bool lastBoxIsMdat = false, lastMdatAfterMeta = false;
+    std::uint64_t lastMdatStart = 0, lastMdatDeclaredEnd = 0;
+    unsigned lastMdatHeader = 0;
+    std::uint64_t pos = 0;
+    for (unsigned n = 0; n < kMaxBoxCount && pos + 8 <= reader.limit; ++n) {
+        Box box;
+        if (!BoxAt(reader, pos, box)) break;
+        if (n == 0 && (!Is(box, "ftyp") || box.bytes != first.bytes))
+            return Inspection();
+        if (box.toEnd) {
+            result.damaged = true;
+            if (Is(box, "mdat") && meta) {
+                mdat = true;
+                result.hasImageData = true;
+                // ISO BMFF size==0 legitimately means "to EOF", but there
+                // is no known EOF when carving an embedded file from a disk
+                // image. Only an explicit in-bounds iloc media extent can
+                // bound an OPTIONAL normalized copy. Keep the original scan
+                // length unchanged so pre-existing exports remain identical.
+                if (result.highestExtentStart >= pos + box.header &&
+                    result.highestExtentEnd > result.highestExtentStart &&
+                    result.highestExtentEnd < reader.limit &&
+                    result.highestExtentEnd - pos <= 0xffffffffULL) {
+                    result.openEndedMdat = true;
+                    result.brokenLastBoxSize = true;
+                    result.brokenSizeOffset = pos;
+                    result.brokenSizeBytes = 4;
+                    result.repairTargetEnd = result.highestExtentEnd;
+                }
+                pos = reader.limit; // Open-ended mdat: original is partial.
+            }
+            break;
+        }
+        if (box.bytes > reader.limit - pos) {
+            result.damaged = true;
+            if (Is(box, "mdat") && meta && reader.limit - pos >= box.header) {
+                mdat = true;
+                result.hasImageData = true;
+                result.brokenLastBoxSize = true;
+                result.brokenSizeOffset = pos + (box.header == 16 ? 8 : 0);
+                result.brokenSizeBytes = box.header == 16 ? 8u : 4u;
+                pos = reader.limit;
+            }
+            break;
+        }
+        ++result.boxes;
+        if (Is(box, "meta")) {
+            meta = true;
+            if (!ParseMeta(reader, box, result, idat)) result.damaged = true;
+        }
+        if (Is(box, "moov")) moov = true;
+        if (Is(box, "mdat")) {
+            mdat = true;
+            result.hasImageData = true;
+            lastBoxIsMdat = true;
+            lastMdatAfterMeta = meta;
+            lastMdatStart = pos;
+            lastMdatDeclaredEnd = pos + box.bytes;
+            lastMdatHeader = box.header;
+        } else {
+            lastBoxIsMdat = false;
+        }
+        pos += box.bytes;
+    }
+    if (!meta && !(moov && mdat)) return Inspection();
+    if (!mdat && !idat) return Inspection();
+    // A corrupted final mdat may claim FEWER bytes than are needed by
+    // the image's own iloc table. Never extend based on heuristics alone:
+    // require an in-bounds, explicit media extent starting inside mdat;
+    // a valid following top-level box also rules out this repair.
+    if (!result.damaged && lastBoxIsMdat && lastMdatAfterMeta &&
+        result.highestExtentStart >= lastMdatStart + lastMdatHeader &&
+        result.highestExtentStart <= lastMdatDeclaredEnd &&
+        result.highestExtentEnd > lastMdatDeclaredEnd &&
+        result.highestExtentEnd <= reader.limit &&
+        result.highestExtentEnd <= kMaxObject) {
+        result.damaged = true;
+        result.shortLastMdatSize = true;
+        result.brokenLastBoxSize = true;
+        result.brokenSizeOffset = lastMdatStart +
+            (lastMdatHeader == 16 ? 8u : 0u);
+        result.brokenSizeBytes = lastMdatHeader == 16 ? 8u : 4u;
+        pos = result.highestExtentEnd;
+    }
+    result.hasImageData = mdat || idat;
+    result.bytes = pos;
+    if (pos <= first.bytes) return Inspection();
+    result.complete = !result.damaged;
+    result.verdict = result.brokenLastBoxSize ? "BAD_LAST_BOX_SIZE" :
+        (result.complete ? "CONTAINER_OK" : "PARTIAL_CONTAINER");
+    result.detail = result.openEndedMdat ?
+        "Open-ended final mdat: bounded repair candidate based on iloc extent" :
+        (result.shortLastMdatSize ?
+        "Final mdat ends before a validated iloc media extent; original preserved" :
+        (result.complete ?
+        "ISO BMFF image container and top-level metadata/extent boundaries found" :
+        "Damaged BMFF structure or truncated image media data; original preserved"));
+    return result;
+}
+
+File OpenUnique(const std::wstring& wanted, std::wstring& actual)
+{
+    const std::size_t dot = wanted.find_last_of(L'.');
+    for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
+        std::wstring name = wanted;
+        if (attempt) {
+            wchar_t suffix[24] = {};
+#ifdef _WIN32
+            swprintf_s(suffix, sizeof(suffix) / sizeof(suffix[0]), L".run%06u", attempt);
+#else
+            std::swprintf(suffix, sizeof(suffix) / sizeof(suffix[0]), L".run%06u", attempt);
+#endif
+            name.insert(dot == std::wstring::npos ? name.size() : dot, suffix);
+        }
+        int code = 0;
+        File f = Open(name, L"wbx", &code);
+        if (f) { actual = name; return f; }
+        if (code != EEXIST) break;
+    }
+    return File(nullptr, &std::fclose);
+}
+
+bool Delete(const std::wstring& path)
+{
+#ifdef _WIN32
+    return _wremove(path.c_str()) == 0;
+#else
+    return std::remove(std::string(path.begin(), path.end()).c_str()) == 0;
+#endif
+}
+
+bool Copy(FILE* in, std::uint64_t at, std::uint64_t len,
+          const std::wstring& wanted, std::wstring& saved)
+{
+	return safeexport::CopyRange(in, at, len, wanted, saved);
+}
+
+std::wstring Wide(const std::string& value)
+{
+    return std::wstring(value.begin(), value.end());
+}
+
+bool Selected(const std::vector<std::string>& formats, const std::string& format)
+{
+    return std::find(formats.begin(), formats.end(), format) != formats.end();
+}
+
+} // anonymous namespace
+
+bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
+    const std::wstring& reportFile, const std::vector<std::string>& formats,
+    bool /*deepCheck*/, Statistics& stats, std::vector<Recovered>* exported,
+    const modernscan::Index* signatures, std::uint64_t maxExportBytes)
+{
+    stats = Statistics();
+    File scan = Open(input, L"rb"), probe = Open(input, L"rb");
+    File report = reportFile.empty() ? File(nullptr, &std::fclose) :
+        OpenUnique(reportFile, stats.reportPath);
+    if (!scan || !probe || (!reportFile.empty() && !report) ||
+        !Size(scan.get(), stats.inputBytes)) {
+        stats.error = "Cannot open HEIC/HEIF/AVIF input or per-source report";
+        return false;
+    }
+    if (signatures && signatures->inputBytes != stats.inputBytes)
+        signatures = nullptr;
+    if (report) std::fprintf(report.get(), "JPEGsnoop HEIC/HEIF/AVIF recovery\nInput bytes: %llu\n",
+        static_cast<unsigned long long>(stats.inputBytes));
+    if (report && std::fflush(report.get())) return false;
+    const std::size_t slash = outputPrefix.find_last_of(L"\\/");
+    const std::wstring root = slash == std::wstring::npos ? L"." : outputPrefix.substr(0, slash);
+    const std::wstring name = slash == std::wstring::npos ? outputPrefix : outputPrefix.substr(slash + 1);
+    std::vector<unsigned char> buffer(kBlock + 31);
+    for (std::uint64_t base = 0; base < stats.inputBytes; base += kBlock) {
+        if (signatures && !signatures->MayContain(modernscan::Family::Heif,
+            base, std::min<std::uint64_t>(stats.inputBytes, base + kBlock)))
+            continue;
+        const std::size_t len = static_cast<std::size_t>(
+            std::min<std::uint64_t>(buffer.size(), stats.inputBytes - base));
+        if (!Read(scan.get(), base, buffer.data(), len)) {
+            stats.error = "HEIF source stream read failed";
+            return false;
+        }
+        const std::size_t valid = len == buffer.size() ? kBlock :
+            (len >= 24 ? std::min<std::size_t>(kBlock, len - 23) : 0);
+        for (std::size_t i = 0; i < valid; ++i) {
+            const unsigned char* b = buffer.data() + i;
+            if (b[4] != 'f' || std::memcmp(b + 4, "ftyp", 4)) continue;
+            ++stats.candidates;
+            Inspection info = Parse(probe.get(), base + i, stats.inputBytes);
+            if (info.format.empty() || !info.hasImageData || info.bytes < 24 ||
+                !Selected(formats, info.format)) {
+                ++stats.rejected;
+                continue;
+            }
+            if (maxExportBytes && info.bytes > maxExportBytes) {
+                ++stats.skippedSize;
+                if (report) std::fprintf(report.get(),
+                    "SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu limit=%llu\n",
+                    info.format.c_str(),
+                    static_cast<unsigned long long>(base + i),
+                    static_cast<unsigned long long>(info.bytes),
+                    static_cast<unsigned long long>(maxExportBytes));
+                continue;
+            }
+            std::wstring extension = Wide(info.format);
+            for (wchar_t& c : extension)
+                if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+            wchar_t suffix[96] = {};
+#ifdef _WIN32
+            swprintf_s(suffix, sizeof(suffix) / sizeof(suffix[0]),
+                L".export.%06u%ls.%ls", static_cast<unsigned>(
+                    stats.complete + stats.partial + 1),
+                info.complete ? L"" : L".partial", extension.c_str());
+#else
+            std::swprintf(suffix, sizeof(suffix) / sizeof(suffix[0]),
+                L".export.%06u%ls.%ls", static_cast<unsigned>(
+                    stats.complete + stats.partial + 1),
+                info.complete ? L"" : L".partial", extension.c_str());
+#endif
+            const std::wstring desired = root + L"/" + Wide(info.format) + L"/" + name + suffix;
+            std::wstring saved;
+            if (!Copy(probe.get(), base + i, info.bytes, desired, saved)) {
+                stats.error = "Cannot write HEIC/HEIF/AVIF original";
+                return false;
+            }
+            stats.exportedBytes += info.bytes;
+            if (info.complete) ++stats.complete;
+            else ++stats.partial;
+            if (report) std::fprintf(report.get(), "%s offset=%llu bytes=%llu boxes=%u meta_boxes=%u extents=%u verdict=%s\n",
+                info.format.c_str(), static_cast<unsigned long long>(base + i),
+                static_cast<unsigned long long>(info.bytes), info.boxes,
+                info.metaBoxes, info.itemExtents, info.verdict.c_str());
+            if (exported) exported->push_back({saved, std::move(info)});
+        }
+    }
+    if (report) std::fprintf(report.get(), "Candidates=%llu Rejected=%llu Complete=%llu Partial=%llu\n",
+        static_cast<unsigned long long>(stats.candidates),
+        static_cast<unsigned long long>(stats.rejected),
+        static_cast<unsigned long long>(stats.complete),
+        static_cast<unsigned long long>(stats.partial));
+    if (report && stats.skippedSize) std::fprintf(report.get(),
+        "SkippedBySizeLimit=%llu\n", static_cast<unsigned long long>(stats.skippedSize));
+    return !report || std::fflush(report.get()) == 0;
+}
+
+std::string VerifyImage(const std::wstring& path, std::string* backend)
+{
+    if (backend) *backend = "NONE";
+    std::string wicStatus = "CODEC_UNAVAILABLE";
+#ifdef _WIN32
+    const HRESULT initialized = ::CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    const bool uninitialize = SUCCEEDED(initialized);
+    IWICImagingFactory* factory = nullptr;
+    IWICBitmapDecoder* decoder = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICFormatConverter* converter = nullptr;
+    std::string status = "DECODE_FAILED";
+    do {
+        if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, NULL,
+            CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) break;
+        const HRESULT created = factory->CreateDecoderFromFilename(path.c_str(),
+            NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder);
+        if (created == WINCODEC_ERR_COMPONENTNOTFOUND ||
+            created == WINCODEC_ERR_UNKNOWNIMAGEFORMAT) {
+            status = "CODEC_UNAVAILABLE";
+            break;
+        }
+        if (FAILED(created) || FAILED(decoder->GetFrame(0, &frame))) break;
+        UINT w = 0, h = 0;
+        if (FAILED(frame->GetSize(&w, &h)) || !w || !h) break;
+        if (FAILED(factory->CreateFormatConverter(&converter))) break;
+        if (FAILED(converter->Initialize(frame, GUID_WICPixelFormat32bppBGRA,
+            WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))) break;
+        const std::uint64_t stride64 = static_cast<std::uint64_t>(w) * 4;
+        if (!stride64 || stride64 > 8ULL * 1024 * 1024) {
+            status = "DECODE_SKIPPED_SIZE";
+            break;
+        }
+        const UINT stride = static_cast<UINT>(stride64);
+        const UINT rows = std::max(1u, (8u * 1024u * 1024u) / stride);
+        std::vector<BYTE> pixels(static_cast<std::size_t>(stride) * rows);
+        bool okay = true;
+        for (UINT y = 0; y < h; y += rows) {
+            const UINT take = std::min(rows, h - y);
+            const WICRect rect = {0, static_cast<INT>(y),
+                static_cast<INT>(w), static_cast<INT>(take)};
+            if (FAILED(converter->CopyPixels(&rect, stride, stride * take,
+                pixels.data()))) { okay = false; break; }
+        }
+        if (okay) status = "DECODE_OK";
+    } while (false);
+    if (converter) converter->Release();
+    if (frame) frame->Release();
+    if (decoder) decoder->Release();
+    if (factory) factory->Release();
+    if (uninitialize) ::CoUninitialize();
+    if (status == "DECODE_OK") {
+        if (backend) *backend = "WIC";
+        return status;
+    }
+    wicStatus = status;
+#endif
+    // The original compressed file stays untouched. Only the automatic
+    // integrity check calls the private, locally bundled pixel decoder.
+    const BuiltinDecodeResult local = DecodeWithBuiltin(path);
+    if (local.backend == "LIBHEIF" && backend) *backend = "LIBHEIF";
+    if (local.status != "CODEC_UNAVAILABLE") return local.status;
+    if (wicStatus == "CODEC_UNAVAILABLE") return local.status;
+    if (backend) *backend = "WIC";
+    return wicStatus;
+}
+
+bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
+                   RepairResult& result, std::uint64_t maxExportBytes)
+{
+    result = RepairResult();
+    const Inspection& info = original.inspection;
+    if (!info.brokenLastBoxSize || !info.brokenSizeBytes ||
+        info.brokenSizeOffset >= info.bytes ||
+        info.brokenSizeBytes > info.bytes - info.brokenSizeOffset)
+        return true;
+    const std::uint64_t header = info.brokenSizeBytes == 8 ? 16 : 8;
+    const std::uint64_t boxStart = info.brokenSizeOffset -
+        (info.brokenSizeBytes == 8 ? 8 : 0);
+    if (boxStart > info.bytes || info.bytes - boxStart < header) return true;
+    const std::uint64_t fixedLength = info.openEndedMdat ?
+        info.repairTargetEnd : info.bytes;
+    if (fixedLength > info.bytes || fixedLength < boxStart ||
+        fixedLength - boxStart < header) return true;
+    if (maxExportBytes && fixedLength > maxExportBytes) {
+        result.status = "SKIPPED_SIZE_LIMIT";
+        result.detail = "Repaired HEIF/AVIF would exceed the batch export limit";
+        return true;
+    }
+    const std::uint64_t corrected = fixedLength - boxStart;
+    if (info.brokenSizeBytes == 4 && corrected > 0xffffffffULL) return true;
+    File src = Open(original.path, L"rb");
+    std::uint64_t length = 0;
+    if (!src || !Size(src.get(), length) || length != info.bytes) {
+        result.status = "IO_ERROR";
+        return false;
+    }
+    std::wstring saved;
+    if (!Copy(src.get(), 0, fixedLength, outputPrefix + L".mdat_size.export." +
+        Wide(info.format), saved)) {
+        result.status = "IO_ERROR";
+        return false;
+    }
+    File modified = Open(saved, L"r+b");
+    unsigned char bytes[8] = {};
+    WriteBE(bytes, corrected, info.brokenSizeBytes);
+    const bool ok = modified && Seek(modified.get(), info.brokenSizeOffset) &&
+        std::fwrite(bytes, 1, info.brokenSizeBytes, modified.get()) ==
+        info.brokenSizeBytes && std::fflush(modified.get()) == 0;
+    modified.reset();
+    if (!ok) {
+        Delete(saved);
+        result.status = "IO_ERROR";
+        return false;
+    }
+    File proof = Open(saved, L"rb");
+    std::uint64_t checkLength = 0;
+    Inspection after;
+    if (proof && Size(proof.get(), checkLength))
+        after = Parse(proof.get(), 0, checkLength);
+    proof.reset();
+    if (!after.complete || after.bytes != fixedLength ||
+        after.format != info.format || after.brokenLastBoxSize) {
+        Delete(saved);
+        result.status = "UNVERIFIED";
+        result.detail = "Rewritten final mdat size failed structural recheck";
+        return true;
+    }
+    const std::string decoded = VerifyImage(saved);
+    // Do not silently lose a structurally repaired candidate merely because
+    // an available HEVC/AV1 decoder rejects damaged compressed pixels.
+    // Retain it explicitly as STRUCTURE_ONLY, never as a pixel-level repair.
+    result.status = decoded == "DECODE_OK" ? "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";
+    result.method = info.openEndedMdat ? "BOUND_ZERO_MDAT_TO_ILOC_EXTENT" :
+        (info.shortLastMdatSize ?
+        "EXTEND_FINAL_MDAT_TO_ILOC_EXTENT" : "FIX_FINAL_MDAT_SIZE");
+    result.detail = decoded == "DECODE_OK" ?
+        "Corrected final mdat box length; first image decoded" :
+        (decoded == "DECODE_FAILED" ?
+        "Structure revalidated; pixel decoder rejected damaged payload" :
+        (info.openEndedMdat ?
+        "Bound open-ended mdat using iloc extent; structural-only, pixels unverified" :
+        (info.shortLastMdatSize ?
+        "Extended final mdat to cover iloc extent; structural-only, pixels unverified" :
+        "Corrected final mdat length; structural-only check, pixels unverified")));
+    result.outputPath = saved;
+    return true;
+}
+
+} // namespace modernheif
