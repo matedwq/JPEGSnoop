@@ -2,7 +2,7 @@ name: Windows x64 build and extraction regressions
 
 on:
   push:
-    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59]
+    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9]
   pull_request:
     branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57]
 
@@ -34,14 +34,34 @@ jobs:
         shell: pwsh
         run: ./tests/RegressionComparatorSmoke.ps1
       - name: Build full JPEGsnoop MFC Release x64
-        if: always()
         shell: pwsh
         run: msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
-      - name: Retain executable and logs
-        if: always()
+      - name: Package matching production source code
+        shell: pwsh
+        run: |
+          git archive --format=zip --output=JPEGsnoop-1.8.6.5.9-source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Stable source archive failed' }
+          if (!(Test-Path 'x64/Release/JPEGsnoop-1.8.6.5.9.exe')) { throw 'Release executable not found' }
+      - name: Archive pristine diagnostic alpha source code
+        shell: pwsh
+        run: |
+          git fetch --no-tags --depth=1 origin refs/heads/perf/legacy-parse-reuse-59
+          if ($LASTEXITCODE -ne 0) { throw 'Alpha source fetch failed' }
+          $alphaSha = (git rev-parse FETCH_HEAD).Trim()
+          if ($alphaSha -ne '6ddf9bf6bed9ad05353d39a0bb43347f99ad1971') { throw "Unexpected alpha commit $alphaSha" }
+          git archive --format=zip --output=JPEGsnoop-1.8.6.5.9a-source.zip FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Alpha source archive failed' }
+      - name: Publish production executable and source code
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.5.9a-x64
-          if-no-files-found: ignore
+          name: JPEGsnoopModern-1.8.6.5.9-production-x64
+          if-no-files-found: error
           path: |
-            x64/Release/*.exe
+            x64/Release/JPEGsnoop-1.8.6.5.9.exe
+            JPEGsnoop-1.8.6.5.9-source.zip
+      - name: Publish diagnostic alpha source only
+        uses: actions/upload-artifact@v4
+        with:
+          name: JPEGsnoopModern-1.8.6.5.9a-sources
+          if-no-files-found: error
+          path: JPEGsnoop-1.8.6.5.9a-source.zip

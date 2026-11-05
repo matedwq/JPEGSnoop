@@ -2721,9 +2721,10 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 			}
 		}
 #endif // Experimental unified_signature_report.csv disabled in 1.8.6.5.
-		// Mandatory single-file audit trail for the entire batch. Every input
-		// gets one compact row, even on failure or when no image is found.
-		// Historical optional per-format CSV files remain disabled.
+		// The full per-input CSV manifest belongs to diagnostic alpha builds.
+		// Keep its implementation for regression/debugging, but do not create
+		// reports or require a writable REPORTS folder in production 1.8.6.5.9.
+#if 0 // Production: all CSV diagnostic reports disabled; alpha 1.8.6.5.9a keeps them.
 		{
 			const CString path = job->extractDirectory +
 				_T("\\REPORTS\\batch_manifest.csv");
@@ -2764,6 +2765,7 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 			PostBatchProgress(job->notifyWindow, 0, pool.total,
 				_T("Batch manifest: ") + pool.manifestReportPath, false, true);
 		}
+#endif // Production Batch does not emit batch_manifest.csv.
 		// The supervising MFC thread counts toward the selected limit.
 		// Each child uses an independent JPEG decoder and diagnostic log.
 		BatchChildThreads children;

@@ -1,5 +1,12 @@
 // ==================================
 
+1.8.6.5.9 x64 (11/05/2026) - PRODUCTION CANDIDATE: consolidated alpha performance work
+	- Promote the byte-verified 1.8.6.5.9a scanning and extraction engines unchanged
+	- Disable the mandatory batch_manifest.csv and all optional diagnostic CSV output
+	- Preserve the usual per-input JPEG _report.txt files and on-screen Batch progress
+	- Publish Windows x64 EXE and matching source archive, plus the unmodified 1.8.6.5.9a source archive
+	- Keep main at 1.8.6.5.2 pending several-disk, multi-million-file parity testing before 1.8.6.6
+
 1.8.6.5.9a x64 (11/05/2026) - ALPHA: legacy JPEG batch parsing and buffer read reuse
 	- Open the same input once for all legacy JPEG candidates; reset its original initial cache window between parses
 	- Keep every full candidate parse, SOI search, damaged-JPEG fallback, entropy/IDCT pass and export behavior

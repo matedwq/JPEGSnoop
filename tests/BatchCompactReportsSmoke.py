@@ -47,10 +47,15 @@ start_csv = doc.index('#if 0\n\t\tif (job->autoRepair && !pool.extraFormats.empt
 end_csv = doc.index('#endif // Historical per-format REPORTS CSV files remain disabled.', start_csv)
 start_unified = doc.index('#if 0\n\t\tif (!job->repairExisting) {', end_csv)
 end_unified = doc.index('#endif // Experimental unified_signature_report.csv disabled in 1.8.6.5.', start_unified)
-active = doc[:start_heif] + doc[end_heif:start_csv] + doc[end_csv:start_unified] + doc[end_unified:]
-assert active.count('_wfopen_s(&pool.') == 1
-assert '_wfopen_s(&pool.manifestReport' in active
-assert 'batch_manifest.csv' in active
+start_manifest = doc.index('#if 0 // Production: all CSV diagnostic reports disabled;', end_unified)
+end_manifest = doc.index('#endif // Production Batch does not emit batch_manifest.csv.', start_manifest)
+active = (doc[:start_heif] + doc[end_heif:start_csv] +
+          doc[end_csv:start_unified] + doc[end_unified:start_manifest] +
+          doc[end_manifest:])
+assert active.count('_wfopen_s(&pool.') == 0
+assert '_wfopen_s(&pool.manifestReport' not in active
+assert '_wfopen_s(&pool.manifestReport' in doc[start_manifest:end_manifest]
+assert 'batch_manifest.csv' in doc[start_manifest:end_manifest]
 assert '_wfopen_s(&pool.unifiedReport' not in active
 assert '_wfopen_s(&pool.unifiedReport' in doc[start_unified:end_unified]
 assert 'RecordRepair(pool, file, result)' in active
@@ -60,4 +65,4 @@ assert 'InspectAndRepairHeifAvif(pool, file' in active
 assert 'InspectAndRepairExtraImage(pool, file' in active
 assert 'HeifBuiltinDecoder.h' in (root / 'source/HeifAvifRecovery.cpp').read_text()
 assert 'VALUE "FileVersion", "' in menu
-print('Production Batch: original per-input JPG TXT preserved, no optional CSV output')
+print('Production Batch: original per-input JPG TXT preserved, no CSV or manifest output')

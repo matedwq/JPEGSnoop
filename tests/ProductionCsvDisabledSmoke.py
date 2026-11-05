@@ -37,6 +37,10 @@ assert "_wfopen_s(&pool.tiffReport" not in active
 assert "_wfopen_s(&pool.rawReport" not in active
 assert "_wfopen_s(&pool.heifReport" not in active
 assert "_wfopen_s(&pool.extraReport" not in active
+assert "_wfopen_s(&pool.manifestReport" not in active
+assert "BatchSummary.txt" not in active
+assert "_wfopen_s(&pool.manifestReport" in source  # Diagnostic implementation retained under #if 0.
+assert "if (!pool.manifestReport) return;" in active  # No writes without a report handle.
 assert 'CString modernLog = pool.job.logDirectory + relative + _T("_report.txt")' in active
 assert "BuildBatchDirectoryPath(modernLog)" in active
 assert "modernjpeg::RecoverFile((LPCTSTR)file, (LPCTSTR)prefix" in active
@@ -48,4 +52,4 @@ assert '"Adaptive signature engine: indexed %u, direct-scan bypass %u, full-scan
 assert 'VALUE "FileVersion", "' in resource
 assert '#define VERSION_STR _T("' in version
 assert "_wfopen_s(&pool.unifiedReport" in source  # Old diagnostic format still archived under #if 0.
-print("1.8.6.5: no active CSV file creation, original per-input JPG TXT and extraction preserved")
+print("1.8.6.5.9: no CSV/BatchSummary output, original per-input JPG TXT and extraction preserved")
