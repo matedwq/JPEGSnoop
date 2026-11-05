@@ -24,6 +24,9 @@ function Compile-Carver([string] $name, [string[]] $sources,
 
 Compile-Carver 'safe_export' @('tests\SafeExportSmoke.cpp')
 Compile-Carver 'legacy_export_span' @('tests\JpegLegacyExportSpanSmoke.cpp')
+Compile-Carver 'legacy_scan_fast' @('tests\JpegLegacyScanFastSmoke.cpp')
+Compile-Carver 'legacy_signature_search' @('tests\JpegLegacySignatureSearchSmoke.cpp')
+Compile-Carver 'legacy_dht_bounds' @('tests\JpegLegacyDhtBoundsSmoke.cpp')
 # Production compiles its AVX2 scanner separately; the runtime dispatcher in
 # JpegCarver never executes it on an unsupported CPU.
 $jpegAvx2 = Join-Path $bin 'JpegAvx2.obj'
@@ -70,6 +73,9 @@ function Run-Test([string] $command, [string[]] $arguments = @()) {
 
 Run-Test (Join-Path $bin 'safe_export.exe')
 Run-Test (Join-Path $bin 'legacy_export_span.exe')
+Run-Test (Join-Path $bin 'legacy_scan_fast.exe')
+Run-Test (Join-Path $bin 'legacy_signature_search.exe')
+Run-Test (Join-Path $bin 'legacy_dht_bounds.exe')
 # The older source-level smoke scripts use import-time assertions, not
 # unittest.TestCase. Python 3.12 returns exit code 5 for zero discovered
 # unittest tests despite those assertions passing; run each script directly.
