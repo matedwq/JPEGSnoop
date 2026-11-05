@@ -589,8 +589,8 @@ END
 //
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,8,6,554
- PRODUCTVERSION 1,8,6,554
+ FILEVERSION 1,8,6,555
+ PRODUCTVERSION 1,8,6,555
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x3L
@@ -607,12 +607,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "ImpulseAdventure"
             VALUE "FileDescription", "JPEGsnoop Modern x64 (ALPHA)"
-            VALUE "FileVersion", "1.8.6.5.4a"
-            VALUE "InternalName", "JPEGsnoop-1.8.6.5.4a.exe"
+            VALUE "FileVersion", "1.8.6.5.5a"
+            VALUE "InternalName", "JPEGsnoop-1.8.6.5.5a.exe"
             VALUE "LegalCopyright", "(c) 2017 Calvin Hass.  All rights reserved."
-            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.5.4a.exe"
+            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.5.5a.exe"
             VALUE "ProductName", "JPEGsnoop"
-            VALUE "ProductVersion", "1.8.6.5.4a"
+            VALUE "ProductVersion", "1.8.6.5.5a"
         END
     END
     BLOCK "VarFileInfo"

@@ -54,6 +54,25 @@ def main(paths):
             assert indexed == base == [sample], f"{kind}: export mismatch"
             print(f"{kind.upper()}: baseline and unified exports byte-identical")
 
+        # A disk-recovery Batch contains many unrelated inputs. The completed
+        # index must yield the same *zero* exports as exhaustive scanning for
+        # every engine, including an input crossing the 1-MiB boundary.
+        no_signatures = root / "no_images.bin"
+        no_signatures.write_bytes(b"\xa7" * ((1 << 20) + 41))
+        for i, kind in enumerate(formats):
+            old = root / f"{kind}_empty_reference"
+            new = root / f"{kind}_empty_indexed"
+            if kind == "jpeg":
+                base = jpeg_run(paths[2 * i], no_signatures, old)
+                indexed = jpeg_run(paths[2 * i + 1], no_signatures, new)
+            else:
+                old.mkdir()
+                new.mkdir()
+                _, base = run(paths[2 * i], no_signatures, old, kind, "")
+                _, indexed = run(paths[2 * i + 1], no_signatures, new, kind, "")
+            assert base == indexed == [], f"{kind}: empty-input parity mismatch"
+        print("All seven engines: signature-free inputs produce identical empty exports")
+
 
 if __name__ == "__main__":
     main(sys.argv[1:])

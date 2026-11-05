@@ -83,6 +83,7 @@ Run-Test (Join-Path $bin 'legacy_dht_bounds.exe')
 # unittest tests despite those assertions passing; run each script directly.
 foreach ($name in @('BatchCompactReportsSmoke.py',
                     'BatchIntegrityTimingSmoke.py',
+                    'BatchEmptySignatureIndexSmoke.py',
                     'BuildVersionSmoke.py',
                     'BatchPerformancePhase2Smoke.py',
                     'BatchReliabilityWiringSmoke.py',

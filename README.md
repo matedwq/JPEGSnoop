@@ -1,8 +1,8 @@
-# JPEGsnoop Modern 1.8.6.5.4a (x64, alpha test build)
+# JPEGsnoop Modern 1.8.6.5.5a (x64, alpha test build)
 
 Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://github.com/ImpulseAdventure/JPEGsnoop), with independent, complementary legacy and modern JPEG extraction engines and additional forensic image carvers.
 
-**Alpha:** The `a` suffix identifies a test build. This version has not yet passed the private 1,137/14,587-image reference comparison. The stable `main` build retains version `1.8.6.5.2`.
+**Alpha:** The `a` suffix identifies a test build. The user confirmed `1.8.6.5.4a` preserved counts and exact bytes on an additional real-SSD Batch corpus (13,705 inputs); `1.8.6.5.5a` still requires its own comparison, including the private 1,137/14,587-image reference sets. The stable `main` build retains version `1.8.6.5.2`.
 
 ## Features
 
@@ -13,7 +13,8 @@ Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://g
 - Optional Image Automatic Repair: the original export is preserved and a separately named repaired copy is created when verification permits it.
 - Per-input JPEG decoder reports (`*_report.txt`); other image-family reports are disabled to avoid millions of small files.
 - A compact `EXTRACTED/REPORTS/batch_manifest.csv` for each Batch run, containing one input row per source, engine counts, size-limit skips, errors and a final total. Additional runs use `batch_manifest.runNNNNNN.csv`.
-- Adaptive signature indexing for inputs of at least 8 MiB when two or more format families are selected; otherwise the original per-format full scanners run. Index errors also fall back to the original scanners.
+- Adaptive signature indexing: at least 512 KiB with four or more selected image families, 1 MiB with three families, or 8 MiB with two families. A complete shared index skips auxiliary carvers only for provably absent signatures; saturated families and index failures always use their original exhaustive scanners. Both complementary JPEG engines always run unchanged.
+- Exact per-family 1-MiB occupancy lookup avoids repeated binary searches over large signature indexes; arbitrary-range lookups still use exact offsets. Signature-free inputs avoid redundant image-family initialization and scans.
 - Per-input stage durations in the manifest (`index_ms`, individual carver times, JPEG times, integrity and repair), with cumulative stage timing in the final row.
 - Per-format integrity timing (`jpeg_integrity_ms`, `png_integrity_ms`, etc.) appended to the single Batch manifest. The total `integrity_ms` remains unchanged; timings are summed across workers. PNG verification now reuses each worker thread's Windows COM apartment, WIC factory and bounded scanline buffer while independently decoding every extracted file.
 - Legacy JPEG output uses cached-span block copying when no overlay changes the bytes; the original byte-by-byte path remains for overlays, cache refills and truncated input. JPEG parsing/marker handling is unchanged.

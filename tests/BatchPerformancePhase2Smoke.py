@@ -5,7 +5,8 @@ source = (Path(__file__).resolve().parents[1] / 'source/JPEGsnoopDoc.cpp').read_
     encoding='utf-8')
 assert 'bool ShouldBuildSignatureIndex(const BatchPool& pool' in source
 assert '8ULL * 1024 * 1024' in source
-assert 'return selectedFamilies >= 2;' in source
+assert 'if (selectedFamilies < 2) return false;' in source
+assert 'return inputBytes >= minimumBytes;' in source
 assert 'const bool attemptIndex = ShouldBuildSignatureIndex(pool,' in source
 assert 'const modernscan::Index* signatureHints = indexed ? &signatureIndex : NULL' in source
 assert '++pool.unifiedBypasses' in source

@@ -17,6 +17,9 @@ using File = std::unique_ptr<FILE, int(*)(FILE*)>;
 constexpr std::size_t kStep = 1024 * 1024;
 constexpr std::size_t kLookahead = 31;
 constexpr std::size_t kCapPerFamily = 1000000;
+// One MiB of bits covers 8 TiB of input; keep worker-local index memory
+// bounded even on systems using the full 128-worker setting.
+constexpr std::uint64_t kMaxBlockBitmapBytes = 1ULL * 1024 * 1024;
 
 File Open(const std::wstring& path)
 {
@@ -64,11 +67,27 @@ void Add(Index& index, Family family, std::uint64_t offset)
     auto& hits = index.offsets[f];
     if (hits.size() == kCapPerFamily) {
         hits.clear();
+        index.blockBits[f].clear();
         index.saturated[f] = true;
-        index.occupiedBlocks[f] = (index.inputBytes + kStep - 1) / kStep;
+        index.occupiedBlocks[f] = index.inputBytes / kStep +
+            (index.inputBytes % kStep != 0 ? 1u : 0u);
     } else {
+        // A sparse bitmap makes exact block queries constant-time without
+        // accumulating one 64-bit offset per empty block. Extremely large
+        // inputs retain the prior binary-search fallback instead.
+        if (hits.empty() && index.inputBytes != 0) {
+            const std::uint64_t blocks = index.inputBytes / kStep +
+                (index.inputBytes % kStep != 0 ? 1u : 0u);
+            const std::uint64_t bytes = blocks / 8 + (blocks % 8 != 0 ? 1u : 0u);
+            if (bytes <= kMaxBlockBitmapBytes)
+                index.blockBits[f].assign(static_cast<std::size_t>(bytes), 0);
+        }
         if (hits.empty() || hits.back() / kStep != offset / kStep)
             ++index.occupiedBlocks[f];
+        const std::uint64_t block = offset / kStep;
+        if (!index.blockBits[f].empty())
+            index.blockBits[f][static_cast<std::size_t>(block / 8)] |=
+                static_cast<std::uint8_t>(1u << (block % 8));
         hits.push_back(offset);
     }
 }

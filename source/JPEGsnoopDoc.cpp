@@ -831,14 +831,12 @@ std::uint64_t ExportMinBytes(const BatchPool& pool)
 	return pool.job.minExportBytes;
 }
 
-// Index construction itself reads the whole input once. For a small file or
-// a single selected image family it usually adds work rather than saving it.
-// A null index is explicitly supported by every carver and means that its
-// original exhaustive scanner runs; there is no loss-prone fast-path filter.
+// Index construction reads the input once. Below the adaptive threshold the
+// original full scanners are cheaper; above it, one index avoids repeatedly
+// reading entire signature-free files across multiple image families.
+// A null/failed index always leaves all original full scanners enabled.
 bool ShouldBuildSignatureIndex(const BatchPool& pool, std::uint64_t inputBytes)
 {
-	const std::uint64_t minimumBytes = 8ULL * 1024 * 1024;
-	if (inputBytes < minimumBytes) return false;
 	const unsigned selectedFamilies =
 		(pool.extractJpg ? 1u : 0u) +
 		(pool.extractPng || pool.extractApng ? 1u : 0u) +
@@ -847,7 +845,11 @@ bool ShouldBuildSignatureIndex(const BatchPool& pool, std::uint64_t inputBytes)
 		(!pool.rawFormats.empty() ? 1u : 0u) +
 		(!pool.heifFormats.empty() ? 1u : 0u) +
 		(!pool.extraFormats.empty() ? 1u : 0u);
-	return selectedFamilies >= 2;
+	if (selectedFamilies < 2) return false;
+	const std::uint64_t minimumBytes = selectedFamilies >= 4 ?
+		512ULL * 1024 : selectedFamilies >= 3 ?
+		1024ULL * 1024 : 8ULL * 1024 * 1024;
+	return inputBytes >= minimumBytes;
 }
 
 std::string ToUtf8(const CString& value)
@@ -1864,6 +1866,12 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				signatureStats.inputBytes = measure.perf.inputBytes;
 			}
 			const modernscan::Index* signatureHints = indexed ? &signatureIndex : NULL;
+			// Only a completed, non-saturated index can prove that an image
+			// family has no candidates. Retain both JPEG engines unconditionally:
+			// the legacy forensic decoder has independent recovery semantics.
+			const auto hasCandidates = [signatureHints](modernscan::Family family) {
+				return !signatureHints || signatureHints->HasCandidates(family);
+			};
 			RecordUnifiedSignature(pool, file, index, "SCAN", indexed,
 				signatureIndex, signatureStats, unifiedOutputs,
 				indexed ? "INDEX_READY" : measure.perf.indexMode, 0);
@@ -1948,7 +1956,8 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			}
 			// New independent PNG/APNG module. Runs only when selected and only
 			// after both original JPEG extractors have finished this input.
-			if (pool.extractPng || pool.extractApng) {
+			if ((pool.extractPng || pool.extractApng) &&
+				hasCandidates(modernscan::Family::Png)) {
 				CString pngPrefix;
 				pngPrefix.Format(_T("%s\\PNG\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -1982,7 +1991,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			}
 			// WebP is a separate RIFF scanner. Do not route it through either
 			// JPEG decoder, and preserve its original file bytes and naming.
-			if (pool.extractWebp) {
+			if (pool.extractWebp && hasCandidates(modernscan::Family::Webp)) {
 				CString webpPrefix;
 				webpPrefix.Format(_T("%s\\WEBP\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -2012,7 +2021,8 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			}
 			// Independent TIFF / BigTIFF / DNG forensic extraction, including
 			// images embedded inside disk dumps and arbitrary input files.
-			if (pool.extractTiff || pool.extractDng) {
+			if ((pool.extractTiff || pool.extractDng) &&
+				hasCandidates(modernscan::Family::Tiff)) {
 				CString tiffPrefix, dngPrefix;
 				tiffPrefix.Format(_T("%s\\TIFF\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -2051,7 +2061,8 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			}
 			// Camera RAW formats share one signature pass per input. No
 			// single-image splitting and no replacement of any older decoder.
-			if (!pool.rawFormats.empty()) {
+			if (!pool.rawFormats.empty() &&
+				hasCandidates(modernscan::Family::Raw)) {
 				CString rawPrefix;
 				rawPrefix.Format(_T("%s\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -2086,7 +2097,8 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				unifiedOutputs.cameraRaw = static_cast<unsigned>(rawOutputs.size());
 			}
 			// HEIC/HEIF/AVIF share one ISO BMFF scan with TXT output disabled.
-			if (!pool.heifFormats.empty()) {
+			if (!pool.heifFormats.empty() &&
+				hasCandidates(modernscan::Family::Heif)) {
 				CString heifPrefix;
 				heifPrefix.Format(_T("%s\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -2121,7 +2133,8 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			}
 			// Independent extra formats: GIF, BMP, PSD/PSB, JPEG 2000 and JXL.
 			// The existing JPEG/PNG/WebP/TIFF/RAW/HEIF paths are unchanged.
-			if (!pool.extraFormats.empty()) {
+			if (!pool.extraFormats.empty() &&
+				hasCandidates(modernscan::Family::Extra)) {
 				CString extraPrefix;
 				extraPrefix.Format(_T("%s\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,

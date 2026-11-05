@@ -51,6 +51,16 @@ def main(executable):
         assert families["EXTRA"] == (2, 2, 0), families
         print("Unified signatures: all seven families and cross-MiB offsets passed")
 
+        # The common recovery case is unrelated filesystem/disk data. A
+        # complete index with no hits must safely disable every auxiliary
+        # family, including on both sides of a scan-window boundary.
+        clean = root / "no_image_signatures.bin"
+        clean.write_bytes(b"\xa7" * (2 * K + 13))
+        empty_hits, empty_families = scan(executable, clean)
+        assert empty_hits == {}, empty_hits
+        assert all(summary == (0, 0, 0) for summary in empty_families.values()), empty_families
+        print("Unified signatures: signature-free input has no false candidates")
+
         # Dense false positives must degrade to the original scanner without
         # losing any source block; no unbounded vector growth.
         noisy = root / "saturated.bin"

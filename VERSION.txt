@@ -1,5 +1,13 @@
 // ==================================
 
+1.8.6.5.5a x64 (11/05/2026) - ALPHA: signature-free input fast path and adaptive signature indexing
+	- Use the shared full-file index from 512 KiB (four or more selected families), 1 MiB (three), or 8 MiB (two)
+	- Skip only auxiliary format carvers whose index is complete and has no candidate signature
+	- Keep both independent JPEG decoders, all damaged-image fallbacks, and original scan behavior when indexing fails
+	- Add per-family 1-MiB occupancy bitmap for constant-time scan-window rejection, with exact fallback
+	- Expand Windows parity tests for empty inputs, cross-boundary signatures, index saturation and exact bytes
+	- Only Release x64 EXE in CI artifacts; private reference-set validation required before release
+
 1.8.6.5.4a x64 (11/05/2026) - ALPHA: per-format integrity profiling and PNG WIC resource reuse
 	- Append seven measured integrity stage durations to the single Batch manifest
 	- Cache COM initialization, WIC factory and bounded pixel scratch per PNG Batch worker thread
