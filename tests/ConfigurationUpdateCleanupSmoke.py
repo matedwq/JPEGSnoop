@@ -33,5 +33,5 @@ assert 'CheckUpdates(false)' not in app
 assert 'm_pAppConfig->bUpdateAuto = false' in app
 assert 'bUpdateAuto = false' in config
 assert 'MENUITEM "Check for Updates...' not in resource
-assert '"FileVersion", "1.8.6.5.2"' in resource
+assert '"FileVersion", "' in resource
 print("Configuration cleanup passed: Processing / Software Updates hidden and disabled")

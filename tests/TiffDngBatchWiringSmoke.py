@@ -24,5 +24,5 @@ assert '.tiff.txt' not in batch
 assert 'safeexport::CopyRange(' in module
 assert 'wbx' in module and 'L"wbx"' in batch
 assert 'MENUITEM "Check for Updates' not in menu
-assert 'VALUE "FileVersion", "1.8.6.5.2"' in menu
+assert 'VALUE "FileVersion", "' in menu
 print("TIFF/DNG MFC wiring passed; Options update menu hidden; existing codec branches retained")

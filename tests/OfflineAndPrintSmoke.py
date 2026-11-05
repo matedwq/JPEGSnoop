@@ -16,7 +16,7 @@ assert "BUTTON      ID_FILE_PRINT" not in resource
 assert not re.search(r'"P",\s*ID_FILE_PRINT', resource)
 assert not re.search(r'ON_COMMAND\(ID_FILE_PRINT', view)
 assert not re.search(r'ON_COMMAND\(ID_FILE_PRINT_SETUP', app)
-assert 'VALUE "FileVersion", "1.8.6.5.2"' in resource
+assert 'VALUE "FileVersion", "' in resource
 
 # The remaining HTTP expressions must be inaccessible in a compiled build.
 assert '#define WWW_WININET' not in re.sub(r'//[^\r\n]*', '', head)

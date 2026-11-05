@@ -9,7 +9,7 @@ resource = (root / "source/JPEGsnoop.rc").read_text(encoding="cp1252")
 project = (root / "JPEGsnoop.vcxproj").read_text(encoding="utf-8-sig")
 filters = (root / "JPEGsnoop.vcxproj.filters").read_text(encoding="utf-8-sig")
 
-assert 'VALUE "FileVersion", "1.8.6.5.2"' in resource
+assert 'VALUE "FileVersion", "' in resource
 assert '#include "UnifiedSignatureScanner.h"' in batch
 assert "modernscan::ScanFile((LPCTSTR)file" in batch
 assert 'indexed ? &signatureIndex : NULL' in batch

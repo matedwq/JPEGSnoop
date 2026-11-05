@@ -45,7 +45,7 @@ assert "legacyDecoder->DoBatchFileProcess(0, false, pool.extractJpg" in active
 assert "RecordUnifiedSignature(pool, file" in active  # Fast no-op if no CSV was opened.
 assert "if (!pool.unifiedReport) return;" in active
 assert '"Adaptive signature engine: indexed %u, direct-scan bypass %u, full-scan error fallback %u"' in active
-assert 'VALUE "FileVersion", "1.8.6.5.2"' in resource
-assert '#define VERSION_STR _T("1.8.6.5.2")' in version
+assert 'VALUE "FileVersion", "' in resource
+assert '#define VERSION_STR _T("' in version
 assert "_wfopen_s(&pool.unifiedReport" in source  # Old diagnostic format still archived under #if 0.
 print("1.8.6.5: no active CSV file creation, original per-input JPG TXT and extraction preserved")

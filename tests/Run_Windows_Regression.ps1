@@ -80,6 +80,7 @@ Run-Test (Join-Path $bin 'legacy_dht_bounds.exe')
 # unittest.TestCase. Python 3.12 returns exit code 5 for zero discovered
 # unittest tests despite those assertions passing; run each script directly.
 foreach ($name in @('BatchCompactReportsSmoke.py',
+                    'BuildVersionSmoke.py',
                     'BatchPerformancePhase2Smoke.py',
                     'BatchReliabilityWiringSmoke.py',
                     'BatchStopAndJpegLimitSmoke.py',

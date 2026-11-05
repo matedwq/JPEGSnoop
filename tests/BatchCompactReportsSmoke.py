@@ -59,5 +59,5 @@ assert 'InspectAndRepairPng(pool, file, entry, measure.perf)' in active
 assert 'InspectAndRepairHeifAvif(pool, file' in active
 assert 'InspectAndRepairExtraImage(pool, file' in active
 assert 'HeifBuiltinDecoder.h' in (root / 'source/HeifAvifRecovery.cpp').read_text()
-assert 'VALUE "FileVersion", "1.8.6.5.2"' in menu
+assert 'VALUE "FileVersion", "' in menu
 print('Production Batch: original per-input JPG TXT preserved, no optional CSV output')

@@ -35,5 +35,5 @@ entries = [e for e in ET.parse(root / "JPEGsnoop.vcxproj").iter()
 assert len(entries) == 1
 assert any(e.tag.endswith("PrecompiledHeader") and e.text == "NotUsing"
            for e in entries[0])
-assert 'VALUE "FileVersion", "1.8.6.5.2"' in resource
+assert 'VALUE "FileVersion", "' in resource
 print("Seven extra image formats: selection, quiet source reports, repair and MFC wiring passed")

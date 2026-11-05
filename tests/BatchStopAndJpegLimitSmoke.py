@@ -20,8 +20,8 @@ modern = code("source/JpegCarver.cpp")
 legacy = code("source/JPEGsnoopCore.cpp")
 legacy_header = code("source/JPEGsnoopCore.h")
 
-assert 'VALUE "FileVersion", "1.8.6.5.2"' in resources
-assert '#define VERSION_STR _T("1.8.6.5.2")' in code("source/snoop.h")
+assert 'VALUE "FileVersion", "' in resources
+assert '#define VERSION_STR _T("' in code("source/snoop.h")
 assert 'MENUITEM "Stop Batch Process",           ID_FILE_STOPBATCHPROCESS' in resources
 assert 'ID_FILE_STOPBATCHPROCESS        32887' in ids
 assert 'IDC_EDIT_EXPORT_LIMIT_MB        1141' in ids
