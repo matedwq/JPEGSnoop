@@ -239,6 +239,7 @@ private:
 
 	// Buffer access
 	BYTE			Buf(unsigned long nOffset,bool bClean);
+	unsigned		ReadBE16(unsigned long nOffset);
 	void			UnByteSwap4(unsigned nVal,unsigned &nByte0,unsigned &nByte1,unsigned &nByte2,unsigned &nByte3);
 	unsigned		ByteSwap4(unsigned nByte0,unsigned nByte1, unsigned nByte2, unsigned nByte3);
 	unsigned		ByteSwap2(unsigned nByte0,unsigned nByte1);

@@ -1,5 +1,12 @@
 // ==================================
 
+1.8.6.5.9a x64 (11/05/2026) - ALPHA: legacy JPEG batch parsing and buffer read reuse
+	- Open the same input once for all legacy JPEG candidates; reset its original initial cache window between parses
+	- Keep every full candidate parse, SOI search, damaged-JPEG fallback, entropy/IDCT pass and export behavior
+	- Reuse clean two-byte cached marker prefixes and big-endian fields, falling back on overlays/boundaries/fake DHT
+	- Add 1M+ randomized and boundary-oriented cached-header parity cases and Batch source wiring tests
+	- Ship Windows Release x64 EXE-only alpha; byte-level private SSD comparison remains required
+
 1.8.6.5.8a x64 (11/05/2026) - ALPHA: legacy JPEG cached SOI probes and per-stage Batch timing
 	- Compare complete FF D8 FF candidates directly inside an already loaded, unmodified cache window
 	- Preserve original marker search/refills when buffers cross boundaries, overlays are active or EOF is near

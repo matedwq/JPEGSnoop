@@ -714,6 +714,14 @@ void CwindowBuf::BufReadExportSpan(unsigned long nOffset, BYTE* pOut,
 	}
 }
 
+bool CwindowBuf::BufReadCachedBE16(unsigned long nOffset, unsigned& value) const
+{
+	if (!m_pBufFile || !m_bBufOK || m_nOverlayNum != 0)
+		return false;
+	return modernjpeg::ReadCachedBE16(m_pBuffer, m_nBufWinStart,
+		m_nBufWinSize, nOffset, value);
+}
+
 // Replaces the direct buffer access with a managed refillable window/cache.
 // - Support for 1-byte access only
 // - Support for overlays (optional)
@@ -729,6 +737,14 @@ void CwindowBuf::BufReadExportSpan(unsigned long nOffset, BYTE* pOut,
 //
 inline BYTE CwindowBuf::Buf(unsigned long nOffset,bool bClean)
 {
+	// Most JPEG marker/entropy reads hit the same clean 128 KiB window.
+	// Overlays, misses and invalid windows retain the complete original logic.
+	if (m_pBufFile && m_bBufOK && (bClean || m_nOverlayNum == 0) &&
+		nOffset >= m_nBufWinStart) {
+		const unsigned long relative = nOffset - m_nBufWinStart;
+		if (relative < m_nBufWinSize)
+			return m_pBuffer[relative];
+	}
 
 	// We are requesting address "nOffset"
 	// Our current window runs from "m_nBufWinStart...buf_win_end" (m_nBufWinSize)

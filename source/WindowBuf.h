@@ -76,6 +76,8 @@ public:
 	void			BufFileSet(CFile* inFile);
 	void			BufFileUnset();
 	BYTE			Buf(unsigned long nOffset,bool bClean=false);
+	// A read-only two-byte cache hit; false means use the original Buf() path.
+	bool			BufReadCachedBE16(unsigned long nOffset,unsigned &value) const;
 	// Accelerate contiguous export copies only when no overlay affects bytes;
 	// otherwise retain the original per-byte Buf() behavior.
 	void			BufReadExportSpan(unsigned long nOffset, BYTE* pOut,

@@ -20,8 +20,12 @@ def verify():
     assert loop.count("AnalyzeFileDo();") == 1
     assert loop.count("++m_legacyStages.parseCalls;") == 1
 
-    # Still open and parse the source before preparing its export.
-    assert loop.index("AnalyzeOpen();") < loop.index("AnalyzeFileDo();")
+    # Open once before the candidate loop, but start each following parse
+    # from the same freshly loaded zero-offset window as AnalyzeOpen did.
+    all_mode = code[code.index("// Extract All mode"):loop_begin]
+    assert "if (!AnalyzeOpen())" in all_mode
+    assert loop.count("AnalyzeOpen();") == 0
+    assert loop.index("m_pWBuf->BufLoadWindow(0);") < loop.index("AnalyzeFileDo();")
     assert loop.index("AnalyzeFileDo();") < loop.index("ExportJpegPrepare(")
     assert loop.index("ExportJpegPrepare(") < loop.index("ExportJpegDo(")
 
@@ -31,7 +35,8 @@ def verify():
     assert loop.count("m_pWBuf->BufSearch(nStartPos,0xFFD8FF,3,true,nSearchPos)") == 1
     assert loop.index("ExportJpegDo(") < loop.index("m_pWBuf->BufSearch(")
     assert loop.index("m_pAppConfig->nPosStart = nSearchPos;") > loop.index("BufSearch(")
-    assert loop.count("AnalyzeClose();") == 1
+    assert loop.count("AnalyzeClose();") == 0
+    assert "AnalyzeClose();" in code[loop_end:code.index("} // bExtractAllEn", loop_end)]
     assert "bDoneBatch = true;" in loop
     assert "nExportCnt++;" in loop
 

@@ -9,6 +9,20 @@
 
 namespace modernjpeg {
 
+// Read a complete big-endian word from an already resident read-only cache.
+// Callers must fall back to their original byte accessor for overlays, cache
+// misses, EOF or synthetic DHT data, so refill/error side effects are kept.
+inline bool ReadCachedBE16(const unsigned char* window, std::size_t start,
+    std::size_t length, std::size_t position, unsigned& value)
+{
+    if (!window || position < start || length < 2) return false;
+    const std::size_t relative = position - start;
+    if (relative > length - 2) return false;
+    value = (static_cast<unsigned>(window[relative]) << 8) |
+        window[relative + 1];
+    return true;
+}
+
 inline std::size_t SkipNonFF(const unsigned char* data, std::size_t length)
 {
     if (length == 0) {

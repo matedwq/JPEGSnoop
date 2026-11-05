@@ -1035,7 +1035,18 @@ void CJPEGsnoopCore::DoExtractEmbeddedJPEG(CString strInputFname,CString strOutp
 		// FIXME: Do I really need this here?
 		AnalyzeClose();
 
+		// Batch parses many embedded JPEG candidates from the SAME source.
+		// Keep one read-only CFile handle for the whole candidate loop, while
+		// still resetting the window to byte zero before each parse. This
+		// preserves the prior initial cache state, overlay/EOF fallback and
+		// independent full parser reset, without repeated CreateFile/Close.
+		if (!AnalyzeOpen()) {
+			AnalyzeClose();
+			return;
+		}
+
 		bool			bDoneBatch = false;
+		bool			bFirstCandidate = true;
 		unsigned		nExportCnt = 1;
 
 		unsigned		nStartPos = 0;
@@ -1073,11 +1084,15 @@ void CJPEGsnoopCore::DoExtractEmbeddedJPEG(CString strInputFname,CString strOutp
 			// 6 digits of numbering will support videos at 60 fps for over 4.5hrs.
 			strOutputFnameTemp.Format(_T("%s.%06u.jpg"),(LPCTSTR)strRootFileName,nExportCnt);
 
-			// Opens file (m_strPathName), resets window buffer, file size, etc.
+			// Reset the exact initial cache window formerly created by
+			// AnalyzeOpen() for each candidate; the file stays open.
 			{
 				modernjpeg::ScopedMilliseconds timer(m_legacyStages.parseMs);
 				++m_legacyStages.parseCalls;
-				AnalyzeOpen();
+				if (bFirstCandidate)
+					bFirstCandidate = false;
+				else
+					m_pWBuf->BufLoadWindow(0);
 
 				// AnalyzeFileDo() also resets all JFIF decoder state for us
 				// Perform the JFIF parsing & decoding
@@ -1154,8 +1169,7 @@ void CJPEGsnoopCore::DoExtractEmbeddedJPEG(CString strInputFname,CString strOutp
 				bDoneBatch = true;
 			}
 
-			// For export, we need to call AnalyzeClose()
-			AnalyzeClose();
+			// Keep the input stream alive until all candidate markers are done.
 
 		} // bDoneBatch
 

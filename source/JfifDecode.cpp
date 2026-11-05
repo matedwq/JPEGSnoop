@@ -525,6 +525,18 @@ BYTE CjfifDecode::Buf(unsigned long nOffset,bool bClean=false)
 	}
 }
 
+// Reuse two verified bytes from the clean cache for common JPEG fields.
+// Synthetic DHT, recovery overlays, cache boundaries and interactive mode
+// retain the original ordered Buf() calls and their error/refill side effects.
+unsigned CjfifDecode::ReadBE16(unsigned long nOffset)
+{
+	unsigned value = 0;
+	if (!m_bBufFakeDHT && !m_pAppConfig->bInteractive &&
+		m_pWBuf->BufReadCachedBE16(nOffset, value))
+		return value;
+	return (static_cast<unsigned>(Buf(nOffset)) << 8) | Buf(nOffset + 1);
+}
+
 // Write out a line to the log buffer if we are in verbose mode
 //
 // PRE:
@@ -3424,7 +3436,7 @@ void CjfifDecode::DecodeDHT(bool bInject)
 		m_nPos = 2;
 	}
 
-	nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+	nLength = ReadBE16(m_nPos);
 	nPosEnd = m_nPos+nLength;
 	m_nPos+=2;
 	strTmp.Format(_T("  Huffman table length = %u"),nLength); 
@@ -3807,25 +3819,34 @@ unsigned CjfifDecode::DecodeMarker()
 	CString	strDqtZigZagOrder = _T("");
 
 
-	if (Buf(m_nPos) != 0xFF) {
-		if (m_nPos == 0) {
-			// Don't give error message if we've already alerted them of AVI / PSD
-			if ((!m_bAvi) && (!m_bPsd)) {
-				strTmp.Format(_T("NOTE: File did not start with JPEG marker. Consider using [Tools->Img Search Fwd] to locate embedded JPEG."));
+	unsigned cachedMarker = 0;
+	const bool cachedMarkerPair = !m_bBufFakeDHT &&
+		!m_pAppConfig->bInteractive &&
+		m_pWBuf->BufReadCachedBE16(m_nPos, cachedMarker) &&
+		(cachedMarker >> 8) == 0xFF;
+	if (cachedMarkerPair) {
+		// Two previously loaded bytes, with no repeated cache checks.
+		m_nPos += 2;
+		nCode = cachedMarker & 0xFF;
+	} else {
+		if (Buf(m_nPos) != 0xFF) {
+			if (m_nPos == 0) {
+				// Don't give error message if we've already alerted them of AVI / PSD
+				if ((!m_bAvi) && (!m_bPsd)) {
+					strTmp.Format(_T("NOTE: File did not start with JPEG marker. Consider using [Tools->Img Search Fwd] to locate embedded JPEG."));
+					m_pLog->AddLineErr(strTmp);
+				}
+			} else {
+				strTmp.Format(_T("ERROR: Expected marker 0xFF, got 0x%02X @ offset 0x%08X. Consider using [Tools->Img Search Fwd/Rev]."),Buf(m_nPos),m_nPos);
 				m_pLog->AddLineErr(strTmp);
 			}
-		} else {
-			strTmp.Format(_T("ERROR: Expected marker 0xFF, got 0x%02X @ offset 0x%08X. Consider using [Tools->Img Search Fwd/Rev]."),Buf(m_nPos),m_nPos);
-			m_pLog->AddLineErr(strTmp);
+			m_nPos++;
+			return DECMARK_ERR;
 		}
 		m_nPos++;
-		return DECMARK_ERR;
+		// The original reads remain authoritative after cache misses.
+		nCode = Buf(m_nPos++);
 	}
-	m_nPos++;
-
-
-	// Read the current marker code
-	nCode = Buf(m_nPos++);
 
 	// Handle Marker Padding
 	//
@@ -3861,7 +3882,7 @@ unsigned CjfifDecode::DecodeMarker()
 
 	case JFIF_APP12:
 		// Photoshop DUCKY (Save For Web)
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+		nLength = ReadBE16(m_nPos);
 		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
 		strTmp.Format(_T("  Length          = %u"),nLength);
 		m_pLog->AddLine(strTmp);
@@ -3895,7 +3916,7 @@ unsigned CjfifDecode::DecodeMarker()
 	case JFIF_APP14:
 		// JPEG Adobe  tag
 
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+		nLength = ReadBE16(m_nPos);
 		strTmp.Format(_T("  Length            = %u"),nLength);
 		m_pLog->AddLine(strTmp);
 
@@ -3911,7 +3932,7 @@ unsigned CjfifDecode::DecodeMarker()
 		// TODO: Confirm Adobe flag
 		m_nPos += 5;
 
-		nTmpVal = Buf(m_nPos+0)*256 + Buf(m_nPos+1);
+		nTmpVal = ReadBE16(m_nPos);
 		strTmp.Format(_T("  DCTEncodeVersion  = %u"),nTmpVal);
 		m_pLog->AddLine(strTmp);
 
@@ -3950,7 +3971,7 @@ unsigned CjfifDecode::DecodeMarker()
 
 	case JFIF_APP13:
 		// Photoshop (Save As)
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+		nLength = ReadBE16(m_nPos);
 		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
 		strTmp.Format(_T("  Length          = %u"),nLength);
 		m_pLog->AddLine(strTmp);
@@ -3984,7 +4005,7 @@ unsigned CjfifDecode::DecodeMarker()
 		break;
 
 	case JFIF_APP1:
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+		nLength = ReadBE16(m_nPos);
 		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
 		strTmp.Format(_T("  Length          = %u"),nLength);
 		m_pLog->AddLine(strTmp);
@@ -4230,7 +4251,7 @@ unsigned CjfifDecode::DecodeMarker()
 	case JFIF_APP2:
 		// Typically used for Flashpix and possibly ICC profiles
 		// Photoshop (Save As)
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+		nLength = ReadBE16(m_nPos);
 		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
 		strTmp.Format(_T("  Length          = %u"),nLength);
 		m_pLog->AddLine(strTmp);
@@ -4275,7 +4296,7 @@ unsigned CjfifDecode::DecodeMarker()
 		//case JFIF_APP13: // Handled separately
 		//case JFIF_APP14: // Handled separately
 	case JFIF_APP15:
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+		nLength = ReadBE16(m_nPos);
 		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
 		strTmp.Format(_T("  Length     = %u"),nLength);
 		m_pLog->AddLine(strTmp);
@@ -4331,7 +4352,7 @@ unsigned CjfifDecode::DecodeMarker()
 
 	case JFIF_APP0: // APP0
 
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+		nLength = ReadBE16(m_nPos);
 		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
 		m_nPos+=2;
 		strTmp.Format(_T("  Length     = %u"),nLength);
@@ -4356,10 +4377,10 @@ unsigned CjfifDecode::DecodeMarker()
 
 			m_nImgUnits = Buf(m_nPos++);
 
-			m_nImgDensityX = Buf(m_nPos)*256 + Buf(m_nPos+1);
+			m_nImgDensityX = ReadBE16(m_nPos);
 			//m_nImgDensityX = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
 			m_nPos+=2;
-			m_nImgDensityY = Buf(m_nPos)*256 + Buf(m_nPos+1);
+			m_nImgDensityY = ReadBE16(m_nPos);
 			//m_nImgDensityY = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
 			m_nPos+=2;
 			strTmp.Format(_T("  density    = %u x %u "),m_nImgDensityX,m_nImgDensityY);
@@ -4467,7 +4488,7 @@ unsigned CjfifDecode::DecodeMarker()
 		m_bStateDqt = true;
 		unsigned nDqtPrecision_Pq;
 		unsigned nDqtQuantDestId_Tq;
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);	// Lq
+		nLength = ReadBE16(m_nPos);	// Lq
 		nPosEnd = m_nPos+nLength;
 		m_nPos+=2;
 //XXX		strTmp.Format(_T("  Table length <Lq> = %u"),nLength); 
@@ -4734,7 +4755,7 @@ unsigned CjfifDecode::DecodeMarker()
 		break;
 
 	case JFIF_DAC: // DAC (Arithmetic Coding)
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);	// La
+		nLength = ReadBE16(m_nPos);	// La
 		m_nPos+=2;
 //XXX		strTmp.Format(_T("  Arithmetic coding header length <La> = %u"),nLength);
 		strTmp.Format(_T("  Arithmetic coding header length = %u"),nLength);
@@ -4781,13 +4802,13 @@ unsigned CjfifDecode::DecodeMarker()
 		break;
 
 	case JFIF_DNL: // DNL (Define number of lines)
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);	// Ld
+		nLength = ReadBE16(m_nPos);	// Ld
 		m_nPos+=2;
 //XXX		strTmp.Format(_T("  Header length <Ld> = %u"),nLength);
 		strTmp.Format(_T("  Header length = %u"),nLength);
 		m_pLog->AddLine(strTmp);
 
-		nTmpVal = Buf(m_nPos)*256 + Buf(m_nPos+1);	// NL
+		nTmpVal = ReadBE16(m_nPos);	// NL
 		m_nPos+=2;
 //XXX		strTmp.Format(_T("  Number of lines <NL> = %u"),nTmpVal);
 		strTmp.Format(_T("  Number of lines = %u"),nTmpVal);
@@ -4800,14 +4821,14 @@ unsigned CjfifDecode::DecodeMarker()
 		break;
 
 	case JFIF_EXP: 
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);	// Le
+		nLength = ReadBE16(m_nPos);	// Le
 		m_nPos+=2;
 //XXX		strTmp.Format(_T("  Header length <Le> = %u"),nLength);
 		strTmp.Format(_T("  Header length = %u"),nLength);
 		m_pLog->AddLine(strTmp);
 
 		unsigned	nEXP_Eh,nEXP_Ev;
-		nTmpVal = Buf(m_nPos)*256 + Buf(m_nPos+1);	// Eh,Ev
+		nTmpVal = ReadBE16(m_nPos);	// Eh,Ev
 		nEXP_Eh = (nTmpVal & 0xF0) >> 4;
 		nEXP_Ev = (nTmpVal & 0x0F);
 		m_nPos+=2;
@@ -4860,7 +4881,7 @@ unsigned CjfifDecode::DecodeMarker()
 		if (nCode == JFIF_SOF2) { m_bImgProgressive = true; }
 
 
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);	// Lf
+		nLength = ReadBE16(m_nPos);	// Lf
 		m_nPos+=2;
 //XXX		strTmp.Format(_T("  Frame header length <Lf> = %u"),nLength);
 		strTmp.Format(_T("  Frame header length = %u"),nLength);
@@ -4872,14 +4893,14 @@ unsigned CjfifDecode::DecodeMarker()
 		m_pLog->AddLine(strTmp);
 		if (!ValidateValue(m_nSofPrecision_P,2,16,_T("Precision <P>"),true,8)) return DECMARK_ERR;
 
-		m_nSofNumLines_Y = Buf(m_nPos)*256 + Buf(m_nPos+1);	// Y
+		m_nSofNumLines_Y = ReadBE16(m_nPos);	// Y
 		m_nPos += 2;
 //XXX		strTmp.Format(_T("  Number of Lines <Y> = %u"),m_nSofNumLines_Y);
 		strTmp.Format(_T("  Number of Lines = %u"),m_nSofNumLines_Y);
 		m_pLog->AddLine(strTmp);
 		if (!ValidateValue(m_nSofNumLines_Y,0,65535,_T("Number of Lines <Y>"),true,0)) return DECMARK_ERR;
 
-		m_nSofSampsPerLine_X = Buf(m_nPos)*256 + Buf(m_nPos+1);	// X
+		m_nSofSampsPerLine_X = ReadBE16(m_nPos);	// X
 		m_nPos += 2; 
 //XXX		strTmp.Format(_T("  Samples per Line <X> = %u"),m_nSofSampsPerLine_X);
 		strTmp.Format(_T("  Samples per Line = %u"),m_nSofSampsPerLine_X);
@@ -5067,7 +5088,7 @@ unsigned CjfifDecode::DecodeMarker()
 
 
 	case JFIF_COM: // COM
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+		nLength = ReadBE16(m_nPos);
 		m_nPos+=2;
 		strTmp.Format(_T("  Comment length = %u"),nLength); 
 		m_pLog->AddLine(strTmp);
@@ -5142,7 +5163,7 @@ unsigned CjfifDecode::DecodeMarker()
 			m_nPosSos = m_nPos-2;	// Used for Extract. Want to include actual marker
 		}
 
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+		nLength = ReadBE16(m_nPos);
 		m_nPos+=2;
 
 		// Ensure that we have seen proper markers before we try this one!
@@ -5347,7 +5368,7 @@ unsigned CjfifDecode::DecodeMarker()
 
 	case JFIF_DRI:
 		unsigned	nVal;
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+		nLength = ReadBE16(m_nPos);
 		strTmp.Format(_T("  Length     = %u"),nLength);
 		m_pLog->AddLine(strTmp);
 		nVal = Buf(m_nPos+2)*256 + Buf(m_nPos+3);
@@ -5402,7 +5423,7 @@ unsigned CjfifDecode::DecodeMarker()
 	case JFIF_TEM:
 		// Unsupported marker
 		// - Provide generic decode based on length
-		nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);	// Length
+		nLength = ReadBE16(m_nPos);	// Length
 		strTmp.Format(_T("  Header length = %u"),nLength);
 		m_pLog->AddLine(strTmp);
 		m_pLog->AddLineWarn(_T("  Skipping unsupported marker"));
@@ -5439,7 +5460,7 @@ unsigned CjfifDecode::DecodeMarker()
 			} else {
 				// Looks like marker with length
 
-				nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+				nLength = ReadBE16(m_nPos);
 				strTmp.Format(_T("  Header length = %u"),nLength);
 				m_pLog->AddLine(strTmp);
 				m_pLog->AddLineWarn(_T("  Skipping marker"));
@@ -5458,7 +5479,7 @@ unsigned CjfifDecode::DecodeMarker()
 			return DECMARK_ERR;
 		} else {
 			// Skip
-			nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+			nLength = ReadBE16(m_nPos);
 			strTmp.Format(_T("  Header length = %u"),nLength);
 			m_pLog->AddLine(strTmp);
 			m_pLog->AddLineWarn(_T("  Skipping marker"));
@@ -6825,7 +6846,7 @@ void CjfifDecode::DecodeEmbeddedThumb()
 					case JFIF_DQT:  // Define quantization tables
 						m_pLog->AddLine(_T("  * Embedded Thumb Marker: DQT")); 
 
-						nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+						nLength = ReadBE16(m_nPos);
 						nPosEnd = m_nPos+nLength;
 						m_nPos+=2;
 						strTmp.Format(_T("    Length = %u"),nLength); 
@@ -6910,7 +6931,7 @@ void CjfifDecode::DecodeEmbeddedThumb()
 
 					case JFIF_SOF0:
 						m_pLog->AddLine(_T("  * Embedded Thumb Marker: SOF"));
-						nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+						nLength = ReadBE16(m_nPos);
 						nPosSaved_sof = m_nPos;
 						m_nPos+=2;
 						strTmp.Format(_T("    Frame header length = %u"),nLength); 
@@ -6921,12 +6942,12 @@ void CjfifDecode::DecodeEmbeddedThumb()
 						strTmp.Format(_T("    Precision = %u"),nImgPrecision);
 						m_pLog->AddLine(strTmp);
 
-						m_nImgThumbNumLines = Buf(m_nPos)*256 + Buf(m_nPos+1);
+						m_nImgThumbNumLines = ReadBE16(m_nPos);
 						m_nPos += 2;
 						strTmp.Format(_T("    Number of Lines = %u"),m_nImgThumbNumLines);
 						m_pLog->AddLine(strTmp);
 
-						m_nImgThumbSampsPerLine = Buf(m_nPos)*256 + Buf(m_nPos+1);
+						m_nImgThumbSampsPerLine = ReadBE16(m_nPos);
 						m_nPos += 2; 
 						strTmp.Format(_T("    Samples per Line = %u"),m_nImgThumbSampsPerLine);
 						m_pLog->AddLine(strTmp);
@@ -6979,7 +7000,7 @@ void CjfifDecode::DecodeEmbeddedThumb()
 						GetMarkerName(nCode,strMarker);
 						strTmp.Format(_T("  * Embedded Thumb Marker: %s"),(LPCTSTR)strMarker); 
 						m_pLog->AddLine(strTmp);
-						nLength = Buf(m_nPos)*256 + Buf(m_nPos+1);
+						nLength = ReadBE16(m_nPos);
 						strTmp.Format(_T("    Length = %u"),nLength); 
 						m_pLog->AddLine(strTmp);
 						m_nPos += nLength;
