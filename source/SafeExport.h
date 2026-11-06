@@ -4,10 +4,16 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <utility>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
@@ -50,6 +56,14 @@ inline void Delete(const std::wstring& path)
 #endif
 }
 
+// Declared before the FILE owner so the handle closes before cleanup on Windows.
+struct TemporaryCleanup {
+    const std::wstring& path;
+    bool owned = false;
+    explicit TemporaryCleanup(const std::wstring& value) : path(value) {}
+    ~TemporaryCleanup() { if (owned) Delete(path); }
+};
+
 inline bool Seek(FILE* source, std::uint64_t at)
 {
 	// Win32 headers define min/max macros in legacy MFC translation units.
@@ -78,6 +92,74 @@ inline std::wstring CandidateName(const std::wstring& wanted, unsigned attempt)
 		(slash != std::wstring::npos && dot < slash) ? candidate.size() : dot,
 		suffix);
 	return candidate;
+}
+
+// Keep a short, independent temporary leaf: a valid final component must
+// not fail just because a suffix was appended to a long original name.
+inline std::wstring ShortTemporaryName(const std::wstring& wanted, unsigned attempt)
+{
+    static std::atomic<std::uint64_t> sequence(0);
+#ifdef _WIN32
+    const unsigned long process = ::GetCurrentProcessId();
+#else
+    const unsigned long process = static_cast<unsigned long>(::getpid());
+#endif
+    const std::size_t slash = wanted.find_last_of(L"\\/");
+    const std::wstring directory = slash == std::wstring::npos ? L"" : wanted.substr(0, slash + 1);
+    return directory + L".jpegsnoop.writing." + std::to_wstring(process) + L"." +
+        std::to_wstring(sequence.fetch_add(1)) + L"." + std::to_wstring(attempt);
+}
+
+inline std::wstring FitComponentName(const std::wstring& wanted)
+{
+    const std::size_t slash = wanted.find_last_of(L"\\/");
+    const std::size_t begin = slash == std::wstring::npos ? 0 : slash + 1;
+    const std::wstring leaf = wanted.substr(begin);
+    // Reserve room for a collision suffix, and preserve the export variant
+    // and extension at the end. The full source name stays in the journal.
+    if (leaf.size() <= 230) return wanted;
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (wchar_t c : leaf) { hash ^= static_cast<std::uint32_t>(c); hash *= 1099511628211ULL; }
+    wchar_t hex[17] = {};
+    static const wchar_t digits[] = L"0123456789abcdef";
+    for (unsigned i = 0; i < 16; ++i) hex[15 - i] = digits[(hash >> (i * 4)) & 15];
+    std::size_t keep = 230 - 17 - 64;
+    if (keep && leaf[keep - 1] >= 0xd800 && leaf[keep - 1] <= 0xdbff) --keep;
+    std::size_t tail = leaf.size() - 64;
+    if (leaf[tail] >= 0xdc00 && leaf[tail] <= 0xdfff) ++tail;
+    return wanted.substr(0, begin) + leaf.substr(0, keep) + L"~" + hex + leaf.substr(tail);
+}
+
+inline std::vector<unsigned char>& CopyScratch()
+{
+    // One allocation per worker, shared by its sequential exports.
+    static thread_local std::vector<unsigned char> buffer(1024 * 1024);
+    return buffer;
+}
+
+inline File OpenRead(const std::wstring& path)
+{
+    FILE* handle = nullptr;
+#ifdef _WIN32
+    if (_wfopen_s(&handle, path.c_str(), L"rb")) handle = nullptr;
+#else
+    handle = std::fopen(std::string(path.begin(), path.end()).c_str(), "rb");
+#endif
+    return File(handle, &std::fclose);
+}
+
+inline bool Size(FILE* file, std::uint64_t& bytes)
+{
+#ifdef _WIN32
+    if (_fseeki64(file, 0, SEEK_END)) return false;
+    const __int64 end = _ftelli64(file);
+#else
+    if (fseeko(file, 0, SEEK_END)) return false;
+    const off_t end = ftello(file);
+#endif
+    if (end < 0) return false;
+    bytes = static_cast<std::uint64_t>(end);
+    return Seek(file, 0);
 }
 
 inline bool Publish(const std::wstring& temporary, const std::wstring& finalName,
@@ -115,17 +197,17 @@ inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
 	// Even if the process crashes, an unfinished .writing file cannot be
 	// mistaken for a complete .jpg/.webp/.dng/etc.
 	std::wstring temporary;
+	detail::TemporaryCleanup cleanup(temporary);
 	detail::File output(nullptr, &std::fclose);
 	for (unsigned n = 0; n < 1000000; ++n) {
-		const std::wstring candidate = wanted + L".writing." +
-			std::to_wstring(n);
+		temporary = detail::ShortTemporaryName(wanted, n);
 		int error = 0;
-		output = detail::OpenNew(candidate, error);
-		if (output) { temporary = candidate; break; }
+		output = detail::OpenNew(temporary, error);
+		if (output) { cleanup.owned = true; break; }
 		if (error != EEXIST) return false;
 	}
 	if (!output) return false;
-	std::vector<unsigned char> buffer(1024 * 1024);
+	std::vector<unsigned char>& buffer = detail::CopyScratch();
 	bool okay = true;
 	while (bytes) {
 		const std::size_t take = static_cast<std::size_t>(
@@ -140,17 +222,104 @@ inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
 	if (okay) okay = std::fflush(output.get()) == 0;
 	FILE* handle = output.release();
 	if (std::fclose(handle) != 0) okay = false;
-	if (!okay) { detail::Delete(temporary); return false; }
+	if (!okay) return false;
 	for (unsigned n = 0; n < 1000000; ++n) {
-		const std::wstring candidate = detail::CandidateName(wanted, n);
+		const std::wstring candidate = detail::CandidateName(detail::FitComponentName(wanted), n);
 		bool exists = false;
 		if (detail::Publish(temporary, candidate, exists)) {
+			cleanup.owned = false;
 			written = candidate;
 			return true;
 		}
 		if (!exists) break;
 	}
-	detail::Delete(temporary);
 	return false;
 }
+
+// Used only for JPEG 2000. A hash selects comparison candidates; a result
+// is reused ONLY after an exact comparison of every byte, under a lock that
+// also covers publication. Different formats use separate index instances.
+class ExactContentIndex {
+public:
+    using Observer = std::function<void(const std::wstring&, std::uint64_t,
+        std::uint64_t, const std::wstring&, bool)>;
+
+    void SetObserver(Observer observer) { observer_ = std::move(observer); }
+    void RecordOccurrence(const std::wstring& source, std::uint64_t offset,
+        std::uint64_t bytes, const std::wstring& output, bool reused) const {
+        if (observer_) observer_(source, offset, bytes, output, reused);
+    }
+
+    bool AddExisting(const std::wstring& path) {
+        detail::File file = detail::OpenRead(path);
+        std::uint64_t bytes = 0, hash = 0;
+        if (!file || !detail::Size(file.get(), bytes) || !bytes ||
+            !Hash(file.get(), 0, bytes, hash)) return false;
+        std::lock_guard<std::mutex> guard(mutex_);
+        auto& paths = buckets_[Key(bytes, hash)];
+        if (std::find(paths.begin(), paths.end(), path) == paths.end()) paths.push_back(path);
+        return true;
+    }
+
+    bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
+        const std::wstring& wanted, std::wstring& written, bool& reused) {
+        written.clear(); reused = false;
+        std::uint64_t hash = 0;
+        if (!source || !bytes || !Hash(source, start, bytes, hash)) return false;
+        std::lock_guard<std::mutex> guard(mutex_);
+        auto& paths = buckets_[Key(bytes, hash)];
+        for (auto it = paths.begin(); it != paths.end();) {
+            detail::File previous = detail::OpenRead(*it);
+            std::uint64_t length = 0;
+            if (!previous || !detail::Size(previous.get(), length) || length != bytes) {
+                it = paths.erase(it); continue;
+            }
+            const int same = Equal(source, start, previous.get(), bytes);
+            if (same < 0) return false; // Never mistake an input I/O failure for a match.
+            if (same) { written = *it; reused = true; return true; }
+            ++it;
+        }
+        if (!safeexport::CopyRange(source, start, bytes, wanted, written)) return false;
+        paths.push_back(written);
+        return true;
+    }
+
+private:
+    using Key = std::pair<std::uint64_t, std::uint64_t>;
+    std::mutex mutex_;
+    std::map<Key, std::vector<std::wstring>> buckets_;
+    Observer observer_;
+
+    static bool Hash(FILE* file, std::uint64_t start, std::uint64_t bytes,
+        std::uint64_t& hash) {
+        if (!detail::Seek(file, start)) return false;
+        auto& data = detail::CopyScratch();
+        hash = 14695981039346656037ULL;
+        while (bytes) {
+            const std::size_t take = static_cast<std::size_t>(
+                std::min<std::uint64_t>(bytes, data.size()));
+            if (std::fread(data.data(), 1, take, file) != take) return false;
+            for (std::size_t i = 0; i < take; ++i) { hash ^= data[i]; hash *= 1099511628211ULL; }
+            bytes -= take;
+        }
+        return true;
+    }
+
+    static int Equal(FILE* source, std::uint64_t start, FILE* previous,
+        std::uint64_t bytes) {
+        if (!detail::Seek(source, start)) return -1;
+        if (!detail::Seek(previous, 0)) return 0;
+        static thread_local std::vector<unsigned char> left(64 * 1024), right(64 * 1024);
+        while (bytes) {
+            const std::size_t take = static_cast<std::size_t>(
+                std::min<std::uint64_t>(bytes, left.size()));
+            if (std::fread(left.data(), 1, take, source) != take) return -1;
+            if (std::fread(right.data(), 1, take, previous) != take) return 0;
+            if (std::memcmp(left.data(), right.data(), take)) return 0;
+            bytes -= take;
+        }
+        return 1;
+    }
+};
+
 } // namespace safeexport

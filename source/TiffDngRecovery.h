@@ -16,6 +16,7 @@ struct Inspection {
 	bool dng = false;
 	bool hasImageData = false;
 	bool complete = false;
+    bool exportRangeFallback = false;
 	bool invalidNextIfd = false;
 	bool otherDamage = false;
 	unsigned width = 0;

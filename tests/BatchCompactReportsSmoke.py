@@ -9,16 +9,16 @@ menu = (root / 'source/JPEGsnoop.rc').read_text(encoding='cp1252')
 
 assert 'CString modernLog = pool.job.logDirectory + relative + _T("_report.txt")' in doc
 assert 'modernjpeg::RecoverFile((LPCTSTR)file, (LPCTSTR)prefix' in doc
-assert 'OpenUniqueFile(reportFile, stats.reportPath)' in carver
+assert 'RecoveryReport report(reportFile, stats)' in carver
+assert 'file_(OpenUniqueFile(path, stats.reportPath))' in carver
+assert 'stats_.reportError' in carver  # Report failure is surfaced independently.
+assert 'report.Finish();\n\treturn true;' in carver  # Extraction survives report I/O.
 assert 'legacyDecoder->DoBatchFileProcess(0, false, pool.extractJpg' in doc
 assert 'log.Disable();' in doc
 assert 'if (bWriteLog) {' in legacy and 'DoLogSave(strFnameLog)' in legacy
-assert 'SKIPPED_OWN_REPORT' in doc
-assert 'IsOwnBatchReport(file)' in doc and '_T("_report.run")' in doc
-assert 'JPEGsnoop Modern 64-bit JPEG recovery' in doc  # Never skip unrelated user files.
-assert 'JPEGsnoop PNG/APNG forensic recovery' in doc  # Previous-release logs.
-assert 'JPEGsnoop HEIC/HEIF/AVIF recovery' in doc
-assert ' by Calvin Hass' in doc  # Previous legacy JPEG logs.
+assert 'SKIPPED_OWN_REPORT' not in doc
+assert 'IsOwnBatchReport' not in doc  # TXT/report-looking user files are scanned too.
+assert 'stats.reportError' in doc and 'RecordBatchIssue' in doc
 assert 'ReserveLegacyLogPath' not in doc
 assert 'WriteLargeInputReport' not in doc
 for name in ('.png.txt', '.webp.txt', '.tiff.txt', '.raw.txt',

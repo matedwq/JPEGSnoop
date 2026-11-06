@@ -20,6 +20,8 @@ struct Inspection {
 	bool complete = false;
 	bool animated = false;
 	bool hasImageData = false;
+	bool truncatedChunk = false;
+    bool exportRangeFallback = false;
 	bool apngSequenceOk = true;
 	unsigned width = 0;
 	unsigned height = 0;
@@ -29,6 +31,13 @@ struct Inspection {
 	unsigned crcErrors = 0;
 	unsigned animationDataCrcErrors = 0; // fdAT isn't decoded by WIC.
 	std::uint64_t bytes = 0;
+    // Optional complete-chunk prefix for a separately verified IEND repair.
+    // The raw export still includes a surviving short next-chunk header.
+    std::uint64_t repairPrefixBytes = 0;
+    // Original parser's complete-chunk boundary, before retaining a cut tail.
+    std::uint64_t completePrefixBytes = 0;
+    // Compatibility boundary only: never limits normal full-image parsing.
+    std::uint64_t legacyLimitPrefixBytes = 0;
 	std::uint64_t errorOffset = UINT64_MAX;
 	std::string verdict;
 	std::string detail;

@@ -102,10 +102,14 @@ def main(cli, large=False, low_stack=False):
         log = root / "per_input.png.txt"
         originals, repairs = invoke(cli, raw, output / "raw", log,
                                     restored / "raw")
+        expected_originals = [data for _, data in cases]
+        # The surviving four-byte next-chunk prefix at physical EOF is now
+        # preserved in raw. A separate complete-prefix + IEND repair remains.
+        expected_originals[-1] += b"\0" * 4
         assert len(originals) == 5, originals
         assert len(repairs) == 3, repairs
         assert log.exists() and "Candidates=5" in log.read_text()
-        for (path, _), (_, expected) in zip(originals, cases):
+        for (path, _), expected in zip(originals, expected_originals):
             assert path.read_bytes() == expected, path
             assert ".export." in path.name, path
         assert "CRC_ERROR" in [status for _, status in originals]
@@ -133,8 +137,7 @@ def main(cli, large=False, low_stack=False):
                 cli, raw, output / "low_stack", root / "low_stack_report.txt",
                 restored / "low_stack", low_stack=True)
             assert len(small_stack) == len(cases), small_stack
-            assert [path.read_bytes() for path, _ in small_stack] == [
-                expected for _, expected in cases]
+            assert [path.read_bytes() for path, _ in small_stack] == expected_originals
             print("PNG/APNG with 256 KiB worker stack: no stack overflow")
 
         png_only, _ = invoke(cli, raw, output / "png_only", root / "png_only.txt",

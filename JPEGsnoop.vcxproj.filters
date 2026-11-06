@@ -350,6 +350,11 @@
     <ClInclude Include="source\Resource.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="source\LegacyLargeInput.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="source\LegacyThumbnailBounds.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="source\RecoveryTiffTools.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="source\SafeExport.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="source\ExportSizeRange.h"><Filter>Header Files</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="source\Signatures.inl">

@@ -65,9 +65,10 @@ bool Size(FILE* f, std::uint64_t& size)
 class Reader {
 public:
 	Reader(FILE* f, std::uint64_t bytes)
-		: file_(f), bytes_(bytes), position_(0), blockStart_(0), filled_(0) {}
+		: file_(f), bytes_(bytes), position_(0), blockStart_(0), filled_(0), ioError_(false) {}
 	std::uint64_t Pos() const { return position_; }
 	std::uint64_t Length() const { return bytes_; }
+	bool IoError() const { return ioError_; }
 	bool SkipTo(std::uint64_t p) {
 		if (p > bytes_) return false;
 		position_ = p;
@@ -76,10 +77,10 @@ public:
 	int Get() {
 		if (position_ >= bytes_) return -1;
 		if (position_ < blockStart_ || position_ - blockStart_ >= filled_) {
-			if (!Seek(file_, position_)) return -1;
+			if (!Seek(file_, position_)) { ioError_ = true; return -1; }
 			blockStart_ = position_;
 			filled_ = std::fread(buffer_, 1, sizeof(buffer_), file_);
-			if (!filled_) return -1;
+			if (!filled_) { ioError_ = true; return -1; }
 		}
 		return buffer_[static_cast<std::size_t>(position_++ - blockStart_)];
 	}
@@ -92,6 +93,7 @@ private:
 	FILE* file_;
 	std::uint64_t bytes_, position_, blockStart_;
 	std::size_t filled_;
+	bool ioError_;
 	unsigned char buffer_[65536];
 };
 
@@ -168,13 +170,15 @@ bool InspectMarkers(Reader& reader, IntegrityResult& result)
 		if (inScan) {
 			while (reader.Pos() < reader.Length()) {
 				const int value = reader.Get();
+				if (value < 0)
+					return Fail(r, reader.Pos(), "Cannot read JPEG entropy data", "IO_ERROR");
 				if (value != 0xFF) continue;
 				const std::uint64_t ffOffset = reader.Pos() - 1;
 				marker = reader.Get();
 				while (marker == 0xFF) marker = reader.Get();
 				if (marker < 0)
 					return Fail(r, ffOffset, "Truncated entropy marker", "TRUNCATED");
-				if (marker == 0x00) { marker = -1; continue; } // Stuffed data byte.
+				if (marker == 0x00 || marker == 0x01) { marker = -1; continue; } // Stuffing / standalone TEM.
 				if (marker >= 0xD0 && marker <= 0xD7) {
 					++r.restartMarkers;
 					if (static_cast<unsigned>(marker - 0xD0) != expectedRestart)
@@ -199,7 +203,7 @@ bool InspectMarkers(Reader& reader, IntegrityResult& result)
 		if (marker < 0) break;
 		if (marker == 0xD9) {
 			r.hasEndMarker = true;
-			if (!hasFrame || r.scans == 0)
+			if (!hasFrame || r.scans == 0 || !r.height)
 				return Fail(r, markerOffset, "EOI without JPEG frame/scan");
 			r.structureComplete = true;
 			r.verdict = "STRUCTURE_OK";
@@ -209,8 +213,7 @@ bool InspectMarkers(Reader& reader, IntegrityResult& result)
 		if (marker == 0x01) continue; // TEM standalone marker.
 		if (marker == 0x00 || marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7))
 			return Fail(r, markerOffset, "Unexpected standalone JPEG marker");
-		if (++r.markerSegments > 65536)
-			return Fail(r, markerOffset, "Excessive JPEG marker count");
+		if (r.markerSegments != (std::numeric_limits<unsigned>::max)()) ++r.markerSegments;
 		const int length = reader.Get16();
 		if (length < 2 || reader.Pos() > reader.Length() ||
 			static_cast<std::uint64_t>(length - 2) > reader.Length() - reader.Pos())
@@ -223,7 +226,7 @@ bool InspectMarkers(Reader& reader, IntegrityResult& result)
 			const int h = reader.Get16();
 			const int w = reader.Get16();
 			const int comps = reader.Get();
-			if (precision < 2 || precision > 16 || h <= 0 || w <= 0 ||
+			if (precision < 2 || precision > 16 || h < 0 || w <= 0 ||
 				comps < 1 || comps > 4 || length != 8 + 3 * comps)
 				return Fail(r, markerOffset, "Invalid JPEG frame dimensions/components");
 			r.width = static_cast<unsigned>(w);
@@ -242,6 +245,13 @@ bool InspectMarkers(Reader& reader, IntegrityResult& result)
 			++r.scans;
 			inScan = true;
 			expectedRestart = 0;
+		} else if (marker == 0xDC) {
+			if (length != 4 || !hasFrame || !r.scans)
+				return Fail(r, markerOffset, "Invalid DNL segment");
+			const int height = reader.Get16();
+			if (height <= 0) return Fail(r, markerOffset, "Invalid DNL height");
+			r.height = static_cast<unsigned>(height);
+			inScan = true;
 		} else if (marker == 0xDD && length != 4) {
 			return Fail(r, markerOffset, "Invalid restart interval segment");
 		}
@@ -262,23 +272,52 @@ public:
 	T* operator->() const { return p; }
 };
 
+class DecoderApartment {
+public:
+	const HRESULT result;
+	DecoderApartment() : result(Initialize()) {}
+	~DecoderApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+private:
+	static HRESULT Initialize() {
+		const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+		if (initialized == RPC_E_CHANGED_MODE) {
+			// A UI/STA caller already owns another apartment. Hold our own
+			// compatible reference while its thread-local WIC factory lives,
+			// even if the caller balances its earlier initialization first.
+			const HRESULT sta = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+			if (SUCCEEDED(sta)) return sta;
+		}
+		// Preserve the existing second-opinion fallback for other apartment
+		// contexts; a failed initialization never owns an uninitialize call.
+		return initialized;
+	}
+};
+
+struct DecoderContext {
+	// Declaration order releases COM objects before balancing initialization.
+	DecoderApartment apartment;
+	ComObject<IWICImagingFactory> factory;
+	std::vector<BYTE> strip;
+	HRESULT EnsureFactory() {
+		return factory.p ? S_OK : CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+			CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.Put()));
+	}
+};
+
 void DecodeScanlines(const std::wstring& path, IntegrityResult& r)
 {
-	const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-	if (FAILED(init) && init != RPC_E_CHANGED_MODE) {
+	thread_local DecoderContext context;
+	r.decoder.clear();
+	if (FAILED(context.apartment.result) && context.apartment.result != RPC_E_CHANGED_MODE) {
 		r.decoder = "WIC_UNAVAILABLE";
 		return;
 	}
-	const bool uninitialize = SUCCEEDED(init);
-	HRESULT hr = S_OK;
+	HRESULT hr = context.EnsureFactory();
 	{
-		ComObject<IWICImagingFactory> factory;
 		ComObject<IWICBitmapDecoder> decoder;
 		ComObject<IWICBitmapFrameDecode> frame;
 		ComObject<IWICFormatConverter> converter;
-		hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-			IID_PPV_ARGS(factory.Put()));
-		if (SUCCEEDED(hr)) hr = factory->CreateDecoderFromFilename(path.c_str(), nullptr,
+		if (SUCCEEDED(hr)) hr = context.factory->CreateDecoderFromFilename(path.c_str(), nullptr,
 			GENERIC_READ, WICDecodeMetadataCacheOnDemand, decoder.Put());
 		if (SUCCEEDED(hr)) hr = decoder->GetFrame(0, frame.Put());
 		UINT width = 0, height = 0;
@@ -287,7 +326,7 @@ void DecodeScanlines(const std::wstring& path, IntegrityResult& r)
 			r.decoder = "WIC_DIMENSIONS_MISMATCH";
 			hr = E_FAIL;
 		}
-		if (SUCCEEDED(hr)) hr = factory->CreateFormatConverter(converter.Put());
+		if (SUCCEEDED(hr)) hr = context.factory->CreateFormatConverter(converter.Put());
 		if (SUCCEEDED(hr)) hr = converter->Initialize(frame.p,
 			GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr,
 			0.0, WICBitmapPaletteTypeCustom);
@@ -297,14 +336,14 @@ void DecodeScanlines(const std::wstring& path, IntegrityResult& r)
 			hr = E_FAIL;
 		}
 		if (SUCCEEDED(hr)) {
-			const UINT rowsPerStrip = std::max<UINT>(1,
-				static_cast<UINT>((8u * 1024u * 1024u) / stride));
-			std::vector<BYTE> strip(static_cast<std::size_t>(rowsPerStrip * stride));
+			const UINT rowsPerStrip = std::min<UINT>(height, std::max<UINT>(1,
+				static_cast<UINT>((8u * 1024u * 1024u) / stride)));
+			context.strip.resize(static_cast<std::size_t>(rowsPerStrip * stride));
 			for (UINT y = 0; y < height; ) {
 				const UINT lines = std::min(rowsPerStrip, height - y);
 				WICRect area = { 0, static_cast<INT>(y), static_cast<INT>(width), static_cast<INT>(lines) };
 				hr = converter->CopyPixels(&area, static_cast<UINT>(stride),
-					static_cast<UINT>(stride * lines), strip.data());
+					static_cast<UINT>(stride * lines), context.strip.data());
 				if (FAILED(hr)) break;
 				y += lines;
 				r.decodedRows = y;
@@ -312,7 +351,6 @@ void DecodeScanlines(const std::wstring& path, IntegrityResult& r)
 			if (SUCCEEDED(hr)) r.decoderAcceptedAllRows = true;
 		}
 	}
-	if (uninitialize) CoUninitialize();
 	if (r.decoderAcceptedAllRows) {
 		r.decoder = "WIC_OK";
 	} else if (r.decoder.empty()) {
@@ -341,6 +379,12 @@ bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r)
 	{
 		ScopedMilliseconds structureTimer(r.structureMs);
 		InspectMarkers(reader, r);
+	}
+	if (reader.IoError()) {
+		r.verdict = "IO_ERROR";
+		r.detail = "Cannot read JPEG source; integrity verification incomplete";
+		r.errorOffset = reader.Pos();
+		return false;
 	}
 	// WIC is a second opinion on the complete JPEG bitstream: marker syntax
 	// alone cannot establish that the compressed pixel data is decodable.

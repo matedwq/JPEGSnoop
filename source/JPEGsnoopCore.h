@@ -31,6 +31,8 @@
 #include "JpegPerformance.h"
 #include "SnoopConfig.h"
 #include <vector>
+#include <set>
+#include <utility>
 
 
 class CJPEGsnoopCore
@@ -47,6 +49,7 @@ public:
 		return stages;
 	}
 	unsigned GetLegacySizeLimitSkipped() const { return m_legacyOversizeSkipped; }
+	unsigned GetLegacyIoFailures() const { return m_legacyIoFailures; }
 
 	void			Reset();
 
@@ -62,8 +65,10 @@ public:
 	void			DoLogSave(CString strLogName);
 
 	void			GenBatchFileList(CString strDirSrc,CString strDirDst,bool bRecSubdir,bool bExtractAll);
-	void			SetBatchSingleFile(const CString& input, const CString& logFile);
+	void			SetBatchSingleFile(const CString& input, const CString& logFile,
+		std::uint64_t viewStart=0, std::uint64_t viewBytes=0);
 	unsigned		GetBatchFileCount();
+	const std::vector<CString>& GetBatchEnumerationErrors() const { return m_batchEnumerationErrors; }
 	void			DoBatchFileProcess(unsigned nFileInd,bool bWriteLog,bool bExtractAll,
 							CString strExtractRoot=CString(),CString strRecoverFormats=_T("*"),
 							unsigned uniqueRecoveryId=0xFFFFFFFFu,
@@ -164,6 +169,8 @@ private:
 	// Input JPEG file
 	CFile*			m_pFile;
 	ULONGLONG		m_lFileSize;
+	std::uint64_t m_inputViewStart = 0;
+	std::uint64_t m_inputViewBytes = 0;
 
 
 	CString			m_strPathName;
@@ -176,9 +183,12 @@ private:
 	CwindowBuf*		m_pWBuf;
 	modernjpeg::LegacyStageTimings m_legacyStages;
 	unsigned m_legacyOversizeSkipped = 0;
+	unsigned m_legacyIoFailures = 0;
 
 
 	// Batch processing
+	std::set<std::pair<DWORD, ULONGLONG>> m_batchVisitedDirectories;
+	std::vector<CString> m_batchEnumerationErrors;
 	CStringArray	m_asBatchFiles;
 	CStringArray	m_asBatchDest;
 	CStringArray	m_asBatchOutputs;

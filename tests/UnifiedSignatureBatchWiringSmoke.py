@@ -18,7 +18,11 @@ assert '#endif // Experimental unified_signature_report.csv disabled in 1.8.6.5.
 assert 'std::fflush(pool.unifiedReport)' in batch
 assert 'L"wbx"' in batch
 assert 'legacyDecoder->DoBatchFileProcess(0, false, pool.extractJpg' in batch
-assert 'if (pool.extractJpg && status.m_size <= 0xFFFFFFFFULL)' in batch
+assert 'if (pool.extractJpg && status.m_size <= 0xFFFFFFFFULL)' not in batch
+assert 'if (status.m_size <= 0xFFFFFFFFULL) runLegacy(0, 0);' in batch
+assert 'modernjpeg::legacylarge::ForEachCandidateOffset(' in batch
+assert '}, largeStats, signatureHints);' in batch
+assert 'modernjpeg::legacylarge::BoundedSpanBytes(' in batch
 assert '_report.txt' in batch
 assert 'min(job->workers, 128u)' in batch
 

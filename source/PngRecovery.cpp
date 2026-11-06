@@ -169,9 +169,10 @@ bool ChunkCrc(FILE* file, std::uint64_t pos, std::uint32_t length,
 
 File OpenUnique(const std::wstring& preferred, std::wstring& actual)
 {
-	const std::size_t dot = preferred.find_last_of(L'.');
+	const std::wstring fitted = safeexport::detail::FitComponentName(preferred);
+	const std::size_t dot = fitted.find_last_of(L'.');
 	for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
-		std::wstring path = preferred;
+		std::wstring path = fitted;
 		if (attempt) {
 			wchar_t suffix[24] = {};
 #ifdef _WIN32
@@ -219,16 +220,39 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 	bool seenAnimationControl = false;
 	bool seenFrameControl = false;
 	std::uint32_t nextSequence = 0;
-	for (unsigned count = 0; count < 1000000; ++count) {
+	for (std::uint64_t count = 0; pos < size; ++count) {
+        // Remember the old parser's exact boundary only as a range-overflow
+        // fallback. Normal recovery continues through every remaining chunk.
+        if (count == 1000000) r.legacyLimitPrefixBytes = lastEnd - start;
 		// The first IHDR header was validated above; do not read it twice.
-		if (size - pos < 12 ||
-			(count != 0 && !ReadAt(file, pos, h, sizeof(h)))) break;
+		if (size - pos < sizeof(h)) {
+            // Keep the surviving end of an incomplete next chunk as evidence.
+            // Never fabricate a CRC or silently discard source bytes.
+            if (count) {
+                r.repairPrefixBytes = lastEnd - start;
+                r.completePrefixBytes = lastEnd - start;
+                lastEnd = size;
+                r.truncatedChunk = true;
+            }
+            break;
+        }
+        if (count != 0 && !ReadAt(file, pos, h, sizeof(h))) break;
 		const std::uint32_t length = U32(h);
 		const std::uint64_t chunkBytes = static_cast<std::uint64_t>(length) + 12;
-		if (length > 0x7FFFFFFF || chunkBytes > size - pos || !TypeLooksValid(h)) {
+		if (length > 0x7FFFFFFF || !TypeLooksValid(h)) {
 			if (r.errorOffset == UINT64_MAX) r.errorOffset = pos - start;
 			break;
 		}
+        if (chunkBytes > size - pos) {
+            // The chunk header is credible but its payload/CRC was cut off.
+            // Preserve all available bytes, including the first partial IDAT.
+            r.errorOffset = pos - start;
+            r.truncatedChunk = true;
+            r.completePrefixBytes = lastEnd - start;
+            lastEnd = size;
+            if (Type(h, "IDAT") && size - pos > 8) r.hasImageData = true;
+            break;
+        }
 		if (count == 0 && (!Type(h, "IHDR") || length != 13)) break;
 		if (count > 0 && Type(h, "IHDR")) {
 			r.errorOffset = pos - start;
@@ -299,6 +323,7 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 	r.bytes = lastEnd - start;
 	// Never consume a terabyte-scale disk image to salvage an indefinite tail.
 	if (!r.complete && r.bytes > kMaxPartialBytes) r.bytes = kMaxPartialBytes;
+    if (r.repairPrefixBytes > r.bytes) r.repairPrefixBytes = 0;
 	if (!r.hasImageData && r.chunks < 2) {
 		// Keep even a severely truncated PNG if its IHDR CRC proves that
 		// the header is genuine. Otherwise avoid speculative false positives.
@@ -402,6 +427,46 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 				++stats.rejected;
 				continue;
 			}
+            std::uint64_t rangePrefix = 0;
+            if (maxExportBytes && info.bytes > maxExportBytes) {
+                // Prefer the exact historical boundary when both apply.
+                // No fallback is used while the full candidate fits.
+                if (info.legacyLimitPrefixBytes &&
+                    !modernexport::OutsideRange(info.legacyLimitPrefixBytes,
+                        minExportBytes, maxExportBytes))
+                    rangePrefix = info.legacyLimitPrefixBytes;
+                else if (info.completePrefixBytes &&
+                    !modernexport::OutsideRange(info.completePrefixBytes,
+                        minExportBytes, maxExportBytes))
+                    rangePrefix = info.completePrefixBytes;
+            }
+            if (rangePrefix >= 33) {
+                // Retaining a surviving chunk tail must not remove an export
+                // that fitted the user's range before this recovery fix.
+                // Reparse the exact old boundary, never an arbitrary byte cap.
+                const std::uint64_t fullBytes = info.bytes;
+                Inspection prefix = Parse(probe.get(), absolute,
+                    absolute + rangePrefix, deepCheck);
+                if (prefix.pngHeader && prefix.bytes == rangePrefix &&
+                    prefix.verdict != "REJECTED_NO_IDAT") {
+                    prefix.verdict = "EXPORT_RANGE_FALLBACK";
+                    prefix.detail = "Full candidate exceeds maximum; "
+                        "original parser prefix retained, full bytes=" +
+                        std::to_string(fullBytes);
+                    prefix.complete = false;
+                    prefix.truncatedChunk = true;
+                    prefix.exportRangeFallback = true;
+                    prefix.repairPrefixBytes = 0;
+                    prefix.completePrefixBytes = prefix.bytes;
+                    info = std::move(prefix);
+                    if (report) std::fprintf(report.get(),
+                        "EXPORT_RANGE_FALLBACK offset=%llu bytes=%llu full_bytes=%llu max=%llu\n",
+                        static_cast<unsigned long long>(absolute),
+                        static_cast<unsigned long long>(info.bytes),
+                        static_cast<unsigned long long>(fullBytes),
+                        static_cast<unsigned long long>(maxExportBytes));
+                }
+            }
 			if (modernexport::OutsideRange(info.bytes, minExportBytes, maxExportBytes)) {
 				++stats.skippedSize;
 				if (report) std::fprintf(report.get(),
@@ -553,8 +618,17 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 {
 	result = RepairResult();
 	const Inspection& initial = original.inspection;
+    if (initial.exportRangeFallback) {
+        result.detail = "Export-range fallback keeps the original prefix; repair not attempted";
+        return true;
+    }
 	const bool fixCrc = initial.crcErrors != 0;
-	const bool addIend = !initial.complete && initial.hasImageData;
+	const bool addIend = !initial.complete && initial.hasImageData &&
+        (!initial.truncatedChunk || initial.repairPrefixBytes != 0);
+    // A partial next-chunk header is kept in the original. A separate repair
+    // may use only complete preceding chunks, then must pass Parse and WIC.
+    const std::uint64_t repairBytes = addIend && initial.repairPrefixBytes ?
+        initial.repairPrefixBytes : initial.bytes;
 	if ((!fixCrc && !addIend) || !initial.pngHeader ||
 		(initial.animated && !initial.apngSequenceOk)) return true;
 	if (initial.animationDataCrcErrors) {
@@ -565,14 +639,14 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		return true;
 	}
 	const std::uint64_t repairExtra = addIend ? 12 : 0;
-	if (modernexport::BelowMinimumAfterAppend(initial.bytes, repairExtra,
+	if (modernexport::BelowMinimumAfterAppend(repairBytes, repairExtra,
 		minExportBytes)) {
 		result.status = "SKIPPED_SIZE_LIMIT";
 		result.detail = "Repaired PNG/APNG would fall below the minimum export size";
 		return true;
 	}
-	if (maxExportBytes && (initial.bytes > maxExportBytes ||
-		repairExtra > maxExportBytes - initial.bytes)) {
+	if (maxExportBytes && (repairBytes > maxExportBytes ||
+		repairExtra > maxExportBytes - repairBytes)) {
 		result.status = "SKIPPED_SIZE_LIMIT";
 		result.detail = "Repaired PNG/APNG would exceed the batch export limit";
 		return true;
@@ -584,10 +658,13 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		result.detail = "Extracted source length changed";
 		return false;
 	}
+    const std::wstring wanted = outputPrefix +
+        (addIend ? L".iend.export.png" : L".crc.export.png");
+    // No image filename is published before patching and full verification.
+    // A crash can leave only an identifiable .writing file, plus the raw export.
 	std::wstring candidatePath;
-	if (!CopyRange(source.get(), outputPrefix +
-		(addIend ? L".iend.export.png" : L".crc.export.png"),
-		0, bytes, candidatePath)) {
+	if (!CopyRange(source.get(), safeexport::detail::ShortTemporaryName(wanted, 0),
+		0, repairBytes, candidatePath)) {
 		result.status = "IO_ERROR";
 		result.detail = "Unable to create repair candidate";
 		return false;
@@ -597,14 +674,16 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	for (const auto& correction : initial.corrections) {
 		unsigned char crc[4];
 		Put32(crc, correction.calculated);
-		if (!writesOk || !Seek(candidate.get(), correction.offset) ||
+		if (!writesOk || correction.offset > repairBytes ||
+            repairBytes - correction.offset < sizeof(crc) ||
+            !Seek(candidate.get(), correction.offset) ||
 			std::fwrite(crc, 1, sizeof(crc), candidate.get()) != sizeof(crc)) {
 			writesOk = false;
 			break;
 		}
 	}
 	if (writesOk && addIend) {
-		writesOk = Seek(candidate.get(), bytes) &&
+		writesOk = Seek(candidate.get(), repairBytes) &&
 			std::fwrite(kIend, 1, sizeof(kIend), candidate.get()) == sizeof(kIend);
 	}
 	if (writesOk) writesOk = std::fflush(candidate.get()) == 0;
@@ -635,13 +714,33 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		result.detail = decode;
 		return true;
 	}
+    std::wstring published;
+    for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
+        const std::wstring target = safeexport::detail::CandidateName(
+            safeexport::detail::FitComponentName(wanted), attempt);
+        bool exists = false;
+        if (safeexport::detail::Publish(candidatePath, target, exists)) {
+            published = target;
+            break;
+        }
+        if (!exists) break;
+    }
+    if (published.empty()) {
+        DeleteCandidate(candidatePath);
+        result.status = "IO_ERROR";
+        result.detail = "Unable to publish verified PNG/APNG repair";
+        return false;
+    }
 	result.status = "REPAIRED";
 	result.method = fixCrc ? "FIX_CHUNK_CRC" : "APPEND_IEND";
 	if (fixCrc && addIend) result.method = "FIX_CHUNK_CRC+APPEND_IEND";
-	result.outputPath = candidatePath;
+	result.outputPath = published;
 	result.defaultImageDecoded = true;
 	result.detail = initial.animated ?
 		"APNG structure checked; WIC verified default frame only" : decode;
+    if (repairBytes < initial.bytes)
+        result.detail += "; short incomplete next-chunk header excluded from repair; "
+            "all original bytes retained in raw export";
 	return true;
 }
 

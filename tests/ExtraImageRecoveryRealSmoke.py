@@ -93,9 +93,10 @@ def main(exe, large=False, low_stack=False):
     samples = [("GIF", gif()), ("BMP", bmp()), ("PSD", psd()),
                ("PSB", psd(2, True)), ("JP2", jp2()),
                ("J2K", j2k()), ("JXL", jxl_container())]
-    # JP2 carries a valid J2K codestream, separately exportable when the
-    # user selects both formats. This is intentional (no deduplication).
-    expected_outputs = samples[:5] + [("J2K", j2k())] + samples[5:]
+    # JP2 and its J2K codestream remain separate formats. The later raw
+    # J2K sample is byte-identical to that embedded codestream and reuses it;
+    # all distinct container/codestream bytes must still be preserved.
+    expected_outputs = samples[:5] + [("J2K", j2k())] + samples[6:]
     with tempfile.TemporaryDirectory(prefix="extra_image_186466_") as tmp:
         root = pathlib.Path(tmp)
         disk = root / "disk.bin"
@@ -187,7 +188,7 @@ def main(exe, large=False, low_stack=False):
                     assert len(found) == 1 and found[0][0].read_bytes() == original, (
                         fmt, found)
                     print("Real ImageMagick", fmt, "byte-exact extraction passed")
-        print("GIF/BMP/PSD/PSB/JP2/J2K/JXL: 8 exports (one embedded J2K), exact bytes, repairs and no-overwrite passed")
+        print("GIF/BMP/PSD/PSB/JP2/J2K/JXL: 7 unique exports (exact repeated J2K reused), exact bytes, repairs and no-overwrite passed")
 
 
 if __name__ == "__main__":

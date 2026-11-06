@@ -15,6 +15,7 @@ struct Inspection {
     std::string verdict;
     std::string detail;
     bool complete = false;
+    bool exportRangeFallback = false;
     bool damaged = false;
     bool hasImageData = false;
     bool brokenLastBoxSize = false;

@@ -22,6 +22,8 @@ struct Statistics {
 	bool avx2 = false;
 	std::wstring error;
 	std::wstring reportPath; // Actual report filename, possibly suffixed to avoid overwrite.
+	std::wstring reportError; // Report failure is visible but never prevents image extraction.
+	std::uint64_t dubious = 0; // Raw SOF/SOS candidates with a damaged marker sequence.
 	std::uint64_t exportedBytes = 0;
 	double readMs = 0; // Reading 1 MiB scan blocks from source.
 	double scanMs = 0; // Signature search loop and lightweight bookkeeping.
@@ -32,7 +34,8 @@ struct Statistics {
 
 // outputPrefix is a unique, absolute filename stem within the JPG directory.
 // reportFile is an independent diagnostic log, not the legacy JPEGsnoop log.
-// Sources are always opened read-only. Returns false on I/O failure.
+// Sources are always opened read-only. Returns false on source/export I/O failure.
+// Optional diagnostic failures are returned in Statistics::reportError; exports continue.
 bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 	const std::wstring& reportFile, Statistics& statistics,
 	std::vector<std::wstring>* exportedPaths = nullptr,

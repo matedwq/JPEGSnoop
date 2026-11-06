@@ -235,9 +235,10 @@ std::wstring Wide(const std::string& s)
 
 File OpenUnique(const std::wstring& desired, std::wstring& actual)
 {
-    const std::size_t dot = desired.find_last_of(L'.');
+    const std::wstring fitted = safeexport::detail::FitComponentName(desired);
+    const std::size_t dot = fitted.find_last_of(L'.');
     for (unsigned index = 0; index < 1000000; ++index) {
-        std::wstring candidate = desired;
+        std::wstring candidate = fitted;
         if (index) {
             wchar_t suffix[24] = {};
 #ifdef _WIN32
@@ -336,11 +337,14 @@ Inspection ParseGif(const Reader& r)
 Inspection ParseBmp(const Reader& r)
 {
     unsigned char header[54] = {};
-    if (!r.Get(0, header, sizeof(header)) || header[0] != 'B' || header[1] != 'M')
+    // BITMAPCOREHEADER needs only 26 bytes including BITMAPFILEHEADER.
+    // Read the DIB size before requesting the longer Windows header.
+    if (!r.Get(0, header, 18) || header[0] != 'B' || header[1] != 'M')
         return Invalid();
     const std::uint64_t declared = Le(header + 2, 4);
     const std::uint64_t pixelsAt = Le(header + 10, 4);
     const std::uint64_t dib = Le(header + 14, 4);
+    if (!r.Get(18, header + 18, dib == 12 ? 8 : 36)) return Invalid();
     if ((dib != 12 && (dib < 40 || dib > 124)) ||
         pixelsAt < 14 + dib || pixelsAt >= r.limit) return Invalid();
     std::uint64_t width = 0, height = 0, planes = 0, depth = 0;
@@ -477,8 +481,9 @@ bool J2kHeader(const Reader& r, std::uint64_t offset)
     return true;
 }
 
-// JPEG 2000 marker emulation prevention makes FF D9 an EOC marker.
-// Search only after a validated SIZ header. A missing EOC cannot be inferred.
+// Marker emulation prevention applies to packet data, not to marker segment
+// payloads. In particular a binary COM can contain FF D9 without ending J2K.
+// Skip length-delimited headers and tile parts before interpreting EOC.
 bool J2kEnd(const Reader& r, std::uint64_t offset, std::uint64_t& afterEoc)
 {
     if (!J2kHeader(r, offset)) return false;
@@ -486,20 +491,66 @@ bool J2kEnd(const Reader& r, std::uint64_t offset, std::uint64_t& afterEoc)
     if (!r.Number(offset + 4, 2, siz)) return false;
     const std::uint64_t maximum = std::min(r.limit, offset +
         std::min<std::uint64_t>(r.limit - offset, 8ULL * 1024 * 1024 * 1024));
+    std::uint64_t pos = offset + 4 + siz;
+    std::uint64_t tileEnd = 0;
+    bool packetData = false;
     std::vector<unsigned char> buffer(kBlock);
-    unsigned char last = 0;
-    for (std::uint64_t pos = offset + 4 + siz; pos < maximum;) {
-        const std::size_t take = static_cast<std::size_t>(
-            std::min<std::uint64_t>(buffer.size(), maximum - pos));
-        if (!r.Get(pos, buffer.data(), take)) return false;
-        for (std::size_t i = 0; i < take; ++i) {
-            if (last == 0xff && buffer[i] == 0xd9) {
-                afterEoc = pos + i + 1;
-                return true;
-            }
-            last = buffer[i];
+    while (pos + 2 <= maximum) {
+        if (packetData && tileEnd) {
+            // Psot includes SOT and all packet bytes in this tile part.
+            if (tileEnd < pos || tileEnd > maximum) return false;
+            pos = tileEnd;
+            packetData = false;
+            tileEnd = 0;
+            continue;
         }
-        pos += take;
+        if (packetData) {
+            // Psot == 0 is allowed for the last tile part. Only in packet
+            // data can FF followed by a value >= 90 identify a marker.
+            bool found = false;
+            while (pos + 2 <= maximum && !found) {
+                const std::size_t take = static_cast<std::size_t>(
+                    std::min<std::uint64_t>(buffer.size(), maximum - pos));
+                if (!r.Get(pos, buffer.data(), take)) return false;
+                for (std::size_t i = 0; i + 1 < take; ++i) {
+                    if (buffer[i] == 0xff && buffer[i + 1] >= 0x90) {
+                        pos += i;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) pos += take - 1; // retain a boundary FF
+            }
+            if (!found) return false;
+        }
+        unsigned char marker[2] = {};
+        if (!r.Get(pos, marker, 2) || marker[0] != 0xff) return false;
+        if (marker[1] == 0xff) { ++pos; continue; } // marker fill bytes
+        if (marker[1] == 0xd9) {
+            afterEoc = pos + 2;
+            return true;
+        }
+        if (marker[1] == 0x4f || marker[1] == 0x00) return false;
+        if (marker[1] == 0x93) { // SOD has no length field.
+            pos += 2;
+            packetData = true;
+            continue;
+        }
+        if (marker[1] == 0x92) { // EPH has no length field.
+            pos += 2;
+            continue;
+        }
+        std::uint64_t length = 0;
+        if (!r.Number(pos + 2, 2, length) || length < 2 ||
+            length > maximum - pos - 2) return false;
+        if (marker[1] == 0x90) { // SOT, Lsot=10.
+            std::uint64_t psot = 0;
+            if (length != 10 || !r.Number(pos + 6, 4, psot)) return false;
+            if (psot && (psot < 14 || psot > maximum - pos)) return false;
+            tileEnd = psot ? pos + psot : 0;
+            packetData = false;
+        }
+        pos += length + 2;
     }
     return false;
 }
@@ -524,18 +575,50 @@ Inspection ParseBoxed(const Reader& r, bool jxl)
     if (!r.Get(0, signature, 12) ||
         std::memcmp(signature, jxl ? jxlMagic : jp2Magic, 12))
         return Invalid();
-    bool ftyp = false, payload = false;
+    bool ftyp = false, payload = false, singleJp2Codestream = false;
     std::uint64_t pos = 12;
     unsigned boxCount = 1;
     for (unsigned n = 0; n < kBoxLimit && pos + 8 <= r.limit; ++n) {
         Box box;
         if (!BoxAt(r, pos, box)) break;
+        // A concatenated next image is a new candidate, not another box of
+        // this one. Otherwise N inputs produce N progressively shorter tails
+        // and each reprocessing round multiplies those aggregate exports.
+        if (box.bytes == 12 && (Is(box, "jP  ") || Is(box, "JXL "))) {
+            unsigned char nextMagic[12] = {};
+            if (r.Get(pos, nextMagic, 12) &&
+                (!std::memcmp(nextMagic, jp2Magic, 12) ||
+                 !std::memcmp(nextMagic, jxlMagic, 12))) break;
+        }
+        // Baseline JP2 has exactly one contiguous codestream. A second
+        // jp2c belongs to an enclosing/adjacent object, whereas JPX/JPXB
+        // explicitly allow multiple codestreams and must retain them all.
+        if (singleJp2Codestream && payload && Is(box, "jp2c")) break;
+        const bool currentPayload = jxl ?
+            (Is(box, "jxlc") || Is(box, "jxlp")) : Is(box, "jp2c");
         if (box.openEnded || box.bytes > r.limit - pos) {
+            const unsigned overhead = box.header +
+                (jxl && Is(box, "jxlp") ? 4u : 0u);
+            if (currentPayload && r.limit - pos > overhead) payload = true;
             if (!ftyp || !payload) return Invalid();
-            Inspection partial = Finish(jxl ? "JXL" : "JP2",
-                std::min(r.limit, pos + kUnknownLimit), false,
-                "Open-ended or truncated final container box");
-            partial.boxes = boxCount;
+            std::uint64_t end = r.limit;
+            bool complete = box.openEnded;
+            if (box.openEnded && !jxl && Is(box, "jp2c")) {
+                // A zero LBox is legal. For embedded JP2, use the actual
+                // codestream boundary instead of swallowing the disk tail.
+                std::uint64_t afterEoc = 0;
+                if (J2kEnd(r, pos + box.header, afterEoc)) end = afterEoc;
+                else complete = false;
+            } else if (!box.openEnded) {
+                end = std::min(r.limit, pos + kUnknownLimit);
+            }
+            Inspection partial = Finish(jxl ? "JXL" : "JP2", end, complete,
+                complete ? "Final zero-length box extends to the image boundary" :
+                "Truncated final container box; available payload retained");
+            if (complete && end < r.limit)
+                partial.detail += "; excluded " + std::to_string(r.limit - end) +
+                    " bytes after codestream; all tail signatures remain independently scanned";
+            partial.boxes = boxCount + 1;
             return partial;
         }
         if (Is(box, "ftyp")) {
@@ -546,6 +629,8 @@ Inspection ParseBoxed(const Reader& r, bool jxl)
                 (std::memcmp(brand, "jp2 ", 4) == 0 ||
                  std::memcmp(brand, "jpx ", 4) == 0 ||
                  std::memcmp(brand, "jpxb", 4) == 0)) ftyp = true;
+            if (!jxl && std::memcmp(brand, "jp2 ", 4) == 0)
+                singleJp2Codestream = true;
         }
         if (jxl ? (Is(box, "jxlc") || Is(box, "jxlp")) : Is(box, "jp2c")) {
             if (box.bytes > box.header + (jxl && Is(box, "jxlp") ? 4u : 0u))
@@ -588,9 +673,11 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& formats,
     Statistics& stats, std::vector<Recovered>* exported,
     const modernscan::Index* signatures, std::uint64_t maxExportBytes,
-    std::uint64_t minExportBytes)
+    std::uint64_t minExportBytes, safeexport::ExactContentIndex* exactIndex)
 {
     stats = Statistics();
+    safeexport::ExactContentIndex localExactIndex;
+    if (!exactIndex) exactIndex = &localExactIndex;
     File scan = Open(input, L"rb"), probe = Open(input, L"rb");
     File report = reportFile.empty() ? File(nullptr, &std::fclose) :
         OpenUnique(reportFile, stats.reportPath);
@@ -629,8 +716,9 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
             stats.error = "Image source stream read failed";
             return false;
         }
-        const std::size_t valid = loaded == buffer.size() ? kBlock :
-            (loaded >= 32 ? std::min<std::size_t>(kBlock, loaded - 31) : 0);
+        // Signature lengths differ. The parser checks its own full header;
+        // a short valid image at EOF must not need 31 unrelated tail bytes.
+        const std::size_t valid = std::min<std::size_t>(kBlock, loaded);
         std::size_t next = 0;
         while (next < valid) {
             const std::size_t i = NextSignatureLead(buffer.data(), next, valid);
@@ -639,24 +727,25 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
             // continue, and overlapping candidates must remain independent.
             next = i + 1;
             const unsigned char* p = buffer.data() + i;
+            const std::size_t remaining = loaded - i;
             std::string candidate;
-            if (p[0] == 'G' && !std::memcmp(p, "GIF8", 4)) candidate = "GIF";
-            else if (p[0] == 'B' && p[1] == 'M') candidate = "BMP";
-            else if (p[0] == '8' && !std::memcmp(p, "8BPS", 4)) candidate = "PSD";
-            else if (p[0] == 0 && p[3] == 12 && p[4] == 'j' &&
+            if (p[0] == 'G' && remaining >= 4 && !std::memcmp(p, "GIF8", 4)) candidate = "GIF";
+            else if (p[0] == 'B' && remaining >= 2 && p[1] == 'M') candidate = "BMP";
+            else if (p[0] == '8' && remaining >= 4 && !std::memcmp(p, "8BPS", 4)) candidate = "PSD";
+            else if (p[0] == 0 && remaining >= 8 && p[3] == 12 &&
                 !std::memcmp(p + 4, "jP  ", 4)) candidate = "JP2";
-            else if (p[0] == 0 && p[3] == 12 && p[4] == 'J' &&
+            else if (p[0] == 0 && remaining >= 8 && p[3] == 12 &&
                 !std::memcmp(p + 4, "JXL ", 4)) candidate = "JXL";
-            else if (p[0] == 0xff && p[1] == 0x4f &&
+            else if (p[0] == 0xff && remaining >= 4 && p[1] == 0x4f &&
                 p[2] == 0xff && p[3] == 0x51) candidate = "J2K";
-            else if (base + i == 0 && rawJxl && p[0] == 0xff &&
+            else if (base + i == 0 && rawJxl && remaining >= 2 && p[0] == 0xff &&
                 p[1] == 0x0a) candidate = "RAWJXL";
             if (candidate.empty()) continue;
             ++stats.candidates;
             const Reader reader(probe.get(), base + i, stats.inputBytes - base - i);
             Inspection info = Inspect(reader, candidate,
                 base + i == 0 && (standalonePsd || rawJxl));
-            if (info.format.empty() || info.bytes < 26 ||
+            if (info.format.empty() || !info.bytes ||
                 !Selected(formats, info.format)) {
                 ++stats.rejected;
                 continue;
@@ -689,9 +778,25 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
             const std::wstring target = root + L"/" + Wide(info.format) +
                 L"/" + name + suffix;
             std::wstring saved;
-            if (!Copy(probe.get(), base + i, info.bytes, target, saved)) {
+            bool reused = false;
+            const bool exactFamily = info.format == "JP2" || info.format == "J2K";
+            const bool copied = exactFamily ?
+                exactIndex->CopyRange(probe.get(), base + i, info.bytes, target,
+                    saved, reused) :
+                Copy(probe.get(), base + i, info.bytes, target, saved);
+            if (!copied) {
                 stats.error = "Cannot write extracted image";
                 return false;
+            }
+            if (exactFamily)
+                exactIndex->RecordOccurrence(input, base + i, info.bytes, saved, reused);
+            if (reused) {
+                ++stats.duplicates;
+                if (report) std::fprintf(report.get(),
+                    "EXACT_DUPLICATE type=%s offset=%llu bytes=%llu existing=%ls\n",
+                    info.format.c_str(), static_cast<unsigned long long>(base + i),
+                    static_cast<unsigned long long>(info.bytes), saved.c_str());
+                continue;
             }
             if (info.complete) ++stats.complete;
             else ++stats.partial;
@@ -711,6 +816,8 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
         static_cast<unsigned long long>(stats.partial));
     if (report && stats.skippedSize) std::fprintf(report.get(),
         "SkippedBySizeLimit=%llu\n", static_cast<unsigned long long>(stats.skippedSize));
+    if (report && stats.duplicates) std::fprintf(report.get(),
+        "ExactDuplicates=%llu\n", static_cast<unsigned long long>(stats.duplicates));
     return !report || std::fflush(report.get()) == 0;
 }
 

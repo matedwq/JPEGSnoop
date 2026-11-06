@@ -33,10 +33,7 @@ namespace {
 
 using File = std::unique_ptr<FILE, int(*)(FILE*)>;
 constexpr std::size_t kBlock = 1024 * 1024;
-constexpr std::uint64_t kMaxObject = 128ULL * 1024 * 1024 * 1024;
-constexpr unsigned kMaxBoxCount = 1000000;
-constexpr unsigned kMaxItems = 100000;
-constexpr unsigned kMaxExtents = 100000;
+
 
 File Open(const std::wstring& path, const wchar_t* mode, int* code = nullptr)
 {
@@ -102,8 +99,11 @@ struct Reader {
     FILE* file;
     std::uint64_t start;
     std::uint64_t limit;
-    Reader(FILE* stream, std::uint64_t s, std::uint64_t len) :
-        file(stream), start(s), limit(std::min(len, kMaxObject)) {}
+    bool legacyBounds;
+    Reader(FILE* stream, std::uint64_t s, std::uint64_t len, bool legacy = false) :
+        file(stream), start(s),
+        limit(legacy ? std::min<std::uint64_t>(len, 128ULL * 1024 * 1024 * 1024) : len),
+        legacyBounds(legacy) {}
     bool Get(std::uint64_t rel, unsigned char* b, std::size_t n) const {
         return rel <= limit && n <= limit - rel &&
             Read(file, start + rel, b, n);
@@ -157,15 +157,11 @@ bool Brand(const std::string& b, const char* names)
     return false;
 }
 
-std::string Classify(const std::vector<std::string>& brands)
+void IncludeBrand(const std::string& b, bool& heic, bool& avif, bool& heif)
 {
-    bool heic = false, avif = false, heif = false;
-    for (const auto& b : brands) {
-        if (Brand(b, "avif avis ")) avif = true;
-        if (Brand(b, "heic heix hevc hevx heis heim hevm hevs ")) heic = true;
-        if (Brand(b, "mif1 msf1 miaf heif ")) heif = true;
-    }
-    return avif ? "AVIF" : (heic ? "HEIC" : (heif ? "HEIF" : ""));
+    if (Brand(b, "avif avis ")) avif = true;
+    if (Brand(b, "heic heix hevc hevx heis heim hevm hevs ")) heic = true;
+    if (Brand(b, "mif1 msf1 miaf heif ")) heif = true;
 }
 
 struct Iloc {
@@ -202,7 +198,8 @@ bool CheckIloc(const Reader& r, const Iloc& loc,
     const unsigned is = vf ? static_cast<unsigned>(sizes & 15) : 0;
     if (os > 8 || ls > 8 || bs > 8 || is > 8) return false;
     std::uint64_t items = 0;
-    if (!Pull(r, pos, end, vf == 2 ? 4 : 2, items) || items > kMaxItems)
+    if (!Pull(r, pos, end, vf == 2 ? 4 : 2, items) ||
+        (r.legacyBounds && items > 100000))
         return false;
     for (std::uint64_t i = 0; i < items; ++i) {
         std::uint64_t ignored = 0, method = 0, base = 0, count = 0;
@@ -211,7 +208,7 @@ bool CheckIloc(const Reader& r, const Iloc& loc,
         method &= 15;
         if (!Pull(r, pos, end, 2, ignored) ||
             !Pull(r, pos, end, bs, base) ||
-            !Pull(r, pos, end, 2, count) || count > kMaxExtents) return false;
+            !Pull(r, pos, end, 2, count)) return false;
         for (std::uint64_t j = 0; j < count; ++j) {
             std::uint64_t offset = 0, bytes = 0;
             if (vf && is && !Pull(r, pos, end, is, ignored)) return false;
@@ -243,8 +240,10 @@ bool ParseMeta(const Reader& r, const Box& meta, Inspection& result,
     if (meta.bytes < meta.header + 4) return false;
     std::uint64_t pos = meta.at + meta.header + 4; // FullBox header
     std::uint64_t idatBytes = 0;
-    std::vector<Iloc> ilocs;
-    for (unsigned n = 0; n < kMaxBoxCount && pos + 8 <= end; ++n) {
+    // First find idat; iloc can appear before it. A second bounded read
+    // avoids allocating one Iloc record for every untrusted metadata box.
+    for (std::uint64_t n = 0; pos + 8 <= end &&
+        (!r.legacyBounds || n < 1000000); ++n) {
         Box child;
         if (!BoxAt(r, pos, child) || child.toEnd || child.bytes > end - pos)
             return false;
@@ -253,46 +252,58 @@ bool ParseMeta(const Reader& r, const Box& meta, Inspection& result,
             idat = true;
             idatBytes = child.bytes - child.header;
         }
-        if (Is(child, "iloc"))
-            ilocs.push_back({pos + child.header, child.bytes - child.header});
         pos += child.bytes;
     }
     if (pos != end) return false;
-    for (const Iloc& loc : ilocs) {
-        if (!CheckIloc(r, loc, idatBytes, result))
+    pos = meta.at + meta.header + 4;
+    while (pos < end) {
+        Box child;
+        if (!BoxAt(r, pos, child) || child.toEnd || child.bytes > end - pos)
             return false;
+        if (Is(child, "iloc") && !CheckIloc(r,
+            {pos + child.header, child.bytes - child.header}, idatBytes, result))
+            return false;
+        pos += child.bytes;
     }
     return true;
 }
 
-Inspection Parse(FILE* file, std::uint64_t at, std::uint64_t length)
+Inspection Parse(FILE* file, std::uint64_t at, std::uint64_t length, bool legacyBounds = false)
 {
     Inspection result;
     result.sourceOffset = at;
     if (at > length || length - at < 24) return result;
-    Reader reader(file, at, length - at);
+    Reader reader(file, at, length - at, legacyBounds);
     Box first;
     if (!BoxAt(reader, 0, first) || !Is(first, "ftyp") || first.toEnd ||
-        first.bytes > 1024 * 1024 || first.bytes > reader.limit ||
+        (legacyBounds && first.bytes > 1024 * 1024) || first.bytes > reader.limit ||
         first.bytes < first.header + 8 ||
         (first.bytes - first.header - 8) % 4) return result;
-    std::vector<std::string> brands;
+    bool heicBrand = false, avifBrand = false, heifBrand = false;
     unsigned char value[4] = {};
     if (!reader.Get(first.header, value, 4)) return result;
     result.majorBrand.assign(reinterpret_cast<const char*>(value), 4);
-    brands.push_back(result.majorBrand);
-    for (std::uint64_t pos = first.header + 8; pos < first.bytes; pos += 4) {
-        if (!reader.Get(pos, value, 4)) return Inspection();
-        brands.emplace_back(reinterpret_cast<const char*>(value), 4);
+    IncludeBrand(result.majorBrand, heicBrand, avifBrand, heifBrand);
+    std::vector<unsigned char> brandWindow(static_cast<std::size_t>(
+        std::min<std::uint64_t>(65536, first.bytes - first.header - 8)));
+    for (std::uint64_t pos = first.header + 8; pos < first.bytes;) {
+        const std::size_t bytes = static_cast<std::size_t>(
+            std::min<std::uint64_t>(brandWindow.size(), first.bytes - pos));
+        if (!reader.Get(pos, brandWindow.data(), bytes)) return Inspection();
+        for (std::size_t i = 0; i < bytes; i += 4)
+            IncludeBrand(std::string(reinterpret_cast<const char*>(brandWindow.data() + i), 4),
+                heicBrand, avifBrand, heifBrand);
+        pos += bytes;
     }
-    result.format = Classify(brands);
+    result.format = avifBrand ? "AVIF" : (heicBrand ? "HEIC" : (heifBrand ? "HEIF" : ""));
     if (result.format.empty()) return Inspection();
     bool meta = false, moov = false, mdat = false, idat = false;
     bool lastBoxIsMdat = false, lastMdatAfterMeta = false;
     std::uint64_t lastMdatStart = 0, lastMdatDeclaredEnd = 0;
     unsigned lastMdatHeader = 0;
     std::uint64_t pos = 0;
-    for (unsigned n = 0; n < kMaxBoxCount && pos + 8 <= reader.limit; ++n) {
+    for (std::uint64_t n = 0; pos + 8 <= reader.limit &&
+        (!legacyBounds || n < 1000000); ++n) {
         Box box;
         if (!BoxAt(reader, pos, box)) break;
         if (n == 0 && (!Is(box, "ftyp") || box.bytes != first.bytes))
@@ -363,7 +374,7 @@ Inspection Parse(FILE* file, std::uint64_t at, std::uint64_t length)
         result.highestExtentStart <= lastMdatDeclaredEnd &&
         result.highestExtentEnd > lastMdatDeclaredEnd &&
         result.highestExtentEnd <= reader.limit &&
-        result.highestExtentEnd <= kMaxObject) {
+        (!legacyBounds || result.highestExtentEnd <= 128ULL * 1024 * 1024 * 1024)) {
         result.damaged = true;
         result.shortLastMdatSize = true;
         result.brokenLastBoxSize = true;
@@ -390,9 +401,10 @@ Inspection Parse(FILE* file, std::uint64_t at, std::uint64_t length)
 
 File OpenUnique(const std::wstring& wanted, std::wstring& actual)
 {
-    const std::size_t dot = wanted.find_last_of(L'.');
+    const std::wstring fitted = safeexport::detail::FitComponentName(wanted);
+    const std::size_t dot = fitted.find_last_of(L'.');
     for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
-        std::wstring name = wanted;
+        std::wstring name = fitted;
         if (attempt) {
             wchar_t suffix[24] = {};
 #ifdef _WIN32
@@ -482,6 +494,25 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
                 !Selected(formats, info.format)) {
                 ++stats.rejected;
                 continue;
+            }
+            if (maxExportBytes && info.bytes > maxExportBytes) {
+                Inspection legacy = Parse(probe.get(), base + i, stats.inputBytes, true);
+                if (!legacy.format.empty() && legacy.hasImageData && legacy.bytes >= 24 &&
+                    Selected(formats, legacy.format) &&
+                    !modernexport::OutsideRange(legacy.bytes, minExportBytes, maxExportBytes)) {
+                    legacy.complete = false;
+                    legacy.damaged = true;
+                    legacy.exportRangeFallback = true;
+                    legacy.verdict = "EXPORT_RANGE_FALLBACK";
+                    legacy.detail = "Discovered span exceeds export maximum; legacy partial span retained";
+                    if (report) std::fprintf(report.get(),
+                        "EXPORT_RANGE_FALLBACK type=%s offset=%llu full_bytes=%llu retained_bytes=%llu max=%llu\n",
+                        legacy.format.c_str(), static_cast<unsigned long long>(base + i),
+                        static_cast<unsigned long long>(info.bytes),
+                        static_cast<unsigned long long>(legacy.bytes),
+                        static_cast<unsigned long long>(maxExportBytes));
+                    info = std::move(legacy);
+                }
             }
             if (modernexport::OutsideRange(info.bytes, minExportBytes, maxExportBytes)) {
                 ++stats.skippedSize;
@@ -602,12 +633,13 @@ std::string VerifyImage(const std::wstring& path, std::string* backend)
             std::max(1u, (8u * 1024u * 1024u) / stride));
         context.pixels.resize(static_cast<std::size_t>(stride) * rows);
         bool okay = true;
-        for (UINT y = 0; y < h; y += rows) {
+        for (UINT y = 0; y < h;) {
             const UINT take = std::min(rows, h - y);
             const WICRect rect = {0, static_cast<INT>(y),
                 static_cast<INT>(w), static_cast<INT>(take)};
             if (FAILED(converter->CopyPixels(&rect, stride, stride * take,
                 context.pixels.data()))) { okay = false; break; }
+            y += take;
         }
         if (okay) status = "DECODE_OK";
     } while (false);
@@ -636,6 +668,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 {
     result = RepairResult();
     const Inspection& info = original.inspection;
+    if (info.exportRangeFallback) return true;
     if (!info.brokenLastBoxSize || !info.brokenSizeBytes ||
         info.brokenSizeOffset >= info.bytes ||
         info.brokenSizeBytes > info.bytes - info.brokenSizeOffset)

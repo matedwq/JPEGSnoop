@@ -1,0 +1,708 @@
+{
+  "status": "PASS",
+  "min_bytes": 2048,
+  "max_bytes": 209715200,
+  "cases": [
+    {
+      "reference_outputs": 2,
+      "candidate_outputs": 2,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "jpeg",
+      "source_id": "jpeg_same_a.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "jpeg",
+      "source_id": "jpeg_same_b.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "jpeg",
+      "source_id": "jpeg_boundary.bin"
+    },
+    {
+      "reference_outputs": 2,
+      "candidate_outputs": 2,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "png",
+      "source_id": "png_same_a.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "png",
+      "source_id": "png_same_b.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "png",
+      "source_id": "png_boundary.bin"
+    },
+    {
+      "reference_outputs": 2,
+      "candidate_outputs": 2,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "webp",
+      "source_id": "webp_same_a.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "webp",
+      "source_id": "webp_same_b.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "webp",
+      "source_id": "webp_boundary.bin"
+    },
+    {
+      "reference_outputs": 2,
+      "candidate_outputs": 2,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "tiff",
+      "source_id": "tiff_same_a.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "tiff",
+      "source_id": "tiff_same_b.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "tiff",
+      "source_id": "tiff_boundary.bin"
+    },
+    {
+      "reference_outputs": 2,
+      "candidate_outputs": 2,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "extra",
+      "source_id": "extra_same_a.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "extra",
+      "source_id": "extra_same_b.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "extra",
+      "source_id": "extra_boundary.bin"
+    },
+    {
+      "reference_outputs": 2,
+      "candidate_outputs": 2,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "raw",
+      "source_id": "raw_same_a.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "raw",
+      "source_id": "raw_same_b.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "raw",
+      "source_id": "raw_boundary.bin"
+    },
+    {
+      "reference_outputs": 2,
+      "candidate_outputs": 2,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "heif",
+      "source_id": "heif_same_a.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "heif",
+      "source_id": "heif_same_b.bin"
+    },
+    {
+      "reference_outputs": 1,
+      "candidate_outputs": 1,
+      "added": 0,
+      "explicitly_allowed_invalid_spans": 0,
+      "status": "PASS",
+      "engine": "heif",
+      "source_id": "heif_boundary.bin"
+    }
+  ],
+  "manifests": {
+    "reference": [
+      {
+        "source_id": "jpeg_same_a.bin",
+        "source_offset": 6,
+        "engine": "jpeg",
+        "variant": "original",
+        "bytes": 7785,
+        "sha256": "88bd0e5a973e2317a28e4d907b57c8c4c567faccba810cf972199ebeb489f923",
+        "export_path": "source.export.000001.jpg"
+      },
+      {
+        "source_id": "jpeg_same_a.bin",
+        "source_offset": 7794,
+        "engine": "jpeg",
+        "variant": "original",
+        "bytes": 7785,
+        "sha256": "88bd0e5a973e2317a28e4d907b57c8c4c567faccba810cf972199ebeb489f923",
+        "export_path": "source.export.000002.jpg"
+      },
+      {
+        "source_id": "jpeg_same_b.bin",
+        "source_offset": 6,
+        "engine": "jpeg",
+        "variant": "original",
+        "bytes": 7785,
+        "sha256": "88bd0e5a973e2317a28e4d907b57c8c4c567faccba810cf972199ebeb489f923",
+        "export_path": "source.export.000001.jpg"
+      },
+      {
+        "source_id": "jpeg_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "jpeg",
+        "variant": "original",
+        "bytes": 7785,
+        "sha256": "88bd0e5a973e2317a28e4d907b57c8c4c567faccba810cf972199ebeb489f923",
+        "export_path": "source.export.000001.jpg"
+      },
+      {
+        "source_id": "png_same_a.bin",
+        "source_offset": 6,
+        "engine": "png",
+        "variant": "original",
+        "bytes": 23188,
+        "sha256": "4e6547170eb0fd3e65082cafed1e0ec5d6855653bb2bba5346a8a04b1b20189e",
+        "export_path": "source.export.png.export.000001.png"
+      },
+      {
+        "source_id": "png_same_a.bin",
+        "source_offset": 23197,
+        "engine": "png",
+        "variant": "original",
+        "bytes": 23188,
+        "sha256": "4e6547170eb0fd3e65082cafed1e0ec5d6855653bb2bba5346a8a04b1b20189e",
+        "export_path": "source.export.png.export.000002.png"
+      },
+      {
+        "source_id": "png_same_b.bin",
+        "source_offset": 6,
+        "engine": "png",
+        "variant": "original",
+        "bytes": 23188,
+        "sha256": "4e6547170eb0fd3e65082cafed1e0ec5d6855653bb2bba5346a8a04b1b20189e",
+        "export_path": "source.export.png.export.000001.png"
+      },
+      {
+        "source_id": "png_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "png",
+        "variant": "original",
+        "bytes": 23188,
+        "sha256": "4e6547170eb0fd3e65082cafed1e0ec5d6855653bb2bba5346a8a04b1b20189e",
+        "export_path": "source.export.png.export.000001.png"
+      },
+      {
+        "source_id": "webp_same_a.bin",
+        "source_offset": 6,
+        "engine": "webp",
+        "variant": "original",
+        "bytes": 23152,
+        "sha256": "0075987c4cc2eb6d1d7d8b97221067c74240c1bbb8c0482b32f271cf7600a2ff",
+        "export_path": "source.export.webp.export.000001.webp"
+      },
+      {
+        "source_id": "webp_same_a.bin",
+        "source_offset": 23161,
+        "engine": "webp",
+        "variant": "original",
+        "bytes": 23152,
+        "sha256": "0075987c4cc2eb6d1d7d8b97221067c74240c1bbb8c0482b32f271cf7600a2ff",
+        "export_path": "source.export.webp.export.000002.webp"
+      },
+      {
+        "source_id": "webp_same_b.bin",
+        "source_offset": 6,
+        "engine": "webp",
+        "variant": "original",
+        "bytes": 23152,
+        "sha256": "0075987c4cc2eb6d1d7d8b97221067c74240c1bbb8c0482b32f271cf7600a2ff",
+        "export_path": "source.export.webp.export.000001.webp"
+      },
+      {
+        "source_id": "webp_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "webp",
+        "variant": "original",
+        "bytes": 23152,
+        "sha256": "0075987c4cc2eb6d1d7d8b97221067c74240c1bbb8c0482b32f271cf7600a2ff",
+        "export_path": "source.export.webp.export.000001.webp"
+      },
+      {
+        "source_id": "tiff_same_a.bin",
+        "source_offset": 6,
+        "engine": "tiff",
+        "variant": "original",
+        "bytes": 23180,
+        "sha256": "896dbb4dce88e7c85a2e5b1e02ef142d85279ffe2ee938cc334bdc7e37f8ad86",
+        "export_path": "source.export.tiff.export.000001.tif"
+      },
+      {
+        "source_id": "tiff_same_a.bin",
+        "source_offset": 23189,
+        "engine": "tiff",
+        "variant": "original",
+        "bytes": 23180,
+        "sha256": "896dbb4dce88e7c85a2e5b1e02ef142d85279ffe2ee938cc334bdc7e37f8ad86",
+        "export_path": "source.export.tiff.export.000002.tif"
+      },
+      {
+        "source_id": "tiff_same_b.bin",
+        "source_offset": 6,
+        "engine": "tiff",
+        "variant": "original",
+        "bytes": 23180,
+        "sha256": "896dbb4dce88e7c85a2e5b1e02ef142d85279ffe2ee938cc334bdc7e37f8ad86",
+        "export_path": "source.export.tiff.export.000001.tif"
+      },
+      {
+        "source_id": "tiff_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "tiff",
+        "variant": "original",
+        "bytes": 23180,
+        "sha256": "896dbb4dce88e7c85a2e5b1e02ef142d85279ffe2ee938cc334bdc7e37f8ad86",
+        "export_path": "source.export.tiff.export.000001.tif"
+      },
+      {
+        "source_id": "extra_same_a.bin",
+        "source_offset": 6,
+        "engine": "extra",
+        "variant": "original",
+        "bytes": 11289,
+        "sha256": "9c52ff70eed4aa3fefbbb04d19c075b1938b2cc1fd72a1b165c10dc619199744",
+        "export_path": "GIF/source.export.export.000001.gif"
+      },
+      {
+        "source_id": "extra_same_a.bin",
+        "source_offset": 11298,
+        "engine": "extra",
+        "variant": "original",
+        "bytes": 11289,
+        "sha256": "9c52ff70eed4aa3fefbbb04d19c075b1938b2cc1fd72a1b165c10dc619199744",
+        "export_path": "GIF/source.export.export.000002.gif"
+      },
+      {
+        "source_id": "extra_same_b.bin",
+        "source_offset": 6,
+        "engine": "extra",
+        "variant": "original",
+        "bytes": 11289,
+        "sha256": "9c52ff70eed4aa3fefbbb04d19c075b1938b2cc1fd72a1b165c10dc619199744",
+        "export_path": "GIF/source.export.export.000001.gif"
+      },
+      {
+        "source_id": "extra_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "extra",
+        "variant": "original",
+        "bytes": 11289,
+        "sha256": "9c52ff70eed4aa3fefbbb04d19c075b1938b2cc1fd72a1b165c10dc619199744",
+        "export_path": "GIF/source.export.export.000001.gif"
+      },
+      {
+        "source_id": "raw_same_a.bin",
+        "source_offset": 6,
+        "engine": "raw",
+        "variant": "original",
+        "bytes": 4152,
+        "sha256": "73bb670071ef00f8633541f76e6ad083cb7a86e4f784d704b801bd9471d26bdf",
+        "export_path": "CR3/source.export.export.000001.cr3"
+      },
+      {
+        "source_id": "raw_same_a.bin",
+        "source_offset": 4161,
+        "engine": "raw",
+        "variant": "original",
+        "bytes": 4152,
+        "sha256": "73bb670071ef00f8633541f76e6ad083cb7a86e4f784d704b801bd9471d26bdf",
+        "export_path": "CR3/source.export.export.000002.cr3"
+      },
+      {
+        "source_id": "raw_same_b.bin",
+        "source_offset": 6,
+        "engine": "raw",
+        "variant": "original",
+        "bytes": 4152,
+        "sha256": "73bb670071ef00f8633541f76e6ad083cb7a86e4f784d704b801bd9471d26bdf",
+        "export_path": "CR3/source.export.export.000001.cr3"
+      },
+      {
+        "source_id": "raw_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "raw",
+        "variant": "original",
+        "bytes": 4152,
+        "sha256": "73bb670071ef00f8633541f76e6ad083cb7a86e4f784d704b801bd9471d26bdf",
+        "export_path": "CR3/source.export.export.000001.cr3"
+      },
+      {
+        "source_id": "heif_same_a.bin",
+        "source_offset": 6,
+        "engine": "heif",
+        "variant": "original",
+        "bytes": 4170,
+        "sha256": "a5e8f170b543d3e7da6ba1e8a42b59bd9f24bd5774b9c361cfb39d53551b1bbf",
+        "export_path": "HEIC/source.export.export.000001.heic"
+      },
+      {
+        "source_id": "heif_same_a.bin",
+        "source_offset": 4179,
+        "engine": "heif",
+        "variant": "original",
+        "bytes": 4170,
+        "sha256": "a5e8f170b543d3e7da6ba1e8a42b59bd9f24bd5774b9c361cfb39d53551b1bbf",
+        "export_path": "HEIC/source.export.export.000002.heic"
+      },
+      {
+        "source_id": "heif_same_b.bin",
+        "source_offset": 6,
+        "engine": "heif",
+        "variant": "original",
+        "bytes": 4170,
+        "sha256": "a5e8f170b543d3e7da6ba1e8a42b59bd9f24bd5774b9c361cfb39d53551b1bbf",
+        "export_path": "HEIC/source.export.export.000001.heic"
+      },
+      {
+        "source_id": "heif_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "heif",
+        "variant": "original",
+        "bytes": 4170,
+        "sha256": "a5e8f170b543d3e7da6ba1e8a42b59bd9f24bd5774b9c361cfb39d53551b1bbf",
+        "export_path": "HEIC/source.export.export.000001.heic"
+      }
+    ],
+    "candidate": [
+      {
+        "source_id": "jpeg_same_a.bin",
+        "source_offset": 6,
+        "engine": "jpeg",
+        "variant": "original",
+        "bytes": 7785,
+        "sha256": "88bd0e5a973e2317a28e4d907b57c8c4c567faccba810cf972199ebeb489f923",
+        "export_path": "source.export.000001.jpg"
+      },
+      {
+        "source_id": "jpeg_same_a.bin",
+        "source_offset": 7794,
+        "engine": "jpeg",
+        "variant": "original",
+        "bytes": 7785,
+        "sha256": "88bd0e5a973e2317a28e4d907b57c8c4c567faccba810cf972199ebeb489f923",
+        "export_path": "source.export.000002.jpg"
+      },
+      {
+        "source_id": "jpeg_same_b.bin",
+        "source_offset": 6,
+        "engine": "jpeg",
+        "variant": "original",
+        "bytes": 7785,
+        "sha256": "88bd0e5a973e2317a28e4d907b57c8c4c567faccba810cf972199ebeb489f923",
+        "export_path": "source.export.000001.jpg"
+      },
+      {
+        "source_id": "jpeg_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "jpeg",
+        "variant": "original",
+        "bytes": 7785,
+        "sha256": "88bd0e5a973e2317a28e4d907b57c8c4c567faccba810cf972199ebeb489f923",
+        "export_path": "source.export.000001.jpg"
+      },
+      {
+        "source_id": "png_same_a.bin",
+        "source_offset": 6,
+        "engine": "png",
+        "variant": "original",
+        "bytes": 23188,
+        "sha256": "4e6547170eb0fd3e65082cafed1e0ec5d6855653bb2bba5346a8a04b1b20189e",
+        "export_path": "source.export.png.export.000001.png"
+      },
+      {
+        "source_id": "png_same_a.bin",
+        "source_offset": 23197,
+        "engine": "png",
+        "variant": "original",
+        "bytes": 23188,
+        "sha256": "4e6547170eb0fd3e65082cafed1e0ec5d6855653bb2bba5346a8a04b1b20189e",
+        "export_path": "source.export.png.export.000002.png"
+      },
+      {
+        "source_id": "png_same_b.bin",
+        "source_offset": 6,
+        "engine": "png",
+        "variant": "original",
+        "bytes": 23188,
+        "sha256": "4e6547170eb0fd3e65082cafed1e0ec5d6855653bb2bba5346a8a04b1b20189e",
+        "export_path": "source.export.png.export.000001.png"
+      },
+      {
+        "source_id": "png_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "png",
+        "variant": "original",
+        "bytes": 23188,
+        "sha256": "4e6547170eb0fd3e65082cafed1e0ec5d6855653bb2bba5346a8a04b1b20189e",
+        "export_path": "source.export.png.export.000001.png"
+      },
+      {
+        "source_id": "webp_same_a.bin",
+        "source_offset": 6,
+        "engine": "webp",
+        "variant": "original",
+        "bytes": 23152,
+        "sha256": "0075987c4cc2eb6d1d7d8b97221067c74240c1bbb8c0482b32f271cf7600a2ff",
+        "export_path": "source.export.webp.export.000001.webp"
+      },
+      {
+        "source_id": "webp_same_a.bin",
+        "source_offset": 23161,
+        "engine": "webp",
+        "variant": "original",
+        "bytes": 23152,
+        "sha256": "0075987c4cc2eb6d1d7d8b97221067c74240c1bbb8c0482b32f271cf7600a2ff",
+        "export_path": "source.export.webp.export.000002.webp"
+      },
+      {
+        "source_id": "webp_same_b.bin",
+        "source_offset": 6,
+        "engine": "webp",
+        "variant": "original",
+        "bytes": 23152,
+        "sha256": "0075987c4cc2eb6d1d7d8b97221067c74240c1bbb8c0482b32f271cf7600a2ff",
+        "export_path": "source.export.webp.export.000001.webp"
+      },
+      {
+        "source_id": "webp_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "webp",
+        "variant": "original",
+        "bytes": 23152,
+        "sha256": "0075987c4cc2eb6d1d7d8b97221067c74240c1bbb8c0482b32f271cf7600a2ff",
+        "export_path": "source.export.webp.export.000001.webp"
+      },
+      {
+        "source_id": "tiff_same_a.bin",
+        "source_offset": 6,
+        "engine": "tiff",
+        "variant": "original",
+        "bytes": 23180,
+        "sha256": "896dbb4dce88e7c85a2e5b1e02ef142d85279ffe2ee938cc334bdc7e37f8ad86",
+        "export_path": "source.export.tiff.export.000001.tif"
+      },
+      {
+        "source_id": "tiff_same_a.bin",
+        "source_offset": 23189,
+        "engine": "tiff",
+        "variant": "original",
+        "bytes": 23180,
+        "sha256": "896dbb4dce88e7c85a2e5b1e02ef142d85279ffe2ee938cc334bdc7e37f8ad86",
+        "export_path": "source.export.tiff.export.000002.tif"
+      },
+      {
+        "source_id": "tiff_same_b.bin",
+        "source_offset": 6,
+        "engine": "tiff",
+        "variant": "original",
+        "bytes": 23180,
+        "sha256": "896dbb4dce88e7c85a2e5b1e02ef142d85279ffe2ee938cc334bdc7e37f8ad86",
+        "export_path": "source.export.tiff.export.000001.tif"
+      },
+      {
+        "source_id": "tiff_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "tiff",
+        "variant": "original",
+        "bytes": 23180,
+        "sha256": "896dbb4dce88e7c85a2e5b1e02ef142d85279ffe2ee938cc334bdc7e37f8ad86",
+        "export_path": "source.export.tiff.export.000001.tif"
+      },
+      {
+        "source_id": "extra_same_a.bin",
+        "source_offset": 6,
+        "engine": "extra",
+        "variant": "original",
+        "bytes": 11289,
+        "sha256": "9c52ff70eed4aa3fefbbb04d19c075b1938b2cc1fd72a1b165c10dc619199744",
+        "export_path": "GIF/source.export.export.000001.gif"
+      },
+      {
+        "source_id": "extra_same_a.bin",
+        "source_offset": 11298,
+        "engine": "extra",
+        "variant": "original",
+        "bytes": 11289,
+        "sha256": "9c52ff70eed4aa3fefbbb04d19c075b1938b2cc1fd72a1b165c10dc619199744",
+        "export_path": "GIF/source.export.export.000002.gif"
+      },
+      {
+        "source_id": "extra_same_b.bin",
+        "source_offset": 6,
+        "engine": "extra",
+        "variant": "original",
+        "bytes": 11289,
+        "sha256": "9c52ff70eed4aa3fefbbb04d19c075b1938b2cc1fd72a1b165c10dc619199744",
+        "export_path": "GIF/source.export.export.000001.gif"
+      },
+      {
+        "source_id": "extra_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "extra",
+        "variant": "original",
+        "bytes": 11289,
+        "sha256": "9c52ff70eed4aa3fefbbb04d19c075b1938b2cc1fd72a1b165c10dc619199744",
+        "export_path": "GIF/source.export.export.000001.gif"
+      },
+      {
+        "source_id": "raw_same_a.bin",
+        "source_offset": 6,
+        "engine": "raw",
+        "variant": "original",
+        "bytes": 4152,
+        "sha256": "73bb670071ef00f8633541f76e6ad083cb7a86e4f784d704b801bd9471d26bdf",
+        "export_path": "CR3/source.export.export.000001.cr3"
+      },
+      {
+        "source_id": "raw_same_a.bin",
+        "source_offset": 4161,
+        "engine": "raw",
+        "variant": "original",
+        "bytes": 4152,
+        "sha256": "73bb670071ef00f8633541f76e6ad083cb7a86e4f784d704b801bd9471d26bdf",
+        "export_path": "CR3/source.export.export.000002.cr3"
+      },
+      {
+        "source_id": "raw_same_b.bin",
+        "source_offset": 6,
+        "engine": "raw",
+        "variant": "original",
+        "bytes": 4152,
+        "sha256": "73bb670071ef00f8633541f76e6ad083cb7a86e4f784d704b801bd9471d26bdf",
+        "export_path": "CR3/source.export.export.000001.cr3"
+      },
+      {
+        "source_id": "raw_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "raw",
+        "variant": "original",
+        "bytes": 4152,
+        "sha256": "73bb670071ef00f8633541f76e6ad083cb7a86e4f784d704b801bd9471d26bdf",
+        "export_path": "CR3/source.export.export.000001.cr3"
+      },
+      {
+        "source_id": "heif_same_a.bin",
+        "source_offset": 6,
+        "engine": "heif",
+        "variant": "original",
+        "bytes": 4170,
+        "sha256": "a5e8f170b543d3e7da6ba1e8a42b59bd9f24bd5774b9c361cfb39d53551b1bbf",
+        "export_path": "HEIC/source.export.export.000001.heic"
+      },
+      {
+        "source_id": "heif_same_a.bin",
+        "source_offset": 4179,
+        "engine": "heif",
+        "variant": "original",
+        "bytes": 4170,
+        "sha256": "a5e8f170b543d3e7da6ba1e8a42b59bd9f24bd5774b9c361cfb39d53551b1bbf",
+        "export_path": "HEIC/source.export.export.000002.heic"
+      },
+      {
+        "source_id": "heif_same_b.bin",
+        "source_offset": 6,
+        "engine": "heif",
+        "variant": "original",
+        "bytes": 4170,
+        "sha256": "a5e8f170b543d3e7da6ba1e8a42b59bd9f24bd5774b9c361cfb39d53551b1bbf",
+        "export_path": "HEIC/source.export.export.000001.heic"
+      },
+      {
+        "source_id": "heif_boundary.bin",
+        "source_offset": 1048574,
+        "engine": "heif",
+        "variant": "original",
+        "bytes": 4170,
+        "sha256": "a5e8f170b543d3e7da6ba1e8a42b59bd9f24bd5774b9c361cfb39d53551b1bbf",
+        "export_path": "HEIC/source.export.export.000001.heic"
+      }
+    ]
+  },
+  "scope": "portable carver originals; Windows MFC/legacy execution is a separate check",
+  "allowances": []
+}

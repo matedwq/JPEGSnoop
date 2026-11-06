@@ -3,6 +3,7 @@
 #include "JpegRepair.h"
 #include "ExportSizeRange.h"
 #include "JpegPerformance.h"
+#include "SafeExport.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -90,7 +91,7 @@ bool LocateBaselineSos(FILE* f, std::uint64_t& sos)
 	if (!Seek(f, 0) || std::fgetc(f) != 0xFF || std::fgetc(f) != 0xD8)
 		return false;
 	bool baseline = false;
-	for (unsigned markerCount = 0; markerCount < 65536; ++markerCount) {
+	for (;;) { // Every accepted segment advances; EOF terminates the scan.
 		const std::uint64_t offset = Tell(f);
 		if (offset == UINT64_MAX || std::fgetc(f) != 0xFF) return false;
 		int code = std::fgetc(f);
@@ -114,12 +115,11 @@ bool LocateBaselineSos(FILE* f, std::uint64_t& sos)
 		const std::uint64_t payload = Tell(f);
 		if (payload == UINT64_MAX || !Seek(f, payload + length - 2)) return false;
 	}
-	return false;
 }
 
 bool CopyBytes(FILE* input, FILE* output, std::uint64_t length)
 {
-	std::vector<unsigned char> buffer(1024 * 1024);
+	std::vector<unsigned char>& buffer = safeexport::detail::CopyScratch();
 	while (length) {
 		const size_t count = static_cast<size_t>(std::min<std::uint64_t>(length, buffer.size()));
 		if (std::fread(buffer.data(), 1, count, input) != count ||
@@ -139,30 +139,33 @@ bool RemoveOwnFile(const std::wstring& path)
 #endif
 }
 
-FILE* OpenUnique(const std::wstring& stem, const std::wstring& suffix,
-	std::wstring& actualPath)
+FILE* OpenTemporary(const std::wstring& desired, std::wstring& actualPath)
 {
 	for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
-		actualPath = stem + L"." + suffix;
-		if (attempt) {
-			wchar_t run[32] = {};
-			std::swprintf(run, sizeof(run) / sizeof(run[0]), L".run%06u", attempt);
-			actualPath += run;
-		}
-		actualPath += L".jpg";
-		FILE* output = nullptr;
-#if defined(_WIN32)
-		const errno_t error = _wfopen_s(&output, actualPath.c_str(), L"wbx");
-#else
-		const std::string narrow(actualPath.begin(), actualPath.end());
-		output = std::fopen(narrow.c_str(), "wbx");
-		const int error = output ? 0 : errno;
-#endif
-		if (!error && output) return output;
+		const std::wstring candidate = safeexport::detail::ShortTemporaryName(desired, attempt);
+		int error = 0;
+		auto output = safeexport::detail::OpenNew(candidate, error);
+		if (output) { actualPath = candidate; return output.release(); }
 		if (error != EEXIST) break;
 	}
 	actualPath.clear();
 	return nullptr;
+}
+
+bool PublishCandidate(const std::wstring& temporary, const std::wstring& preferred,
+	std::wstring& actualPath)
+{
+	const std::wstring fitted = safeexport::detail::FitComponentName(preferred);
+	for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
+		const std::wstring destination = safeexport::detail::CandidateName(fitted, attempt);
+		bool exists = false;
+		if (safeexport::detail::Publish(temporary, destination, exists)) {
+			actualPath = destination;
+			return true;
+		}
+		if (!exists) break;
+	}
+	return false;
 }
 
 } // namespace
@@ -212,6 +215,11 @@ bool RepairExistingJpeg(const std::wstring& source,
 		result.detail = "Missing DHT, but not a supported baseline JPEG";
 		return true;
 	}
+	if (insertion > result.before.bytes) {
+		result.status = "IO_ERROR";
+		result.detail = "Source changed before JPEG repair";
+		return false;
+	}
 	result.method = insertDht ? "INSERT_STANDARD_DHT" : "APPEND_EOI";
 	if (insertDht && appendEoi) result.method += "+APPEND_EOI";
 	const std::uint64_t extraBytes = (insertDht ? sizeof(kStandardDht) : 0) +
@@ -230,8 +238,14 @@ bool RepairExistingJpeg(const std::wstring& source,
 	}
 	const std::wstring suffix = insertDht ? (appendEoi ? L"dht_eoi" : L"dht") : L"eoi";
 	std::wstring candidate;
-	FILE* out = OpenUnique(desiredStem, suffix, candidate);
-	if (!out) {
+	// Declare cleanup before the FILE owner: exceptions must close the
+	// private Windows handle before attempting to remove its temporary file.
+	safeexport::detail::TemporaryCleanup cleanup(candidate);
+	// Neither an unfinished write nor an unchecked repair is published as a
+	// normal JPEG. Verification reads this private file by its magic bytes.
+	File output(OpenTemporary(desiredStem, candidate), &std::fclose);
+	cleanup.owned = static_cast<bool>(output);
+	if (!output) {
 		result.status = "IO_ERROR";
 		result.detail = "Cannot exclusively create recovered output";
 		return false;
@@ -242,19 +256,20 @@ bool RepairExistingJpeg(const std::wstring& source,
 		ScopedMilliseconds writeTimer(result.writeMs);
 		copied = Seek(input.get(), 0);
 		if (copied && insertDht) {
-			copied = CopyBytes(input.get(), out, insertion) &&
-				std::fwrite(kStandardDht, 1, sizeof(kStandardDht), out) == sizeof(kStandardDht);
+			copied = CopyBytes(input.get(), output.get(), insertion) &&
+				std::fwrite(kStandardDht, 1, sizeof(kStandardDht), output.get()) == sizeof(kStandardDht);
 		}
 		if (copied) {
 			const std::uint64_t rest = result.before.bytes - (insertDht ? insertion : 0);
-			copied = CopyBytes(input.get(), out, rest);
+			copied = CopyBytes(input.get(), output.get(), rest);
 		}
 		if (copied && appendEoi) {
 			const unsigned char eoi[] = { 0xFF, 0xD9 };
-			copied = std::fwrite(eoi, 1, sizeof(eoi), out) == sizeof(eoi);
+			copied = std::fwrite(eoi, 1, sizeof(eoi), output.get()) == sizeof(eoi);
 		}
-		if (std::fflush(out) != 0) copied = false;
-		if (std::fclose(out) != 0) copied = false;
+		if (std::fflush(output.get()) != 0) copied = false;
+		FILE* handle = output.release();
+		if (std::fclose(handle) != 0) copied = false;
 	}
 	if (!copied) {
 		RemoveOwnFile(candidate);
@@ -277,13 +292,28 @@ bool RepairExistingJpeg(const std::wstring& source,
 	// Portable tests have no WIC. This is explicitly NOT a pixel decode proof.
 	const bool verified = structureBetter;
 #endif
-	if (!verified) {
+	if (!analyzed || !structureBetter) {
 		RemoveOwnFile(candidate);
+		result.status = analyzed ? "UNVERIFIED" : "IO_ERROR";
+		result.detail = analyzed ?
+			"Repair did not preserve structural properties; original retained" :
+			"Repair verification could not read the candidate; original retained";
+		return analyzed;
+	}
+	const std::wstring preferred = desiredStem + L"." + suffix +
+		(verified ? L"" : L".unverified") + L".jpg";
+	if (!PublishCandidate(candidate, preferred, result.outputPath)) {
+		RemoveOwnFile(candidate);
+		result.status = "IO_ERROR";
+		result.detail = "Cannot publish repaired copy; original retained";
+		return false;
+	}
+	cleanup.owned = false; // Publish moved/linked the fully checked private file.
+	if (!verified) {
 		result.status = "UNVERIFIED";
-		result.detail = "Candidate did not pass full JPEG verification; discarded";
+		result.detail = "Structurally improved copy retained separately; full pixel verification failed";
 		return true;
 	}
-	result.outputPath = candidate;
 #if defined(_WIN32)
 	result.status = "REPAIRED";
 	result.detail = appendEoi ?

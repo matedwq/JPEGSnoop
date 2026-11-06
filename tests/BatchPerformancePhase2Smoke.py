@@ -17,7 +17,11 @@ worker = source.split('UINT AFX_CDECL RunBatchChild(', 1)[1].split(
 assert 'std::unique_ptr<CJPEGsnoopCore> legacyDecoder;' in worker
 assert 'if (pool.extractJpg || pool.job.repairExisting)' in worker
 assert 'legacyDecoder.reset(new CJPEGsnoopCore())' in worker
-assert 'if (pool.extractJpg && status.m_size <= 0xFFFFFFFFULL)' in worker
+assert 'if (pool.extractJpg && status.m_size <= 0xFFFFFFFFULL)' not in worker
+assert 'if (status.m_size <= 0xFFFFFFFFULL) runLegacy(0, 0);' in worker
+assert 'modernjpeg::legacylarge::ForEachCandidateOffset(' in worker
+assert 'modernjpeg::legacylarge::BoundedSpanBytes(' in worker
+assert 'runLegacy(offset, bytes);' in worker
 assert 'legacyDecoder->DoBatchFileProcess(' in worker
 assert 'BuildBatchDirectoryPath(' in worker
 assert 'DecoderThreadScope decoderScope;' not in worker

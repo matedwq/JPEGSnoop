@@ -1,4 +1,4 @@
-"""Keep visible app versions consistent while allowing alpha test builds."""
+"""Keep visible app versions, filenames and CI artifacts consistent."""
 from pathlib import Path
 import re
 
@@ -13,18 +13,19 @@ workflow = (root / '.github/workflows/windows-ci.yml').read_text(encoding='utf-8
 match = re.search(r'#define VERSION_STR _T\("([^"\r\n]+)"\)', header)
 assert match, 'Program version must be declared in snoop.h'
 version = match.group(1)
-assert re.fullmatch(r'\d+(?:\.\d+){4}a?', version), version
+assert re.fullmatch(r'\d+(?:\.\d+){4}[a-z]?', version), version
 assert f'VALUE "FileVersion", "{version}"' in resource
 assert f'VALUE "ProductVersion", "{version}"' in resource
 assert f'JPEGsnoop Modern {version}' in readme
 assert f'{version} x64' in history
 
-if version.endswith('a'):
-    assert 'FILEFLAGS 0x2L' in resource, 'Alpha Windows resource must be prerelease'
-    assert f'<TargetName>JPEGsnoop-{version}</TargetName>' in project
-    assert f'"OriginalFilename", "JPEGsnoop-{version}.exe"' in resource
-    assert f'JPEGsnoopModern-{version}-x64' in workflow
-    print(f'PASS: alpha version {version}, filename, resource and CI artifact agree')
+assert f'<TargetName>JPEGsnoop-{version}</TargetName>' in project
+assert f'"OriginalFilename", "JPEGsnoop-{version}.exe"' in resource
+assert f'JPEGsnoop-{version}.exe' in workflow
+assert f'JPEGsnoopModern-{version}' in workflow
+if version[-1].isalpha():
+    assert 'FILEFLAGS 0x2L' in resource, 'Test-build Windows resource must be prerelease'
+    print(f'PASS: test-build version {version}, filename, resource and CI artifact agree')
 else:
     assert 'FILEFLAGS 0x0L' in resource, 'Stable Windows release must not be prerelease'
     print(f'PASS: stable version {version} matches Windows resources')

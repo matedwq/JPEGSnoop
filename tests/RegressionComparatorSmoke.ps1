@@ -55,6 +55,67 @@ try {
         & $comparator -ReferenceDirectory $oldRoot -CandidateDirectory $newRoot -ReportPath $goodReport
     } catch { $refused = $true }
     if (-not $refused) { throw 'Comparator overwrote an earlier report.' }
+
+    # Superset mode accepts additions, but still rejects a changed old byte.
+    [IO.File]::WriteAllBytes((Join-Path $newRoot 'JPG\z.carver.export.jpg'), $different)
+    [IO.File]::WriteAllBytes((Join-Path $newRoot 'JPG\extra.carver.export.jpg'), $same)
+    & $comparator -ReferenceDirectory $oldRoot -CandidateDirectory $newRoot `
+        -ReportPath (Join-Path $scratch 'superset.csv') -AllowAdditionalExports -FailOnDifference
+    $rejected = $false
+    try {
+        & $comparator -ReferenceDirectory $oldRoot -CandidateDirectory $newRoot `
+            -ReportPath (Join-Path $scratch 'strict_addition.csv') -FailOnDifference
+    } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Strict comparison unexpectedly allowed additional exports.' }
+
+    # Equal bytes/counts from the wrong source must fail when origins exist.
+    # Use an isolated tree so the earlier intentionally corrupted tests cannot
+    # influence the result. Output names are deliberately different.
+    $originOld = Join-Path $scratch 'origin_old'
+    $originNew = Join-Path $scratch 'origin_new'
+    New-Item -ItemType Directory -Path $originOld, $originNew | Out-Null
+    foreach ($name in @('one', 'two')) {
+        [IO.File]::WriteAllBytes((Join-Path $originOld "$name.export.jpg"), $same)
+        [IO.File]::WriteAllBytes((Join-Path $originNew "$name.export.jpg"), $same)
+    }
+    $oldManifest = Join-Path $scratch 'origins_old.csv'
+    $newManifest = Join-Path $scratch 'origins_new.csv'
+    $originRows = @(
+        [pscustomobject]@{source_id='disk A';source_offset=37;engine='JPEG';variant='original';export_path='one.export.jpg'},
+        [pscustomobject]@{source_id='disk B';source_offset=41;engine='JPEG';variant='original';export_path='two.export.jpg'}
+    )
+    $originRows | Export-Csv -LiteralPath $oldManifest -NoTypeInformation -Encoding UTF8
+    $originRows | Export-Csv -LiteralPath $newManifest -NoTypeInformation -Encoding UTF8
+    # Flat roots are grouped by extension, rather than output basename.
+    & $comparator -ReferenceDirectory $originOld -CandidateDirectory $originNew `
+        -ReferenceProvenance $oldManifest -CandidateProvenance $newManifest `
+        -ReportPath (Join-Path $scratch 'origins_match.csv') -FailOnDifference
+    $originRows[1].source_id = 'disk A'
+    $originRows[1].source_offset = 37
+    $originRows | Export-Csv -LiteralPath $newManifest -NoTypeInformation -Encoding UTF8
+    $rejected = $false
+    try {
+        & $comparator -ReferenceDirectory $originOld -CandidateDirectory $originNew `
+            -ReferenceProvenance $oldManifest -CandidateProvenance $newManifest `
+            -ReportPath (Join-Path $scratch 'origins_lost.csv') -AllowAdditionalExports -FailOnDifference
+    } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Provenance failed to detect losing disk B while duplicating disk A.' }
+
+    # Only an explicit JP2 allowance can reduce exact duplicate multiplicity.
+    $jp2Old = Join-Path $scratch 'jp2_old'
+    $jp2New = Join-Path $scratch 'jp2_new'
+    New-Item -ItemType Directory -Path (Join-Path $jp2Old 'JP2'), (Join-Path $jp2New 'JP2') | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $jp2Old 'JP2\one.export.jp2'), $same)
+    [IO.File]::WriteAllBytes((Join-Path $jp2Old 'JP2\two.export.jp2'), $same)
+    [IO.File]::WriteAllBytes((Join-Path $jp2New 'JP2\one.export.jp2'), $same)
+    & $comparator -ReferenceDirectory $jp2Old -CandidateDirectory $jp2New `
+        -ReportPath (Join-Path $scratch 'jp2_allowed.csv') -AllowExactJp2Duplicates -FailOnDifference
+    $rejected = $false
+    try {
+        & $comparator -ReferenceDirectory $jp2Old -CandidateDirectory $jp2New `
+            -ReportPath (Join-Path $scratch 'jp2_not_allowed.csv') -AllowAdditionalExports -FailOnDifference
+    } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Superset mode incorrectly removed JP2 duplicates without the opt-in.' }
     Write-Host 'PASS: renamed byte-exact outputs match; missing duplicate is detected.'
 } finally {
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue

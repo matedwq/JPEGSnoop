@@ -86,7 +86,7 @@
     <OutDir>$(SolutionDir)x64\Release\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <LinkIncremental>false</LinkIncremental>
-    <TargetName>JPEGsnoop-1.8.6.5.9</TargetName>
+    <TargetName>JPEGsnoop-1.8.6.5.9b</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
@@ -337,6 +337,11 @@
     <ClInclude Include="source\UpdateAvailDlg.h" />
     <ClInclude Include="source\UrlString.h" />
     <ClInclude Include="source\WindowBuf.h" />
+    <ClInclude Include="source\SafeExport.h" />
+    <ClInclude Include="source\ExportSizeRange.h" />
+    <ClInclude Include="source\LegacyLargeInput.h" />
+    <ClInclude Include="source\LegacyThumbnailBounds.h" />
+    <ClInclude Include="source\RecoveryTiffTools.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="makefile" />

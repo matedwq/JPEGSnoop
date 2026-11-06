@@ -714,6 +714,38 @@ void CwindowBuf::BufReadExportSpan(unsigned long nOffset, BYTE* pOut,
 	}
 }
 
+// Export must fail on a short/read-error range, rather than publishing the
+// zero bytes used by the permissive parser's EOF fallback. Preserve the old
+// unchecked helper for parser compatibility and cache-parity callers.
+bool CwindowBuf::BufReadExportSpanChecked(unsigned long nOffset, BYTE* pOut,
+    unsigned long nLength, bool bClean)
+{
+	if (!m_pBufFile || !pOut || nOffset > m_nPosEof ||
+		nLength > m_nPosEof - nOffset) return false;
+	if (!nLength) return true;
+	try {
+		// Check every copied cache segment. A failure can be transient, so a
+		// subsequent successful refill must not hide an earlier missing byte.
+		unsigned long done = 0;
+		while (done < nLength) {
+			const unsigned long position = nOffset + done;
+			if (bClean || m_nOverlayNum == 0) {
+				const std::size_t copied = m_bBufOK ? modernjpeg::CopyLegacyCacheSpan(
+					m_pBuffer, m_nBufWinStart, m_nBufWinSize,
+					position, pOut + done, nLength - done) : 0;
+				if (copied) { done += static_cast<unsigned long>(copied); continue; }
+			}
+			pOut[done] = Buf(position, bClean);
+			if (!m_bBufOK) return false;
+			++done;
+		}
+		return true;
+	} catch (CFileException* error) {
+		error->Delete();
+		return false;
+	}
+}
+
 bool CwindowBuf::BufReadCachedBE16(unsigned long nOffset, unsigned& value) const
 {
 	if (!m_pBufFile || !m_bBufOK || m_nOverlayNum != 0)
@@ -839,11 +871,13 @@ unsigned CwindowBuf::BufX(unsigned long nOffset,unsigned nSz,bool nByteSwap)
 	ASSERT(m_pBufFile);
 
 	nWinRel = nOffset-m_nBufWinStart;
-	if ((nWinRel >= 0) && (nWinRel+nSz < m_nBufWinSize)) {
+	if ((nWinRel >= 0) &&
+		(static_cast<unsigned long>(nWinRel) <= m_nBufWinSize) &&
+		(nSz <= m_nBufWinSize - static_cast<unsigned long>(nWinRel))) {
 		// Address is within current window
 		if (!nByteSwap) {
 			if (nSz==4) {
-				return ( (m_pBuffer[nWinRel+0]<<24) + (m_pBuffer[nWinRel+1]<<16) + (m_pBuffer[nWinRel+2]<<8) + (m_pBuffer[nWinRel+3]) );
+				return ( (static_cast<unsigned>(m_pBuffer[nWinRel+0])<<24) + (m_pBuffer[nWinRel+1]<<16) + (m_pBuffer[nWinRel+2]<<8) + (m_pBuffer[nWinRel+3]) );
 			} else if (nSz==2) {
 				return ( (m_pBuffer[nWinRel+0]<<8) + (m_pBuffer[nWinRel+1]) );
 			} else if (nSz==1) {
@@ -854,7 +888,7 @@ unsigned CwindowBuf::BufX(unsigned long nOffset,unsigned nSz,bool nByteSwap)
 			}
 		} else {
 			if (nSz==4) {
-				return ( (m_pBuffer[nWinRel+3]<<24) + (m_pBuffer[nWinRel+2]<<16) + (m_pBuffer[nWinRel+1]<<8) + (m_pBuffer[nWinRel+0]) );
+				return ( (static_cast<unsigned>(m_pBuffer[nWinRel+3])<<24) + (m_pBuffer[nWinRel+2]<<16) + (m_pBuffer[nWinRel+1]<<8) + (m_pBuffer[nWinRel+0]) );
 			} else if (nSz==2) {
 				return ( (m_pBuffer[nWinRel+1]<<8) + (m_pBuffer[nWinRel+0]) );
 			} else if (nSz==1) {
@@ -876,10 +910,12 @@ unsigned CwindowBuf::BufX(unsigned long nOffset,unsigned nSz,bool nByteSwap)
 
 		// Now recheck the window
 		// TODO: Rewrite the following in a cleaner manner
-		if ((nWinRel >= 0) && (nWinRel+nSz < m_nBufWinSize)) {
+		if ((nWinRel >= 0) &&
+		(static_cast<unsigned long>(nWinRel) <= m_nBufWinSize) &&
+		(nSz <= m_nBufWinSize - static_cast<unsigned long>(nWinRel))) {
 			if (!nByteSwap) {
 				if (nSz==4) {
-					return ( (m_pBuffer[nWinRel+0]<<24) + (m_pBuffer[nWinRel+1]<<16) + (m_pBuffer[nWinRel+2]<<8) + (m_pBuffer[nWinRel+3]) );
+					return ( (static_cast<unsigned>(m_pBuffer[nWinRel+0])<<24) + (m_pBuffer[nWinRel+1]<<16) + (m_pBuffer[nWinRel+2]<<8) + (m_pBuffer[nWinRel+3]) );
 				} else if (nSz==2) {
 					return ( (m_pBuffer[nWinRel+0]<<8) + (m_pBuffer[nWinRel+1]) );
 				} else if (nSz==1) {
@@ -890,7 +926,7 @@ unsigned CwindowBuf::BufX(unsigned long nOffset,unsigned nSz,bool nByteSwap)
 				}
 			} else {
 				if (nSz==4) {
-					return ( (m_pBuffer[nWinRel+3]<<24) + (m_pBuffer[nWinRel+2]<<16) + (m_pBuffer[nWinRel+1]<<8) + (m_pBuffer[nWinRel+0]) );
+					return ( (static_cast<unsigned>(m_pBuffer[nWinRel+3])<<24) + (m_pBuffer[nWinRel+2]<<16) + (m_pBuffer[nWinRel+1]<<8) + (m_pBuffer[nWinRel+0]) );
 				} else if (nSz==2) {
 					return ( (m_pBuffer[nWinRel+1]<<8) + (m_pBuffer[nWinRel+0]) );
 				} else if (nSz==1) {

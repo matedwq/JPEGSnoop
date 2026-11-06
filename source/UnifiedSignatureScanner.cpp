@@ -165,9 +165,11 @@ bool ScanFile(const std::wstring& source, Index& output, Statistics& stats)
                     (p[2] == 'R' && p[3] == 'O') ||
                     (p[2] == 'S' && p[3] == 'R'))
                     Add(output, Family::Raw, at);
-            } else if (b == 'M' && rest >= 4 && p[1] == 'M' && p[2] == 0) {
-                if (p[3] == 42 || p[3] == 43) Add(output, Family::Tiff, at);
-                if (p[3] == 42 || p[3] == 43 || p[3] == 'O')
+            } else if (b == 'M' && rest >= 4 && p[1] == 'M') {
+                if (p[2] == 0 && (p[3] == 42 || p[3] == 43))
+                    Add(output, Family::Tiff, at);
+                if ((p[2] == 0 && (p[3] == 42 || p[3] == 43 || p[3] == 'O')) ||
+                    ((p[2] == 'O' || p[2] == 'S') && p[3] == 'R'))
                     Add(output, Family::Raw, at);
             } else if (b == 'F' && Starts(p, rest, "FUJIFILMCCD-RAW ", 16)) {
                 Add(output, Family::Raw, at);

@@ -1,3 +1,9 @@
+# JPEGsnoop Modern 1.8.6.5.9b
+
+Recovery fixes and exact JPEG 2000 duplicate prevention. Default export range remains **2048 bytes–200 MiB**; worker settings are unchanged. See `CHANGES_1.8.6.5.9b_RU.md` for the changes, verification and Windows build instructions.
+
+The following notes describe the earlier releases.
+
 # JPEGsnoop Modern 1.8.6.5.9 (x64, production candidate)
 
 Windows desktop image-recovery tool based on [Calvin Hass's JPEGsnoop](https://github.com/ImpulseAdventure/JPEGsnoop), with independent, complementary legacy and modern JPEG extraction engines and additional forensic image carvers.

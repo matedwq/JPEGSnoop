@@ -154,6 +154,43 @@ BOOL CJPEGsnoopCore::IsAnalyzed()
 // RETURN:
 // - Indicates if file open was successful
 //
+namespace {
+class CBoundedRecoveryFile : public CFile {
+    ULONGLONG m_base;
+    ULONGLONG m_bytes;
+public:
+    CBoundedRecoveryFile(const CString& path, ULONGLONG base, ULONGLONG bytes)
+        : CFile(path, CFile::modeRead | CFile::typeBinary | CFile::shareDenyNone),
+          m_base(base), m_bytes(bytes) {
+        const ULONGLONG available = CFile::GetLength();
+        if (base > available || bytes > available - base)
+            AfxThrowFileException(CFileException::badSeek);
+        CFile::Seek(static_cast<LONGLONG>(base), CFile::begin);
+    }
+    ULONGLONG GetLength() const override { return m_bytes; }
+    ULONGLONG GetPosition() const override { return CFile::GetPosition() - m_base; }
+    UINT Read(void* target, UINT count) override {
+        const ULONGLONG position = GetPosition();
+        if (position >= m_bytes) return 0;
+        const ULONGLONG left = m_bytes - position;
+        return CFile::Read(target, left < count ? static_cast<UINT>(left) : count);
+    }
+    ULONGLONG Seek(LONGLONG offset, UINT from) override {
+        const ULONGLONG origin = from == CFile::begin ? 0 :
+            from == CFile::current ? GetPosition() :
+            from == CFile::end ? m_bytes : static_cast<ULONGLONG>(-1);
+        if (origin > m_bytes ||
+            (offset < 0 && static_cast<ULONGLONG>(-(offset + 1)) + 1 > origin) ||
+            (offset >= 0 && static_cast<ULONGLONG>(offset) > m_bytes - origin))
+            AfxThrowFileException(CFileException::badSeek);
+        const ULONGLONG target = offset < 0 ?
+            origin - (static_cast<ULONGLONG>(-(offset + 1)) + 1) : origin + offset;
+        CFile::Seek(static_cast<LONGLONG>(m_base + target), CFile::begin);
+        return target;
+    }
+};
+}
+
 BOOL CJPEGsnoopCore::AnalyzeOpen()
 {
 	ASSERT(m_strPathName != _T(""));
@@ -180,7 +217,9 @@ BOOL CJPEGsnoopCore::AnalyzeOpen()
 		// Open specified file
 		// Added in shareDenyNone as this apparently helps resolve some people's troubles
 		// with an error showing: Couldn't open file "Sharing Violation"
-		m_pFile = new CFile(m_strPathName, CFile::modeRead | CFile::typeBinary | CFile::shareDenyNone);
+		m_pFile = m_inputViewBytes ?
+			new CBoundedRecoveryFile(m_strPathName, m_inputViewStart, m_inputViewBytes) :
+			new CFile(m_strPathName, CFile::modeRead | CFile::typeBinary | CFile::shareDenyNone);
 	}
 	catch (CFileException* e)
 	{
@@ -470,6 +509,10 @@ void CJPEGsnoopCore::GenBatchFileList(CString strDirSrc,CString strDirDst,bool b
 		// BOOL bOk = LengthyOp.RunUntilDone( true );
 		// // === END
 
+		m_batchVisitedDirectories.clear();
+		m_batchEnumerationErrors.clear();
+		m_inputViewStart = m_inputViewBytes = 0;
+		m_asBatchDest.RemoveAll();
 		m_asBatchFiles.RemoveAll();
 		m_asBatchOutputs.RemoveAll();
 
@@ -480,8 +523,11 @@ void CJPEGsnoopCore::GenBatchFileList(CString strDirSrc,CString strDirDst,bool b
 
 // Initialize one private decoder with one source file. This avoids sharing
 // the mutable JPEG parser between parallel batch worker threads.
-void CJPEGsnoopCore::SetBatchSingleFile(const CString& input, const CString& logFile)
+void CJPEGsnoopCore::SetBatchSingleFile(const CString& input, const CString& logFile,
+	std::uint64_t viewStart, std::uint64_t viewBytes)
 {
+	m_inputViewStart = viewStart;
+	m_inputViewBytes = viewBytes;
 	m_asBatchFiles.RemoveAll();
 	m_asBatchDest.RemoveAll();
 	m_asBatchOutputs.RemoveAll();
@@ -519,12 +565,42 @@ void CJPEGsnoopCore::GenBatchFileListRecurse(CString strSrcRootName,CString strD
 		strWildcard.Format(_T("%s\\%s\\*.*"),(LPCTSTR)strSrcRootName,(LPCTSTR)strPathName);
 	}
 
-	// start working for files
-	BOOL bWorking =	finder.FindFile(strWildcard);
+    const CString directory = strPathName.IsEmpty() ? strSrcRootName :
+        strSrcRootName + _T("\\") + strPathName;
+    HANDLE directoryHandle = ::CreateFile(directory, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    BY_HANDLE_FILE_INFORMATION identity = {};
+    bool canRecurse = true;
+    if (directoryHandle == INVALID_HANDLE_VALUE ||
+        !::GetFileInformationByHandle(directoryHandle, &identity)) {
+        if (directoryHandle != INVALID_HANDLE_VALUE) ::CloseHandle(directoryHandle);
+        // Listing permission and metadata permission are independent. Never
+        // drop an enumerable ordinary directory because identity is unavailable.
+        // An unresolved junction is listed, but its descendants cannot safely
+        // be followed without cycle detection; report that incomplete traversal.
+        const DWORD attributes = ::GetFileAttributes(directory);
+        canRecurse = attributes != INVALID_FILE_ATTRIBUTES &&
+            !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
+        if (!canRecurse) m_batchEnumerationErrors.push_back(directory);
+    } else {
+        ::CloseHandle(directoryHandle);
+        const ULONGLONG directoryId = (static_cast<ULONGLONG>(identity.nFileIndexHigh) << 32) |
+            identity.nFileIndexLow;
+        if (!m_batchVisitedDirectories.insert(std::make_pair(identity.dwVolumeSerialNumber,
+            directoryId)).second) return;
+    }
+    BOOL bWorking = finder.FindFile(strWildcard);
+    if (!bWorking && ::GetLastError() != ERROR_FILE_NOT_FOUND &&
+        ::GetLastError() != ERROR_NO_MORE_FILES)
+        m_batchEnumerationErrors.push_back(directory);
 
 	while (bWorking)
 	{
 		bWorking = finder.FindNextFile();
+        if (!bWorking && ::GetLastError() != ERROR_NO_MORE_FILES &&
+            ::GetLastError() != ERROR_SUCCESS)
+            m_batchEnumerationErrors.push_back(directory);
 
 		// skip	. and .. files;	otherwise, we'd
 		// recur infinitely!
@@ -546,13 +622,8 @@ void CJPEGsnoopCore::GenBatchFileListRecurse(CString strSrcRootName,CString strD
 		// if it's a directory,	recursively	search it
 		if (finder.IsDirectory())
 		{
-			if (bSubdirs) {
-				// Reparse-point directories can point back to an ancestor or
-				// into EXTRACTED and cause a recursive loop or repeated exports.
-				const DWORD attributes = ::GetFileAttributes(strPath);
-				if (attributes == INVALID_FILE_ATTRIBUTES ||
-					(attributes & FILE_ATTRIBUTE_REPARSE_POINT))
-					continue;
+			if (bSubdirs && canRecurse) {
+				// Directory identity handles junction cycles without dropping their contents.
 				GenBatchFileListRecurse(strSrcRootName,strDstRootName,strSubPath,bSubdirs,bExtractAll);
 			}
 		} else {
@@ -791,6 +862,7 @@ void CJPEGsnoopCore::DoBatchFileProcess(unsigned nFileInd,bool bWriteLog,bool bE
 {
 	m_legacyStages = modernjpeg::LegacyStageTimings();
 	m_legacyOversizeSkipped = 0;
+	m_legacyIoFailures = 0;
 	m_pWBuf->ResetSignatureSearchStats();
 	BOOL		bStatus = false;
 	unsigned	nBatchFileCount;
@@ -823,6 +895,7 @@ void CJPEGsnoopCore::DoBatchFileProcess(unsigned nFileInd,bool bWriteLog,bool bE
 	}
 
 	if (!bStatus) {
+		++m_legacyIoFailures;
 		// If we had an issue opening the file, abort here
 		// TODO: Consider whether we should alert the user (perhaps in direct window log write)
 		return;
@@ -858,10 +931,17 @@ void CJPEGsnoopCore::DoBatchFileProcess(unsigned nFileInd,bool bWriteLog,bool bE
 			strFnameEmbed = strFnameDst + _T(".export.jpg");
 		} else {
 			CString baseName = PathFindFileName(strFnameFile);
+            if (m_inputViewBytes) {
+                strFnameEmbed.Format(_T("%s\\JPG\\%08u_%s.at%016I64X.legacy.export.jpg"),
+                    (LPCTSTR)strExtractRoot,
+                    uniqueRecoveryId == 0xFFFFFFFFu ? nFileInd : uniqueRecoveryId,
+                    (LPCTSTR)baseName, static_cast<unsigned __int64>(m_inputViewStart));
+            } else {
 			strFnameEmbed.Format(_T("%s\\JPG\\%08u_%s.legacy.export.jpg"),
 				(LPCTSTR)strExtractRoot,
 				uniqueRecoveryId == 0xFFFFFFFFu ? nFileInd : uniqueRecoveryId,
 				(LPCTSTR)baseName);
+            }
 			BuildDirPath(strFnameEmbed);
 		}
 
@@ -1041,6 +1121,7 @@ void CJPEGsnoopCore::DoExtractEmbeddedJPEG(CString strInputFname,CString strOutp
 		// preserves the prior initial cache state, overlay/EOF fallback and
 		// independent full parser reset, without repeated CreateFile/Close.
 		if (!AnalyzeOpen()) {
+			++m_legacyIoFailures;
 			AnalyzeClose();
 			return;
 		}
@@ -1133,6 +1214,7 @@ void CJPEGsnoopCore::DoExtractEmbeddedJPEG(CString strInputFname,CString strOutp
 						bRet = m_pJfifDec->ExportJpegDo(strInputFname,strOutputFnameTemp,nFileSize,
 							bOverlayEn,bDhtAviInsert,bForceSoi,bForceEoi);
 					}
+					if (!bRet) ++m_legacyIoFailures;
 					if (bRet && exportedPaths)
 						exportedPaths->push_back(strOutputFnameTemp);
 				}
@@ -1141,6 +1223,10 @@ void CJPEGsnoopCore::DoExtractEmbeddedJPEG(CString strInputFname,CString strOutp
 				nExportCnt++;
 			}
 
+
+            // The large-file adapter enumerates EVERY global SOI itself.
+            // Parse this view's first candidate once; nested SOIs have their own views.
+            if (m_inputViewBytes) { bDoneBatch = true; continue; }
 
 			// See if we can find the next embedded JPEG (file must still be open for this)
 			ASSERT(m_bFileOpened);

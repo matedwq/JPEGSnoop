@@ -1,0 +1,93 @@
+// Appended to the real JPEGsnoopDoc.cpp translation unit in the generated
+// harness project. This calls its actual anonymous-namespace worker.
+namespace {
+struct NativeBatchNotices {
+    FILE* log = nullptr;
+    bool completed = false;
+    bool success = false;
+};
+
+void NativeBatchLog(FILE* log, const CString& value)
+{
+    const std::string bytes = ToUtf8(value);
+    if (std::fwrite(bytes.data(), 1, bytes.size(), log) != bytes.size() ||
+        std::fwrite("\n", 1, 1, log) != 1)
+        ::ExitProcess(93);
+}
+
+LRESULT CALLBACK NativeBatchWindow(HWND window, UINT message, WPARAM wp, LPARAM lp)
+{
+    if (message == WM_NCCREATE) {
+        ::SetWindowLongPtr(window, GWLP_USERDATA,
+            reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCT*>(lp)->lpCreateParams));
+    }
+    NativeBatchNotices* state = reinterpret_cast<NativeBatchNotices*>(
+        ::GetWindowLongPtr(window, GWLP_USERDATA));
+    if (state && message == WM_JPEGSNOOP_BATCH_PROGRESS) {
+        std::unique_ptr<CBatchProgressNotice> notice(reinterpret_cast<CBatchProgressNotice*>(lp));
+        NativeBatchLog(state->log, notice->filename);
+        return 0;
+    }
+    if (state && message == WM_JPEGSNOOP_BATCH_FINISHED) {
+        std::unique_ptr<CBatchFinishedNotice> notice(reinterpret_cast<CBatchFinishedNotice*>(lp));
+        state->completed = true;
+        state->success = notice->success && !notice->stopped;
+        NativeBatchLog(state->log, notice->error);
+        NativeBatchLog(state->log, state->success ? _T("NATIVE_BATCH_SUCCESS") : _T("NATIVE_BATCH_FAILED"));
+        return 0;
+    }
+    return ::DefWindowProc(window, message, wp, lp);
+}
+}
+
+int RunNativeBatchHarness(int argc, wchar_t** argv)
+{
+    // INPUT LOGDIR EXTRACTDIR FORMATS WORKERS AUTOREPAIR REPAIREXISTING LOGFILE
+    if (argc != 9) return 92;
+    NativeBatchNotices state;
+    if (_wfopen_s(&state.log, argv[8], L"wb") != 0 || !state.log) return 94;
+    WNDCLASS descriptor = {};
+    descriptor.lpfnWndProc = NativeBatchWindow;
+    descriptor.hInstance = AfxGetInstanceHandle();
+    descriptor.lpszClassName = _T("JPEGsnoopNativeBatchRegression");
+    if (!::RegisterClass(&descriptor)) { std::fclose(state.log); return 95; }
+    HWND window = ::CreateWindowEx(0, descriptor.lpszClassName, _T(""), 0,
+        0, 0, 0, 0, HWND_MESSAGE, NULL, descriptor.hInstance, &state);
+    if (!window) { std::fclose(state.log); return 96; }
+    std::atomic<bool> stopped(false);
+    std::unique_ptr<BatchWorkerContext> job(new BatchWorkerContext);
+    job->notifyWindow = window;
+    job->stopRequested = &stopped;
+    job->inputDirectory = argv[1];
+    job->logDirectory = argv[2];
+    job->extractDirectory = argv[3];
+    job->formats = argv[4];
+    job->recurse = true;
+    const unsigned selectedWorkers = static_cast<unsigned>(_wtoi(argv[5]));
+    job->workers = selectedWorkers ? selectedWorkers : theApp.m_pAppConfig->nBatchWorkers;
+    job->minExportBytes = modernexport::ToBytes(theApp.m_pAppConfig->nBatchMinExportValue,
+        theApp.m_pAppConfig->nBatchMinExportUnit);
+    job->maxExportBytes = modernexport::ToBytes(theApp.m_pAppConfig->nBatchMaxExportValue,
+        theApp.m_pAppConfig->nBatchMaxExportUnit);
+    job->autoRepair = _wtoi(argv[6]) != 0;
+    job->repairExisting = _wtoi(argv[7]) != 0;
+    CString defaults;
+    defaults.Format(_T("NATIVE_DEFAULTS min=%I64u max=%I64u configured_workers=%u requested_workers=%u"),
+        static_cast<unsigned __int64>(job->minExportBytes),
+        static_cast<unsigned __int64>(job->maxExportBytes),
+        theApp.m_pAppConfig->nBatchWorkers, job->workers);
+    NativeBatchLog(state.log, defaults);
+    // Exactly the production supervisor and production MFC child threads.
+    // Messages are drained afterwards; this deliberately small corpus cannot
+    // fill the Windows queue. No GUI controls or fake filesystem APIs exist.
+    RunBatchWorker(job.release());
+    MSG message;
+    while (::PeekMessage(&message, NULL, 0, 0, PM_REMOVE)) {
+        ::TranslateMessage(&message);
+        ::DispatchMessage(&message);
+    }
+    ::DestroyWindow(window);
+    const bool flushed = std::fflush(state.log) == 0;
+    const bool closed = std::fclose(state.log) == 0;
+    return state.completed && state.success && flushed && closed ? 0 : 97;
+}

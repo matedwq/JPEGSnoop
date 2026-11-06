@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""GNU/Linux portable runtime and no-loss regressions; no Windows libs needed.
+
+Usage: python tests/Run_Portable_Regression.py --build-dir /tmp/jpeg-tests
+Optional: --baseline-bin /path/to/frozen/reference/clis
+Requires g++/GNU ld, Python and Pillow. This does not build the MFC GUI.
+"""
+import argparse
+import concurrent.futures
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--source-root', type=Path, default=Path(__file__).resolve().parents[1])
+parser.add_argument('--build-dir', type=Path, required=True)
+parser.add_argument('--baseline-bin', type=Path)
+parser.add_argument('--reuse-builds', action='store_true')
+settings = parser.parse_args()
+ROOT = settings.source_root.resolve()
+BIN = settings.build_dir.resolve()
+BIN.mkdir(parents=True, exist_ok=True)
+REUSE = settings.reuse_builds
+AVX2 = Path('/proc/cpuinfo').is_file() and ' avx2 ' in Path('/proc/cpuinfo').read_text()
+
+
+def source_fingerprints():
+    return {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for folder in ('source', 'tests', 'tools') for path in (ROOT / folder).rglob('*')
+            if path.is_file() and path.suffix.lower() in ('.cpp', '.h', '.inl', '.py', '.ps1')}
+
+
+tested_sources = source_fingerprints()
+UNITS = {
+    'safe_export': ['tests/SafeExportSmoke.cpp'],
+    'export_size_range': ['tests/ExportSizeRangeSmoke.cpp'],
+    'legacy_export_span': ['tests/JpegLegacyExportSpanSmoke.cpp'],
+    'legacy_scan_fast': ['tests/JpegLegacyScanFastSmoke.cpp'],
+    'legacy_signature_search': ['tests/JpegLegacySignatureSearchSmoke.cpp'],
+    'legacy_header_fast': ['tests/JpegLegacyHeaderFastSmoke.cpp'],
+    'legacy_dht_bounds': ['tests/JpegLegacyDhtBoundsSmoke.cpp'],
+    'carver_smoke': ['source/JpegCarver.cpp', 'tests/JpegCarverSmoke.cpp'],
+    'integrity_smoke': ['source/JpegIntegrity.cpp', 'tests/JpegIntegritySmoke.cpp'],
+    'repair_smoke': ['source/JpegIntegrity.cpp', 'source/JpegRepair.cpp', 'tests/JpegRepairSmoke.cpp'],
+    'auto_repair_smoke': ['source/JpegCarver.cpp', 'source/JpegIntegrity.cpp', 'source/JpegRepair.cpp', 'tests/JpegAutomaticRepairSmoke.cpp'],
+    'avx2': ['source/JpegAvx2.cpp', 'tests/JpegAvx2Smoke.cpp'],
+    'idct': ['source/JpegIdctAvx2.cpp', 'tests/JpegLegacyIdctAvx2Smoke.cpp'],
+    'jpeg': ['source/JpegCarver.cpp', 'tests/JpegCarverCli.cpp'],
+    'png': ['source/PngRecovery.cpp', 'tests/PngRecoveryCli.cpp'],
+    'webp': ['source/WebpRecovery.cpp', 'tests/WebpRecoveryCli.cpp'],
+    'raw': ['source/CameraRawRecovery.cpp', 'tests/CameraRawRecoveryCli.cpp'],
+    'heif': ['source/HeifAvifRecovery.cpp', 'source/HeifBuiltinDecoder.cpp', 'tests/HeifAvifRecoveryCli.cpp'],
+    'extra': ['source/ExtraImageRecovery.cpp', 'tests/ExtraImageRecoveryCli.cpp'],
+    'tiff': ['source/TiffDngRecovery.cpp', 'tests/TiffDngRecoveryCli.cpp'],
+    'index_scanner': ['source/UnifiedSignatureScanner.cpp', 'tests/UnifiedSignatureScannerCli.cpp'],
+    'repair': ['source/JpegIntegrity.cpp', 'source/JpegRepair.cpp', 'tests/JpegRepairCli.cpp'],
+}
+FORMATS = ['jpeg', 'png', 'webp', 'tiff', 'raw', 'heif', 'extra']
+for name in FORMATS:
+    UNITS[name + '_indexed'] = UNITS[name] + ['source/UnifiedSignatureScanner.cpp']
+UNITS['jpeg_recovery_regression'] = [
+    'source/JpegCarver.cpp', 'source/JpegIntegrity.cpp', 'source/JpegRepair.cpp',
+    'source/UnifiedSignatureScanner.cpp', 'tests/JpegRecoveryRegressionCli.cpp']
+UNITS['extra_recovery_regression'] = [
+    'source/ExtraImageRecovery.cpp', 'source/UnifiedSignatureScanner.cpp',
+    'tests/ExtraRecoveryRegressionCli.cpp']
+UNITS['extra_recovery_regression_indexed'] = UNITS['extra_recovery_regression']
+UNITS['png_recovery_regression'] = [
+    'source/PngRecovery.cpp', 'source/UnifiedSignatureScanner.cpp',
+    'tests/PngRecoveryRegressionCli.cpp']
+UNITS['png_recovery_regression_indexed'] = UNITS['png_recovery_regression']
+UNITS['legacy_large_input'] = ['tests/LegacyLargeInputSmoke.cpp']
+UNITS['legacy_thumbnail_bounds'] = ['tests/LegacyThumbnailBoundsSmoke.cpp']
+UNITS['safe_export_recovery_regression'] = ['tests/SafeExportRecoveryRegression.cpp']
+
+
+def build(item):
+    name, files = item
+    command = ['g++', '-std=c++17', '-O2', '-Isource']
+    if name.endswith('_indexed'):
+        command += ['-DUNIFIED_SCAN_CLI']
+    if name in ('avx2', 'idct'):
+        command += ['-mavx2']
+    if name == 'idct':
+        command += ['-ffp-contract=off']
+    if name == 'jpeg_recovery_regression':
+        command += ['-DJPEG_REGRESSION_WRAP_FREAD', '-Wl,--wrap=fread']
+    if name == 'safe_export_recovery_regression':
+        command += ['-pthread']
+    command += files + ['-o', str(BIN / name)]
+    if REUSE and (BIN / name).is_file():
+        return {'name': name, 'reused': True, 'command': command}
+    result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+    return {'name': name, 'returncode': result.returncode,
+            'command': command, 'output': result.stdout + result.stderr}
+
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+    builds = list(executor.map(build, UNITS.items()))
+if any(b.get('returncode', 0) for b in builds):
+    print(json.dumps(builds, indent=2))
+    raise SystemExit('Build failed')
+
+tasks = []
+(BIN / 'carver_case').mkdir(exist_ok=True)
+for name in list(UNITS)[:13]:
+    if name in ('avx2', 'idct') and not AVX2:
+        continue
+    arguments = []
+    if name == 'carver_smoke':
+        # Fresh output prefix, preserving earlier audit runs.
+        import tempfile
+        arguments = [tempfile.mkdtemp(prefix='jpeg_carver_smoke_')]
+    elif name == 'integrity_smoke':
+        arguments = [str(BIN / 'integrity_sample.jpg')]
+    tasks.append((name, 'C++ runtime', [str(BIN / name)] + arguments))
+tasks.append(('legacy_large_input', 'C++ runtime', [str(BIN / 'legacy_large_input')]))
+tasks.append(('legacy_thumbnail_bounds', 'C++ runtime', [str(BIN / 'legacy_thumbnail_bounds')]))
+tasks.append(('safe_export_recovery_regression', 'C++ runtime', [str(BIN / 'safe_export_recovery_regression')]))
+
+runtime = [
+    ('JpegExportLimitRealSmoke', 'jpeg'), ('PngWicCacheRealSmoke', 'png'),
+    ('ExtraWicCacheRealSmoke', 'extra'), ('HeifWorkerCacheRealSmoke', 'heif'),
+    ('PngRecoveryRealSmoke', 'png'), ('TiffDngRecoveryRealSmoke', 'tiff'),
+    ('CameraRawRecoveryRealSmoke', 'raw'), ('HeifAvifRecoveryRealSmoke', 'heif'),
+    ('ExtraImageRecoveryRealSmoke', 'extra'), ('WebpRecoveryRealSmoke', 'webp'),
+    ('UnifiedSignatureScannerRealSmoke', 'index_scanner'), ('JpegRepairRealSmoke', 'repair'),
+]
+for name, binary in runtime:
+    tasks.append((name, 'Python runtime', [sys.executable, str(ROOT / 'tests' / (name + '.py')), str(BIN / binary)]))
+for name, binaries in [
+    ('BatchCompactReportsRealSmoke', FORMATS[1:]),
+    ('UnifiedSignatureCarverParitySmoke', [p for f in FORMATS for p in (f, f + '_indexed')]),
+    ('AllFormatsExportLimitRealSmoke', FORMATS[1:]),
+]:
+    tasks.append((name, 'Python runtime', [sys.executable, str(ROOT / 'tests' / (name + '.py'))] + [str(BIN / p) for p in binaries]))
+tasks += [
+    ('PortableCxx14Compatibility', 'compile compatibility', ['g++', '-std=c++14',
+        '-pedantic-errors', '-I' + str(ROOT / 'source'), '-fsyntax-only'] +
+        [str(ROOT / 'source' / (name + '.cpp')) for name in
+         ('JpegCarver', 'JpegIntegrity', 'JpegRepair', 'PngRecovery', 'WebpRecovery',
+          'TiffDngRecovery', 'CameraRawRecovery', 'HeifAvifRecovery',
+          'HeifBuiltinDecoder', 'ExtraImageRecovery', 'UnifiedSignatureScanner')]),
+    ('LegacyRecoveryRegression', 'Python runtime + UBSan shim', [sys.executable,
+        str(ROOT / 'tests/LegacyRecoveryRegression.py')]),
+    ('CoreEnumerationRegression', 'Python runtime + UBSan shim', [sys.executable,
+        str(ROOT / 'tests/CoreEnumerationRegression.py')]),
+    ('BatchBoundaryHelpersRegression', 'Python runtime + UBSan shim', [sys.executable,
+        str(ROOT / 'tests/BatchBoundaryHelpersRegression.py')]),
+    ('LegacyBoundedViewRegression', 'Python runtime + UBSan shim', [sys.executable,
+        str(ROOT / 'tests/LegacyBoundedViewRegression.py')]),
+    ('JpegRecoveryRegressionSmoke', 'Python runtime', [sys.executable,
+        str(ROOT / 'tests/JpegRecoveryRegressionSmoke.py'), '--source-root', str(ROOT),
+        '--probe-cli', str(BIN / 'jpeg_recovery_regression'), '--io-fault-supported']),
+    ('ExtraRecoveryRegression', 'Python runtime', [sys.executable,
+        str(ROOT / 'tests/ExtraRecoveryRegression.py'), str(BIN / 'extra_recovery_regression'),
+        str(BIN / 'extra_recovery_regression_indexed')]),
+    ('PngRecoveryRegression', 'Python runtime', [sys.executable,
+        str(ROOT / 'tests/PngRecoveryRegression.py'), str(BIN / 'png_recovery_regression'),
+        str(BIN / 'png_recovery_regression_indexed')]),
+    ('RawTiffRecallRegression', 'Python runtime', [sys.executable,
+        str(ROOT / 'tests/RawTiffRecallRegression.py'), str(BIN / 'tiff'), str(BIN / 'raw'),
+        '--indexed-tools', str(BIN / 'tiff_indexed'), str(BIN / 'raw_indexed')]),
+    ('HeifMetadataRecallRegression', 'Python runtime', [sys.executable,
+        str(ROOT / 'tests/HeifMetadataRecallRegression.py'), str(BIN / 'heif'),
+        '--indexed-tool', str(BIN / 'heif_indexed')]),
+]
+if settings.baseline_bin:
+    tasks.append(('NoLossBaselineRegression', 'Python runtime', [sys.executable,
+        str(ROOT / 'tests/NoLossBaselineRegression.py'), '--reference-bin', str(settings.baseline_bin.resolve()),
+        '--candidate-bin', str(BIN), '--report', str(BIN / 'no_loss_comparison.json')]))
+
+source_checks = '''WicRowAdvanceSmoke BatchCompactReportsSmoke BatchIntegrityTimingSmoke BatchEmptySignatureIndexSmoke
+BuildVersionSmoke BatchPerformancePhase2Smoke BatchReliabilityWiringSmoke BatchStopAndJpegLimitSmoke
+BatchWorkerWiringSmoke CameraRawBatchWiringSmoke ConfigurationUpdateCleanupSmoke ExtraImageBatchWiringSmoke
+HeifAvifBatchWiringSmoke HeifBuiltinWiringSmoke HeifWorkerCacheSmoke OfflineAndPrintSmoke PngBatchWiringSmoke
+PngExtraPerformanceSmoke ProductionCsvDisabledSmoke RepairExtensionWiringSmoke TiffDngBatchWiringSmoke
+UnifiedSignatureBatchWiringSmoke JpegLegacyDhtSourceSmoke JpegLegacyCachedProbeSmoke JpegLegacyParseReuseSmoke
+JpegLegacySingleParseSmoke'''.split()
+webp_library_ready = (ROOT / 'third_party/libwebp/lib/libwebp.lib').is_file()
+if webp_library_ready:
+    source_checks.append('WebpBatchWiringSmoke')
+for name in source_checks:
+    tasks.append((name, 'source-level assertion', [sys.executable, str(ROOT / 'tests' / (name + '.py'))]))
+
+
+def run(task):
+    name, kind, command = task
+    try:
+        result = subprocess.run(command, cwd=BIN, text=True, capture_output=True, timeout=180)
+    except (subprocess.TimeoutExpired, OSError) as error:
+        return {'name': name, 'kind': kind, 'returncode': -1, 'status': 'FAIL',
+                'command': command, 'output': repr(error)}
+    return {'name': name, 'kind': kind, 'returncode': result.returncode,
+            'status': 'PASS' if result.returncode == 0 else 'FAIL',
+            'command': command, 'output': result.stdout + result.stderr}
+
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+    tests = list(executor.map(run, tasks))
+for item in tests:
+    print(item['status'], item['name'])
+if source_fingerprints() != tested_sources:
+    tests.append({'name': 'SourceSnapshotUnchanged', 'kind': 'verification integrity',
+                  'status': 'FAIL', 'returncode': -1,
+                  'output': 'Sources changed while the suite was running; rebuild and rerun the affected checks.'})
+if not webp_library_ready:
+    tests.append({
+        'name': 'WebpBatchWiringSmoke', 'kind': 'source-level prerequisite',
+        'status': 'NOT_RUN_PREREQUISITE',
+        'reason': 'Source archive contains libwebp.lib.gz, not restored libwebp.lib. Windows CI runs Restore_WebP.ps1 first.',
+    })
+if not AVX2:
+    for name in ('avx2', 'idct'):
+        tests.append({'name': name, 'kind': 'C++ runtime', 'status': 'NOT_RUN_PREREQUISITE',
+                      'reason': 'This host did not establish AVX2 CPU support.'})
+import PIL
+report = {
+    'platform': sys.platform, 'python': sys.version, 'pillow': PIL.__version__,
+    'source': str(ROOT), 'builds': builds, 'tests': tests,
+    'tested_source_sha256': tested_sources,
+    'passed': sum(t['status'] == 'PASS' for t in tests),
+    'failed': sum(t['status'] == 'FAIL' for t in tests),
+    'not_run_prerequisite': sum(t['status'] == 'NOT_RUN_PREREQUISITE' for t in tests),
+    'limits': ['No Windows MFC execution', 'No WIC pixel decoding on Linux',
+               'No PowerShell comparator runtime', 'WebP compiled without WEBP_BUNDLED_CODEC'],
+}
+if not settings.baseline_bin:
+    report['limits'].append('No frozen reference CLI baseline supplied')
+(BIN / 'test_results_final.json').write_text(json.dumps(report, ensure_ascii=False, indent=2))
+print('FINAL', report['passed'], 'PASS;', report['failed'], 'FAIL;',
+      report['not_run_prerequisite'], 'NOT_RUN_PREREQUISITE')
+raise SystemExit(bool(report['failed']))

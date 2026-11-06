@@ -1,3 +1,11 @@
+1.8.6.5.9b x64 (2026-11-06) - recovery fixes and JPEG 2000 duplicate prevention
+	- Keep the 2048-byte minimum, 200-MiB maximum and configured worker count
+	- Fix JP2/J2K boundaries and reuse only byte-identical outputs; preserve all occurrence locations
+	- Preserve partial PNG/TIFF/RAW bytes and improve JPEG error handling/repair transactions
+	- Fix legacy bounds/EOF/export errors; add bounded 64-bit source views for legacy candidates
+	- Add runtime, fault-injection, repeated-carving and baseline no-loss regressions
+	- Source build candidate; native Windows MFC/WIC validation is still required
+
 // ==================================
 
 1.8.6.5.9 x64 (11/05/2026) - PRODUCTION CANDIDATE: consolidated alpha performance work

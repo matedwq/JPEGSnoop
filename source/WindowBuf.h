@@ -82,6 +82,9 @@ public:
 	// otherwise retain the original per-byte Buf() behavior.
 	void			BufReadExportSpan(unsigned long nOffset, BYTE* pOut,
 						unsigned long nLength, bool bClean=false);
+	// Checked export path: false on missing bytes or input I/O failure.
+	bool			BufReadExportSpanChecked(unsigned long nOffset, BYTE* pOut,
+						unsigned long nLength, bool bClean=false);
 	// Count consecutive non-FF bytes in the existing file-cache window.
 	// This is an optional scan shortcut: returns zero when overlays are present,
 	// the cache is invalid, or the offset is beyond EOF.

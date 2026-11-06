@@ -26,6 +26,8 @@
 
 #include "WindowBuf.h"
 #include "LegacyDhtBounds.h"
+#include "LegacyThumbnailBounds.h"
+#include "SafeExport.h"
 
 #include "Md5.h"
 
@@ -6804,10 +6806,21 @@ void CjfifDecode::DecodeEmbeddedThumb()
 		strTmp.Format(_T("  Length: 0x%08X (%u)"),m_nImgExifThumbLen,m_nImgExifThumbLen);
 		m_pLog->AddLine(strTmp);
 
+		// Bound diagnostics by both declared thumbnail bytes and real EOF.
+		const unsigned long thumbBytes = m_nImgExifThumbOffset < m_nPosFileEnd ?
+			min(static_cast<unsigned long>(m_nImgExifThumbLen),
+				m_nPosFileEnd - m_nImgExifThumbOffset) : 0;
+		const unsigned long thumbEnd = m_nImgExifThumbOffset + thumbBytes;
+
 		// Quick scan for DQT tables
 		m_nPos = m_nImgExifThumbOffset;
 		bDone = false;
 		while (!bDone) {
+			if (m_nPos >= thumbEnd || thumbEnd - m_nPos < 2) {
+				m_pLog->AddLineWarn(_T("  Embedded thumbnail is truncated; original extraction continues."));
+				bErrorAny = true;
+				bDone = true;
+			}
 
 			// For some reason, I have found files that have a nLength of 0
 			if (m_nImgExifThumbLen != 0) {
@@ -6836,9 +6849,19 @@ void CjfifDecode::DecodeEmbeddedThumb()
 
 			if (!bDone) {
 				nCode = Buf(m_nPos++);
+				// Validate marker extent before any body read or position addition.
+				if (nCode != JFIF_SOI && nCode != JFIF_EOI && nCode != JFIF_TEM &&
+					(nCode < JFIF_RST0 || nCode > JFIF_RST7)) {
+					if (thumbEnd - m_nPos < 2 || (nLength = ReadBE16(m_nPos)) < 2 ||
+						nLength > thumbEnd - m_nPos) {
+						m_pLog->AddLineWarn(_T("  Embedded thumbnail marker exceeds available bytes."));
+						bErrorAny = true; bDone = true; break;
+					}
+				}
 
  				m_pLog->AddLine(_T(""));
 				switch (nCode) {
+					case JFIF_TEM:
 					case JFIF_SOI: // SOI
 						m_pLog->AddLine(_T("  * Embedded Thumb Marker: SOI")); 
 						break;
@@ -6900,9 +6923,15 @@ void CjfifDecode::DecodeEmbeddedThumb()
 								break;
 							}
 
+							const unsigned tableBytes = nDqtPrecision_Pq == 1 ? 128u : 64u;
+							if (nDqtPrecision_Pq > 1 || m_nPos > nPosEnd ||
+								tableBytes > nPosEnd - m_nPos) {
+								bDone = true; bErrorAny = true; break;
+							}
 							for (unsigned nInd=0;nInd<=63;nInd++)
 							{
-								nTmpVal = Buf(m_nPos++);
+								nTmpVal = nDqtPrecision_Pq == 1 ? ReadBE16(m_nPos) : Buf(m_nPos);
+								m_nPos += nDqtPrecision_Pq == 1 ? 2 : 1;
 								m_anImgThumbDqt[nDqtQuantDestId_Tq][glb_anZigZag[nInd]] = nTmpVal;
 							}
 							m_abImgDqtThumbSet[nDqtQuantDestId_Tq] = true;
@@ -6932,6 +6961,7 @@ void CjfifDecode::DecodeEmbeddedThumb()
 					case JFIF_SOF0:
 						m_pLog->AddLine(_T("  * Embedded Thumb Marker: SOF"));
 						nLength = ReadBE16(m_nPos);
+						if (nLength < 8) { bDone = true; bErrorAny = true; break; }
 						nPosSaved_sof = m_nPos;
 						m_nPos+=2;
 						strTmp.Format(_T("    Frame header length = %u"),nLength); 
@@ -6958,28 +6988,19 @@ void CjfifDecode::DecodeEmbeddedThumb()
 
 						break;
 
-					case JFIF_SOS: // SOS
+					case JFIF_SOS: { // SOS
 						m_pLog->AddLine(_T("  * Embedded Thumb Marker: SOS"));
-						m_pLog->AddLine(_T("    Skipping scan data"));
-						bScanSkipDone = false;
-						nSkipCount = 0;
-						while (!bScanSkipDone) {
-							if ((Buf(m_nPos) == 0xFF) && (Buf(m_nPos+1) != 0x00)) {
-								// Was it a restart marker?
-								if ((Buf(m_nPos+1) >= JFIF_RST0) && (Buf(m_nPos+1) <= JFIF_RST7)) {
-									m_nPos++;
-								} else {
-									// No... it's a real marker
-									bScanSkipDone = true;
-								}
-							} else {
-								m_nPos++;
-								nSkipCount++;
-							}
-						}
+						// Skip its validated header before scanning entropy data.
+						m_nPos += nLength;
+						const unsigned long scanStart = m_nPos;
+						bScanSkipDone = modernjpeg::SkipLegacyThumbnailEntropy(
+							m_nPos, thumbEnd, [this](unsigned long at) { return Buf(at); });
+						nSkipCount = m_nPos - scanStart;
+						if (!bScanSkipDone) { bErrorAny = true; bDone = true; }
 						strTmp.Format(_T("    Skipped %u bytes"),nSkipCount);
 						m_pLog->AddLine(strTmp);
 						break;
+					}
 
 					case JFIF_EOI:
 						m_pLog->AddLine(_T("  * Embedded Thumb Marker: EOI")); 
@@ -7686,288 +7707,128 @@ bool CjfifDecode::ExportJpegPrepare(CString strFileIn,bool bForceSoi,bool bForce
 
 #define EXPORT_BUF_SIZE 131072
 
-// Never truncate an existing JPEG export. CreateFile(CREATE_NEW) reserves the
-// output atomically, including when another JPEGsnoop instance is exporting
-// into the same directory. The file name is updated with its actual suffix.
-static CFile* CreateUniqueJpegExport(CString& outputName, DWORD& failure)
-{
-	const CString original = outputName;
-	const int dot = original.ReverseFind(_T('.'));
-	const CString stem = dot >= 0 ? original.Left(dot) : original;
-	const CString extension = dot >= 0 ? original.Mid(dot) : CString();
-	for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
-		CString candidate = original;
-		if (attempt)
-			candidate.Format(_T("%s.run%06u%s"), (LPCTSTR)stem,
-				attempt, (LPCTSTR)extension);
-		HANDLE handle = ::CreateFile(candidate, GENERIC_WRITE, FILE_SHARE_READ,
-			NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-		if (handle != INVALID_HANDLE_VALUE) {
-			try {
-				CFile* file = new CFile(handle);
-				outputName = candidate;
-				failure = ERROR_SUCCESS;
-				return file;
-			} catch (...) {
-				::CloseHandle(handle);
-				throw;
-			}
+// The final filename is published only after all bytes are written, flushed,
+// and closed. Every exit, including a CFile input exception, removes its own
+// temporary file. Existing exports are never overwritten.
+class LegacyJpegExport {
+public:
+	explicit LegacyJpegExport(const CString& output)
+		: file_(nullptr, &std::fclose)
+	{
+		const CStringW wide(output);
+		wanted_ = safeexport::detail::FitComponentName(
+			std::wstring(static_cast<LPCWSTR>(wide)));
+		for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
+			const std::wstring name = safeexport::detail::ShortTemporaryName(wanted_, attempt);
+			int error = 0;
+			file_ = safeexport::detail::OpenNew(name, error);
+			if (file_) { temporary_ = name; break; }
+			if (error != EEXIST) break;
 		}
-		failure = ::GetLastError();
-		if (failure != ERROR_FILE_EXISTS && failure != ERROR_ALREADY_EXISTS)
-			return NULL;
 	}
-	return NULL;
+	~LegacyJpegExport() {
+		file_.reset();
+		if (!temporary_.empty()) safeexport::detail::Delete(temporary_);
+	}
+	bool Ready() const { return file_ != nullptr; }
+	bool Write(const void* bytes, std::size_t count) {
+		return file_ && std::fwrite(bytes, 1, count, file_.get()) == count;
+	}
+	bool Finish(CString& actual) {
+		if (!file_) return false;
+		bool okay = std::fflush(file_.get()) == 0;
+		if (std::fclose(file_.release()) != 0) okay = false;
+		if (!okay) return false;
+		for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
+			const std::wstring name = safeexport::detail::CandidateName(wanted_, attempt);
+			bool exists = false;
+			if (safeexport::detail::Publish(temporary_, name, exists)) {
+				temporary_.clear();
+				actual = CString(name.c_str());
+				return true;
+			}
+			if (!exists) break;
+		}
+		return false;
+	}
+private:
+	safeexport::detail::File file_;
+	std::wstring wanted_, temporary_;
+	LegacyJpegExport(const LegacyJpegExport&) = delete;
+	LegacyJpegExport& operator=(const LegacyJpegExport&) = delete;
+};
+
+// Copy half-open ranges, including the last byte of a one-byte remainder.
+// The legacy parser is 32-bit; wider arithmetic here avoids endpoint wrap.
+static bool CopyLegacyExport(CwindowBuf* source, LegacyJpegExport& target,
+	std::uint64_t begin, std::uint64_t end, bool clean)
+{
+	if (end < begin || end > 0xffffffffULL) return false;
+	// Reuse only this thread's scratch; never share a seek position or buffer.
+	thread_local std::vector<BYTE> buffer(EXPORT_BUF_SIZE);
+	for (std::uint64_t at = begin; at < end;) {
+		const unsigned long count = static_cast<unsigned long>(
+			std::min<std::uint64_t>(buffer.size(), end - at));
+		if (!source->BufReadExportSpanChecked(static_cast<unsigned long>(at),
+			buffer.data(), count, clean) || !target.Write(buffer.data(), count))
+			return false;
+		at += count;
+	}
+	return true;
 }
 
-// Export the embedded JPEG image at the current position in the file (with overlays)
-// (may be the primary image or even an embedded thumbnail).
+// Export the current embedded JPEG, retaining overlays and optional inserted
+// SOI/DHT/EOI bytes. Pixel decoding success is not a condition of raw export.
 bool CjfifDecode::ExportJpegDo(CString strFileIn, CString& strFileOut,
-			unsigned long nFileLen, bool bOverlayEn,bool bDhtAviInsert,bool bForceSoi,bool bForceEoi)
+	unsigned long nFileLen, bool bOverlayEn, bool bDhtAviInsert,
+	bool bForceSoi, bool bForceEoi)
 {
-	CFile*		pFileOutput;
-	CString		strTmp = _T("");
-
-	strTmp.Format(_T("  Exporting to:   [%s]"),(LPCTSTR)strFileOut);
-	m_pLog->AddLine(strTmp);
-
-	if (strFileIn == strFileOut) {
-		strTmp.Format(_T("ERROR: Can't overwrite source file. Aborting export."));
-		m_pLog->AddLineErr(strTmp);
-		if (m_pAppConfig->bInteractive)
-			AfxMessageBox(strTmp);
-
+	if (strFileIn.IsEmpty() || strFileIn == strFileOut || !nFileLen ||
+		m_nPosEmbedStart > m_nPosSos || m_nPosSos > m_nPosEmbedEnd ||
+		m_nPosEmbedEnd > nFileLen) {
+		m_pLog->AddLineErr(_T("ERROR: Invalid JPEG source or export range; no output published."));
 		return false;
 	}
-
-	ASSERT(strFileIn != _T(""));
-	if (strFileIn == _T("")) {
-		strTmp.Format(_T("ERROR: Export but source filename empty"));
-		m_pLog->AddLineErr(strTmp);
-		if (m_pAppConfig->bInteractive)
-			AfxMessageBox(strTmp);
-
+	LegacyJpegExport output(strFileOut);
+	if (!output.Ready()) {
+		m_pLog->AddLineErr(_T("ERROR: Cannot create temporary JPEG export."));
 		return false;
 	}
-
-
-
-	DWORD createFailure = ERROR_SUCCESS;
-	pFileOutput = CreateUniqueJpegExport(strFileOut, createFailure);
-	if (!pFileOutput) {
-		CString strError;
-		strError.Format(_T("ERROR: Couldn't create a new export [%s]: Windows error %lu"),
-			(LPCTSTR)strFileOut, createFailure);
-		m_pLog->AddLineErr(strError);
-		if (m_pAppConfig->bInteractive) AfxMessageBox(strError);
-		return false;
-	}
-	strTmp.Format(_T("  Actual export path: [%s]"), (LPCTSTR)strFileOut);
-	m_pLog->AddLine(strTmp);
-
-	// Don't attempt to load buffer with zero length file!
-	if (nFileLen==0) {
-		strTmp.Format(_T("ERROR: Source file length error. Please Reprocess first."));
-		m_pLog->AddLineErr(strTmp);
-		if (m_pAppConfig->bInteractive)
-			AfxMessageBox(strTmp);
-
-		if (pFileOutput) { delete pFileOutput; pFileOutput = NULL; }
-		return false;
-	}
-
-
-	// Need to insert fake DHT. Assume we have enough buffer allocated.
-	//
-	// Step 1: Copy from SOI -> SOS (not incl)
-	// Step 2: Insert Fake DHT
-	// Step 3: Copy from SOS -> EOI
-	unsigned		nCopyStart;
-	unsigned		nCopyEnd;
-	unsigned		nCopyLeft;
-	unsigned		ind;
-
-	BYTE*			pBuf;
-
-	pBuf = new BYTE[EXPORT_BUF_SIZE+10];
-	if (!pBuf) {
-		if (pFileOutput) { delete pFileOutput; pFileOutput = NULL; }
-		return false;
-	}
-
-
-
-	// Step 1
-
-	// If we need to force an SOI, do it now
-	if (!m_bStateSoi && bForceSoi) {
-		m_pLog->AddLine(_T("    Forcing SOI Marker"));
-		BYTE	anBufSoi[2] = {0xFF,JFIF_SOI};
-		pFileOutput->Write(&anBufSoi,2);
-	}
-
-	nCopyStart = m_nPosEmbedStart;
-	nCopyEnd   = (m_nPosSos-1);
-	ind = nCopyStart;
-	while (ind<nCopyEnd) {
-		nCopyLeft = nCopyEnd-ind+1;
-		if (nCopyLeft>EXPORT_BUF_SIZE) { nCopyLeft = EXPORT_BUF_SIZE; }
-		m_pWBuf->BufReadExportSpan(ind, pBuf, nCopyLeft, !bOverlayEn);
-		pFileOutput->Write(pBuf,nCopyLeft);
-		ind += nCopyLeft;
-		// NOTE: We ensure nFileLen != 0 earlier
-		ASSERT(nFileLen>0);
-		strTmp.Format(_T("Exporting %3u%%..."),ind*100/nFileLen);
-		SetStatusText(strTmp);
-	}
-
-
-
-	if (bDhtAviInsert) {
-		// Step 2. The following struct includes the JFIF marker too
-		strTmp.Format(_T("  Inserting standard AVI DHT huffman table"));
-		m_pLog->AddLine(strTmp);
-		pFileOutput->Write(m_abMJPGDHTSeg,JFIF_DHT_FAKE_SZ);
-	}
-
-	// Step 3
-	nCopyStart = m_nPosSos;
-	nCopyEnd   = m_nPosEmbedEnd-1;
-	ind = nCopyStart;
-	while (ind<nCopyEnd) {
-		nCopyLeft = nCopyEnd-ind+1;
-		if (nCopyLeft>EXPORT_BUF_SIZE) { nCopyLeft = EXPORT_BUF_SIZE; }
-		m_pWBuf->BufReadExportSpan(ind, pBuf, nCopyLeft, !bOverlayEn);
-		pFileOutput->Write(pBuf,nCopyLeft);
-		ind += nCopyLeft;
-		// NOTE: We ensure nFileLen != 0 earlier
-		ASSERT(nFileLen>0);
-		strTmp.Format(_T("Exporting %3u%%..."),ind*100/nFileLen);
-		SetStatusText(strTmp);
-	}
-
-	// Now optionally insert the EOI Marker
-	if (bForceEoi) {
-		m_pLog->AddLine(_T("    Forcing EOI Marker"));
-		BYTE	anBufEoi[2] = {0xFF,JFIF_EOI};
-		pFileOutput->Write(&anBufEoi,2);
-	}
-
-
-	// Free up space
-	pFileOutput->Close();
-
-	if (pBuf) {
-		delete [] pBuf;
-		pBuf = NULL;
-	}
-
-	if (pFileOutput) {
-		delete pFileOutput;
-		pFileOutput = NULL;
-	}
-
+	const BYTE soi[2] = {0xff, JFIF_SOI};
+	const BYTE eoi[2] = {0xff, JFIF_EOI};
+	bool okay = true;
+	if (!m_bStateSoi && bForceSoi) okay = output.Write(soi, sizeof(soi));
+	if (okay) okay = CopyLegacyExport(m_pWBuf, output,
+		m_nPosEmbedStart, m_nPosSos, !bOverlayEn);
+	if (okay && bDhtAviInsert)
+		okay = output.Write(m_abMJPGDHTSeg, JFIF_DHT_FAKE_SZ);
+	if (okay) okay = CopyLegacyExport(m_pWBuf, output,
+		m_nPosSos, m_nPosEmbedEnd, !bOverlayEn);
+	if (okay && bForceEoi) okay = output.Write(eoi, sizeof(eoi));
+	if (okay) okay = output.Finish(strFileOut);
 	SetStatusText(_T(""));
-	strTmp.Format(_T("  Export done"));
-	m_pLog->AddLine(strTmp);
-
+	if (!okay) {
+		m_pLog->AddLineErr(_T("ERROR: JPEG read/write/close failed; incomplete output was not published."));
+		return false;
+	}
+	CString message;
+	message.Format(_T("  Export done: [%s]"), static_cast<LPCTSTR>(strFileOut));
+	m_pLog->AddLine(message);
 	return true;
 }
 
-
-// Export a subset of the file with no overlays or mods
-bool CjfifDecode::ExportJpegDoRange(CString strFileIn, CString strFileOut, 
-			unsigned long nStart, unsigned long nEnd)
+// nEnd is inclusive, as in the original public range-export contract.
+bool CjfifDecode::ExportJpegDoRange(CString strFileIn, CString strFileOut,
+	unsigned long nStart, unsigned long nEnd)
 {
-	CFile*		pFileOutput;
-	CString		strTmp = _T("");
-
-	strTmp.Format(_T("  Exporting range to:   [%s]"),(LPCTSTR)strFileOut);
-	m_pLog->AddLine(strTmp);
-
-	if (strFileIn == strFileOut) {
-		strTmp.Format(_T("ERROR: Can't overwrite source file. Aborting export."));
-		m_pLog->AddLineErr(strTmp);
-		if (m_pAppConfig->bInteractive)
-			AfxMessageBox(strTmp);
-
-		return false;
-	}
-
-	ASSERT(strFileIn != _T(""));
-	if (strFileIn == _T("")) {
-		strTmp.Format(_T("ERROR: Export but source filename empty"));
-		m_pLog->AddLineErr(strTmp);
-		if (m_pAppConfig->bInteractive)
-			AfxMessageBox(strTmp);
-
-		return false;
-	}
-
-
-
-	DWORD createFailure = ERROR_SUCCESS;
-	pFileOutput = CreateUniqueJpegExport(strFileOut, createFailure);
-	if (!pFileOutput) {
-		CString strError;
-		strError.Format(_T("ERROR: Couldn't create a new export [%s]: Windows error %lu"),
-			(LPCTSTR)strFileOut, createFailure);
-		m_pLog->AddLineErr(strError);
-		if (m_pAppConfig->bInteractive) AfxMessageBox(strError);
-		return false;
-	}
-	strTmp.Format(_T("  Actual range export path: [%s]"), (LPCTSTR)strFileOut);
-	m_pLog->AddLine(strTmp);
-
-
-	unsigned		nCopyStart;
-	unsigned		nCopyEnd;
-	unsigned		nCopyLeft;
-	unsigned		ind;
-
-	BYTE*			pBuf;
-
-	pBuf = new BYTE[EXPORT_BUF_SIZE+10];
-	if (!pBuf) {
-		if (pFileOutput) { delete pFileOutput; pFileOutput = NULL; }
-		return false;
-	}
-
-
-
-	// Step 1
-	nCopyStart = nStart;
-	nCopyEnd   = nEnd;
-	ind = nCopyStart;
-	while (ind<nCopyEnd) {
-		nCopyLeft = nCopyEnd-ind+1;
-		if (nCopyLeft>EXPORT_BUF_SIZE) { nCopyLeft = EXPORT_BUF_SIZE; }
-		m_pWBuf->BufReadExportSpan(ind, pBuf, nCopyLeft, false);
-		pFileOutput->Write(pBuf,nCopyLeft);
-		ind += nCopyLeft;
-		strTmp.Format(_T("Exporting %3u%%..."),ind*100/(nCopyEnd-nCopyStart));
-		SetStatusText(strTmp);
-	}
-
-
-	// Free up space
-	pFileOutput->Close();
-
-	if (pBuf) {
-		delete [] pBuf;
-		pBuf = NULL;
-	}
-
-	if (pFileOutput) {
-		delete pFileOutput;
-		pFileOutput = NULL;
-	}
-
+	if (strFileIn.IsEmpty() || strFileIn == strFileOut || nEnd < nStart ||
+		nEnd >= m_nPosFileEnd) return false;
+	LegacyJpegExport output(strFileOut);
+	const bool okay = output.Ready() && CopyLegacyExport(m_pWBuf, output,
+		nStart, static_cast<std::uint64_t>(nEnd) + 1, false) && output.Finish(strFileOut);
 	SetStatusText(_T(""));
-	strTmp.Format(_T("  Export range done"));
-	m_pLog->AddLine(strTmp);
-
-	return true;
+	if (!okay) m_pLog->AddLineErr(_T("ERROR: Range export failed; incomplete output was not published."));
+	return okay;
 }
 
 

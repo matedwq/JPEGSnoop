@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+namespace safeexport { class ExactContentIndex; }
+
 namespace modernextra {
 
 struct Inspection {
@@ -36,6 +38,7 @@ struct Statistics {
     std::uint64_t skippedSize = 0;
     std::uint64_t complete = 0;
     std::uint64_t partial = 0;
+    std::uint64_t duplicates = 0;
     std::wstring reportPath;
     std::string error;
 };
@@ -51,7 +54,8 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& formats,
     Statistics& stats, std::vector<Recovered>* exported,
     const modernscan::Index* signatures = nullptr,
-    std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
+    std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0,
+    safeexport::ExactContentIndex* exactIndex = nullptr);
 
 // WIC check of the first frame, when a matching Windows codec is installed.
 std::string VerifyImage(const std::wstring& path);

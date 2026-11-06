@@ -1,5 +1,6 @@
 # Portable production-carver tests compiled with the same MSVC x64 toolchain
 # as the MFC application. Run after ilammy/msvc-dev-cmd sets up cl.exe.
+param([string]$BaselineBin = '', [string]$BaselineSourceRoot = '')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -7,13 +8,14 @@ $bin = Join-Path $root '_test_bin'
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 
 function Compile-Carver([string] $name, [string[]] $sources,
-                        [string[]] $libraries = @(), [string[]] $defines = @()) {
+                        [string[]] $libraries = @(), [string[]] $defines = @(),
+                        [string] $SourceRoot = $root, [string] $OutputDirectory = $bin) {
     Write-Host "Compiling $name with MSVC x64..."
-    $output = Join-Path $bin "$name.exe"
+    $output = Join-Path $OutputDirectory "$name.exe"
     $arguments = @('/nologo', '/EHsc', '/std:c++17', '/O2', '/W3',
-                   "/I$root\source", "/Fo$bin\", "/Fe$output")
+                   "/I$SourceRoot\source", "/Fo$OutputDirectory\", "/Fe$output")
     foreach ($definition in $defines) { $arguments += "/D$definition" }
-    foreach ($file in $sources) { $arguments += (Join-Path $root $file) }
+    foreach ($file in $sources) { $arguments += (Join-Path $SourceRoot $file) }
     if ($libraries.Count -gt 0) {
         $arguments += '/link'
         foreach ($lib in $libraries) { $arguments += $lib }
@@ -23,12 +25,15 @@ function Compile-Carver([string] $name, [string[]] $sources,
 }
 
 Compile-Carver 'safe_export' @('tests\SafeExportSmoke.cpp')
+Compile-Carver 'safe_export_recovery_regression' @('tests\SafeExportRecoveryRegression.cpp')
 Compile-Carver 'export_size_range' @('tests\ExportSizeRangeSmoke.cpp')
 Compile-Carver 'legacy_export_span' @('tests\JpegLegacyExportSpanSmoke.cpp')
 Compile-Carver 'legacy_scan_fast' @('tests\JpegLegacyScanFastSmoke.cpp')
 Compile-Carver 'legacy_signature_search' @('tests\JpegLegacySignatureSearchSmoke.cpp')
 Compile-Carver 'legacy_header_fast' @('tests\JpegLegacyHeaderFastSmoke.cpp')
 Compile-Carver 'legacy_dht_bounds' @('tests\JpegLegacyDhtBoundsSmoke.cpp')
+Compile-Carver 'legacy_thumbnail_bounds' @('tests\LegacyThumbnailBoundsSmoke.cpp')
+Compile-Carver 'legacy_large_input' @('tests\LegacyLargeInputSmoke.cpp')
 # Production compiles its AVX2 scanner separately; the runtime dispatcher in
 # JpegCarver never executes it on an unsupported CPU.
 $jpegAvx2 = Join-Path $bin 'JpegAvx2.obj'
@@ -36,6 +41,15 @@ $jpegAvx2 = Join-Path $bin 'JpegAvx2.obj'
     (Join-Path $root 'source\JpegAvx2.cpp')
 if ($LASTEXITCODE -ne 0) { throw 'AVX2 scanner compilation failed' }
 Compile-Carver 'jpeg' @('source\JpegCarver.cpp', 'tests\JpegCarverCli.cpp') @($jpegAvx2)
+Compile-Carver 'jpeg_carver_smoke' @('source\JpegCarver.cpp', 'tests\JpegCarverSmoke.cpp') @($jpegAvx2)
+Compile-Carver 'jpeg_integrity_smoke' @('source\JpegIntegrity.cpp', 'tests\JpegIntegritySmoke.cpp')
+Compile-Carver 'jpeg_repair_smoke' @('source\JpegIntegrity.cpp', 'source\JpegRepair.cpp', 'tests\JpegRepairSmoke.cpp')
+Compile-Carver 'jpeg_automatic_repair_smoke' @('source\JpegCarver.cpp', 'source\JpegIntegrity.cpp',
+                       'source\JpegRepair.cpp', 'tests\JpegAutomaticRepairSmoke.cpp') @($jpegAvx2)
+Compile-Carver 'jpeg_repair' @('source\JpegIntegrity.cpp', 'source\JpegRepair.cpp', 'tests\JpegRepairCli.cpp')
+Compile-Carver 'jpeg_recovery_regression' @('source\JpegCarver.cpp', 'source\JpegIntegrity.cpp',
+                       'source\JpegRepair.cpp', 'source\UnifiedSignatureScanner.cpp',
+                       'tests\JpegRecoveryRegressionCli.cpp') @($jpegAvx2)
 Compile-Carver 'png' @('source\PngRecovery.cpp', 'tests\PngRecoveryCli.cpp')
 $webpLibs = @((Join-Path $root 'third_party\libwebp\lib\libwebp.lib'),
               (Join-Path $root 'third_party\libwebp\lib\libwebpdemux.lib'))
@@ -66,6 +80,52 @@ Compile-Carver 'heif_indexed' @('source\HeifAvifRecovery.cpp',
                               'tests\HeifAvifRecoveryCli.cpp') @() @('UNIFIED_SCAN_CLI')
 Compile-Carver 'extra_indexed' @('source\ExtraImageRecovery.cpp', $sharedIndex,
                                'tests\ExtraImageRecoveryCli.cpp') @() @('UNIFIED_SCAN_CLI')
+Compile-Carver 'extra_recovery_regression' @('source\ExtraImageRecovery.cpp',
+                               $sharedIndex, 'tests\ExtraRecoveryRegressionCli.cpp')
+Compile-Carver 'extra_recovery_regression_indexed' @('source\ExtraImageRecovery.cpp',
+                               $sharedIndex, 'tests\ExtraRecoveryRegressionCli.cpp') @() @('UNIFIED_SCAN_CLI')
+Compile-Carver 'png_recovery_regression' @('source\PngRecovery.cpp',
+                               $sharedIndex, 'tests\PngRecoveryRegressionCli.cpp')
+Compile-Carver 'png_recovery_regression_indexed' @('source\PngRecovery.cpp',
+                               $sharedIndex, 'tests\PngRecoveryRegressionCli.cpp') @() @('UNIFIED_SCAN_CLI')
+
+# Keep the scalar test translation unit at the baseline CPU target. Only the
+# implementations below are compiled with AVX2, matching production dispatch.
+$jpegIdctAvx2 = Join-Path $bin 'JpegIdctAvx2.obj'
+& cl.exe /nologo /EHsc /std:c++17 /O2 /fp:precise /arch:AVX2 /c "/Fo$jpegIdctAvx2" `
+    (Join-Path $root 'source\JpegIdctAvx2.cpp')
+if ($LASTEXITCODE -ne 0) { throw 'AVX2 IDCT compilation failed' }
+Compile-Carver 'legacy_idct_avx2_smoke' @('tests\JpegLegacyIdctAvx2Smoke.cpp') @($jpegIdctAvx2)
+Compile-Carver 'jpeg_avx2_smoke' @('tests\JpegAvx2Smoke.cpp') @($jpegAvx2)
+
+# Build the reference from a separate, frozen checkout; never use candidate
+# sources or headers for these seven executables.
+if (-not [string]::IsNullOrWhiteSpace($BaselineSourceRoot)) {
+    if (-not [string]::IsNullOrWhiteSpace($BaselineBin)) {
+        throw 'Supply either -BaselineSourceRoot or -BaselineBin, not both.'
+    }
+    $BaselineSourceRoot = (Resolve-Path -LiteralPath $BaselineSourceRoot).Path
+    $BaselineBin = Join-Path $bin 'baseline'
+    New-Item -ItemType Directory -Force -Path $BaselineBin | Out-Null
+    $baselineAvx2 = Join-Path $BaselineBin 'JpegAvx2.obj'
+    & cl.exe /nologo /EHsc /std:c++17 /O2 /arch:AVX2 /c "/Fo$baselineAvx2" `
+        (Join-Path $BaselineSourceRoot 'source\JpegAvx2.cpp')
+    if ($LASTEXITCODE -ne 0) { throw 'Baseline AVX2 scanner compilation failed' }
+    $baselineWebp = @((Join-Path $BaselineSourceRoot 'third_party\libwebp\lib\libwebp.lib'),
+                      (Join-Path $BaselineSourceRoot 'third_party\libwebp\lib\libwebpdemux.lib'))
+    foreach ($item in @(
+        @('jpeg', @('source\JpegCarver.cpp', 'tests\JpegCarverCli.cpp'), @($baselineAvx2), @()),
+        @('png', @('source\PngRecovery.cpp', 'tests\PngRecoveryCli.cpp'), @(), @()),
+        @('webp', @('source\WebpRecovery.cpp', 'tests\WebpRecoveryCli.cpp'), $baselineWebp, @('WEBP_BUNDLED_CODEC')),
+        @('tiff', @('source\TiffDngRecovery.cpp', 'tests\TiffDngRecoveryCli.cpp'), @(), @()),
+        @('raw', @('source\CameraRawRecovery.cpp', 'tests\CameraRawRecoveryCli.cpp'), @(), @()),
+        @('heif', @('source\HeifAvifRecovery.cpp', 'source\HeifBuiltinDecoder.cpp', 'tests\HeifAvifRecoveryCli.cpp'), @(), @()),
+        @('extra', @('source\ExtraImageRecovery.cpp', 'tests\ExtraImageRecoveryCli.cpp'), @(), @())
+    )) {
+        Compile-Carver -name $item[0] -sources $item[1] -libraries $item[2] -defines $item[3] `
+            -SourceRoot $BaselineSourceRoot -OutputDirectory $BaselineBin
+    }
+}
 
 function Run-Test([string] $command, [string[]] $arguments = @()) {
     Write-Host "Test: $command $($arguments -join ' ')"
@@ -74,12 +134,35 @@ function Run-Test([string] $command, [string[]] $arguments = @()) {
 }
 
 Run-Test (Join-Path $bin 'safe_export.exe')
+Run-Test (Join-Path $bin 'safe_export_recovery_regression.exe')
 Run-Test (Join-Path $bin 'export_size_range.exe')
 Run-Test (Join-Path $bin 'legacy_export_span.exe')
 Run-Test (Join-Path $bin 'legacy_scan_fast.exe')
 Run-Test (Join-Path $bin 'legacy_signature_search.exe')
 Run-Test (Join-Path $bin 'legacy_header_fast.exe')
 Run-Test (Join-Path $bin 'legacy_dht_bounds.exe')
+Run-Test (Join-Path $bin 'legacy_thumbnail_bounds.exe')
+Run-Test (Join-Path $bin 'legacy_large_input.exe')
+$carverSmokeDir = Join-Path $bin ('carver_smoke_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $carverSmokeDir | Out-Null
+try {
+    Run-Test (Join-Path $bin 'jpeg_carver_smoke.exe') @($carverSmokeDir)
+    Run-Test (Join-Path $bin 'jpeg_integrity_smoke.exe') @((Join-Path $carverSmokeDir 'integrity.jpg'))
+} finally {
+    Remove-Item -LiteralPath $carverSmokeDir -Recurse -Force
+}
+Run-Test (Join-Path $bin 'jpeg_repair_smoke.exe')
+Run-Test (Join-Path $bin 'jpeg_automatic_repair_smoke.exe')
+$avx2Type = 'System.Runtime.Intrinsics.X86.Avx2' -as [type]
+if ($null -ne $avx2Type -and $avx2Type::IsSupported) {
+    Run-Test (Join-Path $bin 'legacy_idct_avx2_smoke.exe')
+    Run-Test (Join-Path $bin 'jpeg_avx2_smoke.exe')
+} else {
+    Write-Host 'SKIP direct AVX2 unit execution: CPU support was not established by this PowerShell runtime.'
+}
+Run-Test 'python' @((Join-Path $root 'tests\JpegRepairRealSmoke.py'), (Join-Path $bin 'jpeg_repair.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\JpegRecoveryRegressionSmoke.py'),
+                    '--source-root', $root, '--probe-cli', (Join-Path $bin 'jpeg_recovery_regression.exe'))
 # The older source-level smoke scripts use import-time assertions, not
 # unittest.TestCase. Python 3.12 returns exit code 5 for zero discovered
 # unittest tests despite those assertions passing; run each script directly.
@@ -105,6 +188,7 @@ foreach ($name in @('BatchCompactReportsSmoke.py',
                     'TiffDngBatchWiringSmoke.py',
                     'UnifiedSignatureBatchWiringSmoke.py',
                     'WebpBatchWiringSmoke.py',
+                    'WicRowAdvanceSmoke.py',
                     'JpegLegacyDhtSourceSmoke.py',
                     'JpegLegacyCachedProbeSmoke.py',
                     'JpegLegacyParseReuseSmoke.py',
@@ -128,6 +212,10 @@ Run-Test 'python' @((Join-Path $root 'tests\AllFormatsExportLimitRealSmoke.py'),
                     (Join-Path $bin 'png.exe'), (Join-Path $bin 'webp.exe'),
                     (Join-Path $bin 'tiff.exe'), (Join-Path $bin 'raw.exe'),
                     (Join-Path $bin 'heif.exe'), (Join-Path $bin 'extra.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\BatchCompactReportsRealSmoke.py'),
+                    (Join-Path $bin 'png.exe'), (Join-Path $bin 'webp.exe'),
+                    (Join-Path $bin 'tiff.exe'), (Join-Path $bin 'raw.exe'),
+                    (Join-Path $bin 'heif.exe'), (Join-Path $bin 'extra.exe'))
 Run-Test 'python' @((Join-Path $root 'tests\UnifiedSignatureScannerRealSmoke.py'),
                     (Join-Path $bin 'index_scanner.exe'))
 Run-Test 'python' @((Join-Path $root 'tests\UnifiedSignatureCarverParitySmoke.py'),
@@ -138,4 +226,22 @@ Run-Test 'python' @((Join-Path $root 'tests\UnifiedSignatureCarverParitySmoke.py
                     (Join-Path $bin 'raw.exe'), (Join-Path $bin 'raw_indexed.exe'),
                     (Join-Path $bin 'heif.exe'), (Join-Path $bin 'heif_indexed.exe'),
                     (Join-Path $bin 'extra.exe'), (Join-Path $bin 'extra_indexed.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\ExtraRecoveryRegression.py'),
+                    (Join-Path $bin 'extra_recovery_regression.exe'),
+                    (Join-Path $bin 'extra_recovery_regression_indexed.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\PngRecoveryRegression.py'),
+                    (Join-Path $bin 'png_recovery_regression.exe'),
+                    (Join-Path $bin 'png_recovery_regression_indexed.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\RawTiffRecallRegression.py'),
+                    (Join-Path $bin 'tiff.exe'), (Join-Path $bin 'raw.exe'),
+                    '--indexed-tools', (Join-Path $bin 'tiff_indexed.exe'), (Join-Path $bin 'raw_indexed.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\HeifMetadataRecallRegression.py'),
+                    (Join-Path $bin 'heif.exe'), '--indexed-tool', (Join-Path $bin 'heif_indexed.exe'))
+if (-not [string]::IsNullOrWhiteSpace($BaselineBin)) {
+    Run-Test 'python' @((Join-Path $root 'tests\NoLossBaselineRegression.py'),
+                        '--reference-bin', $BaselineBin, '--candidate-bin', $bin,
+                        '--report', (Join-Path $bin 'no_loss_comparison.json'))
+} else {
+    Write-Host 'Historical baseline comparison was not run: supply -BaselineBin with frozen reference CLIs.'
+}
 Write-Host 'Windows x64 portable-carver regression: PASSED.'

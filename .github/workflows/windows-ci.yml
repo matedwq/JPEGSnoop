@@ -2,7 +2,8 @@ name: Windows x64 build and extraction regressions
 
 on:
   push:
-    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9]
+    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b]
+  workflow_dispatch:
   pull_request:
     branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57]
 
@@ -15,6 +16,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Check out frozen 1.8.6.5.9 reference
+        uses: actions/checkout@v4
+        with:
+          ref: b79f80b2c02735ea3af8c3196e6190e778da8b21
+          path: _baseline_source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -23,45 +29,54 @@ jobs:
           arch: x64
       - name: Restore bundled static WebP library
         shell: pwsh
-        run: ./Restore_WebP.ps1
+        run: |
+          ./Restore_WebP.ps1
+          ./_baseline_source/Restore_WebP.ps1
       - name: Install independent test image generator
         shell: pwsh
         run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
-      - name: Compile and test all portable image carvers
-        shell: pwsh
-        run: ./tests/Run_Windows_Regression.ps1
-      - name: Verify byte-exact Batch output comparator
-        shell: pwsh
-        run: ./tests/RegressionComparatorSmoke.ps1
       - name: Build full JPEGsnoop MFC Release x64
         shell: pwsh
         run: msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+      - name: Verify legacy thumbnail position types with MSVC
+        shell: pwsh
+        run: |
+          cl /nologo /EHsc /std:c++14 /W4 /WX tests/LegacyThumbnailBoundsSmoke.cpp /Fe:LegacyThumbnailBoundsSmoke.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Thumbnail helper compilation failed' }
+          ./LegacyThumbnailBoundsSmoke.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Thumbnail helper regression failed' }
+      - name: Compile and test all portable image carvers
+        shell: pwsh
+        run: ./tests/Run_Windows_Regression.ps1 -BaselineSourceRoot ./_baseline_source
+      - name: Verify byte-exact Batch output comparator
+        shell: pwsh
+        run: ./tests/RegressionComparatorSmoke.ps1
+      - name: Test actual Windows MFC Batch against frozen reference
+        shell: pwsh
+        run: ./tests/Run_Windows_Native_Batch.ps1 -BaselineSourceRoot ./_baseline_source
+      - name: Save Windows regression diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: JPEGsnoop-1.8.6.5.9b-windows-test-results
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            _test_bin/*.json
+            _native_batch_test/native_batch_comparison.json
+            _native_batch_test/results_*/**/native_status.txt
       - name: Package matching production source code
         shell: pwsh
         run: |
-          git archive --format=zip --output=JPEGsnoop-1.8.6.5.9-source.zip HEAD
+          git archive --format=zip --output=JPEGsnoop-1.8.6.5.9b-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Stable source archive failed' }
-          if (!(Test-Path 'x64/Release/JPEGsnoop-1.8.6.5.9.exe')) { throw 'Release executable not found' }
-      - name: Archive pristine diagnostic alpha source code
-        shell: pwsh
-        run: |
-          git fetch --no-tags --depth=1 origin refs/heads/perf/legacy-parse-reuse-59
-          if ($LASTEXITCODE -ne 0) { throw 'Alpha source fetch failed' }
-          $alphaSha = (git rev-parse FETCH_HEAD).Trim()
-          if ($alphaSha -ne '6ddf9bf6bed9ad05353d39a0bb43347f99ad1971') { throw "Unexpected alpha commit $alphaSha" }
-          git archive --format=zip --output=JPEGsnoop-1.8.6.5.9a-source.zip FETCH_HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Alpha source archive failed' }
+          if (!(Test-Path 'x64/Release/JPEGsnoop-1.8.6.5.9b.exe')) { throw 'Release executable not found' }
       - name: Publish production executable and source code
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.5.9-production-x64
+          name: JPEGsnoopModern-1.8.6.5.9b-x64
           if-no-files-found: error
+          retention-days: 30
           path: |
-            x64/Release/JPEGsnoop-1.8.6.5.9.exe
-            JPEGsnoop-1.8.6.5.9-source.zip
-      - name: Publish diagnostic alpha source only
-        uses: actions/upload-artifact@v4
-        with:
-          name: JPEGsnoopModern-1.8.6.5.9a-sources
-          if-no-files-found: error
-          path: JPEGsnoop-1.8.6.5.9a-source.zip
+            x64/Release/JPEGsnoop-1.8.6.5.9b.exe
+            JPEGsnoop-1.8.6.5.9b-source.zip

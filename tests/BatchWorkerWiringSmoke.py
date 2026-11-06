@@ -101,9 +101,14 @@ assert "source\\JpegIdctAvx2.cpp" in project and "/arch:AVX2" in project, (
 )
 assert "%08u_%s.carver.export" in source, "Modern JPEGs need an engine-specific name"
 assert "%08u_%s.legacy.export.jpg" in core, "Legacy JPEGs need a distinct name"
-assert "CREATE_NEW" in legacy and "new CFile(handle)" in legacy, (
-    "Legacy exports must atomically create a new JPEG, never truncate an existing one"
+transaction = legacy.split('class LegacyJpegExport {', 1)[1].split('// Copy half-open ranges', 1)[0]
+assert 'safeexport::detail::OpenNew(name, error)' in transaction
+assert 'safeexport::detail::Delete(temporary_)' in transaction
+assert transaction.index('std::fflush(file_.get())') < transaction.index(
+    'std::fclose(file_.release())') < transaction.index('safeexport::detail::Publish('), (
+    'Legacy outputs must flush and close before atomic publication; failures clean only temporary bytes'
 )
+assert 'BufReadExportSpanChecked' in legacy and 'output.Finish(strFileOut)' in legacy
 assert "safeexport::CopyRange(" in carver, (
     "The 64-bit JPEG carver must atomically publish complete, unique outputs"
 )

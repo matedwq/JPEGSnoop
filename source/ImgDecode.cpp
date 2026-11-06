@@ -23,6 +23,7 @@
 #include "JpegCarver.h"
 #include "JpegIdctAvx2.h"
 #include <math.h>
+#include <new>
 
 #include "JPEGsnoop.h"
 
@@ -2918,7 +2919,7 @@ void CimgDecode::DecodeScanImg(unsigned nStart,bool bDisplay,bool bQuiet)
 
 	// Allocate the MCU File Map
 	ASSERT(m_pMcuFileMap == NULL);
-	m_pMcuFileMap = new unsigned[m_nMcuYMax*m_nMcuXMax];
+	m_pMcuFileMap = new (std::nothrow) unsigned[m_nMcuYMax*m_nMcuXMax];
 	if (!m_pMcuFileMap) {
 		strTmp = _T("ERROR: Not enough memory for Image Decoder MCU File Pos Map");
 		m_pLog->AddLineErr(strTmp);
@@ -2930,7 +2931,7 @@ void CimgDecode::DecodeScanImg(unsigned nStart,bool bDisplay,bool bQuiet)
 
 
 	// Allocate the 8x8 Block DC Map
-	m_pBlkDcValY  = new short[m_nBlkYMax*m_nBlkXMax];
+	m_pBlkDcValY  = new (std::nothrow) short[m_nBlkYMax*m_nBlkXMax];
 	if ( (!m_pBlkDcValY) ) {
 		strTmp = _T("ERROR: Not enough memory for Image Decoder Blk DC Value Map");
 		m_pLog->AddLineErr(strTmp);
@@ -2939,8 +2940,8 @@ void CimgDecode::DecodeScanImg(unsigned nStart,bool bDisplay,bool bQuiet)
 		return;
 	}
 	if (m_nNumSosComps == NUM_CHAN_YCC) {
-		m_pBlkDcValCb = new short[m_nBlkYMax*m_nBlkXMax];
-		m_pBlkDcValCr = new short[m_nBlkYMax*m_nBlkXMax];
+		m_pBlkDcValCb = new (std::nothrow) short[m_nBlkYMax*m_nBlkXMax];
+		m_pBlkDcValCr = new (std::nothrow) short[m_nBlkYMax*m_nBlkXMax];
 		if ( (!m_pBlkDcValCb) || (!m_pBlkDcValCr) ) {
 			strTmp = _T("ERROR: Not enough memory for Image Decoder Blk DC Value Map");
 			m_pLog->AddLineErr(strTmp);
@@ -2969,7 +2970,7 @@ void CimgDecode::DecodeScanImg(unsigned nStart,bool bDisplay,bool bQuiet)
 
 
 	// Allocate image (YCC)
-	m_pPixValY  = new short[nPixMapW * nPixMapH];
+	m_pPixValY  = new (std::nothrow) short[nPixMapW * nPixMapH];
 	if ( (!m_pPixValY) ) {
 		strTmp = _T("ERROR: Not enough memory for Image Decoder Pixel YCC Value Map");
 		m_pLog->AddLineErr(strTmp);
@@ -2978,8 +2979,8 @@ void CimgDecode::DecodeScanImg(unsigned nStart,bool bDisplay,bool bQuiet)
 		return;
 	}
 	if (m_nNumSosComps == NUM_CHAN_YCC) {
-		m_pPixValCb = new short[nPixMapW * nPixMapH];
-		m_pPixValCr = new short[nPixMapW * nPixMapH];
+		m_pPixValCb = new (std::nothrow) short[nPixMapW * nPixMapH];
+		m_pPixValCr = new (std::nothrow) short[nPixMapW * nPixMapH];
 		if ( (!m_pPixValCb) || (!m_pPixValCr) ) {
 			strTmp = _T("ERROR: Not enough memory for Image Decoder Pixel YCC Value Map");
 			m_pLog->AddLineErr(strTmp);
@@ -3074,7 +3075,9 @@ void CimgDecode::DecodeScanImg(unsigned nStart,bool bDisplay,bool bQuiet)
 #endif
 	bool		bDqtReady = true;
 	for (unsigned ind=1;ind<=m_nNumSosComps;ind++) {
-		if (m_anDqtTblSel[ind]<0) bDqtReady = false;
+		if (m_anDqtTblSel[ind] < 0 ||
+			static_cast<unsigned>(m_anDqtTblSel[ind]) >= MAX_DQT_DEST_ID)
+			bDqtReady = false;
 	}
 	if (!bDqtReady)
 	{
@@ -3102,27 +3105,19 @@ void CimgDecode::DecodeScanImg(unsigned nStart,bool bDisplay,bool bQuiet)
 #ifdef DEBUG_YCCK
 	unsigned nDhtTblDcK,nDhtTblAcK;
 #endif
+	// A rejected SOS selector leaves the reset value -1. Check both bounds
+	// before converting to unsigned or indexing any Huffman lookup array.
 	for (unsigned nClass=DHT_CLASS_DC;nClass<=DHT_CLASS_AC;nClass++) {
 		for (unsigned nCompInd=1;nCompInd<=m_nNumSosComps;nCompInd++) {
-			if (m_anDhtTblSel[nClass][nCompInd]<0) bDhtReady = false;
+			const int selected = m_anDhtTblSel[nClass][nCompInd];
+			if (selected < 0 || static_cast<unsigned>(selected) >= MAX_DHT_DEST_ID) {
+				bDhtReady = false;
+				continue;
+			}
+			if (m_anDhtLookupSize[nClass][static_cast<unsigned>(selected)] == 0)
+				bDhtReady = false;
 		}
 	}
-
-	// Ensure that the table has been defined already!
-	unsigned nSel;
-	for (unsigned nCompInd=1;nCompInd<=m_nNumSosComps;nCompInd++) {
-		// Check for DC DHT table
-		nSel = m_anDhtTblSel[DHT_CLASS_DC][nCompInd];
-		if (m_anDhtLookupSize[DHT_CLASS_DC][nSel] == 0) {
-			bDhtReady = false;
-		}
-		// Check for AC DHT table
-		nSel = m_anDhtTblSel[DHT_CLASS_AC][nCompInd];
-		if (m_anDhtLookupSize[DHT_CLASS_AC][nSel] == 0) {
-			bDhtReady = false;
-		}
-	}
-
 
 	if (!bDhtReady)
 	{

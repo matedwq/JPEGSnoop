@@ -1,6 +1,6 @@
 // JPEGsnoop Modern 1.8.6 - conservative, non-destructive JPEG repair.
 // GPL-2.0-or-later. Originals are opened read-only; repaired copies use
-// exclusive creation and are retained only after validation.
+// exclusive creation; unverified but structurally improved copies are marked separately.
 #pragma once
 
 #include "JpegIntegrity.h"
@@ -14,7 +14,7 @@ struct RepairResult {
 	std::string status; // REPAIRED, NO_CHANGE, UNSUPPORTED, UNVERIFIED, IO_ERROR.
 	std::string method; // APPEND_EOI, INSERT_STANDARD_DHT, or both.
 	std::string detail;
-	std::wstring outputPath;
+	std::wstring outputPath; // Also set for retained .unverified.jpg copies; inspect status.
 	double totalMs = 0; // Entire repair attempt, including candidate verification.
 	double writeMs = 0; // Candidate copy and marker/table changes.
 };
@@ -22,6 +22,8 @@ struct RepairResult {
 // desiredStem is a full path WITHOUT suffix: ".../filename.recovered.export".
 // The function creates unique .eoi.jpg / .dht.jpg files and never modifies
 // or overwrites the original, even across repeated or concurrent runs.
+// A structurally improved copy rejected by WIC is retained as .unverified.jpg;
+// failed writes/structural regressions are not published.
 // Optional priorIntegrity avoids running the expensive decoder twice when
 // this is called immediately after JPEG Automatic Repair's Deep inspection.
 // Returns false for I/O or output creation errors, otherwise true.

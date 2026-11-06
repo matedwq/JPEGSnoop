@@ -11,7 +11,24 @@ assert "GetFinalPathNameByHandleW" in batch
 assert "GetFullPathNameW" in batch
 assert "IsSameOrSubdirectory(source, exportRoot)" in batch
 assert "IsSameOrSubdirectory(exportRoot, source)" in batch
-assert "FILE_ATTRIBUTE_REPARSE_POINT" in core
+# Reparse directories are traversed so their images are retained. Physical
+# directory identity prevents junction cycles and records enumeration errors.
+assert "GetFileInformationByHandle(directoryHandle, &identity)" in core
+assert "m_batchVisitedDirectories.insert(std::make_pair(identity.dwVolumeSerialNumber" in core
+assert "FILE_FLAG_BACKUP_SEMANTICS" in core
+assert "m_batchEnumerationErrors.push_back(directory)" in core
+assert "if (bSubdirs && canRecurse)" in core
+assert "bool canRecurse = true;" in core
+# Large sources receive independent bounded views for every absolute SOI.
+assert "class CBoundedRecoveryFile : public CFile" in core
+assert "ULONGLONG GetLength() const override" in core
+assert "ULONGLONG GetPosition() const override" in core
+assert "UINT Read(void* target, UINT count) override" in core
+assert "ULONGLONG Seek(LONGLONG offset, UINT from) override" in core
+assert "legacylarge::ForEachCandidateOffset(" in doc
+assert "legacylarge::BoundedSpanBytes(" in doc
+assert "SetBatchSingleFile(file, modernLog, offset, viewBytes)" in doc
+assert "if (m_inputViewBytes) { bDoneBatch = true; continue; }" in core
 assert "nInd >= 0 ? strFnameOnly.Mid(nInd)" in core
 assert "RunBatchChild(&pool)" in doc and "FinishBatchManifest(pool, stopped" in doc
 assert 'batch_manifest.csv' in doc and '"__TOTAL__"' not in doc  # Quotes escaped in CSV literal.
@@ -30,4 +47,4 @@ for filename in ("JpegCarver.cpp", "PngRecovery.cpp", "WebpRecovery.cpp",
     assert '#include "SafeExport.h"' in contents, filename
     assert "safeexport::CopyRange(" in contents, filename
 
-print("Batch reliability wiring: path overlap, reparse skip, manifest, atomic exports passed")
+print("Batch reliability wiring: path overlap, cycle-safe traversal, 64-bit bounded legacy views, manifest, atomic exports passed")

@@ -4,6 +4,7 @@
 #include "TiffDngRecovery.h"
 #include "ExportSizeRange.h"
 #include "SafeExport.h"
+#include "RecoveryTiffTools.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -13,6 +14,8 @@
 #include <limits>
 #include <memory>
 #include <set>
+#include <map>
+#include <tuple>
 #include <vector>
 
 #ifdef _WIN32
@@ -31,10 +34,7 @@ namespace {
 
 using File = std::unique_ptr<FILE, int(*)(FILE*)>;
 constexpr std::size_t kStep = 1024 * 1024;
-constexpr std::uint64_t kMaxTiff = 64ULL * 1024 * 1024 * 1024;
-constexpr unsigned kMaxIfds = 1024;
-constexpr std::uint64_t kMaxEntries = 8192;
-constexpr std::uint64_t kMaxArray = 500000;
+
 
 File Open(const std::wstring& path, const wchar_t* mode, int* error = nullptr)
 {
@@ -116,9 +116,11 @@ struct Reader {
 	std::uint64_t limit;
 	bool little;
 	bool big;
+    bool legacyBounds;
 	Reader(FILE* f, std::uint64_t s, std::uint64_t available,
-		bool l, bool b) : file(f), start(s),
-		limit(std::min<std::uint64_t>(available, kMaxTiff)), little(l), big(b) {}
+		bool l, bool b, bool legacy = false) : file(f), start(s),
+        limit(legacy ? std::min<std::uint64_t>(available, 64ULL * 1024 * 1024 * 1024) : available),
+        little(l), big(b), legacyBounds(legacy) {}
 	bool Get(std::uint64_t rel, unsigned char* dst, std::size_t len) const {
 		return rel <= limit && len <= limit - rel &&
 			ReadAt(file, start + rel, dst, len);
@@ -145,57 +147,47 @@ void MarkEnd(Inspection& r, std::uint64_t& end,
 	end = std::max(end, offset + length);
 }
 
+using IntegralArray = recoverytiff::IntegralArray<Reader>;
+
 bool ReadIntegralArray(const Reader& reader, const unsigned char* entry,
-	unsigned type, std::uint64_t count, std::uint64_t bytes,
-	std::uint64_t valueOffset, unsigned inlineSize,
-	std::vector<std::uint64_t>& output)
+    unsigned type, std::uint64_t count, std::uint64_t bytes,
+    std::uint64_t valueOffset, unsigned inlineSize, IntegralArray& output)
 {
-	if (!IntegralType(type) || count > kMaxArray || !count) return false;
-	const unsigned unit = TypeBytes(type);
-	if (!unit || count > std::numeric_limits<std::uint64_t>::max() / unit ||
-		count * unit != bytes) return false;
-	std::vector<unsigned char> raw(static_cast<std::size_t>(bytes));
-	if (bytes <= inlineSize) {
-		std::memcpy(raw.data(), entry + (reader.big ? 12 : 8), raw.size());
-	} else if (!reader.Get(valueOffset, raw.data(), raw.size())) return false;
-	output.reserve(static_cast<std::size_t>(count));
-	for (std::uint64_t i = 0; i < count; ++i)
-		output.push_back(reader.Num(raw.data() + i * unit, unit));
-	return true;
+    return (!reader.legacyBounds || count <= 500000) &&
+        IntegralType(type) && output.Initialize(reader, entry, TypeBytes(type),
+        count, bytes, valueOffset, inlineSize, reader.big ? 12 : 8);
 }
 
 void AccountSegments(Inspection& r, std::uint64_t& end,
-	const std::vector<std::uint64_t>& offsets,
-	const std::vector<std::uint64_t>& lengths, std::uint64_t limit)
+    const IntegralArray& offsets, const IntegralArray& lengths,
+    std::uint64_t limit, bool legacyBounds = false)
 {
-	if (offsets.empty() && lengths.empty()) return;
-	if (offsets.empty() || offsets.size() != lengths.size()) {
-		r.otherDamage = true;
-		return;
-	}
-	for (std::size_t i = 0; i < offsets.size(); ++i) {
-		if (offsets[i] == 0 || lengths[i] == 0) continue;
-		if (offsets[i] >= limit) {
-			r.otherDamage = true;
-			continue;
-		}
-		if (lengths[i] > limit - offsets[i]) {
-			// The input ends inside a referenced strip/tile. Keep every
-			// surviving byte as a partial original for forensic examination.
-			r.otherDamage = true;
-			r.hasImageData = true;
-			++r.segments;
-			end = std::max(end, limit);
-			continue;
-		}
-		MarkEnd(r, end, offsets[i], lengths[i], limit);
-		r.hasImageData = true;
-		++r.segments;
-	}
+    if (!offsets.Size() && !lengths.Size()) return;
+    if (!offsets.Size() || offsets.Size() != lengths.Size()) {
+        r.otherDamage = true;
+        if (legacyBounds) return;
+    }
+    // Even a damaged count must not hide the surviving, paired segments.
+    const std::uint64_t count = std::min(offsets.Size(), lengths.Size());
+    for (std::uint64_t i = 0; i < count; ++i) {
+        std::uint64_t offset = 0, length = 0;
+        if (!offsets.Get(i, offset) || !lengths.Get(i, length)) {
+            r.otherDamage = true;
+            continue;
+        }
+        if (!offset || !length) continue;
+        if (offset >= limit) { r.otherDamage = true; continue; }
+        r.hasImageData = true;
+        ++r.segments;
+        if (length > limit - offset) {
+            r.otherDamage = true;
+            end = std::max(end, limit);
+        } else MarkEnd(r, end, offset, length, limit);
+    }
 }
 
 Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
-	bool /*deepCheck*/)
+	bool /*deepCheck*/, bool legacyBounds = false)
 {
 	Inspection r;
 	r.sourceOffset = start;
@@ -216,26 +208,29 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 	}
 	const std::uint64_t firstIfd = Number(header + (r.bigTiff ? 8 : 4),
 		r.bigTiff ? 8 : 4, r.littleEndian);
-	Reader reader(file, start, size - start, r.littleEndian, r.bigTiff);
+	Reader reader(file, start, size - start, r.littleEndian, r.bigTiff, legacyBounds);
 	if (firstIfd < headerSize || firstIfd >= reader.limit) return r;
 	r.tiffHeader = true;
 	std::vector<Follow> pending;
 	pending.push_back({firstIfd, 0, 0, false});
 	std::set<std::uint64_t> visited;
+    std::map<std::uint64_t, std::size_t> queued;
+    queued[firstIfd] = 0;
 	std::uint64_t maxEnd = headerSize;
 	const unsigned countBytes = r.bigTiff ? 8 : 2;
 	const unsigned entryBytes = r.bigTiff ? 20 : 12;
 	const unsigned offsetBytes = r.bigTiff ? 8 : 4;
 	const unsigned inlineBytes = r.bigTiff ? 8 : 4;
-	while (!pending.empty() && r.ifds < kMaxIfds) {
+	while (!pending.empty() && (!legacyBounds || r.ifds < 1024)) {
 		const Follow job = pending.back();
 		pending.pop_back();
+		queued.erase(job.rel);
 		unsigned char countRaw[8] = {};
 		const bool duplicate = !visited.insert(job.rel).second;
 		const bool countRead = !duplicate && reader.Get(job.rel, countRaw, countBytes);
 		const std::uint64_t entries = countRead ? reader.Num(countRaw, countBytes) : 0;
-		const bool bound = countRead && entries >= 1 && entries <= kMaxEntries &&
-			job.rel <= reader.limit &&
+		const bool bound = countRead && entries >= 1 && (!legacyBounds || entries <= 8192) &&
+			job.rel <= reader.limit && countBytes <= reader.limit - job.rel &&
 			entries <= (reader.limit - job.rel - countBytes) / entryBytes &&
 			(reader.limit - job.rel - countBytes - entries * entryBytes) >= offsetBytes;
 		if (!bound) {
@@ -246,20 +241,16 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 			} else r.otherDamage = true;
 			continue;
 		}
-		const std::size_t tableLength = static_cast<std::size_t>(
-			entries * entryBytes + offsetBytes);
-		std::vector<unsigned char> table(tableLength);
-		if (!reader.Get(job.rel + countBytes, table.data(), table.size())) {
-			r.otherDamage = true;
-			continue;
-		}
-		++r.ifds;
-		MarkEnd(r, maxEnd, job.rel,
-			countBytes + tableLength, reader.limit);
-		std::vector<std::uint64_t> strips, stripSizes, tiles, tileSizes;
-		std::uint64_t jpegPos = 0, jpegLength = 0;
+        const std::uint64_t tableLength = entries * entryBytes + offsetBytes;
+        recoverytiff::Entries<Reader> table(reader, job.rel + countBytes, entries, entryBytes);
+        ++r.ifds;
+        MarkEnd(r, maxEnd, job.rel, countBytes + tableLength, reader.limit);
+        IntegralArray strips, stripSizes, tiles, tileSizes;
+        std::set<std::tuple<std::uint64_t, std::uint64_t, unsigned>> followedArrays;
+        std::uint64_t jpegPos = 0, jpegLength = 0;
 		for (std::uint64_t i = 0; i < entries; ++i) {
-			const unsigned char* e = table.data() + i * entryBytes;
+			const unsigned char* e = table.Get(i);
+            if (!e) { r.otherDamage = true; break; }
 			const unsigned tag = static_cast<unsigned>(reader.Num(e, 2));
 			const unsigned type = static_cast<unsigned>(reader.Num(e + 2, 2));
 			const unsigned unit = TypeBytes(type);
@@ -279,20 +270,22 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 			}
 			if ((tag == 256 || tag == 257 || tag == 513 || tag == 514) &&
 				IntegralType(type) && count == 1) {
-				std::vector<std::uint64_t> v;
+				IntegralArray v;
 				if (ReadIntegralArray(reader, e, type, count, bytes, offset,
 					inlineBytes, v)) {
-					if (tag == 256 && v[0] <= 0xffffffffULL) r.width =
-						static_cast<unsigned>(v[0]);
-					if (tag == 257 && v[0] <= 0xffffffffULL) r.height =
-						static_cast<unsigned>(v[0]);
-					if (tag == 513) jpegPos = v[0];
-					if (tag == 514) jpegLength = v[0];
+					std::uint64_t value = 0;
+                    if (!v.Get(0, value)) { r.otherDamage = true; continue; }
+                    if (tag == 256 && value <= 0xffffffffULL && (legacyBounds || job.rel == firstIfd || !r.width)) r.width =
+						static_cast<unsigned>(value);
+					if (tag == 257 && value <= 0xffffffffULL && (legacyBounds || job.rel == firstIfd || !r.height)) r.height =
+						static_cast<unsigned>(value);
+					if (tag == 513) jpegPos = value;
+					if (tag == 514) jpegLength = value;
 				}
 			}
 			if (tag == 273 || tag == 279 || tag == 324 || tag == 325 ||
 				tag == 330 || tag == 34665 || tag == 34853) {
-				std::vector<std::uint64_t> v;
+				IntegralArray v;
 				if (!ReadIntegralArray(reader, e, type, count, bytes, offset,
 					inlineBytes, v)) {
 					r.otherDamage = true;
@@ -304,28 +297,61 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 				case 324: tiles = std::move(v); break;
 				case 325: tileSizes = std::move(v); break;
 				default:
-					for (std::uint64_t rel : v) {
-						if (rel) pending.push_back({rel, 0, 0, false});
-					}
+                    // Repeated SubIFD arrays can alias the same input bytes.
+                    // Do not repeatedly expand an identical on-disk array.
+                    if (!v.Inline() && !followedArrays.insert(
+                        std::make_tuple(v.Offset(), v.Size(), v.Unit())).second) break;
+                    for (std::uint64_t j = 0; j < v.Size(); ++j) {
+                        std::uint64_t rel = 0;
+                        if (!v.Get(j, rel)) { r.otherDamage = true; break; }
+                        if (!rel || visited.count(rel) || queued.count(rel)) continue;
+                        queued[rel] = pending.size();
+                        pending.push_back({rel, 0, 0, false});
+                    }
 					break;
 				}
 			}
 		}
-		AccountSegments(r, maxEnd, strips, stripSizes, reader.limit);
-		AccountSegments(r, maxEnd, tiles, tileSizes, reader.limit);
-		if (jpegPos && jpegLength) {
-			MarkEnd(r, maxEnd, jpegPos, jpegLength, reader.limit);
-			if (jpegPos <= reader.limit && jpegLength <= reader.limit - jpegPos) {
-				r.hasImageData = true;
-				++r.segments;
-			}
-		}
-		const std::uint64_t linkRelative = job.rel + countBytes + entries * entryBytes;
-		const unsigned char* p = table.data() + entries * entryBytes;
-		const std::uint64_t next = reader.Num(p, offsetBytes);
-		if (next) pending.push_back({next, linkRelative, offsetBytes, true});
-	}
-	if (!pending.empty()) r.otherDamage = true;
+		AccountSegments(r, maxEnd, strips, stripSizes, reader.limit, legacyBounds);
+		AccountSegments(r, maxEnd, tiles, tileSizes, reader.limit, legacyBounds);
+        if (legacyBounds && jpegPos && jpegLength) {
+            MarkEnd(r, maxEnd, jpegPos, jpegLength, reader.limit);
+            if (jpegPos <= reader.limit && jpegLength <= reader.limit - jpegPos) {
+                r.hasImageData = true;
+                ++r.segments;
+            }
+        } else if (jpegPos && jpegLength && jpegPos < reader.limit) {
+            r.hasImageData = true;
+            ++r.segments;
+            if (jpegLength > reader.limit - jpegPos) {
+                r.otherDamage = true;
+                maxEnd = reader.limit;
+            } else MarkEnd(r, maxEnd, jpegPos, jpegLength, reader.limit);
+        }
+        const std::uint64_t linkRelative = job.rel + countBytes + entries * entryBytes;
+        unsigned char nextRaw[8] = {};
+        if (!reader.Get(linkRelative, nextRaw, offsetBytes)) { r.otherDamage = true; continue; }
+        const std::uint64_t next = reader.Num(nextRaw, offsetBytes);
+        if (next) {
+            if (visited.count(next)) {
+                if (!r.invalidNextIfd) {
+                    r.invalidNextIfd = true;
+                    r.brokenNextPointerOffset = linkRelative;
+                    r.brokenNextPointerBytes = offsetBytes;
+                } else r.otherDamage = true;
+            } else {
+                const auto found = queued.find(next);
+                if (found == queued.end()) {
+                    queued[next] = pending.size();
+                    pending.push_back({next, linkRelative, offsetBytes, true});
+                } else if (!pending[found->second].next) {
+                    pending[found->second] = {next, linkRelative, offsetBytes, true};
+                }
+            }
+        }
+    }
+    if (!pending.empty()) r.otherDamage = true;
+
 	r.bytes = maxEnd;
 	r.complete = r.hasImageData && r.ifds && !r.invalidNextIfd &&
 		!r.otherDamage && r.width != 0 && r.height != 0;
@@ -348,9 +374,10 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 
 File OpenUnique(const std::wstring& wanted, std::wstring& actual)
 {
-	const std::size_t dot = wanted.find_last_of(L'.');
+	const std::wstring fitted = safeexport::detail::FitComponentName(wanted);
+    const std::size_t dot = fitted.find_last_of(L'.');
 	for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
-		std::wstring path = wanted;
+		std::wstring path = fitted;
 		if (attempt) {
 			wchar_t suffix[24] = {};
 #ifdef _WIN32
@@ -438,6 +465,28 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefixTiff,
 				++stats.rejected;
 				continue;
 			}
+            if (maxExportBytes && info.bytes > maxExportBytes) {
+                // A newly discovered later page must not erase an older,
+                // eligible partial export merely by crossing the user's cap.
+                Inspection legacy = Parse(probe.get(), offset, stats.inputBytes, deepCheck, true);
+                if (legacy.tiffHeader && legacy.bytes >= 8 &&
+                    (legacy.hasImageData || legacy.dng) &&
+                    (legacy.dng ? selectDng : selectTiff) &&
+                    !modernexport::OutsideRange(legacy.bytes, minExportBytes, maxExportBytes)) {
+                    legacy.complete = false;
+                    legacy.otherDamage = true;
+                    legacy.exportRangeFallback = true;
+                    legacy.verdict = "EXPORT_RANGE_FALLBACK";
+                    legacy.detail = "Discovered span exceeds export maximum; legacy partial span retained";
+                    if (report) std::fprintf(report.get(),
+                        "EXPORT_RANGE_FALLBACK offset=%llu full_bytes=%llu retained_bytes=%llu max=%llu\n",
+                        static_cast<unsigned long long>(offset),
+                        static_cast<unsigned long long>(info.bytes),
+                        static_cast<unsigned long long>(legacy.bytes),
+                        static_cast<unsigned long long>(maxExportBytes));
+                    info = std::move(legacy);
+                }
+            }
 			if (modernexport::OutsideRange(info.bytes, minExportBytes, maxExportBytes)) {
 				++stats.skippedSize;
 				if (report) std::fprintf(report.get(),
@@ -535,12 +584,13 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 		const UINT rows = std::max(1u, (8u * 1024u * 1024u) / stride);
 		std::vector<BYTE> pixels(static_cast<std::size_t>(stride) * rows);
 		bool okay = true;
-		for (UINT y = 0; y < h; y += rows) {
+		for (UINT y = 0; y < h;) {
 			const UINT count = std::min(rows, h - y);
 			const WICRect rect = {0, static_cast<INT>(y),
 				static_cast<INT>(w), static_cast<INT>(count)};
 			if (FAILED(converter->CopyPixels(&rect, stride, stride * count,
 				pixels.data()))) { okay = false; break; }
+			y += count;
 		}
 		if (okay) status = "DECODE_OK";
 	} while (false);
@@ -562,7 +612,7 @@ bool AttemptRepair(const Recovered& original,
 {
 	result = RepairResult();
 	const Inspection& info = original.inspection;
-	if (!info.tiffHeader || !info.hasImageData || !info.invalidNextIfd ||
+	if (info.exportRangeFallback || !info.tiffHeader || !info.hasImageData || !info.invalidNextIfd ||
 		info.otherDamage || info.brokenNextPointerBytes == 0 ||
 		info.brokenNextPointerOffset > info.bytes ||
 		info.brokenNextPointerBytes > info.bytes - info.brokenNextPointerOffset)
