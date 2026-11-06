@@ -724,6 +724,14 @@ bool CwindowBuf::BufReadExportSpanChecked(unsigned long nOffset, BYTE* pOut,
 		nLength > m_nPosEof - nOffset) return false;
 	if (!nLength) return true;
 	try {
+		// Parser lookahead at EOF can leave a false status while the cached
+		// window still contains valid source bytes. Buf() returns those bytes
+		// without clearing the old status, so validate this export with a fresh
+		// read. A real refill failure still prevents publication.
+		if (!m_bBufOK) {
+			BufLoadWindow(nOffset);
+			if (!m_bBufOK) return false;
+		}
 		// Check every copied cache segment. A failure can be transient, so a
 		// subsequent successful refill must not hide an earlier missing byte.
 		unsigned long done = 0;

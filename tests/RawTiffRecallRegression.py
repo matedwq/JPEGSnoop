@@ -7,6 +7,7 @@ Pillow writes and reads the real multipage TIFFs. ORF/CR3/legacy-JPEG TIFF
 fixtures are structural parser tests, not claims of recovered sensor pixels.
 """
 import argparse
+from contextlib import closing
 import array
 import hashlib
 import io
@@ -112,7 +113,7 @@ def encoded_multipage(count, varying=False):
     images[0].save(encoded, 'TIFF', compression='raw', save_all=True,
                    append_images=images[1:])
     data = encoded.getvalue()
-    with Image.open(io.BytesIO(data)) as check:
+    with closing(Image.open(io.BytesIO(data))) as check:
         assert check.n_frames == len(images)
         check.seek(len(images) - 1)
         check.load()
@@ -238,19 +239,24 @@ def main():
                     assert actual == expected, (mode, label, len(actual), len(expected))
                 if label == 'tiff_1025':
                     assert 'ifds=1025 ' in report, report
-                    with Image.open(outputs[0]) as image:
+                    with closing(Image.open(outputs[0])) as image:
                         assert image.n_frames == 1025
                         image.seek(1024)
                         image.load()
+                    # ImageFile.__exit__ closes fp but may retain a raw TIFF
+                    # mmap/image core. Full close must release both before
+                    # TemporaryDirectory removes the files on Windows.
+                    assert image.fp is None and getattr(image, 'map', None) is None
                 if label == 'tiff_dimensions':
                     assert 'size=31x29 ' in report and 'BAD_NEXT_IFD' in report, report
                     canonical_repairs = [p for p in repairs if real_varying.startswith(p.read_bytes())]
                     assert canonical_repairs, (report[:1500], stdout[:1000])
-                    with Image.open(canonical_repairs[0]) as image:
+                    with closing(Image.open(canonical_repairs[0])) as image:
                         assert image.n_frames == 2
                         image.seek(1)
                         image.load()
                         assert image.size == (47, 43)
+                    assert image.fp is None and getattr(image, 'map', None) is None
                 if label == 'cr3_zero':
                     assert 'PARTIAL_RAW' in report and '.partial.' in outputs[0].name
                 if label == 'jpeg_partial':

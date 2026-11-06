@@ -1,7 +1,7 @@
 """Execute production legacy source bodies with portable MFC shims and UBSan.
 
 This is not a native MFC/WIC integration test. It executes the unchanged
-production BufX, DHT validation, thumbnail parser and export writer bodies.
+production Buf/BufX, DHT validation, thumbnail parser and export writer bodies.
 GNU-compatible C++17 compiler required; no source file is modified.
 """
 from pathlib import Path
@@ -31,6 +31,7 @@ def between(text, begin, end):
     start = text.index(begin)
     return text[start:text.index(end, start)]
 
+buf = between(window, 'inline BYTE CwindowBuf::Buf(', '// Replaces the direct buffer access')
 bufx = between(window, 'unsigned CwindowBuf::BufX(', 'unsigned char CwindowBuf::BufRdAdv1(')
 checked = between(window, 'bool CwindowBuf::BufReadExportSpanChecked(', 'bool CwindowBuf::BufReadCachedBE16(')
 thumb = between(jfif, 'void CjfifDecode::DecodeEmbeddedThumb()', '// Lookup the EXIF marker name')
@@ -121,24 +122,24 @@ public:
     bool m_bBufOK=true;
     unsigned m_nOverlayNum = 0;
     void* m_pBufFile = this;
+    struct Overlay {bool bEn=false;unsigned long nStart=0,nLen=0;BYTE anData[8]={};};
+    Overlay* m_psOverlay[4]={};
     bool fail=false, throwRead=false;
     unsigned reads=0;
     explicit CwindowBuf(std::vector<BYTE> data): bytes(std::move(data)) {
         m_pBuffer=bytes.data(); m_nBufWinSize=bytes.size(); m_nPosEof=bytes.size();
     }
     void BufLoadWindow(unsigned long) {
-        m_pBuffer=bytes.data(); m_nBufWinStart=0; m_nBufWinSize=bytes.size();
+        ++reads;m_bBufOK=false;m_nBufWinStart=0;m_nBufWinSize=0;
+        if(throwRead)throw new CFileException;
+        if(fail)return;
+        m_pBuffer=bytes.data();m_nBufWinSize=bytes.size();m_bBufOK=true;
     }
-    BYTE Buf(unsigned long at, bool=false) {
-        ++reads;
-        if (throwRead) throw new CFileException;
-        if (fail || at >= bytes.size()) { m_bBufOK=false; return 0; }
-        m_bBufOK=true; return bytes[at];
-    }
+    BYTE Buf(unsigned long,bool=false);
     unsigned BufX(unsigned long,unsigned,bool);
     bool BufReadExportSpanChecked(unsigned long,BYTE*,unsigned long,bool=false);
 };
-''' + bufx + checked + r'''
+''' + buf + bufx + checked + r'''
 bool dhtReady(int dc, int ac, bool defined=true) {
     unsigned m_nNumSosComps=1;
     int m_anDhtTblSel[2][5] = {};
@@ -205,14 +206,18 @@ int main(int argc,char** argv) {
     assert(b.BufX(0,4,false)==0xff1234abu);
     assert(b.BufX(3,4,false)==0 && !b.m_bBufOK);
     BYTE copy[8]={};
-    b.m_bBufOK=true;
+    // Execute the real Buf() body: EOF lookahead leaves valid cached bytes
+    // with a sticky false status; a cached read does not reset that status.
+    assert(b.Buf(b.bytes.size())==0 && !b.m_bBufOK);
+    assert(b.Buf(0)==0xff && !b.m_bBufOK);
     assert(b.BufReadExportSpanChecked(0,copy,6) && std::memcmp(copy,b.bytes.data(),6)==0);
+    assert(b.m_bBufOK);
     assert(!b.BufReadExportSpanChecked(0,copy,7));
     assert(!b.BufReadExportSpanChecked(std::numeric_limits<unsigned long>::max(),copy,2));
     // Force original Buf accessor for overlays and trigger a persistent read failure.
-    b.m_nOverlayNum=1; b.fail=true;
+    b.m_nOverlayNum=1; b.fail=true;b.m_bBufOK=false;
     assert(!b.BufReadExportSpanChecked(0,copy,1));
-    b.fail=false; b.throwRead=true; b.m_bBufOK=true;
+    b.fail=false; b.throwRead=true; b.m_bBufOK=false;
     assert(!b.BufReadExportSpanChecked(0,copy,1));
     for (int dc=-2;dc<20;++dc) for(int ac=-2;ac<20;++ac) {
         const bool valid=dc>=0 && dc<4 && ac>=0 && ac<4;
@@ -261,6 +266,13 @@ int main(int argc,char** argv) {
     CString second((root/L"out.jpg").wstring().c_str());
     assert(d.ExportJpegDo(_T("input.bin"),second,original.size(),false,false,false,false));
     assert(second.value!=wanted.value && read(second.value)==original);
+    // A valid JPEG ending exactly at EOF can trigger decoder lookahead.
+    // Its complete raw byte range must still be exported, byte for byte.
+    assert(source.Buf(original.size())==0 && !source.m_bBufOK);
+    assert(source.Buf(0)==original[0] && !source.m_bBufOK);
+    CString afterEof((root/L"after-parser-eof.jpg").wstring().c_str());
+    assert(d.ExportJpegDo(_T("input.bin"),afterEof,original.size(),false,false,false,false));
+    assert(read(afterEof.value)==original);
     d.m_bStateSoi=false;
     CString fixed((root/L"fixed.jpg").wstring().c_str());
     assert(d.ExportJpegDo(_T("input.bin"),fixed,original.size(),false,true,true,true));
@@ -272,15 +284,15 @@ int main(int argc,char** argv) {
     CString one((root/L"one.jpg").wstring().c_str());
     assert(d.ExportJpegDoRange(_T("input.bin"),one,3,3));
     assert(read(one.value)==std::vector<BYTE>{original[3]});
-    source.m_nOverlayNum=1;source.fail=true;source.m_bBufOK=true;
+    source.m_nOverlayNum=1;source.fail=true;source.m_bBufOK=false;
     CString failed((root/L"failed.jpg").wstring().c_str());
     assert(!d.ExportJpegDo(_T("input.bin"),failed,original.size(),true,false,false,false));
     assert(!std::filesystem::exists(failed.value));noTemporary(root);
-    source.fail=false;source.throwRead=true;source.m_bBufOK=true;
+    source.fail=false;source.throwRead=true;source.m_bBufOK=false;
     CString thrown((root/L"thrown.jpg").wstring().c_str());
     assert(!d.ExportJpegDo(_T("input.bin"),thrown,original.size(),true,false,false,false));
     assert(!std::filesystem::exists(thrown.value));noTemporary(root);
-    source.throwRead=false;source.m_bBufOK=true;
+    source.throwRead=false;source.BufLoadWindow(0);
     for (unsigned mode=0;mode<3;++mode) {
         failWrite=mode==0;failFlush=mode==1;failClose=mode==2;
         CString diskError((root/(L"disk-error-"+std::to_wstring(mode)+L".jpg")).wstring().c_str());

@@ -108,9 +108,13 @@ def main():
         allocation, _ = command("repair-alloc-fault", source, work / "allocation_failure",
                                  alloc_fault=True)
         assert allocation["caught_bad_alloc"] == "1", allocation
+        assert allocation["injected"] == "1", allocation
+        assert 1024 * 1024 <= int(allocation["allocation_bytes"]) <= 1024 * 1024 + 4096, allocation
         assert source.read_bytes() == truncated
         assert set(work.iterdir()) == before_alloc_failure, \
             "Allocation failure leaked a private or published repair file"
+        print("Repair allocation fault cleanup passed: requested_bytes=" +
+              allocation["allocation_bytes"] + " injected=" + allocation["injected"])
         expected_repair = "REPAIRED" if native_wic else "STRUCTURE_ONLY"
         assert first["status"] == second["status"] == expected_repair, (first, second)
         if native_wic:

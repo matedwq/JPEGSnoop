@@ -68,6 +68,7 @@ jobs:
             _test_bin/*.json
             _native_batch_test/native_batch_comparison.json
             _native_batch_test/results_*/**/native_status.txt
+            _native_batch_test/results_*/**/logs/**/*_report.txt
       - name: Package matching executable and source code
         shell: pwsh
         run: |

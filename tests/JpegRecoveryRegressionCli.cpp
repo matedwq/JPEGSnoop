@@ -16,12 +16,22 @@
 #include <objbase.h>
 #endif
 
+static bool allocationFaultArmed = false;
+static unsigned allocationFaultCount = 0;
+static std::size_t allocationFaultBytes = 0;
+
 // Isolated test-only failure at the first reusable export scratch allocation.
+// MSVC STL adds alignment/metadata bytes for large vector allocations, unlike
+// libstdc++, so compare against the scratch threshold rather than its exact size.
 // A missing-EOI source reaches this allocation after opening its private repair file.
 void* operator new(std::size_t bytes)
 {
-    if (bytes == 1024u * 1024u && std::getenv("JPEGSNOOP_REGRESSION_ALLOC_FAULT"))
+    if (allocationFaultArmed && bytes >= 1024u * 1024u &&
+        std::getenv("JPEGSNOOP_REGRESSION_ALLOC_FAULT")) {
+        ++allocationFaultCount;
+        allocationFaultBytes = bytes;
         throw std::bad_alloc();
+    }
     if (void* allocation = std::malloc(bytes ? bytes : 1)) return allocation;
     throw std::bad_alloc();
 }
@@ -119,13 +129,17 @@ int main(int argc, char** argv)
     }
     if (mode == "repair-alloc-fault" && argc == 4) {
         bool caught = false;
+        allocationFaultArmed = true;
         try {
             modernjpeg::RepairResult result;
             modernjpeg::RepairExistingJpeg(Wide(argv[2]), Wide(argv[3]), result);
         } catch (const std::bad_alloc&) {
             caught = true;
         }
-        std::printf("caught_bad_alloc=%u\n", caught ? 1u : 0u);
+        allocationFaultArmed = false;
+        std::printf("caught_bad_alloc=%u injected=%u allocation_bytes=%llu\n",
+            caught ? 1u : 0u, allocationFaultCount,
+            static_cast<unsigned long long>(allocationFaultBytes));
         return 0;
     }
     if (mode == "recover" && argc == 8) {
