@@ -13,6 +13,7 @@
 #ifdef _WIN32
 #include <psapi.h>
 #include <io.h>
+#include <fcntl.h>
 #pragma comment(lib, "psapi.lib")
 #else
 #include <unistd.h>
@@ -69,8 +70,27 @@ class Journal {
             if (attempt) path.insert(dot == std::wstring::npos ? path.size() : dot,
                 L".run" + std::to_wstring(attempt));
             int error = 0;
+#ifdef _WIN32
+            // Explicit sharing is required for collecting a live journal.
+            // Secure CRT fopen sharing defaults can deny a concurrent reader.
+            const auto native = safeexport::detail::NativePath(path);
+            HANDLE handle = CreateFileW(native.c_str(), GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE) {
+                const DWORD reason = GetLastError();
+                error = reason == ERROR_FILE_EXISTS || reason == ERROR_ALREADY_EXISTS ? EEXIST : EACCES;
+            } else {
+                const int descriptor = _open_osfhandle(reinterpret_cast<std::intptr_t>(handle), _O_WRONLY | _O_BINARY);
+                if (descriptor < 0) { CloseHandle(handle); return nullptr; }
+                FILE* file = _fdopen(descriptor, "wb");
+                if (!file) { _close(descriptor); return nullptr; }
+                actual = path; return file;
+            }
+#else
             auto file = safeexport::detail::OpenNew(path, error);
             if (file) { actual = path; return file.release(); }
+#endif
             if (error != EEXIST) return nullptr;
         }
         return nullptr;
