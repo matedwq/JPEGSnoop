@@ -418,6 +418,100 @@ def raw_bounded_batch(candidate, root):
             'scope': 'actual production ORF/RAW bounded traversal in All Formats; independent TIFF traversal is outside this stress claim'}
 
 
+def delivered_notices(status):
+    match = re.search(r'^NATIVE_NOTICES stages=(\d+) raw_progress=(\d+) invalid_stage=(\d+) finished=(\d+)$', status, re.M)
+    assert match, status
+    return tuple(map(int, match.groups()))
+
+
+def native_stage_progress(candidate, root):
+    root.mkdir()
+    inputs = root / 'inputs'
+    inputs.mkdir()
+    source = inputs / 'all_stages.bin'
+    # Major stages must be visible even when the immediately preceding stage
+    # took less than the status throttle interval. Only large inputs force this.
+    with source.open('wb') as handle:
+        handle.write(b'\xa7' * (64 * 1024 * 1024))
+        for payload in fixture_images().values():
+            handle.write(b'\xa7' * 17)
+            handle.write(payload)
+    output, logs, status = invoke(candidate, inputs, root / 'candidate', auto_repair=True)
+    required = ['Signature index', 'JPEG modern', 'JPEG modern repair', 'JPEG legacy',
+                'JPEG legacy repair', 'PNG/APNG', 'WebP', 'TIFF/DNG', 'Camera RAW',
+                'HEIC/HEIF/AVIF', 'Extra images']
+    positions = []
+    for stage in required:
+        marker = 'Stage: ' + stage + ' | '
+        assert marker in status, (stage, status)
+        positions.append(status.index(marker))
+    assert positions == sorted(positions), status
+    stages, raw, invalid, finished = delivered_notices(status)
+    assert stages >= len(required) and raw >= 1 and invalid == 0 and finished == 1
+    assert 'NATIVE_LAST_FINISHED ' + str(source) in status, 'Actual completion filename was changed by diagnostics'
+    # No new product-side status reports are created: only the existing modern
+    # JPEG report for this one input belongs to the chosen log directory.
+    assert [p.name for p in logs.rglob('*') if p.is_file()] == ['all_stages.bin_report.txt']
+    assert not list(output.rglob('*.csv'))
+    # Many fast files must not receive 10+ forced stage messages per input.
+    small_inputs = root / 'small_inputs'
+    small_inputs.mkdir()
+    sample = fixture_images()['jpeg']
+    for index in range(48):
+        (small_inputs / ('small_%03d.bin' % index)).write_bytes(sample)
+    started = time.perf_counter()
+    _, _, small_status = invoke(candidate, small_inputs, root / 'small', formats='JPG', workers=2)
+    elapsed = time.perf_counter() - started
+    small_stages, _, small_invalid, small_finished = delivered_notices(small_status)
+    assert small_invalid == 0 and small_finished >= 1
+    assert small_stages <= int(elapsed / 0.15) + 3, (small_stages, elapsed, small_status)
+    assert 'NATIVE_LAST_FINISHED Stage:' not in small_status
+    return {'status': 'PASS', 'delivered_major_stages': required, 'raw_progress_notices': raw,
+            'small_inputs': 48, 'small_status_notices': small_stages, 'small_elapsed_seconds': elapsed,
+            'scope': 'real window-queue delivery; stage-first/nonfinished/nondiagnostic, original completion path, bounded small-file status rate'}
+
+
+def native_raw_inbounds_sparse(candidate, root):
+    from RawBoundedTraversalRegression import fanout_raw, steady_half_full_raw, raf_raw, cr3_raw
+    root.mkdir()
+    inputs = root / 'inputs'
+    inputs.mkdir()
+    source = inputs / 'raw_inbounds_4_5g.bin'
+    # The exact same 0x70000000 values rejected as outside-EOF in the small
+    # stress file are valid addresses here. They resolve to zero-entry IFDs.
+    noise = fanout_raw(4096, mode='outside')
+    steady = steady_half_full_raw()
+    raf, cr3 = raf_raw(), cr3_raw()
+    logical = (1 << 32) + (1 << 29)
+    spans = [(0, noise), (2 * 1024 * 1024, steady),
+             ((1 << 32) + 65536, raf), ((1 << 32) + 131072, cr3),
+             (logical - 1, b'\0')]
+    allocated = write_windows_sparse(source, spans)
+    assert source.stat().st_size == logical
+    for value in (0x70000000, 0x70000000 + 4095):
+        assert value + 18 < logical
+    metrics = {}
+    output, _, status = invoke(candidate, inputs, root / 'candidate', formats='ORF,RAF,CR3',
+                                memory_metrics=metrics, private_limit=384 * 1024 * 1024, timeout=300)
+    expected = Counter((kind, digest(data)) for kind, data in
+                       [('ORF', noise), ('ORF', steady), ('RAF', raf), ('CR3', cr3)])
+    files = originals(output)
+    assert len(files) == 4, files
+    assert Counter((p.relative_to(output).parts[0], digest(p.read_bytes())) for p in files) == expected
+    for offset, payload in spans[:-1]:
+        with source.open('rb') as handle:
+            handle.seek(offset)
+            assert handle.read(len(payload)) == payload
+    stages, raw, invalid, finished = delivered_notices(status)
+    assert stages > 0 and raw >= 1 and invalid == 0 and finished == 1, status
+    assert re.search(r'Stage: RAW .*candidate@\d+', status), status
+    assert 'NATIVE_LAST_FINISHED ' + str(source) in status
+    return {'status': 'PASS', 'logical_bytes': logical, 'allocated_bytes': allocated,
+            'originals': 4, 'in_bounds_noise_targets': 4096, 'steady_queue': 2048,
+            'replacement_chain': 2048, 'raw_progress_notices': raw, 'memory': metrics,
+            'scope': 'real RAW-only MFC Batch with >4GiB IN-BOUNDS links, steady queued replacements and valid RAWs beyond 4GiB; no baseline huge run'}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--reference-exe', type=Path, required=True)
@@ -445,6 +539,8 @@ def main():
             ('native_wic_batch', lambda: wic_batch(args.reference_exe, args.candidate_exe, root / 'wic')),
             ('native_large_sparse', lambda: large_sparse_batch(args.candidate_exe, root / 'large_sparse')),
             ('native_raw_bounded', lambda: raw_bounded_batch(args.candidate_exe, root / 'raw_bounded')),
+            ('native_stage_progress', lambda: native_stage_progress(args.candidate_exe, root / 'stage_progress')),
+            ('native_raw_inbounds_sparse', lambda: native_raw_inbounds_sparse(args.candidate_exe, root / 'raw_inbounds')),
         ]
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2), encoding='utf-8')

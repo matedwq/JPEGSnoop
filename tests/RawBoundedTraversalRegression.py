@@ -148,6 +148,25 @@ def fanout_raw(count, *, mode='valid', big=False, overlapping=False):
                      kind='NEF' if big else 'ORF')
 
 
+def steady_half_full_raw(pending=2048, chain=2048):
+    """A real RAW graph keeps queued at half its first spilled hash capacity.
+
+    Pop one pending job and follow a fresh NextIFD: this replaces one key at
+    every step while the other pending jobs remain untouched. The old 59b2
+    disk policy rebuilt the complete same-sized table on every replacement.
+    """
+    assert pending >= 2 and pending & (pending - 1) == 0 and chain >= 1
+    tags, vendor = node_tags('ORF')
+    tags.append((330, 4, pending, ('data', 'subifds', 0)))
+    nodes = [{'tags': tags}] + [{'tags': [(65000, 4, 1, i)]}
+                               for i in range(pending + chain)]
+    nodes[pending]['next'] = ('node', pending + 1)
+    for index in range(pending + 1, pending + chain):
+        nodes[index]['next'] = ('node', index + 1)
+    return graph_raw(nodes, {'vendor': vendor,
+                            'subifds': [('node', i) for i in range(1, pending + 1)]})
+
+
 def semantic_cases():
     cases = []
     for kind in ALL_RAW:
@@ -160,6 +179,7 @@ def semantic_cases():
               ('inside_invalid_fanout', fanout_raw(257, mode='inside'), False)]
     same = simple_raw('ORF')
     cases.append(('duplicate_offsets', same + b'GAP' + same + b'END' + raf_raw(), True))
+    cases.append(('steady_half_full_queue', steady_half_full_raw(), True))
     tags, vendor = node_tags('ORF')
     tags += [(330, 4, 2, ('data', 'subifds', i * 4)) for i in range(256)]
     nodes = [{'tags': tags}] + [{'tags': [(65000, 4, 1, i)]} for i in range(257)]

@@ -84,6 +84,61 @@ static void DescriptorCases() {
     assert(set.Insert(9, 8, 7));
 }
 
+struct ProgressProbe {
+    std::uint64_t calls = 0, readBytes = 0, writeBytes = 0, rehashes = 0;
+    static void Observe(void* context, const StorageActivity& activity) {
+        ProgressProbe& probe = *static_cast<ProgressProbe*>(context);
+        assert(activity.stage && activity.done <= activity.total);
+        assert(activity.metrics.readBytes >= probe.readBytes);
+        assert(activity.metrics.writeBytes >= probe.writeBytes);
+        assert(activity.metrics.rehashes >= probe.rehashes);
+        ++probe.calls;
+        probe.readBytes = activity.metrics.readBytes;
+        probe.writeBytes = activity.metrics.writeBytes;
+        probe.rehashes = activity.metrics.rehashes;
+    }
+};
+
+static void SteadyQueueCases() {
+    OffsetMap queue(1);
+    ProgressProbe probe;
+    queue.SetProgressObserver(&ProgressProbe::Observe, &probe);
+    // The first disk table has 64 slots. Fill exactly half of them, then
+    // maintain that live population while replacing queued targets.
+    for (std::uint64_t i = 0; i < 32; ++i) queue.Put(i, i + 700);
+    const StorageMetrics before = queue.Metrics();
+    constexpr std::uint64_t replacements = 512;
+    for (std::uint64_t i = 0; i < replacements; ++i) {
+        assert(queue.Erase(i));
+        queue.Put(i + 32, i + 732);
+        assert(queue.Size() == 32);
+        std::uint64_t value;
+        assert(!queue.Find(i, value));
+        assert(queue.Find(i + 32, value) && value == i + 732);
+    }
+    for (std::uint64_t i = replacements; i < replacements + 32; ++i) {
+        std::uint64_t value;
+        assert(queue.Find(i, value) && value == i + 700);
+    }
+    const StorageMetrics after = queue.Metrics();
+    // Regression: the old half-full policy rebuilt the entire table 512 times.
+    // Assert work, not timing; a slow disk must not change this result.
+    assert(after.rehashes - before.rehashes <= 1 + replacements / 16);
+    assert(after.writeBytes - before.writeBytes < 256 * 1024);
+    assert(after.readBytes > before.readBytes && probe.calls > 0);
+
+    const StorageMetrics saved = queue.Metrics();
+    queue.Clear();
+    assert(queue.Metrics().writeBytes == saved.writeBytes);
+    // Failure of optional UI reporting cannot truncate graph traversal.
+    queue.SetProgressObserver([](void*, const StorageActivity&) {
+        throw std::runtime_error("Injected observer failure");
+    }, nullptr);
+    for (std::uint64_t i = 0; i < 100; ++i) queue.Put(i, i * 3);
+    std::uint64_t value;
+    assert(queue.Find(99, value) && value == 297);
+}
+
 static void StackCases() {
     SpillStack<Follow> stack(2 * sizeof(Follow));
     assert(stack.Push({1, 0, 0, false}) == 0);
@@ -218,7 +273,7 @@ static void LongTemporaryDirectory() {
 #endif
 
 int main() {
-    MapCases(); DescriptorCases(); StackCases(); FaultCases(); WideOffsets();
+    MapCases(); DescriptorCases(); SteadyQueueCases(); StackCases(); FaultCases(); WideOffsets();
 #ifdef _WIN32
     LongTemporaryDirectory();
 #endif

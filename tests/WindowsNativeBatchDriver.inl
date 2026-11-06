@@ -5,6 +5,8 @@ struct NativeBatchNotices {
     FILE* log = nullptr;
     bool completed = false;
     bool success = false;
+    unsigned stageNotices = 0, rawProgressNotices = 0, invalidStageNotices = 0, finishedNotices = 0;
+    CString lastFinished;
 };
 
 void NativeBatchLog(FILE* log, const CString& value)
@@ -25,6 +27,18 @@ LRESULT CALLBACK NativeBatchWindow(HWND window, UINT message, WPARAM wp, LPARAM 
         ::GetWindowLongPtr(window, GWLP_USERDATA));
     if (state && message == WM_JPEGSNOOP_BATCH_PROGRESS) {
         std::unique_ptr<CBatchProgressNotice> notice(reinterpret_cast<CBatchProgressNotice*>(lp));
+        // Inspect actual messages delivered through the Win32 window queue.
+        // These checks use the common old/new notice type, so the same test
+        // driver continues compiling against frozen production references.
+        if (notice->filename.Left(7) == _T("Stage: ")) {
+            ++state->stageNotices;
+            if (notice->finishedFile || notice->diagnostic) ++state->invalidStageNotices;
+            if (notice->filename.Left(11) == _T("Stage: RAW ")) ++state->rawProgressNotices;
+        }
+        if (notice->finishedFile) {
+            ++state->finishedNotices;
+            state->lastFinished = notice->filename;
+        }
         NativeBatchLog(state->log, notice->filename);
         return 0;
     }
@@ -86,8 +100,13 @@ int RunNativeBatchHarness(int argc, wchar_t** argv)
         ::TranslateMessage(&message);
         ::DispatchMessage(&message);
     }
+    CString delivered;
+    delivered.Format(_T("NATIVE_NOTICES stages=%u raw_progress=%u invalid_stage=%u finished=%u"),
+        state.stageNotices, state.rawProgressNotices, state.invalidStageNotices, state.finishedNotices);
+    NativeBatchLog(state.log, delivered);
+    NativeBatchLog(state.log, _T("NATIVE_LAST_FINISHED ") + state.lastFinished);
     ::DestroyWindow(window);
     const bool flushed = std::fflush(state.log) == 0;
     const bool closed = std::fclose(state.log) == 0;
-    return state.completed && state.success && flushed && closed ? 0 : 97;
+    return state.completed && state.success && !state.invalidStageNotices && flushed && closed ? 0 : 97;
 }

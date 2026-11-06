@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b3
+
+Traversal performance and Batch progress follow-up. This version fixes repeated disk hash-table rebuilds at the half-capacity boundary and adds on-screen stage/RAW progress diagnostics. Exact traversal and source-byte exports are retained; pixel decoding is unchanged and no overlapping-candidate cache is added. The default inclusive **2048 bytes–200 MiB** export range, worker settings, report/log settings and `OutputLogDirectory` remain unchanged.
+
+Current Windows build and regression results are published in [GitHub Actions for release/1.8.6.5.9b3](https://github.com/matedwq/JPEGSnoop/actions?query=branch%3Arelease%2F1.8.6.5.9b3). The user supplied a report; the main source of approximately **4.5 GiB was not provided or tested**, so this version does not establish its output parity, runtime or peak memory. See [CHANGES_1.8.6.5.9b3_RU.md](CHANGES_1.8.6.5.9b3_RU.md) for the fix and verification scope.
+
+The b2 and earlier release notes are retained below.
+
 # JPEGsnoop Modern 1.8.6.5.9b2
 
 RAW recovery follow-up test build. The changes target selection of compatible RAW parsers before Parse and bounded memory for RAW metadata traversal, with exact disk-backed continuation rather than dropping later candidates. The inclusive default export range remains **2048 bytes–200 MiB**; Batch stage order, worker settings and report/log defaults are unchanged.

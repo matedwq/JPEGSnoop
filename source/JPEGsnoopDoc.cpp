@@ -640,15 +640,15 @@ void BuildBatchDirectoryPath(const CString& outputFile)
 void PostBatchProgress(HWND window, unsigned current, unsigned total,
 	const CString& file, bool finishedFile, bool diagnostic = false)
 {
-	CBatchProgressNotice* notice = new CBatchProgressNotice;
+	std::unique_ptr<CBatchProgressNotice> notice(new CBatchProgressNotice);
 	notice->current = current;
 	notice->total = total;
 	notice->finishedFile = finishedFile;
 	notice->diagnostic = diagnostic;
 	notice->filename = file;
-	if (!::PostMessage(window, WM_JPEGSNOOP_BATCH_PROGRESS, 0,
-		reinterpret_cast<LPARAM>(notice)))
-		delete notice;
+	if (::PostMessage(window, WM_JPEGSNOOP_BATCH_PROGRESS, 0,
+		reinterpret_cast<LPARAM>(notice.get())))
+		notice.release();
 }
 
 struct BatchPool
@@ -679,6 +679,7 @@ struct BatchPool
 	std::atomic<std::uint64_t> otherSizeSkipped;
 	std::atomic<std::uint64_t> repairedSizeSkipped;
 	std::atomic<DWORD> lastNotice;
+	std::atomic<DWORD> lastStageNotice;
 	std::atomic<unsigned> integrityChecked;
 	std::atomic<unsigned> integrityPassed;
 	std::atomic<unsigned> repairAttempted;
@@ -792,7 +793,7 @@ struct BatchPool
 		  unifiedBypasses(0),
 		  next(0), finished(0), failures(0),
 		  jpegSizeSkippedModern(0), jpegSizeSkippedLegacy(0),
-		  otherSizeSkipped(0), repairedSizeSkipped(0), lastNotice(0),
+		  otherSizeSkipped(0), repairedSizeSkipped(0), lastNotice(0), lastStageNotice(0),
 		  integrityChecked(0), integrityPassed(0), repairAttempted(0),
 		  repairSaved(0), repairRejected(0), integrityReport(NULL),
 		  recoveryReport(NULL), performanceReport(NULL), manifestReport(NULL),
@@ -1792,14 +1793,87 @@ void InspectAndRepair(BatchPool& pool,
 }
 
 void PostBatchThrottled(BatchPool& pool, unsigned current, const CString& file,
-	bool completed)
+	bool completed, bool stageTransition = false, bool statusOnly = false)
 {
 	const DWORD now = ::GetTickCount();
-	DWORD previous = pool.lastNotice.load();
-	if (current == pool.total || now - previous >= 150) {
-		if (current == pool.total || pool.lastNotice.compare_exchange_strong(previous, now))
+	std::atomic<DWORD>& clock = statusOnly ? pool.lastStageNotice : pool.lastNotice;
+	DWORD previous = clock.load();
+	if (stageTransition || current == pool.total || now - previous >= 150) {
+		if (stageTransition) clock.store(now);
+		if (stageTransition || current == pool.total || clock.compare_exchange_strong(previous, now))
 			PostBatchProgress(pool.job.notifyWindow, current, pool.total, file, completed);
 	}
+}
+
+// Status-only notices never become file-completion events or output reports.
+// Large inputs force finite major-stage transitions, so a preceding quick phase
+// cannot hide the next long phase. Small-file batches retain a bounded status
+// rate. Their separate clock does not suppress existing completion notices.
+void PostBatchStage(BatchPool& pool, const CString& file, LPCTSTR stage, std::uint64_t inputBytes)
+{
+    try {
+        const bool force = inputBytes >= 64ULL * 1024 * 1024;
+        if (!force && ::GetTickCount() - pool.lastStageNotice.load() < 150) return;
+        const CString label = _T("Stage: ") + CString(stage) + _T(" | ") +
+            CString(PathFindFileName(static_cast<LPCTSTR>(file)));
+        PostBatchThrottled(pool, pool.finished.load(), label, false, force, true);
+    } catch (CException* error) {
+        error->Delete();
+    } catch (...) {
+        // Diagnostic allocation/transport failure cannot interrupt recovery.
+    }
+}
+
+struct RawBatchProgressContext {
+    BatchPool* pool;
+    const CString* file;
+    bool forceFirst;
+    bool sentAny;
+};
+
+void ReportRawBatchProgress(const modernraw::Progress& progress, void* opaque)
+{
+    try {
+        RawBatchProgressContext& context = *static_cast<RawBatchProgressContext*>(opaque);
+        const bool force = context.forceFirst && !context.sentAny;
+        if (!force && ::GetTickCount() - context.pool->lastStageNotice.load() < 150) return;
+        CString detail;
+        const char* stage = progress.stage ? progress.stage : "";
+        if (std::strncmp(stage, "scratch-", 8) == 0) {
+            detail.Format(_T("Stage: RAW %hs work=%I64u/%I64u rehash=%I64u tempIO=%I64u/%I64uMiB"),
+                stage, static_cast<unsigned __int64>(progress.scratchDone),
+                static_cast<unsigned __int64>(progress.scratchTotal),
+                static_cast<unsigned __int64>(progress.scratchRehashes),
+                static_cast<unsigned __int64>(progress.scratchReadBytes / (1024 * 1024)),
+                static_cast<unsigned __int64>(progress.scratchWriteBytes / (1024 * 1024)));
+        } else if (std::strcmp(stage, "subifds") == 0) {
+            detail.Format(_T("Stage: RAW %hs array=%I64u/%I64u pending=%I64u visited=%I64u IFD=%I64u"),
+                stage, static_cast<unsigned __int64>(progress.arrayIndex),
+                static_cast<unsigned __int64>(progress.arrayCount),
+                static_cast<unsigned __int64>(progress.pending), static_cast<unsigned __int64>(progress.visited),
+                static_cast<unsigned __int64>(progress.ifdOffset));
+        } else if (progress.candidateActive || std::strcmp(stage, "candidate-leave") == 0) {
+            detail.Format(_T("Stage: RAW %hs IFD=%I64u entry=%I64u/%I64u pending=%I64u visited=%I64u"),
+                stage, static_cast<unsigned __int64>(progress.ifdOffset),
+                static_cast<unsigned __int64>(progress.entryIndex), static_cast<unsigned __int64>(progress.entryCount),
+                static_cast<unsigned __int64>(progress.pending), static_cast<unsigned __int64>(progress.visited));
+        } else {
+            detail.Format(_T("Stage: RAW %hs source=%I64u/%I64u"), stage,
+                static_cast<unsigned __int64>(progress.absoluteOffset),
+                static_cast<unsigned __int64>(progress.inputBytes));
+        }
+        CString candidate;
+        candidate.Format(_T(" | candidate@%I64u | "), static_cast<unsigned __int64>(progress.candidateOffset));
+        const CString label = detail + candidate +
+            CString(PathFindFileName(static_cast<LPCTSTR>(*context.file)));
+        context.sentAny = true;
+        PostBatchThrottled(*context.pool, context.pool->finished.load(), label, false, force, true);
+    } catch (CException* error) {
+        error->Delete();
+    } catch (...) {
+        // This adapter owns MFC exceptions; the portable parser need not know
+        // their pointer ownership convention, and recovery always continues.
+    }
 }
 
 // Every input is scanned, including TXT files containing report-like headers.
@@ -1917,6 +1991,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			const std::uint64_t exportLimitBytes = ExportLimitBytes(pool);
 			const std::uint64_t minExportBytes = ExportMinBytes(pool);
 			if (pool.job.repairExisting) {
+				PostBatchStage(pool, file, _T("JPEG standalone repair"), measure.perf.inputBytes);
 				CString stem;
 				stem.Format(_T("%s\\JPG_RECOVERED\\%08u_%s.recovered.export"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -1954,6 +2029,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				measure.perf.inputBytes);
 			bool indexed = false;
 			if (attemptIndex) {
+					PostBatchStage(pool, file, _T("Signature index"), measure.perf.inputBytes);
 				modernjpeg::ScopedMilliseconds timer(measure.perf.indexMs);
 				indexed = TryRecoveryCall([&]() { return modernscan::ScanFile((LPCTSTR)file,
 					signatureIndex, signatureStats); }, signatureStats.error);
@@ -1999,6 +2075,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			std::vector<std::wstring> modernOutputs;
 			std::vector<CString> legacyOutputs;
 			if (pool.extractJpg) {
+					PostBatchStage(pool, file, _T("JPEG modern"), measure.perf.inputBytes);
 				{
 					modernjpeg::ScopedMilliseconds timer(measure.perf.modernMs);
 					if (!TryRecoveryCall([&]() { return modernjpeg::RecoverFile((LPCTSTR)file, (LPCTSTR)prefix,
@@ -2028,6 +2105,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				// Inspect the modern carver's outputs immediately, even if the
 				// subsequent legacy forensic decoder encounters a bad input.
 				if (pool.job.autoRepair) {
+						if (!modernOutputs.empty()) PostBatchStage(pool, file, _T("JPEG modern repair"), measure.perf.inputBytes);
 					for (std::size_t i = 0; i < modernOutputs.size(); ++i) {
 						const CString exported(modernOutputs[i].c_str());
 						ContinueRecoveryStage(pool, measure.perf, _T("JPEG repair"), [&]() { InspectAndRepair(pool, file, exported, measure.perf); });
@@ -2036,6 +2114,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			}
 
             if (pool.extractJpg) {
+                PostBatchStage(pool, file, _T("JPEG legacy"), measure.perf.inputBytes);
                 modernjpeg::ScopedMilliseconds timer(measure.perf.legacyMs);
                 const auto runLegacy = [&](std::uint64_t offset, std::uint64_t viewBytes) {
                     std::string failure;
@@ -2086,6 +2165,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
             }
 
 			if (pool.job.autoRepair) {
+					if (!legacyOutputs.empty()) PostBatchStage(pool, file, _T("JPEG legacy repair"), measure.perf.inputBytes);
 				for (std::size_t i = 0; i < legacyOutputs.size(); ++i) {
 					ContinueRecoveryStage(pool, measure.perf, _T("Legacy JPEG repair"), [&]() { InspectAndRepair(pool, file, legacyOutputs[i], measure.perf); });
 				}
@@ -2094,6 +2174,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			// after both original JPEG extractors have finished this input.
 			if ((pool.extractPng || pool.extractApng) &&
 				hasCandidates(modernscan::Family::Png)) {
+					PostBatchStage(pool, file, _T("PNG/APNG"), measure.perf.inputBytes);
 				CString pngPrefix;
 				pngPrefix.Format(_T("%s\\PNG\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -2128,6 +2209,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			// WebP is a separate RIFF scanner. Do not route it through either
 			// JPEG decoder, and preserve its original file bytes and naming.
 			if (pool.extractWebp && hasCandidates(modernscan::Family::Webp)) {
+					PostBatchStage(pool, file, _T("WebP"), measure.perf.inputBytes);
 				CString webpPrefix;
 				webpPrefix.Format(_T("%s\\WEBP\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -2159,6 +2241,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			// images embedded inside disk dumps and arbitrary input files.
 			if ((pool.extractTiff || pool.extractDng) &&
 				hasCandidates(modernscan::Family::Tiff)) {
+					PostBatchStage(pool, file, _T("TIFF/DNG"), measure.perf.inputBytes);
 				CString tiffPrefix, dngPrefix;
 				tiffPrefix.Format(_T("%s\\TIFF\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -2199,6 +2282,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			// single-image splitting and no replacement of any older decoder.
 			if (!pool.rawFormats.empty() &&
 				hasCandidates(modernscan::Family::Raw)) {
+					PostBatchStage(pool, file, _T("Camera RAW"), measure.perf.inputBytes);
 				CString rawPrefix;
 				rawPrefix.Format(_T("%s\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -2211,12 +2295,13 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				}
 				modernraw::Statistics rawStats;
 				std::vector<modernraw::Recovered> rawOutputs;
+					RawBatchProgressContext rawProgress = { &pool, &file, measure.perf.inputBytes >= 64ULL * 1024 * 1024, false };
 				{
 				modernjpeg::ScopedMilliseconds timer(measure.perf.rawMs);
 				if (!TryRecoveryCall([&]() { return modernraw::CarveFile((LPCTSTR)file, (LPCTSTR)rawPrefix,
 					std::wstring(), pool.rawFormats, pool.job.autoRepair,
 					rawStats, &rawOutputs, signatureHints, exportLimitBytes,
-					minExportBytes); }, rawStats.error)) {
+						minExportBytes, &ReportRawBatchProgress, &rawProgress); }, rawStats.error)) {
 					MarkBatchFileError(measure.perf, _T("Camera RAW"),
 						CString(rawStats.error.c_str()));
 					++pool.failures;
@@ -2235,6 +2320,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			// HEIC/HEIF/AVIF share one ISO BMFF scan with TXT output disabled.
 			if (!pool.heifFormats.empty() &&
 				hasCandidates(modernscan::Family::Heif)) {
+					PostBatchStage(pool, file, _T("HEIC/HEIF/AVIF"), measure.perf.inputBytes);
 				CString heifPrefix;
 				heifPrefix.Format(_T("%s\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -2271,6 +2357,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 			// The existing JPEG/PNG/WebP/TIFF/RAW/HEIF paths are unchanged.
 			if (!pool.extraFormats.empty() &&
 				hasCandidates(modernscan::Family::Extra)) {
+					PostBatchStage(pool, file, _T("Extra images"), measure.perf.inputBytes);
 				CString extraPrefix;
 				extraPrefix.Format(_T("%s\\%08u_%s"),
 					(LPCTSTR)pool.job.extractDirectory, index,
@@ -2487,6 +2574,7 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 		const double catalogMs = modernjpeg::ElapsedMilliseconds(catalogStart);
 		BatchPool pool(*job, core);
 		pool.lastNotice = ::GetTickCount() - 200;
+		pool.lastStageNotice = ::GetTickCount() - 200;
 		CString formats = _T(",") + job->formats + _T(",");
 		formats.MakeUpper();
 		pool.extractJpg = job->formats == _T("*") ||

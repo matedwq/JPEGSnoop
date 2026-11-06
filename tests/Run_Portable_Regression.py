@@ -77,6 +77,8 @@ UNITS['legacy_large_input'] = ['tests/LegacyLargeInputSmoke.cpp']
 UNITS['legacy_thumbnail_bounds'] = ['tests/LegacyThumbnailBoundsSmoke.cpp']
 UNITS['safe_export_recovery_regression'] = ['tests/SafeExportRecoveryRegression.cpp']
 UNITS['recovery_traversal_store'] = ['tests/RecoveryTraversalStoreRegression.cpp']
+UNITS['raw_progress_regression'] = ['source/CameraRawRecovery.cpp', 'source/UnifiedSignatureScanner.cpp',
+                                    'tests/RawProgressRegression.cpp']
 UNITS['raw_bounded'] = ['source/CameraRawRecovery.cpp', 'source/UnifiedSignatureScanner.cpp',
                         'tests/RawBoundedTraversalCli.cpp']
 UNITS['raw_bounded_tiny'] = UNITS['raw_bounded']
@@ -138,6 +140,7 @@ tasks.append(('legacy_large_input', 'C++ runtime', [str(BIN / 'legacy_large_inpu
 tasks.append(('legacy_thumbnail_bounds', 'C++ runtime', [str(BIN / 'legacy_thumbnail_bounds')]))
 tasks.append(('safe_export_recovery_regression', 'C++ runtime', [str(BIN / 'safe_export_recovery_regression')]))
 tasks.append(('recovery_traversal_store', 'C++ runtime', [str(BIN / 'recovery_traversal_store')]))
+tasks.append(('raw_progress_regression', 'C++ runtime', [str(BIN / 'raw_progress_regression')]))
 raw_bounded_command = [sys.executable, str(ROOT / 'tests/RawBoundedTraversalRegression.py'),
     str(BIN / 'raw_bounded'), '--tiny-cli', str(BIN / 'raw_bounded_tiny'),
     '--fault-cli', str(BIN / 'raw_bounded_fault'), '--report', str(BIN / 'raw_bounded_traversal.json')]

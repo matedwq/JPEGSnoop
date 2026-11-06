@@ -31,9 +31,17 @@ if ($hasBaseline) { Build-Raw 'raw_bounded_baseline' $BaselineSourceRoot }
     "/Fe$(Join-Path $bin 'recovery_traversal_store.exe')" `
     (Join-Path $root 'tests\RecoveryTraversalStoreRegression.cpp')
 if ($LASTEXITCODE -ne 0) { throw 'Exact traversal storage compilation failed' }
+& cl.exe /nologo /EHsc /std:c++17 /O2 /W3 "/I$root\source" "/Fo$bin\" `
+    "/Fe$(Join-Path $bin 'raw_progress_regression.exe')" `
+    (Join-Path $root 'source\CameraRawRecovery.cpp') `
+    (Join-Path $root 'source\UnifiedSignatureScanner.cpp') `
+    (Join-Path $root 'tests\RawProgressRegression.cpp')
+if ($LASTEXITCODE -ne 0) { throw 'RAW callback regression compilation failed' }
 $failures = [System.Collections.Generic.List[string]]::new()
 & (Join-Path $bin 'recovery_traversal_store.exe')
 if ($LASTEXITCODE -ne 0) { $failures.Add('Exact traversal storage runtime') }
+& (Join-Path $bin 'raw_progress_regression.exe')
+if ($LASTEXITCODE -ne 0) { $failures.Add('RAW callback null/observe/throw byte and metadata parity') }
 $rawArguments = @((Join-Path $root 'tests\RawBoundedTraversalRegression.py'),
     (Join-Path $bin 'raw_bounded.exe'),
     '--tiny-cli', (Join-Path $bin 'raw_bounded_tiny.exe'),

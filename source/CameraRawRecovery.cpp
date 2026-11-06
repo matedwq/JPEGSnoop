@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -135,6 +136,125 @@ struct Follow {
     bool next;
 };
 
+class ProgressReporter {
+    ProgressCallback callback_;
+    void* context_;
+    std::uint64_t inputBytes_;
+    Progress state_;
+    RecoveryTraversal::StorageMetrics completed_;
+    RecoveryTraversal::StorageMetrics live_[4];
+    std::chrono::steady_clock::time_point last_;
+
+    static std::uint64_t Add(std::uint64_t left, std::uint64_t right) noexcept {
+        const auto maximum = (std::numeric_limits<std::uint64_t>::max)();
+        return right > maximum - left ? maximum : left + right;
+    }
+    void Totals() noexcept {
+        state_.scratchReadBytes = completed_.readBytes;
+        state_.scratchWriteBytes = completed_.writeBytes;
+        state_.scratchRehashes = completed_.rehashes;
+        for (const auto& metrics : live_) {
+            state_.scratchReadBytes = Add(state_.scratchReadBytes, metrics.readBytes);
+            state_.scratchWriteBytes = Add(state_.scratchWriteBytes, metrics.writeBytes);
+            state_.scratchRehashes = Add(state_.scratchRehashes, metrics.rehashes);
+        }
+    }
+public:
+    ProgressReporter(ProgressCallback callback, void* context, std::uint64_t bytes) :
+        callback_(callback), context_(context), inputBytes_(bytes), completed_(), live_(), last_() {
+        state_.inputBytes = bytes;
+    }
+    Progress& State() noexcept { return state_; }
+    void Pulse(bool immediate = false) noexcept {
+        if (!callback_) return;
+        try {
+            const auto now = std::chrono::steady_clock::now();
+            if (!immediate && now - last_ < std::chrono::seconds(1)) return;
+            last_ = now;
+            const Progress snapshot = state_;
+            callback_(snapshot, context_);
+        } catch (...) {
+            // Reporting is observational: even a broken callback must not
+            // change traversal, outputs, limits, or the final recovery status.
+        }
+    }
+    void BeginCandidate(std::uint64_t offset) noexcept {
+        state_ = Progress();
+        state_.inputBytes = inputBytes_;
+        state_.candidateOffset = offset;
+        state_.absoluteOffset = offset;
+        state_.candidateActive = true;
+        state_.stage = "candidate-enter";
+        Totals();
+        Pulse(true);
+    }
+    void EndCandidate() noexcept {
+        state_.candidateActive = false;
+        state_.stage = "candidate-leave";
+        Totals();
+        Pulse(true);
+    }
+    void SetMetrics(unsigned slot, const RecoveryTraversal::StorageMetrics& metrics) noexcept {
+        live_[slot] = metrics;
+        Totals();
+    }
+    void Retire(unsigned slot) noexcept {
+        completed_.readBytes = Add(completed_.readBytes, live_[slot].readBytes);
+        completed_.writeBytes = Add(completed_.writeBytes, live_[slot].writeBytes);
+        completed_.rehashes = Add(completed_.rehashes, live_[slot].rehashes);
+        live_[slot] = RecoveryTraversal::StorageMetrics();
+        Totals();
+    }
+    void Storage(unsigned slot, const RecoveryTraversal::StorageActivity& activity) noexcept {
+        SetMetrics(slot, activity.metrics);
+        state_.stage = activity.stage;
+        state_.scratchDone = activity.done;
+        state_.scratchTotal = activity.total;
+        // The helper emits immediate begin/end events, but GUI heartbeats
+        // still share this one-second gate across every store and parser loop.
+        Pulse();
+    }
+};
+
+template <typename Store>
+class StorageProgressWatch {
+    Store& store_;
+    ProgressReporter* reporter_;
+    unsigned slot_;
+    static void Notify(void* context, const RecoveryTraversal::StorageActivity& activity) noexcept {
+        auto* self = static_cast<StorageProgressWatch*>(context);
+        self->reporter_->Storage(self->slot_, activity);
+    }
+public:
+    StorageProgressWatch(Store& store, ProgressReporter* reporter, unsigned slot) :
+        store_(store), reporter_(reporter), slot_(slot) {
+        if (reporter_) {
+            reporter_->SetMetrics(slot_, store_.Metrics());
+            store_.SetProgressObserver(&Notify, this);
+        }
+    }
+    ~StorageProgressWatch() noexcept {
+        if (!reporter_) return;
+        try {
+            store_.SetProgressObserver(nullptr, nullptr);
+            Sync();
+            reporter_->Retire(slot_);
+        } catch (...) {}
+    }
+    void Sync() noexcept {
+        if (!reporter_) return;
+        try { reporter_->SetMetrics(slot_, store_.Metrics()); } catch (...) {}
+    }
+};
+
+class CandidateProgressScope {
+    ProgressReporter* reporter_;
+public:
+    CandidateProgressScope(ProgressReporter* reporter, std::uint64_t offset) noexcept :
+        reporter_(reporter) { if (reporter_) reporter_->BeginCandidate(offset); }
+    ~CandidateProgressScope() noexcept { if (reporter_) reporter_->EndCandidate(); }
+};
+
 void Reference(Inspection& result, std::uint64_t& end,
                std::uint64_t off, std::uint64_t bytes, std::uint64_t limit)
 {
@@ -159,7 +279,8 @@ bool Array(const Reader& r, const unsigned char* e, unsigned type,
 
 void Segments(Inspection& result, std::uint64_t& end,
     const IntegralArray& offsets, const IntegralArray& lengths,
-    std::uint64_t limit, bool legacyBounds = false)
+    std::uint64_t limit, bool legacyBounds = false,
+    ProgressReporter* progress = nullptr, std::uint64_t sourceStart = 0)
 {
     if (!offsets.Size() && !lengths.Size()) return;
     if (!offsets.Size() || offsets.Size() != lengths.Size()) {
@@ -168,6 +289,15 @@ void Segments(Inspection& result, std::uint64_t& end,
     }
     const std::uint64_t count = std::min(offsets.Size(), lengths.Size());
     for (std::uint64_t i = 0; i < count; ++i) {
+        if (progress && i % 1024 == 0) {
+            auto& snapshot = progress->State();
+            snapshot.stage = "segments";
+            snapshot.arrayIndex = i;
+            snapshot.arrayCount = count;
+            if (!offsets.Inline())
+                snapshot.absoluteOffset = sourceStart + offsets.Offset() + i * offsets.Unit();
+            progress->Pulse();
+        }
         std::uint64_t offset = 0, length = 0;
         if (!offsets.Get(i, offset) || !lengths.Get(i, length)) {
             result.damaged = true;
@@ -178,6 +308,10 @@ void Segments(Inspection& result, std::uint64_t& end,
         Reference(result, end, offset, length, limit);
         result.hasRawData = true;
         ++result.segments;
+    }
+    if (progress) {
+        progress->State().arrayIndex = count;
+        progress->State().arrayCount = count;
     }
 }
 
@@ -216,10 +350,12 @@ std::string Identify(const std::string& make, bool cfa, unsigned compression)
     return std::string();
 }
 
-Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool legacyBounds = false)
+Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
+    bool legacyBounds = false, ProgressReporter* progress = nullptr)
 {
     Inspection r;
     r.sourceOffset = at;
+    if (progress) progress->State().legacySpan = legacyBounds;
     if (at > length || length - at < 8) return r;
     unsigned char h[16] = {};
     if (!Read(file, at, h, 8)) return r;
@@ -251,6 +387,9 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
     };
     RecoveryTraversal::SpillStack<Follow> pending;
     RecoveryTraversal::OffsetMap queued, visited;
+    StorageProgressWatch<RecoveryTraversal::SpillStack<Follow>> pendingProgress(pending, progress, 0);
+    StorageProgressWatch<RecoveryTraversal::OffsetMap> queuedProgress(queued, progress, 1);
+    StorageProgressWatch<RecoveryTraversal::OffsetMap> visitedProgress(visited, progress, 2);
     queued.Put(first, pending.Push({first, 0, 0, false}));
     if (cr2) {
         const std::uint64_t rawIfd = Num(h + 12, 4, little);
@@ -284,6 +423,18 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
             }
             continue;
         }
+        if (progress) {
+            pendingProgress.Sync(); queuedProgress.Sync(); visitedProgress.Sync();
+            auto& snapshot = progress->State();
+            snapshot.stage = "ifd";
+            snapshot.ifdOffset = at + job.at;
+            snapshot.absoluteOffset = at + job.at;
+            snapshot.entryIndex = snapshot.entryCount = 0;
+            snapshot.arrayIndex = snapshot.arrayCount = 0;
+            snapshot.visited = visited.Size();
+            snapshot.pending = pending.Size();
+            progress->Pulse();
+        }
         unsigned char countRaw[8] = {};
         const bool countRead = reader.Get(job.at, countRaw, countSize);
         const std::uint64_t entries = countRead ? reader.Value(countRaw, countSize) : 0;
@@ -305,8 +456,19 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
         Reference(r, end, job.at, countSize + size, reader.limit);
         IntegralArray strips, stripSize, tiles, tileSize;
         RecoveryTraversal::DescriptorSet followedArrays;
+        StorageProgressWatch<RecoveryTraversal::DescriptorSet> arraysProgress(followedArrays, progress, 3);
         std::uint64_t jpegOffset = 0, jpegSize = 0, rw2Offset = 0;
         for (std::uint64_t i = 0; i < entries; ++i) {
+            if (progress && i % 256 == 0) {
+                pendingProgress.Sync(); queuedProgress.Sync(); visitedProgress.Sync(); arraysProgress.Sync();
+                auto& snapshot = progress->State();
+                snapshot.stage = "entries";
+                snapshot.entryIndex = i; snapshot.entryCount = entries;
+                snapshot.arrayIndex = snapshot.arrayCount = 0;
+                snapshot.absoluteOffset = at + job.at + countSize + i * entrySize;
+                snapshot.visited = visited.Size(); snapshot.pending = pending.Size();
+                progress->Pulse();
+            }
             const unsigned char* e = table.Get(i);
             if (!e) { r.damaged = true; break; }
             const unsigned tag = static_cast<unsigned>(reader.Value(e, 2));
@@ -364,6 +526,18 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
                     if (!values.Inline() && !followedArrays.Insert(
                         values.Offset(), values.Size(), values.Unit())) continue;
                     for (std::uint64_t j = 0; j < values.Size(); ++j) {
+                        if (progress && j % 1024 == 0) {
+                            pendingProgress.Sync(); queuedProgress.Sync(); visitedProgress.Sync(); arraysProgress.Sync();
+                            auto& snapshot = progress->State();
+                            snapshot.stage = "subifds";
+                            snapshot.entryIndex = i; snapshot.entryCount = entries;
+                            snapshot.arrayIndex = j; snapshot.arrayCount = values.Size();
+                            snapshot.absoluteOffset = values.Inline() ?
+                                at + job.at + countSize + i * entrySize + (big ? 12u : 8u) :
+                                at + values.Offset() + j * values.Unit();
+                            snapshot.visited = visited.Size(); snapshot.pending = pending.Size();
+                            progress->Pulse();
+                        }
                         std::uint64_t v = 0;
                         if (!values.Get(j, v)) { r.damaged = true; break; }
                         if (v < header) continue; // Preserve the existing loose SubIFD policy.
@@ -374,8 +548,16 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
                         if (visited.Find(v, existing) || queued.Find(v, existing)) continue;
                         queued.Put(v, pending.Push({v, 0, 0, false}));
                     }
+                    if (progress) {
+                        progress->State().arrayIndex = values.Size();
+                        progress->State().arrayCount = values.Size();
+                    }
                 }
             }
+        }
+        if (progress) {
+            progress->State().entryIndex = entries;
+            progress->State().entryCount = entries;
         }
         // Some Panasonic RW2 files store the raw strip offset in tag 0x118
         // instead of the ordinary StripOffsets field (0x111).
@@ -386,13 +568,14 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
                 r.hasRawData = true;
                 ++r.segments;
             } else r.damaged = true;
-        } else Segments(r, end, strips, stripSize, reader.limit, legacyBounds);
-        Segments(r, end, tiles, tileSize, reader.limit, legacyBounds);
+        } else Segments(r, end, strips, stripSize, reader.limit, legacyBounds, progress, at);
+        Segments(r, end, tiles, tileSize, reader.limit, legacyBounds, progress, at);
         if (jpegOffset && jpegSize && jpegOffset < reader.limit) {
             Reference(r, end, jpegOffset, jpegSize, reader.limit);
             ++r.segments;
         }
         const std::uint64_t nextAt = job.at + countSize + entries * entrySize;
+        if (progress) progress->State().absoluteOffset = at + nextAt;
         unsigned char nextRaw[8] = {};
         if (!reader.Get(nextAt, nextRaw, pointerSize)) { r.damaged = true; continue; }
         const std::uint64_t next = reader.Value(nextRaw, pointerSize);
@@ -426,6 +609,11 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
                 }
             }
         }
+    }
+    if (progress) {
+        pendingProgress.Sync(); queuedProgress.Sync(); visitedProgress.Sync();
+        progress->State().visited = visited.Size();
+        progress->State().pending = pending.Size();
     }
     if (pending.Size() || unvisitedLegacyLink) r.damaged = true;
     if (isDng) return Inspection(); // The earlier DNG module owns these outputs.
@@ -500,7 +688,8 @@ bool BoxName(const unsigned char* b)
     return true;
 }
 
-Inspection ParseCr3(FILE* file, std::uint64_t at, std::uint64_t length, bool legacyBounds = false)
+Inspection ParseCr3(FILE* file, std::uint64_t at, std::uint64_t length,
+    bool legacyBounds = false, ProgressReporter* progress = nullptr)
 {
     Inspection r;
     r.sourceOffset = at;
@@ -516,6 +705,14 @@ Inspection ParseCr3(FILE* file, std::uint64_t at, std::uint64_t length, bool leg
     std::uint64_t end = 0;
     for (std::uint64_t boxes = 0; end + 8 <= reader.limit &&
         (!legacyBounds || boxes < 1000000); ++boxes) {
+        if (progress && boxes % 1024 == 0) {
+            auto& snapshot = progress->State();
+            snapshot.stage = "cr3-boxes";
+            snapshot.legacySpan = legacyBounds;
+            snapshot.entryIndex = boxes; snapshot.entryCount = 0;
+            snapshot.absoluteOffset = at + end;
+            progress->Pulse();
+        }
         unsigned char b[16] = {};
         if (!reader.Get(end, b, 8) || !BoxName(b + 4)) break;
         std::uint64_t size = Big32(b);
@@ -548,6 +745,10 @@ Inspection ParseCr3(FILE* file, std::uint64_t at, std::uint64_t length, bool leg
             break;
         }
         end += size;
+        if (progress) {
+            progress->State().entryIndex = boxes + 1;
+            progress->State().absoluteOffset = at + end;
+        }
     }
     if (!moov || !mdat || end <= ftyp) return Inspection();
     r.hasRawData = true;
@@ -614,7 +815,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& selectedFormats,
     bool /*deepCheck*/, Statistics& stats, std::vector<Recovered>* exported,
     const modernscan::Index* signatures, std::uint64_t maxExportBytes,
-    std::uint64_t minExportBytes)
+    std::uint64_t minExportBytes, ProgressCallback progressCallback, void* progressContext)
 {
     stats = Statistics();
     File scan = Open(input, L"rb"), probe = Open(input, L"rb");
@@ -634,6 +835,9 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring root = sep == std::wstring::npos ? L"." : outputPrefix.substr(0, sep);
     const std::wstring name = sep == std::wstring::npos ?
         outputPrefix : outputPrefix.substr(sep + 1);
+    ProgressReporter notifier(progressCallback, progressContext, stats.inputBytes);
+    ProgressReporter* progress = progressCallback ? &notifier : nullptr;
+    if (progress) progress->Pulse(true);
     const bool wantRaf = Enabled(selectedFormats, "RAF");
     const bool wantCr3 = Enabled(selectedFormats, "CR3");
     const bool wantTiffRaw = Enabled(selectedFormats, "NEF") ||
@@ -647,6 +851,12 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     };
     std::vector<unsigned char> window(kBlock + 31);
     for (std::uint64_t base = 0; base < stats.inputBytes; base += kBlock) {
+        if (progress) {
+            progress->State().stage = "scan";
+            progress->State().candidateActive = false;
+            progress->State().absoluteOffset = base;
+            progress->Pulse();
+        }
         if (signatures && !signatures->MayContain(modernscan::Family::Raw,
             base, std::min<std::uint64_t>(stats.inputBytes, base + kBlock)))
             continue;
@@ -678,11 +888,12 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
                 continue;
             }
             const std::uint64_t at = base + i;
+            CandidateProgressScope candidateProgress(progress, at);
             Inspection info;
             try {
                 info = isRaf ? ParseRaf(probe.get(), at, stats.inputBytes) :
-                    (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes) :
-                             ParseTiff(probe.get(), at, stats.inputBytes));
+                    (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes, false, progress) :
+                             ParseTiff(probe.get(), at, stats.inputBytes, false, progress));
             } catch (const std::exception& error) {
                 traversalFailure(at, error);
                 continue; // A failed candidate must not hide later images.
@@ -696,8 +907,8 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
                 Inspection legacy;
                 try {
                     legacy = isRaf ? ParseRaf(probe.get(), at, stats.inputBytes, true) :
-                        (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes, true) :
-                                 ParseTiff(probe.get(), at, stats.inputBytes, true));
+                        (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes, true, progress) :
+                                 ParseTiff(probe.get(), at, stats.inputBytes, true, progress));
                 } catch (const std::exception& error) {
                     traversalFailure(at, error);
                     continue;
@@ -769,6 +980,12 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
         static_cast<unsigned long long>(stats.partial));
     if (report && stats.skippedSize) std::fprintf(report.get(),
         "SkippedBySizeLimit=%llu\n", static_cast<unsigned long long>(stats.skippedSize));
+    if (progress) {
+        progress->State().stage = "scan-end";
+        progress->State().candidateActive = false;
+        progress->State().absoluteOffset = stats.inputBytes;
+        progress->Pulse(true);
+    }
     const bool reportOkay = !report || std::fflush(report.get()) == 0;
     return stats.traversalFailures == 0 && reportOkay;
 }

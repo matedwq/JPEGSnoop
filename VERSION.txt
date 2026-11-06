@@ -1,3 +1,13 @@
+1.8.6.5.9b3 x64 (2026-11-06) - RAW disk-table rehash fix and GUI stage heartbeat
+	- Stop repeated disk-table rebuilding after its occupancy reaches half capacity
+	- Surface current Batch stage and RAW traversal heartbeat through the GUI
+	- Keep pixels, export size defaults, configured workers, output/log directories and normal logs unchanged
+	- No overlapping read cache is introduced in this version
+	- Validation status follows GitHub Actions for branch release/1.8.6.5.9b3
+	- The 4.5-GiB input was not supplied; only its processing report was available
+
+// ==================================
+
 1.8.6.5.9b2 x64 (2026-11-06) - bounded RAW traversal and format-aware parser selection
 	- Choose compatible RAW parsers before Parse using the selected formats
 	- Continue RAW directory/extent traversal with bounded reads and exact source-byte exports

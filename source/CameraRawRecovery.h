@@ -57,6 +57,28 @@ struct RepairResult {
     std::wstring outputPath;
 };
 
+// Optional, fixed-size diagnostic snapshot. Offsets are absolute source
+// positions; entry/array indices count work processed in the current IFD.
+// Notifications are synchronous and must return promptly. Observer exceptions
+// are ignored and cannot cancel recovery or change recovered bytes.
+struct Progress {
+    const char* stage = "scan";
+    std::uint64_t inputBytes = 0;
+    std::uint64_t candidateOffset = 0;
+    std::uint64_t absoluteOffset = 0;
+    std::uint64_t ifdOffset = 0;
+    std::uint64_t entryIndex = 0, entryCount = 0;
+    std::uint64_t arrayIndex = 0, arrayCount = 0;
+    std::uint64_t visited = 0, pending = 0;
+    std::uint64_t scratchReadBytes = 0, scratchWriteBytes = 0;
+    std::uint64_t scratchRehashes = 0;
+    std::uint64_t scratchDone = 0, scratchTotal = 0;
+    bool candidateActive = false;
+    bool legacySpan = false;
+};
+
+using ProgressCallback = void (*)(const Progress&, void* context);
+
 // Extract selected types from any source byte stream using 64-bit offsets.
 // outputPrefix is <extraction-root>\\<source-number>_<source-name>.
 // The module creates no directories; the batch caller prepares format folders.
@@ -67,7 +89,8 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& selectedFormats,
     bool deepCheck, Statistics& stats, std::vector<Recovered>* exported,
     const modernscan::Index* signatures = nullptr,
-    std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
+    std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0,
+    ProgressCallback progress = nullptr, void* progressContext = nullptr);
 
 // WIC checks pixel decoding when a camera RAW codec is installed.
 // CODEC_UNAVAILABLE is distinct from an invalid file.
