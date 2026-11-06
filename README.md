@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b5
+
+Diagnostic build based on b4. Extraction decisions and the inclusive 2048 bytes–200 MiB default are retained. RAW processing automatically writes two live rotating JSONL parts in `EXTRACTED/DIAGNOSTICS` (8 MiB total per input). The header records the running build, executable, actual size limits, selected formats and Repair setting. The journal captures TIFF entry/header bytes, pointer outcomes, traversal queues, source and scratch I/O, CPU and memory. Journal failure does not control recovery.
+
+Run `Collect_RAW_Diagnostics.cmd` while the problem is occurring and enter the EXTRACTED folder; send the resulting ZIP. The collector reads only diagnostic journals, including files still open by JPEGsnoop. The original large source and recovered images are not copied. See [CHANGES_1.8.6.5.9b5_RU.md](CHANGES_1.8.6.5.9b5_RU.md). Windows build/test status: [diagnostic/1.8.6.5.9b5 Actions](https://github.com/matedwq/JPEGSnoop/actions?query=branch%3Adiagnostic%2F1.8.6.5.9b5). The actual user source has not been tested.
+
+Previous release notes follow.
+
 # JPEGsnoop Modern 1.8.6.5.9b4
 
 RAW export-range follow-up. Traversal of one RAW candidate can stop early only after a validated source span proves that the configured maximum is exceeded. A bounded far-IFD count/table lookahead adds proof only to the primary traversal; it never extends the historical legacy pass. Exact compatible partial-output bytes are retained, and an unfinished full classification is labelled partial and excluded from repair. This is not a directory/entry/time quota: later signatures and all other selected formats continue. The inclusive default **2048 bytes–200 MiB** range, worker settings, report/log settings and `OutputLogDirectory` remain unchanged.

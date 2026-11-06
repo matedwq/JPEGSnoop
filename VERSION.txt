@@ -1,3 +1,11 @@
+1.8.6.5.9b5 x64 (2026-11-06) - diagnostic build: live bounded RAW journals
+	- Extraction decisions, inclusive size range and worker settings retained from b4
+	- RAW entry/header bytes, pointers, queue, source/scratch IO, CPU and memory
+	- Two rotating JSONL parts (8 MiB total per input); flushed live
+	- Collector copies live diagnostic reports only; large source is not required
+	- Diagnostic failures cannot reject or modify recovered images
+	- Real user input has not been provided; owner will run this diagnostic build
+
 1.8.6.5.9b4 x64 (2026-11-06) - proven RAW export-range termination with exact legacy fallback
 	- Stop only a candidate traversal whose proven relative end exceeds the configured maximum
 	- Preserve the same eligible legacy span; continue every global signature and other selected formats

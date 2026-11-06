@@ -607,8 +607,28 @@ def native_raw_export_range_sparse(candidate, root):
     positions = [status.index('Stage: ' + stage + ' | ') for stage in stage_order]
     assert positions == sorted(positions), status
     assert 'NATIVE_LAST_FINISHED ' + str(source) in status
+    diagnostic_files = sorted((output / 'DIAGNOSTICS').glob('*.jsonl'))
+    assert len(diagnostic_files) == 2, diagnostic_files
+    diagnostic_rows = []
+    for path in diagnostic_files:
+        payload = path.read_bytes()
+        assert payload.endswith(b'\n') and len(payload) <= 4 * 1024 * 1024
+        part = [json.loads(line) for line in payload.decode('utf-8').splitlines()]
+        assert part[0]['event'] == 'header' and part[0]['build'] == '1.8.6.5.9b5'
+        assert part[0]['min_bytes'] == MIN_BYTES and part[0]['max_bytes'] == MAX_BYTES
+        assert part[0]['input_bytes'] == logical and part[0]['formats'] == '*'
+        assert part[0]['source'] == str(source) and part[0]['executable']
+        diagnostic_rows += part
+    assert any(r.get('export_limit_proven') and r['span_lower_bound'] > MAX_BYTES
+               for r in diagnostic_rows), diagnostic_rows
+    assert any(r.get('event') == 'carve-end' and r['exported_files'] == 4
+               and r['source_read_calls'] > 0 for r in diagnostic_rows)
+    assert any(r.get('event') == 'raw-stage-end' for r in diagnostic_rows)
+    assert any(r.get('process_private_bytes', 0) > 0 and r.get('worker_user_us', 0) > 0
+               for r in diagnostic_rows)
     assert not list(output.rglob('*.csv'))
     return {'status': 'PASS', 'logical_bytes': logical, 'allocated_bytes': allocated,
+            'diagnostic_parts': len(diagnostic_files), 'diagnostic_rows': len(diagnostic_rows),
             'candidate_offset': candidate_at, 'ifd_offset': ifd_at,
             'relative_ifd': relative_ifd, 'declared_array_count': array_count,
             'nonzero_metadata_candidate': nonzero_candidate,

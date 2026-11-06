@@ -33,6 +33,7 @@
 #include "WebpRecovery.h" // Independent WebP module; no JPEG/PNG decoder changes.
 #include "TiffDngRecovery.h" // Independent TIFF/BigTIFF/DNG module.
 #include "CameraRawRecovery.h" // Independent camera RAW forensic module.
+#include "RawDiagnosticJournal.h" // Live, bounded diagnostic tail; observations only.
 #include "HeifAvifRecovery.h" // Independent HEIC/HEIF/AVIF ISO BMFF module.
 #include "ExtraImageRecovery.h" // GIF/BMP/PSD/PSB/JPEG 2000/JPEG XL module.
 #include "UnifiedSignatureScanner.h" // Shared conservative candidate index.
@@ -674,6 +675,7 @@ struct BatchPool
 	std::atomic<unsigned> next;
 	std::atomic<unsigned> finished;
 	std::atomic<unsigned> failures;
+	std::atomic<unsigned> diagnosticFailures;
 	std::atomic<std::uint64_t> jpegSizeSkippedModern;
 	std::atomic<std::uint64_t> jpegSizeSkippedLegacy;
 	std::atomic<std::uint64_t> otherSizeSkipped;
@@ -791,7 +793,7 @@ struct BatchPool
 		  extractTiff(false), extractDng(false),
 		  unifiedReport(NULL), unifiedScanned(0), unifiedFallbacks(0),
 		  unifiedBypasses(0),
-		  next(0), finished(0), failures(0),
+		  next(0), finished(0), failures(0), diagnosticFailures(0),
 		  jpegSizeSkippedModern(0), jpegSizeSkippedLegacy(0),
 		  otherSizeSkipped(0), repairedSizeSkipped(0), lastNotice(0), lastStageNotice(0),
 		  integrityChecked(0), integrityPassed(0), repairAttempted(0),
@@ -1829,12 +1831,16 @@ struct RawBatchProgressContext {
     const CString* file;
     bool forceFirst;
     bool sentAny;
+    rawdiagnostic::Journal* journal;
 };
 
 void ReportRawBatchProgress(const modernraw::Progress& progress, void* opaque)
 {
     try {
         RawBatchProgressContext& context = *static_cast<RawBatchProgressContext*>(opaque);
+        // Persist before GUI throttling: report availability must not depend
+        // on the window, other workers, or the on-screen status clock.
+        if (context.journal) context.journal->Observe(progress);
         const bool force = context.forceFirst && !context.sentAny;
         if (!force && ::GetTickCount() - context.pool->lastStageNotice.load() < 150) return;
         CString detail;
@@ -2295,7 +2301,32 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				}
 				modernraw::Statistics rawStats;
 				std::vector<modernraw::Recovered> rawOutputs;
-					RawBatchProgressContext rawProgress = { &pool, &file, measure.perf.inputBytes >= 64ULL * 1024 * 1024, false };
+                rawdiagnostic::Journal rawJournal;
+                // Diagnostic I/O must never skip an input or change extraction.
+                try {
+                    CString diagnosticPath;
+                    diagnosticPath.Format(_T("%s\\DIAGNOSTICS\\%08u.raw_diagnostic.jsonl"),
+                        (LPCTSTR)pool.job.extractDirectory, index);
+                    BuildBatchDirectoryPath(diagnosticPath);
+                    rawdiagnostic::Options diagnosticOptions;
+                    diagnosticOptions.build = ToUtf8(CString(VERSION_STR));
+                    diagnosticOptions.source = ToUtf8(file);
+                    diagnosticOptions.batchFormats = ToUtf8(pool.job.formats);
+                    diagnosticOptions.inputBytes = measure.perf.inputBytes;
+                    diagnosticOptions.minimum = minExportBytes;
+                    diagnosticOptions.maximum = exportLimitBytes;
+                    diagnosticOptions.workers = pool.job.workers;
+                    diagnosticOptions.repair = pool.job.autoRepair;
+                    diagnosticOptions.indexed = indexed;
+                    std::vector<wchar_t> modulePath(32768, 0);
+                    const DWORD moduleLength = GetModuleFileNameW(NULL, modulePath.data(), 32768);
+                    if (moduleLength && moduleLength < 32768)
+                        diagnosticOptions.executable = ToUtf8(CString(modulePath.data()));
+                    rawJournal.Open((LPCTSTR)diagnosticPath, diagnosticOptions);
+                } catch (CException* diagnosticError) { diagnosticError->Delete(); }
+                catch (...) {} // Recovery remains independent of diagnostic availability.
+                RawBatchProgressContext rawProgress = { &pool, &file,
+                    measure.perf.inputBytes >= 64ULL * 1024 * 1024, false, &rawJournal };
 				{
 				modernjpeg::ScopedMilliseconds timer(measure.perf.rawMs);
 				if (!TryRecoveryCall([&]() { return modernraw::CarveFile((LPCTSTR)file, (LPCTSTR)rawPrefix,
@@ -2307,14 +2338,20 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 					++pool.failures;
 				}
 				}
+                rawJournal.Finish(rawStats);
 				measure.perf.skippedRaw = rawStats.skippedSize;
 				pool.otherSizeSkipped.fetch_add(rawStats.skippedSize);
 				for (const auto& entry : rawOutputs) {
 					++pool.rawExtracted; ++measure.perf.rawFiles;
-					if (pool.job.autoRepair)
-						ContinueRecoveryStage(pool, measure.perf, _T("RAW repair"), [&]() { InspectAndRepairCameraRaw(pool, file,
-							entry, measure.perf); });
+                    if (pool.job.autoRepair) {
+                        rawJournal.Repair(entry, true);
+                        ContinueRecoveryStage(pool, measure.perf, _T("RAW repair"), [&]() { InspectAndRepairCameraRaw(pool, file,
+                            entry, measure.perf); });
+                        rawJournal.Repair(entry, false);
+                    }
 				}
+                rawJournal.StageEnd();
+                if (!rawJournal.Available()) ++pool.diagnosticFailures;
 				unifiedOutputs.cameraRaw = static_cast<unsigned>(rawOutputs.size());
 			}
 			// HEIC/HEIF/AVIF share one ISO BMFF scan with TXT output disabled.
@@ -3126,6 +3163,12 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 			PostBatchProgress(job->notifyWindow, completedSummaryFiles, pool.total,
 				summary, false, true);
 		}
+        if (pool.diagnosticFailures.load()) {
+            CString summary;
+            summary.Format(_T("RAW diagnostics unavailable for %u input(s); extraction continued"),
+                pool.diagnosticFailures.load());
+            PostBatchProgress(job->notifyWindow, completedSummaryFiles, pool.total, summary, false, true);
+        }
 		if (!pool.heifFormats.empty()) {
 			CString summary;
 			summary.Format(_T("HEIC/HEIF/AVIF: extracted %u, deep checked %u, repaired copies %u"),

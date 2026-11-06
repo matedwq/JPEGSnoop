@@ -2,7 +2,7 @@ name: Windows x64 build and extraction regressions
 
 on:
   push:
-    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4]
+    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4, diagnostic/1.8.6.5.9b5]
   workflow_dispatch:
   pull_request:
     branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57]
@@ -31,6 +31,11 @@ jobs:
         with:
           ref: cddf75b4e78296cc2c9b93acb33dc30df2adc98a
           path: _baseline_b3_source
+      - name: Check out frozen 1.8.6.5.9b4 diagnostic reference
+        uses: actions/checkout@v4
+        with:
+          ref: c71c92f3570e4f27e1b07e063d7b0f169d2ad1df
+          path: _baseline_b4_source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -71,6 +76,14 @@ jobs:
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
         run: ./tests/Run_Windows_Raw_Range.ps1 -BaselineSourceRoot ./_baseline_b3_source
+      - name: Verify live RAW diagnostics against frozen b4
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/Run_Windows_Raw_Diagnostics.ps1 -BaselineSourceRoot ./_baseline_b4_source
+      - name: Verify live diagnostic collection with Windows PowerShell 5.1
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: powershell
+        run: ./tests/CollectRawDiagnosticsSmoke.ps1
       - name: Verify read-only RAW metadata sampling with PowerShell
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: powershell
@@ -83,7 +96,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.5.9b4-windows-test-results
+          name: JPEGsnoop-1.8.6.5.9b5-windows-test-results
           if-no-files-found: warn
           retention-days: 14
           path: |
@@ -91,17 +104,19 @@ jobs:
             _native_batch_test/native_batch_comparison.json
             _native_batch_test/results_*/**/native_status.txt
             _native_batch_test/results_*/**/logs/**/*_report.txt
+            _native_batch_test/results_*/**/DIAGNOSTICS/*.jsonl
       - name: Package matching executable and source code
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b4.exe'
+          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b5.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Release executable not found' }
-          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b4.exe'
-          git archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b4-source.zip HEAD
+          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b5.exe'
+          Copy-Item -LiteralPath 'tools/Collect_RAW_Diagnostics.ps1','tools/Collect_RAW_Diagnostics.cmd' -Destination package
+          git archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b5-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Matching source archive failed' }
           @(
-            'JPEGsnoop 1.8.6.5.9b4 - Release x64',
+            'JPEGsnoop 1.8.6.5.9b5 - Release x64',
             "Commit: $env:GITHUB_SHA",
             "MSVC: $env:VCToolsVersion",
             "Windows validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
@@ -113,7 +128,7 @@ jobs:
       - name: Publish tested executable and matching source code
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.5.9b4-x64
+          name: JPEGsnoopModern-1.8.6.5.9b5-x64
           if-no-files-found: error
           retention-days: 30
           path: package/
