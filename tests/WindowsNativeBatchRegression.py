@@ -102,8 +102,25 @@ def run_with_windows_memory(command, timeout, metrics, private_limit):
 
 
 def originals(directory):
-    return sorted(path for path in directory.rglob('*') if path.is_file()
-                  and path.suffix.lower() not in ('.txt', '.tsv', '.csv'))
+    images = []
+    for path in directory.rglob('*'):
+        if not path.is_file() or path.suffix.lower() in ('.txt', '.tsv', '.csv'):
+            continue
+        relative = path.relative_to(directory)
+        # The diagnostic build deliberately adds these two journal parts.
+        # Exclude only a correctly named, identified journal in its dedicated
+        # folder: arbitrary JSONL files and every image still count as output.
+        if (relative.parts[0] == 'DIAGNOSTICS' and len(relative.parts) == 2 and
+                re.fullmatch(r'\d{8,10}\.raw_diagnostic(?:\.run\d+)?\.jsonl'
+                             r'(?:\.tail(?:\.run\d+)?\.jsonl)?', path.name)):
+            assert path.stat().st_size <= 4 * 1024 * 1024, path
+            with path.open(encoding='utf-8') as handle:
+                header = json.loads(handle.readline())
+            assert (header.get('event') == 'header' and header.get('schema') == 1 and
+                    header.get('format') == 'JPEGsnoop RAW diagnostics'), (path, header)
+            continue
+        images.append(path)
+    return sorted(images)
 
 
 def native_manifest(directory, sources):
