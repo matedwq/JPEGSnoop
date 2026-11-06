@@ -127,10 +127,22 @@ if (-not [string]::IsNullOrWhiteSpace($BaselineSourceRoot)) {
     }
 }
 
+$script:runtimeFailures = [System.Collections.Generic.List[string]]::new()
+$script:runtimePassed = 0
 function Run-Test([string] $command, [string[]] $arguments = @()) {
     Write-Host "Test: $command $($arguments -join ' ')"
-    & $command @arguments
-    if ($LASTEXITCODE -ne 0) { throw "$command failed with exit code $LASTEXITCODE" }
+    try {
+        & $command @arguments
+        if ($LASTEXITCODE -ne 0) { throw "$command failed with exit code $LASTEXITCODE" }
+        $script:runtimePassed++
+    } catch {
+        # The runtime cases use separate fixtures. Preserve every failure and
+        # continue so one Windows-specific defect cannot hide the other cases.
+        # Compilation still stops immediately when required binaries are absent.
+        $failure = "$command $($arguments -join ' '): $($_.Exception.Message)"
+        $script:runtimeFailures.Add($failure)
+        Write-Warning "FAILED: $failure"
+    }
 }
 
 Run-Test (Join-Path $bin 'safe_export.exe')
@@ -244,4 +256,8 @@ if (-not [string]::IsNullOrWhiteSpace($BaselineBin)) {
 } else {
     Write-Host 'Historical baseline comparison was not run: supply -BaselineBin with frozen reference CLIs.'
 }
-Write-Host 'Windows x64 portable-carver regression: PASSED.'
+if ($script:runtimeFailures.Count -gt 0) {
+    throw ("Windows x64 regression: $($script:runtimePassed) passed, " +
+        "$($script:runtimeFailures.Count) failed:`n" + ($script:runtimeFailures -join "`n"))
+}
+Write-Host "Windows x64 portable-carver regression: PASSED ($($script:runtimePassed) executed cases)."

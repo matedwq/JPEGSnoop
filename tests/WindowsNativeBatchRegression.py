@@ -16,6 +16,8 @@ from pathlib import Path
 import subprocess
 import re
 import tempfile
+import traceback
+import sys
 
 from PIL import Image
 from ExtraRecoveryRegression import j2k, jp2
@@ -219,14 +221,35 @@ def main():
     context = nullcontext(str(args.work_dir)) if args.work_dir else tempfile.TemporaryDirectory(prefix='native_batch_9b_')
     with context as temporary:
         root = Path(temporary)
-        result = {'native_no_loss': compare_native(args.reference_exe, args.candidate_exe, root),
-                  'native_jp2_stability': jp2_repeat(args.candidate_exe, root / 'jp2'),
-                  'native_wic_batch': wic_batch(args.reference_exe, args.candidate_exe, root / 'wic'),
-                  'min_bytes': MIN_BYTES, 'max_bytes': MAX_BYTES,
+        result = {'min_bytes': MIN_BYTES, 'max_bytes': MAX_BYTES,
                   'scope': 'actual production MFC Core + Doc RunBatchWorker + Windows file APIs/codecs; test-only startup/window receiver',
-                  'status': 'PASS'}
+                  'diagnostics_directory': str(root) if args.work_dir else None,
+                  'status': 'PENDING'}
+        failed = []
+        groups = [
+            ('native_no_loss', lambda: compare_native(args.reference_exe, args.candidate_exe, root)),
+            ('native_jp2_stability', lambda: jp2_repeat(args.candidate_exe, root / 'jp2')),
+            ('native_wic_batch', lambda: wic_batch(args.reference_exe, args.candidate_exe, root / 'wic')),
+        ]
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(result, indent=2), encoding='utf-8')
+        for name, action in groups:
+            try:
+                result[name] = action()
+                print(name + ': PASS')
+            except Exception as error:
+                detail = traceback.format_exc()
+                result[name] = {'status': 'FAIL', 'error': str(error), 'traceback': detail}
+                failed.append(name)
+                print(name + ': FAIL\n' + detail, file=sys.stderr)
+            # A later failure/crash cannot turn earlier failures into a PASS.
+            result['status'] = 'FAIL' if failed else 'PENDING'
+            args.report.write_text(json.dumps(result, indent=2), encoding='utf-8')
+        result['status'] = 'FAIL' if failed else 'PASS'
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, indent=2), encoding='utf-8')
+    if failed:
+        raise SystemExit('Real MFC Batch regression failed: ' + ', '.join(failed))
     print('Real MFC Batch: frozen/native no-loss, default min/max/workers, two-worker parity, JP2 provenance/rerun/three generations PASS')
 
 

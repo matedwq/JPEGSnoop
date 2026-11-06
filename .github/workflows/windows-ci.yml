@@ -36,6 +36,7 @@ jobs:
         shell: pwsh
         run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
       - name: Build full JPEGsnoop MFC Release x64
+        id: build_mfc
         shell: pwsh
         run: msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
       - name: Verify legacy thumbnail position types with MSVC
@@ -49,9 +50,11 @@ jobs:
         shell: pwsh
         run: ./tests/Run_Windows_Regression.ps1 -BaselineSourceRoot ./_baseline_source
       - name: Verify byte-exact Batch output comparator
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
         run: ./tests/RegressionComparatorSmoke.ps1
       - name: Test actual Windows MFC Batch against frozen reference
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
         run: ./tests/Run_Windows_Native_Batch.ps1 -BaselineSourceRoot ./_baseline_source
       - name: Save Windows regression diagnostics
@@ -65,18 +68,29 @@ jobs:
             _test_bin/*.json
             _native_batch_test/native_batch_comparison.json
             _native_batch_test/results_*/**/native_status.txt
-      - name: Package matching production source code
+      - name: Package matching executable and source code
         shell: pwsh
         run: |
-          git archive --format=zip --output=JPEGsnoop-1.8.6.5.9b-source.zip HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Stable source archive failed' }
-          if (!(Test-Path 'x64/Release/JPEGsnoop-1.8.6.5.9b.exe')) { throw 'Release executable not found' }
-      - name: Publish production executable and source code
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw 'Release executable not found' }
+          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b.exe'
+          git archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b-source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Matching source archive failed' }
+          @(
+            'JPEGsnoop 1.8.6.5.9b - Release x64',
+            "Commit: $env:GITHUB_SHA",
+            "MSVC: $env:VCToolsVersion",
+            "Windows validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          ) | Set-Content -Encoding ascii 'package/BUILD_INFO.txt'
+          Get-ChildItem -LiteralPath package -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ascii 'package/SHA256SUMS.txt'
+      - name: Publish tested executable and matching source code
         uses: actions/upload-artifact@v4
         with:
           name: JPEGsnoopModern-1.8.6.5.9b-x64
           if-no-files-found: error
           retention-days: 30
-          path: |
-            x64/Release/JPEGsnoop-1.8.6.5.9b.exe
-            JPEGsnoop-1.8.6.5.9b-source.zip
+          path: package/

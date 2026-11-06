@@ -11,7 +11,7 @@ void NativeBatchLog(FILE* log, const CString& value)
 {
     const std::string bytes = ToUtf8(value);
     if (std::fwrite(bytes.data(), 1, bytes.size(), log) != bytes.size() ||
-        std::fwrite("\n", 1, 1, log) != 1)
+        std::fwrite("\n", 1, 1, log) != 1 || std::fflush(log) != 0)
         ::ExitProcess(93);
 }
 

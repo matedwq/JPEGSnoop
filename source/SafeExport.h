@@ -33,11 +33,51 @@ namespace safeexport {
 namespace detail {
 using File = std::unique_ptr<FILE, int(*)(FILE*)>;
 
+#ifdef _WIN32
+inline bool HasWindowsNamespace(const std::wstring& path)
+{
+    return path.compare(0, 4, L"\\\\?\\") == 0 ||
+        path.compare(0, 4, L"\\\\.\\") == 0;
+}
+
+// Explicit extended-length paths work without a longPathAware manifest or
+// LongPathsEnabled registry setting, including on Windows 7. Keep ordinary
+// short paths exactly as supplied; extended paths must first be absolute.
+inline std::wstring NativePath(const std::wstring& path)
+{
+    if (path.empty() || HasWindowsNamespace(path)) return path;
+    wchar_t shortPath[MAX_PATH] = {};
+    const DWORD shortLength = ::GetFullPathNameW(path.c_str(), MAX_PATH, shortPath, nullptr);
+    if (!shortLength) return path; // Let the actual I/O operation report failure.
+    if (shortLength < MAX_PATH) {
+        if (path.size() < MAX_PATH) return path;
+        return std::wstring(shortPath, shortLength);
+    }
+    std::vector<wchar_t> full(static_cast<std::size_t>(shortLength) + 1);
+    for (;;) {
+        const DWORD length = ::GetFullPathNameW(path.c_str(),
+            static_cast<DWORD>(full.size()), full.data(), nullptr);
+        if (!length) return path;
+        if (length < full.size()) {
+            std::wstring absolute(full.data(), length);
+            std::replace(absolute.begin(), absolute.end(), L'/', L'\\');
+            if (absolute.compare(0, 2, L"\\\\") == 0)
+                return L"\\\\?\\UNC\\" + absolute.substr(2);
+            return L"\\\\?\\" + absolute;
+        }
+        full.resize(static_cast<std::size_t>(length) + 1);
+    }
+}
+#else
+inline const std::wstring& NativePath(const std::wstring& path) { return path; }
+#endif
+
 inline File OpenNew(const std::wstring& path, int& error)
 {
 	FILE* handle = nullptr;
 #ifdef _WIN32
-	error = static_cast<int>(_wfopen_s(&handle, path.c_str(), L"wbx"));
+	const std::wstring native = NativePath(path);
+	error = static_cast<int>(_wfopen_s(&handle, native.c_str(), L"wbx"));
 #else
 	const std::string narrow(path.begin(), path.end());
 	handle = std::fopen(narrow.c_str(), "wbx");
@@ -46,13 +86,24 @@ inline File OpenNew(const std::wstring& path, int& error)
 	return File(handle, &std::fclose);
 }
 
-inline void Delete(const std::wstring& path)
+inline void Delete(const std::wstring& path) noexcept
 {
 #ifdef _WIN32
-	_wremove(path.c_str());
+    // Already-normalized temporary paths and ordinary short paths need no
+    // allocation, so cleanup still succeeds during an allocation failure.
+    if (HasWindowsNamespace(path)) { _wremove(path.c_str()); return; }
+    wchar_t full[MAX_PATH] = {};
+    const DWORD length = ::GetFullPathNameW(path.c_str(), MAX_PATH, full, nullptr);
+    if (!length || (length < MAX_PATH && path.size() < MAX_PATH)) {
+        _wremove(path.c_str()); return;
+    }
+    try { const std::wstring native = NativePath(path); _wremove(native.c_str()); }
+    catch (...) { _wremove(path.c_str()); }
 #else
-	const std::string narrow(path.begin(), path.end());
-	std::remove(narrow.c_str());
+    try {
+        const std::string narrow(path.begin(), path.end());
+        std::remove(narrow.c_str());
+    } catch (...) {} // Destruction must never throw during stack unwinding.
 #endif
 }
 
@@ -61,7 +112,7 @@ struct TemporaryCleanup {
     const std::wstring& path;
     bool owned = false;
     explicit TemporaryCleanup(const std::wstring& value) : path(value) {}
-    ~TemporaryCleanup() { if (owned) Delete(path); }
+    ~TemporaryCleanup() noexcept { if (owned) Delete(path); }
 };
 
 inline bool Seek(FILE* source, std::uint64_t at)
@@ -78,7 +129,7 @@ inline bool Seek(FILE* source, std::uint64_t at)
 
 inline std::wstring CandidateName(const std::wstring& wanted, unsigned attempt)
 {
-	if (!attempt) return wanted;
+	if (!attempt) return NativePath(wanted);
 	wchar_t suffix[24] = {};
 #ifdef _WIN32
 	swprintf_s(suffix, sizeof(suffix) / sizeof(suffix[0]), L".run%06u", attempt);
@@ -91,7 +142,7 @@ inline std::wstring CandidateName(const std::wstring& wanted, unsigned attempt)
 	candidate.insert(dot == std::wstring::npos ||
 		(slash != std::wstring::npos && dot < slash) ? candidate.size() : dot,
 		suffix);
-	return candidate;
+	return NativePath(candidate);
 }
 
 // Keep a short, independent temporary leaf: a valid final component must
@@ -117,7 +168,7 @@ inline std::wstring FitComponentName(const std::wstring& wanted)
     const std::wstring leaf = wanted.substr(begin);
     // Reserve room for a collision suffix, and preserve the export variant
     // and extension at the end. The full source name stays in the journal.
-    if (leaf.size() <= 230) return wanted;
+    if (leaf.size() <= 230) return NativePath(wanted);
     std::uint64_t hash = 14695981039346656037ULL;
     for (wchar_t c : leaf) { hash ^= static_cast<std::uint32_t>(c); hash *= 1099511628211ULL; }
     wchar_t hex[17] = {};
@@ -127,7 +178,7 @@ inline std::wstring FitComponentName(const std::wstring& wanted)
     if (keep && leaf[keep - 1] >= 0xd800 && leaf[keep - 1] <= 0xdbff) --keep;
     std::size_t tail = leaf.size() - 64;
     if (leaf[tail] >= 0xdc00 && leaf[tail] <= 0xdfff) ++tail;
-    return wanted.substr(0, begin) + leaf.substr(0, keep) + L"~" + hex + leaf.substr(tail);
+    return NativePath(wanted.substr(0, begin) + leaf.substr(0, keep) + L"~" + hex + leaf.substr(tail));
 }
 
 inline std::vector<unsigned char>& CopyScratch()
@@ -141,7 +192,8 @@ inline File OpenRead(const std::wstring& path)
 {
     FILE* handle = nullptr;
 #ifdef _WIN32
-    if (_wfopen_s(&handle, path.c_str(), L"rb")) handle = nullptr;
+    const std::wstring native = NativePath(path);
+    if (_wfopen_s(&handle, native.c_str(), L"rb")) handle = nullptr;
 #else
     handle = std::fopen(std::string(path.begin(), path.end()).c_str(), "rb");
 #endif
@@ -166,14 +218,16 @@ inline bool Publish(const std::wstring& temporary, const std::wstring& finalName
 	bool& alreadyExists)
 {
 #ifdef _WIN32
-	if (::MoveFileExW(temporary.c_str(), finalName.c_str(), MOVEFILE_WRITE_THROUGH))
+	const std::wstring nativeTemporary = NativePath(temporary);
+	const std::wstring nativeFinal = NativePath(finalName);
+	if (::MoveFileExW(nativeTemporary.c_str(), nativeFinal.c_str(), MOVEFILE_WRITE_THROUGH))
 		return true;
 	const DWORD error = ::GetLastError();
 	// When a previous result is open for reading, Windows may return
 	// ACCESS_DENIED rather than ALREADY_EXISTS for the same collision.
 	alreadyExists = error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS ||
 		(error == ERROR_ACCESS_DENIED &&
-		::GetFileAttributesW(finalName.c_str()) != INVALID_FILE_ATTRIBUTES);
+		::GetFileAttributesW(nativeFinal.c_str()) != INVALID_FILE_ATTRIBUTES);
 	return false;
 #else
 	const std::string from(temporary.begin(), temporary.end());
@@ -196,11 +250,12 @@ inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
 	// Temporary files are in the SAME directory and have no image extension.
 	// Even if the process crashes, an unfinished .writing file cannot be
 	// mistaken for a complete .jpg/.webp/.dng/etc.
+	const std::wstring target = detail::FitComponentName(wanted);
 	std::wstring temporary;
 	detail::TemporaryCleanup cleanup(temporary);
 	detail::File output(nullptr, &std::fclose);
 	for (unsigned n = 0; n < 1000000; ++n) {
-		temporary = detail::ShortTemporaryName(wanted, n);
+		temporary = detail::NativePath(detail::ShortTemporaryName(target, n));
 		int error = 0;
 		output = detail::OpenNew(temporary, error);
 		if (output) { cleanup.owned = true; break; }
@@ -224,7 +279,7 @@ inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
 	if (std::fclose(handle) != 0) okay = false;
 	if (!okay) return false;
 	for (unsigned n = 0; n < 1000000; ++n) {
-		const std::wstring candidate = detail::CandidateName(detail::FitComponentName(wanted), n);
+		const std::wstring candidate = detail::CandidateName(target, n);
 		bool exists = false;
 		if (detail::Publish(temporary, candidate, exists)) {
 			cleanup.owned = false;
@@ -251,13 +306,14 @@ public:
     }
 
     bool AddExisting(const std::wstring& path) {
-        detail::File file = detail::OpenRead(path);
+        const std::wstring native = detail::NativePath(path);
+        detail::File file = detail::OpenRead(native);
         std::uint64_t bytes = 0, hash = 0;
         if (!file || !detail::Size(file.get(), bytes) || !bytes ||
             !Hash(file.get(), 0, bytes, hash)) return false;
         std::lock_guard<std::mutex> guard(mutex_);
         auto& paths = buckets_[Key(bytes, hash)];
-        if (std::find(paths.begin(), paths.end(), path) == paths.end()) paths.push_back(path);
+        if (std::find(paths.begin(), paths.end(), native) == paths.end()) paths.push_back(native);
         return true;
     }
 
