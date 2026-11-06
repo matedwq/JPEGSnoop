@@ -136,34 +136,34 @@ int main()
 
         TemporaryDirectory temporary;
         constexpr std::uint64_t block = 1024ULL * 1024;
-        const fs::path small = temporary.path / "boundary-nested.bin";
+        const fs::path smallSource = temporary.path / "boundary-nested.bin";
         const std::vector<std::uint64_t> smallOffsets = {7, 11, block - 1, block + 14, block + 18};
-        WriteSignatures(small, block + 40, smallOffsets);
-        auto stats = CheckOffsets(small, smallOffsets);
+        WriteSignatures(smallSource, block + 40, smallOffsets);
+        auto stats = CheckOffsets(smallSource, smallOffsets);
         Require(!stats.usedIndex && stats.bytesRead >= stats.inputBytes,
             "Full-stream path did not inspect the source");
 
-        auto index = MakeIndex(fs::file_size(small), smallOffsets);
-        stats = CheckOffsets(small, smallOffsets, &index);
+        auto index = MakeIndex(fs::file_size(smallSource), smallOffsets);
+        stats = CheckOffsets(smallSource, smallOffsets, &index);
         Require(stats.usedIndex && stats.bytesRead == 0, "Exact index did not avoid a second scan");
 
         auto wrongSize = index;
         ++wrongSize.inputBytes;
         wrongSize.offsets[static_cast<unsigned>(modernscan::Family::Jpeg)] = {1};
-        stats = CheckOffsets(small, smallOffsets, &wrongSize);
+        stats = CheckOffsets(smallSource, smallOffsets, &wrongSize);
         Require(!stats.usedIndex, "Mismatched index incorrectly suppressed exhaustive search");
 
         auto saturated = index;
         saturated.saturated[static_cast<unsigned>(modernscan::Family::Jpeg)] = true;
         saturated.offsets[static_cast<unsigned>(modernscan::Family::Jpeg)].clear();
-        stats = CheckOffsets(small, smallOffsets, &saturated);
+        stats = CheckOffsets(smallSource, smallOffsets, &saturated);
         Require(!stats.usedIndex, "Saturated index incorrectly suppressed exhaustive search");
 
         for (const modernscan::Index* candidateIndex :
             std::vector<const modernscan::Index*>{nullptr, &index}) {
             legacy::Statistics stopped;
             std::vector<std::uint64_t> first;
-            const bool ok = legacy::ForEachCandidateOffset(small.wstring(), [&](std::uint64_t at) {
+            const bool ok = legacy::ForEachCandidateOffset(smallSource.wstring(), [&](std::uint64_t at) {
                 first.push_back(at);
                 return false;
             }, stopped, candidateIndex);
