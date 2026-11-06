@@ -36,16 +36,19 @@ def tsv_path(value):
 
 
 def invoke(executable, source, destination, *, formats='*', workers=0,
-           auto_repair=False, repair_existing=False, timeout=180):
+           auto_repair=False, repair_existing=False, timeout=180, memory_metrics=None,
+           private_limit=None):
     destination.mkdir(parents=True, exist_ok=True)
     output, logs = destination / 'EXTRACTED', destination / 'logs'
     output.mkdir(exist_ok=True)
     logs.mkdir(exist_ok=True)
     status = destination / 'native_status.txt'
-    result = subprocess.run([str(executable), str(source), str(logs), str(output),
-                             formats, str(workers), str(int(auto_repair)),
-                             str(int(repair_existing)), str(status)],
-                            capture_output=True, timeout=timeout, check=False)
+    command = [str(executable), str(source), str(logs), str(output),
+               formats, str(workers), str(int(auto_repair)),
+               str(int(repair_existing)), str(status)]
+    result = (run_with_windows_memory(command, timeout, memory_metrics, private_limit)
+              if memory_metrics is not None else
+              subprocess.run(command, capture_output=True, timeout=timeout, check=False))
     text = status.read_text(encoding='utf-8') if status.exists() else '(no native status file)'
     assert result.returncode == 0, (result.returncode, text, result.stdout, result.stderr)
     configured = f'NATIVE_DEFAULTS min={MIN_BYTES} max={MAX_BYTES} configured_workers=1 requested_workers={workers or 1}'
@@ -53,6 +56,49 @@ def invoke(executable, source, destination, *, formats='*', workers=0,
     assert 'NATIVE_BATCH_SUCCESS' in text, text
     assert f'Batch workers: requested {workers or 1}, started ' in text, text
     return output, logs, text
+
+
+def run_with_windows_memory(command, timeout, metrics, private_limit):
+    """Monitor the actual MFC child; Windows peak counters use SIZE_T on x64."""
+    import ctypes
+    from ctypes import wintypes
+    class ProcessMemory(ctypes.Structure):
+        _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD)] + [
+            (name, ctypes.c_size_t) for name in ('PeakWorkingSetSize', 'WorkingSetSize',
+                'QuotaPeakPagedPoolUsage', 'QuotaPagedPoolUsage', 'QuotaPeakNonPagedPoolUsage',
+                'QuotaNonPagedPoolUsage', 'PagefileUsage', 'PeakPagefileUsage', 'PrivateUsage')]
+    psapi = ctypes.WinDLL('psapi', use_last_error=True)
+    psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessMemory), wintypes.DWORD]
+    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+    metrics.update(peak_private_bytes=0, peak_working_set_bytes=0, peak_pagefile_bytes=0,
+                   samples=0, private_limit_bytes=private_limit)
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    started = time.perf_counter()
+    try:
+        while process.poll() is None:
+            counters = ProcessMemory()
+            counters.cb = ctypes.sizeof(counters)
+            if psapi.GetProcessMemoryInfo(int(process._handle), ctypes.byref(counters), counters.cb):
+                metrics['samples'] += 1
+                metrics['peak_private_bytes'] = max(metrics['peak_private_bytes'], int(counters.PrivateUsage))
+                metrics['peak_working_set_bytes'] = max(metrics['peak_working_set_bytes'], int(counters.PeakWorkingSetSize))
+                metrics['peak_pagefile_bytes'] = max(metrics['peak_pagefile_bytes'], int(counters.PeakPagefileUsage))
+                if private_limit and max(metrics['peak_private_bytes'], metrics['peak_pagefile_bytes']) > private_limit:
+                    raise AssertionError(('Actual native RAW exceeded memory budget', metrics))
+            elif process.poll() is None:
+                raise ctypes.WinError(ctypes.get_last_error())
+            if time.perf_counter() - started > timeout:
+                raise subprocess.TimeoutExpired(command, timeout)
+            time.sleep(0.01)
+        stdout, stderr = process.communicate()
+    except BaseException:
+        if process.poll() is None:
+            process.kill()
+        process.communicate()
+        raise
+    metrics['elapsed_seconds'] = time.perf_counter() - started
+    assert metrics['samples'] > 0, 'No live-process Windows memory sample was obtained'
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def originals(directory):
@@ -314,6 +360,64 @@ def large_sparse_batch(candidate, root):
             'scope': 'one actual production JPG-only Batch invocation; crossing 4 GiB, above 4 GiB, scan-block overlap and exact EOF'}
 
 
+def raw_bounded_batch(candidate, root):
+    """RAW traversal under actual All Formats Batch, with real memory counters.
+
+    Custom ORF magic deliberately isolates the repaired RAW traversal from the
+    independent TIFF/DNG parser. This is not a claim that every TIFF graph is
+    globally bounded; standard TIFF/NEF semantics have separate CLI coverage.
+    """
+    from RawBoundedTraversalRegression import fanout_raw, simple_raw, raf_raw, cr3_raw
+    root.mkdir()
+    source_dir = root / 'inputs'
+    source_dir.mkdir()
+    # Impossible distinct links reproduce the user's queue-growth trigger.
+    # 50,001 valid IFDs then force the production 64 KiB maps/stack to spill;
+    # this is not a tiny-budget test build or a sparse/zero-filled source.
+    fixtures = [('ORF', fanout_raw(1_200_000, mode='outside')),
+                ('ORF', fanout_raw(50_000)), ('NEF', simple_raw('NEF')),
+                ('RAF', raf_raw()), ('CR3', cr3_raw())]
+    source = source_dir / 'raw_stress.bin'
+    data, locations = bytearray(b'PREFIX'), []
+    for kind, payload in fixtures:
+        locations.append((kind, len(data), len(payload), digest(payload)))
+        data += payload + b'GAP'
+    source.write_bytes(data)
+    expected = Counter((kind, size, sha256) for kind, _, size, sha256 in locations)
+    memory, signatures = {}, []
+    for repair in (False, True):
+        name = 'repair_on' if repair else 'repair_off'
+        metrics = {}
+        output, _, status = invoke(candidate, source_dir, root / name,
+                                    auto_repair=repair, memory_metrics=metrics,
+                                    private_limit=384 * 1024 * 1024, timeout=180)
+        raw_files = [path for path in originals(output)
+                     if path.relative_to(output).parts[0] in
+                     ('NEF', 'CR2', 'ARW', 'RAF', 'ORF', 'RW2', 'PEF', 'SRW', 'CR3')]
+        actual = Counter()
+        for path in raw_files:
+            payload = path.read_bytes()
+            kind = path.relative_to(output).parts[0]
+            key = (kind, len(payload), digest(payload))
+            actual[key] += 1
+            matches = [(at, size) for fmt, at, size, sha256 in locations
+                       if (fmt, size, sha256) == key]
+            assert matches and any(bytes(data[at:at + size]) == payload for at, size in matches), path
+            assert MIN_BYTES <= len(payload) <= MAX_BYTES
+        assert actual == expected, (name, actual, expected)
+        assert re.search(r'Camera RAW: extracted 5, deep checked ' + ('5' if repair else '0'), status), status
+        if repair:
+            assert 'JPEG Automatic Repair:' in status
+        memory[name] = metrics
+        signatures.append(actual)
+    assert signatures[0] == signatures[1], 'Repair altered original RAW bytes/counts'
+    return {'status': 'PASS', 'memory': memory, 'raw_originals_each_mode': 5,
+            'valid_ifds_in_graph': 50001, 'impossible_distinct_subifds': 1200000,
+            'source_bytes': len(data), 'source_locations': locations, 'workers': 1,
+            'formats': '*', 'repair_modes': ['OFF', 'ON'],
+            'scope': 'actual production ORF/RAW bounded traversal in All Formats; independent TIFF traversal is outside this stress claim'}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--reference-exe', type=Path, required=True)
@@ -340,6 +444,7 @@ def main():
             ('native_jp2_stability', lambda: jp2_repeat(args.candidate_exe, root / 'jp2')),
             ('native_wic_batch', lambda: wic_batch(args.reference_exe, args.candidate_exe, root / 'wic')),
             ('native_large_sparse', lambda: large_sparse_batch(args.candidate_exe, root / 'large_sparse')),
+            ('native_raw_bounded', lambda: raw_bounded_batch(args.candidate_exe, root / 'raw_bounded')),
         ]
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2), encoding='utf-8')

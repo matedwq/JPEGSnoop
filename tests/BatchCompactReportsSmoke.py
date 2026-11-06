@@ -36,7 +36,9 @@ for name, symbol in (
     source = (root / 'source' / name).read_text(encoding='utf-8-sig')
     assert f'{symbol}::CarveFile' in doc
     assert 'reportFile.empty() ? File(nullptr, &std::fclose)' in source, name
-    assert 'return !report || std::fflush(report.get()) == 0' in source, name
+    # A carver can combine report finalization with its traversal I/O result.
+    # The runtime RAW fault regression checks the resulting failure status.
+    assert '!report || std::fflush(report.get()) == 0' in source, name
     assert source.count('if (report) std::fprintf(report.get()') >= 3, name
 
 # Exclude the historical and newly disabled CSV regions while preserving

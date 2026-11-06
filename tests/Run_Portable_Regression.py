@@ -17,6 +17,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source-root', type=Path, default=Path(__file__).resolve().parents[1])
 parser.add_argument('--build-dir', type=Path, required=True)
 parser.add_argument('--baseline-bin', type=Path)
+parser.add_argument('--raw-baseline-source', type=Path,
+                    help='Frozen 59b source used to compile the common RAW runtime probe')
 parser.add_argument('--reuse-builds', action='store_true')
 settings = parser.parse_args()
 ROOT = settings.source_root.resolve()
@@ -74,11 +76,27 @@ UNITS['png_recovery_regression_indexed'] = UNITS['png_recovery_regression']
 UNITS['legacy_large_input'] = ['tests/LegacyLargeInputSmoke.cpp']
 UNITS['legacy_thumbnail_bounds'] = ['tests/LegacyThumbnailBoundsSmoke.cpp']
 UNITS['safe_export_recovery_regression'] = ['tests/SafeExportRecoveryRegression.cpp']
+UNITS['recovery_traversal_store'] = ['tests/RecoveryTraversalStoreRegression.cpp']
+UNITS['raw_bounded'] = ['source/CameraRawRecovery.cpp', 'source/UnifiedSignatureScanner.cpp',
+                        'tests/RawBoundedTraversalCli.cpp']
+UNITS['raw_bounded_tiny'] = UNITS['raw_bounded']
+UNITS['raw_bounded_fault'] = UNITS['raw_bounded']
+if settings.raw_baseline_source:
+    baseline_source = settings.raw_baseline_source.resolve()
+    UNITS['raw_bounded_baseline'] = [str(baseline_source / 'source/CameraRawRecovery.cpp'),
+        str(baseline_source / 'source/UnifiedSignatureScanner.cpp'),
+        str(ROOT / 'tests/RawBoundedTraversalCli.cpp')]
 
 
 def build(item):
     name, files = item
     command = ['g++', '-std=c++17', '-O2', '-Isource']
+    if name == 'raw_bounded_baseline':
+        command = ['g++', '-std=c++17', '-O2', '-I' + str(baseline_source / 'source')]
+    if name in ('raw_bounded_tiny', 'raw_bounded_fault'):
+        command += ['-DJPEGSNOOP_TRAVERSAL_RAM_BYTES=256']
+    if name == 'raw_bounded_fault':
+        command += ['-DJPEGSNOOP_TRAVERSAL_TEST_FAULTS']
     if name.endswith('_indexed'):
         command += ['-DUNIFIED_SCAN_CLI']
     if name in ('avx2', 'idct'):
@@ -119,6 +137,13 @@ for name in list(UNITS)[:13]:
 tasks.append(('legacy_large_input', 'C++ runtime', [str(BIN / 'legacy_large_input')]))
 tasks.append(('legacy_thumbnail_bounds', 'C++ runtime', [str(BIN / 'legacy_thumbnail_bounds')]))
 tasks.append(('safe_export_recovery_regression', 'C++ runtime', [str(BIN / 'safe_export_recovery_regression')]))
+tasks.append(('recovery_traversal_store', 'C++ runtime', [str(BIN / 'recovery_traversal_store')]))
+raw_bounded_command = [sys.executable, str(ROOT / 'tests/RawBoundedTraversalRegression.py'),
+    str(BIN / 'raw_bounded'), '--tiny-cli', str(BIN / 'raw_bounded_tiny'),
+    '--fault-cli', str(BIN / 'raw_bounded_fault'), '--report', str(BIN / 'raw_bounded_traversal.json')]
+if settings.raw_baseline_source:
+    raw_bounded_command += ['--baseline-cli', str(BIN / 'raw_bounded_baseline')]
+tasks.append(('RawBoundedTraversalRegression', 'Python runtime', raw_bounded_command))
 
 runtime = [
     ('JpegExportLimitRealSmoke', 'jpeg'), ('PngWicCacheRealSmoke', 'png'),

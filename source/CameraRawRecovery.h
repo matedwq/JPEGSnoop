@@ -43,6 +43,9 @@ struct Statistics {
     std::uint64_t complete = 0;
     std::uint64_t partial = 0;
     std::uint64_t exportedBytes = 0;
+    // Nonzero means some candidates failed storage/traversal. Later candidates
+    // are still processed, but CarveFile reports failure instead of success.
+    std::uint64_t traversalFailures = 0;
     std::wstring reportPath;
     std::string error;
 };
@@ -57,6 +60,9 @@ struct RepairResult {
 // Extract selected types from any source byte stream using 64-bit offsets.
 // outputPrefix is <extraction-root>\\<source-number>_<source-name>.
 // The module creates no directories; the batch caller prepares format folders.
+// Traversal state spills to exact temporary storage when its RAM cache fills.
+// A candidate storage failure does not stop later candidates; traversalFailures
+// and error report it, and the final return value is false even if files survive.
 bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& selectedFormats,
     bool deepCheck, Statistics& stats, std::vector<Recovered>* exported,

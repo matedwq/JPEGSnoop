@@ -5,17 +5,16 @@
 #include "ExportSizeRange.h"
 #include "SafeExport.h"
 #include "RecoveryTiffTools.h"
+#include "RecoveryTraversalStore.h"
 
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <exception>
 #include <limits>
 #include <memory>
-#include <set>
-#include <map>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -188,14 +187,26 @@ std::string Upper(std::string v)
     return v;
 }
 
-std::string Identify(const std::string& make, bool cfa,
-                     const std::set<std::uint64_t>& compression)
+unsigned CompressionFlag(std::uint64_t value)
+{
+    // Identify only observes these four codes. Unknown compression values
+    // must not allocate one tree node apiece on damaged TIFF-like input.
+    switch (value) {
+    case 34713: return 1u;
+    case 32767: return 2u;
+    case 65535: return 4u;
+    case 32770: return 8u;
+    default: return 0u;
+    }
+}
+
+std::string Identify(const std::string& make, bool cfa, unsigned compression)
 {
     const std::string vendor = Upper(make);
-    if (compression.count(34713)) return "NEF";
-    if (compression.count(32767)) return "ARW";
-    if (compression.count(65535)) return "PEF";
-    if (compression.count(32770)) return "SRW";
+    if (compression & 1u) return "NEF";
+    if (compression & 2u) return "ARW";
+    if (compression & 4u) return "PEF";
+    if (compression & 8u) return "SRW";
     if (!cfa) return std::string();
     if (vendor.find("NIKON") != std::string::npos) return "NEF";
     if (vendor.find("SONY") != std::string::npos) return "ARW";
@@ -230,31 +241,37 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
     const std::uint64_t first = Num(h + (big ? 8 : 4), big ? 8 : 4, little);
     if (first < header || first >= reader.limit) return r;
     r.format = cr2 ? "CR2" : (customOrf ? "ORF" : (rw2 ? "RW2" : ""));
-    std::vector<Follow> pending;
-    pending.push_back({first, 0, 0, false});
-    std::map<std::uint64_t, std::size_t> queued;
-    queued[first] = 0;
-    if (cr2) {
-        const std::uint64_t rawIfd = Num(h + 12, 4, little);
-        if (rawIfd >= 16 && rawIfd < reader.limit && !queued.count(rawIfd)) {
-            queued[rawIfd] = pending.size();
-            pending.push_back({rawIfd, 0, 0, false});
-        }
-    }
     const unsigned countSize = big ? 8 : 2;
     const unsigned entrySize = big ? 20 : 12;
     const unsigned inlineSize = big ? 8 : 4;
     const unsigned pointerSize = big ? 8 : 4;
-    std::set<std::uint64_t> visited, compressions;
+    const unsigned minimumIfdBytes = countSize + entrySize + pointerSize;
+    const auto canHoldIfd = [&](std::uint64_t offset) {
+        return offset <= reader.limit && minimumIfdBytes <= reader.limit - offset;
+    };
+    RecoveryTraversal::SpillStack<Follow> pending;
+    RecoveryTraversal::OffsetMap queued, visited;
+    queued.Put(first, pending.Push({first, 0, 0, false}));
+    if (cr2) {
+        const std::uint64_t rawIfd = Num(h + 12, 4, little);
+        std::uint64_t existing = 0;
+        if (rawIfd >= 16 && rawIfd < reader.limit && !queued.Find(rawIfd, existing)) {
+            if (!canHoldIfd(rawIfd)) r.damaged = true;
+            else queued.Put(rawIfd, pending.Push({rawIfd, 0, 0, false}));
+        }
+    }
+    unsigned compressions = 0;
+    bool unvisitedLegacyLink = false;
     std::string make;
     bool cfa = false;
     bool isDng = false;
     std::uint64_t end = cr2 ? 16 : header;
-    while (!pending.empty() && (!legacyBounds || r.ifds < 1024)) {
-        const Follow job = pending.back();
-        pending.pop_back();
-        queued.erase(job.at);
-        if (!visited.insert(job.at).second) {
+    while (pending.Size() && (!legacyBounds || r.ifds < 1024)) {
+        Follow job = {};
+        if (!pending.Pop(job))
+            throw RecoveryTraversal::TraversalIoError("RAW directory stack underflow");
+        queued.Erase(job.at);
+        if (!visited.Insert(job.at)) {
             // A NextIFD link pointing back into an already visited IFD
             // creates a cycle. Unlike a broken SubIFD pointer, we know the
             // exact trailing link field and can safely zero it in a COPY.
@@ -287,7 +304,7 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
         ++r.ifds;
         Reference(r, end, job.at, countSize + size, reader.limit);
         IntegralArray strips, stripSize, tiles, tileSize;
-        std::set<std::tuple<std::uint64_t, std::uint64_t, unsigned>> followedArrays;
+        RecoveryTraversal::DescriptorSet followedArrays;
         std::uint64_t jpegOffset = 0, jpegSize = 0, rw2Offset = 0;
         for (std::uint64_t i = 0; i < entries; ++i) {
             const unsigned char* e = table.Get(i);
@@ -335,7 +352,7 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
                     r.height = static_cast<unsigned>(value);
                 if (rw2 && tag == 0x118 && values.Size() == 1)
                     rw2Offset = value;
-                if (tag == 259) compressions.insert(value);
+                if (tag == 259) compressions |= CompressionFlag(value);
                 if (tag == 262 && (value == 32803 || value == 34892)) cfa = true;
                 if (tag == 513) jpegOffset = value;
                 if (tag == 514) jpegSize = value;
@@ -344,14 +361,18 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
                 if (tag == 324) tiles = std::move(values);
                 if (tag == 325) tileSize = std::move(values);
                 if (tag == 330 || tag == 34665 || tag == 34853) {
-                    if (!values.Inline() && !followedArrays.insert(std::make_tuple(
-                        values.Offset(), values.Size(), values.Unit())).second) continue;
+                    if (!values.Inline() && !followedArrays.Insert(
+                        values.Offset(), values.Size(), values.Unit())) continue;
                     for (std::uint64_t j = 0; j < values.Size(); ++j) {
                         std::uint64_t v = 0;
                         if (!values.Get(j, v)) { r.damaged = true; break; }
-                        if (v < header || visited.count(v) || queued.count(v)) continue;
-                        queued[v] = pending.size();
-                        pending.push_back({v, 0, 0, false});
+                        if (v < header) continue; // Preserve the existing loose SubIFD policy.
+                        // Reject impossible locations before creating graph state.
+                        // Their surviving metadata span was already accounted above.
+                        if (!canHoldIfd(v)) { r.damaged = true; continue; }
+                        std::uint64_t existing = 0;
+                        if (visited.Find(v, existing) || queued.Find(v, existing)) continue;
+                        queued.Put(v, pending.Push({v, 0, 0, false}));
                     }
                 }
             }
@@ -376,26 +397,37 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length, bool le
         if (!reader.Get(nextAt, nextRaw, pointerSize)) { r.damaged = true; continue; }
         const std::uint64_t next = reader.Value(nextRaw, pointerSize);
         if (next) {
-            if (visited.count(next)) {
+            std::uint64_t existing = 0;
+            if (visited.Find(next, existing)) {
                 if (!r.invalidNextIfd) {
                     r.invalidNextIfd = true;
                     r.brokenNextPointerOffset = nextAt;
                     r.brokenNextPointerBytes = pointerSize;
                 } else r.damaged = true;
+            } else if (!canHoldIfd(next)) {
+                // An impossible NextIFD would be the next LIFO job. Record its
+                // precise repair field without putting a junk address in RAM
+                // or in the disk index. The legacy-span fallback stops before
+                // popping this job when its historical IFD count is reached.
+                if (legacyBounds && r.ifds >= 1024) unvisitedLegacyLink = true;
+                else if (!r.invalidNextIfd) {
+                    r.invalidNextIfd = true;
+                    r.brokenNextPointerOffset = nextAt;
+                    r.brokenNextPointerBytes = pointerSize;
+                } else r.damaged = true;
+            } else if (!queued.Find(next, existing)) {
+                queued.Put(next, pending.Push({next, nextAt, pointerSize, true}));
             } else {
-                const auto found = queued.find(next);
-                if (found == queued.end()) {
-                    queued[next] = pending.size();
-                    pending.push_back({next, nextAt, pointerSize, true});
-                } else if (!pending[found->second].next) {
-                    // Promote a queued SubIFD so an invalid shared NextIFD
-                    // still records the precise repairable link field.
-                    pending[found->second] = {next, nextAt, pointerSize, true};
+                const Follow queuedJob = pending.Read(existing);
+                if (!queuedJob.next) {
+                    // Replace the same stack slot: moving it to the top would
+                    // change first dimensions, last Make and broken-link order.
+                    pending.Update(existing, {next, nextAt, pointerSize, true});
                 }
             }
         }
     }
-    if (!pending.empty()) r.damaged = true;
+    if (pending.Size() || unvisitedLegacyLink) r.damaged = true;
     if (isDng) return Inspection(); // The earlier DNG module owns these outputs.
     if (r.format.empty()) r.format = Identify(make, cfa, compressions);
     if (r.format.empty() || !r.ifds || !r.hasRawData) return Inspection();
@@ -602,6 +634,17 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring root = sep == std::wstring::npos ? L"." : outputPrefix.substr(0, sep);
     const std::wstring name = sep == std::wstring::npos ?
         outputPrefix : outputPrefix.substr(sep + 1);
+    const bool wantRaf = Enabled(selectedFormats, "RAF");
+    const bool wantCr3 = Enabled(selectedFormats, "CR3");
+    const bool wantTiffRaw = Enabled(selectedFormats, "NEF") ||
+        Enabled(selectedFormats, "CR2") || Enabled(selectedFormats, "ARW") ||
+        Enabled(selectedFormats, "ORF") || Enabled(selectedFormats, "RW2") ||
+        Enabled(selectedFormats, "PEF") || Enabled(selectedFormats, "SRW");
+    const auto traversalFailure = [&](std::uint64_t offset, const std::exception& error) {
+        ++stats.traversalFailures;
+        if (stats.error.empty()) stats.error = "RAW traversal failed at offset " +
+            std::to_string(offset) + ": " + error.what();
+    };
     std::vector<unsigned char> window(kBlock + 31);
     for (std::uint64_t base = 0; base < stats.inputBytes; base += kBlock) {
         if (signatures && !signatures->MayContain(modernscan::Family::Raw,
@@ -629,19 +672,36 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
                 !std::memcmp(b + 4, "ftyp", 4) && !std::memcmp(b + 8, "crx ", 4);
             if (!isTiff && !isRaf && !isCr3) continue;
             ++stats.candidates;
+            if ((isRaf && !wantRaf) || (!isRaf && isCr3 && !wantCr3) ||
+                (!isRaf && !isCr3 && !wantTiffRaw)) {
+                ++stats.rejected;
+                continue;
+            }
             const std::uint64_t at = base + i;
-            Inspection info = isRaf ? ParseRaf(probe.get(), at, stats.inputBytes) :
-                (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes) :
-                         ParseTiff(probe.get(), at, stats.inputBytes));
+            Inspection info;
+            try {
+                info = isRaf ? ParseRaf(probe.get(), at, stats.inputBytes) :
+                    (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes) :
+                             ParseTiff(probe.get(), at, stats.inputBytes));
+            } catch (const std::exception& error) {
+                traversalFailure(at, error);
+                continue; // A failed candidate must not hide later images.
+            }
             if (info.format.empty() || !info.hasRawData || info.bytes < 8 ||
                 !Enabled(selectedFormats, info.format)) {
                 ++stats.rejected;
                 continue;
             }
             if (maxExportBytes && info.bytes > maxExportBytes) {
-                Inspection legacy = isRaf ? ParseRaf(probe.get(), at, stats.inputBytes, true) :
-                    (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes, true) :
-                             ParseTiff(probe.get(), at, stats.inputBytes, true));
+                Inspection legacy;
+                try {
+                    legacy = isRaf ? ParseRaf(probe.get(), at, stats.inputBytes, true) :
+                        (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes, true) :
+                                 ParseTiff(probe.get(), at, stats.inputBytes, true));
+                } catch (const std::exception& error) {
+                    traversalFailure(at, error);
+                    continue;
+                }
                 if (!legacy.format.empty() && legacy.hasRawData && legacy.bytes >= 8 &&
                     Enabled(selectedFormats, legacy.format) &&
                     !modernexport::OutsideRange(legacy.bytes, minExportBytes, maxExportBytes)) {
@@ -709,7 +769,8 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
         static_cast<unsigned long long>(stats.partial));
     if (report && stats.skippedSize) std::fprintf(report.get(),
         "SkippedBySizeLimit=%llu\n", static_cast<unsigned long long>(stats.skippedSize));
-    return !report || std::fflush(report.get()) == 0;
+    const bool reportOkay = !report || std::fflush(report.get()) == 0;
+    return stats.traversalFailures == 0 && reportOkay;
 }
 
 std::string VerifyImage(const std::wstring& path, unsigned width, unsigned height)
@@ -855,7 +916,10 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
             "RAF length corrected; missing sensor pixels were NOT reconstructed";
         return true;
     }
-    if (!info.invalidNextIfd || info.damaged ||
+    // A NextIFD field can overlap a malformed SubIFD array or other metadata.
+    // Zeroing that field may repair both references. Early bounds diagnostics
+    // must not suppress a copy that the full structural proof can validate.
+    if (!info.invalidNextIfd ||
         info.brokenNextPointerBytes == 0 ||
         info.brokenNextPointerOffset >= info.bytes ||
         info.brokenNextPointerBytes > info.bytes - info.brokenNextPointerOffset)
@@ -886,8 +950,16 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
     File proof = Open(saved, L"rb");
     std::uint64_t candidateBytes = 0;
     Inspection after;
-    if (proof && Size(proof.get(), candidateBytes))
-        after = ParseTiff(proof.get(), 0, candidateBytes);
+    try {
+        if (proof && Size(proof.get(), candidateBytes))
+            after = ParseTiff(proof.get(), 0, candidateBytes);
+    } catch (const std::exception& error) {
+        proof.reset();
+        Delete(saved);
+        repair.status = "IO_ERROR";
+        repair.detail = std::string("RAW repair traversal failed: ") + error.what();
+        return false;
+    }
     proof.reset();
     if (!after.complete || after.format != info.format ||
         after.width != info.width || after.height != info.height ||

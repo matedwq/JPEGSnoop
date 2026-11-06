@@ -13,7 +13,10 @@ workflow = (root / '.github/workflows/windows-ci.yml').read_text(encoding='utf-8
 match = re.search(r'#define VERSION_STR _T\("([^"\r\n]+)"\)', header)
 assert match, 'Program version must be declared in snoop.h'
 version = match.group(1)
-assert re.fullmatch(r'\d+(?:\.\d+){4}[a-z]?', version), version
+assert re.fullmatch(r'\d+(?:\.\d+){4}(?:[a-z]\d*)?', version), version
+assert version == '1.8.6.5.9b2', version
+assert re.search(r'FILEVERSION\s+1,8,6,562\b', resource), 'Windows numeric file version must be 1.8.6.562'
+assert re.search(r'PRODUCTVERSION\s+1,8,6,562\b', resource), 'Windows numeric product version must be 1.8.6.562'
 assert f'VALUE "FileVersion", "{version}"' in resource
 assert f'VALUE "ProductVersion", "{version}"' in resource
 assert f'JPEGsnoop Modern {version}' in readme
@@ -23,7 +26,11 @@ assert f'<TargetName>JPEGsnoop-{version}</TargetName>' in project
 assert f'"OriginalFilename", "JPEGsnoop-{version}.exe"' in resource
 assert f'JPEGsnoop-{version}.exe' in workflow
 assert f'JPEGsnoopModern-{version}' in workflow
-if version[-1].isalpha():
+build_script = root / f'Build_{version}.ps1'
+assert build_script.is_file(), build_script
+assert f'JPEGsnoop-{version}.exe' in build_script.read_text(encoding='utf-8-sig')
+assert f'Build_{version}.ps1' in (root / 'Build_1.8.6.5.9b.ps1').read_text(encoding='utf-8-sig')
+if re.search(r'[a-z]\d*$', version):
     assert 'FILEFLAGS 0x2L' in resource, 'Test-build Windows resource must be prerelease'
     print(f'PASS: test-build version {version}, filename, resource and CI artifact agree')
 else:

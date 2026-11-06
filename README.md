@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b2
+
+RAW recovery follow-up test build. The changes target selection of compatible RAW parsers before Parse and bounded memory for RAW metadata traversal, with exact disk-backed continuation rather than dropping later candidates. The inclusive default export range remains **2048 bytes–200 MiB**; Batch stage order, worker settings and report/log defaults are unchanged.
+
+Implementation and validation for this build are in progress. **Final Windows CI and a new comparison on the owner's real RAW/disk corpus are pending**; output parity and a reduced RAM peak on that corpus have not yet been established. See [CHANGES_1.8.6.5.9b2_RU.md](CHANGES_1.8.6.5.9b2_RU.md) for the intended changes and acceptance checks.
+
+The 1.8.6.5.9b and earlier release notes are retained below.
+
 # JPEGsnoop Modern 1.8.6.5.9b
 
 Recovery fixes and exact JPEG 2000 duplicate prevention. Default export range remains **2048 bytes–200 MiB**; worker settings are unchanged. See `CHANGES_1.8.6.5.9b_RU.md` for the changes, verification and Windows build instructions.
