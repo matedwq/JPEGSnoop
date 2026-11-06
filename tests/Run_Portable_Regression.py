@@ -22,7 +22,7 @@ parser.add_argument('--raw-baseline-source', type=Path,
                     help='Frozen 59b source used to compile the common RAW runtime probe')
 parser.add_argument('--raw-range-baseline-source', type=Path,
                     help='Frozen 59b3 source for the RAW export-range probe; separate from --raw-baseline-source')
-parser.add_argument('--raw-diagnostic-baseline-source', type=Path, help='Frozen b4 source for diagnostic on/off parity')
+parser.add_argument('--heif-baseline-source', type=Path, help='Frozen b5 source for HEIF output/repair parity')
 parser.add_argument('--reuse-builds', action='store_true')
 settings = parser.parse_args()
 ROOT = settings.source_root.resolve()
@@ -89,12 +89,13 @@ UNITS['raw_bounded_tiny'] = UNITS['raw_bounded']
 UNITS['raw_bounded_fault'] = UNITS['raw_bounded']
 UNITS['raw_range_budget'] = ['source/CameraRawRecovery.cpp', 'source/UnifiedSignatureScanner.cpp',
                             'tests/RawRangeBudgetCli.cpp']
-UNITS['raw_diagnostic'] = UNITS['raw_range_budget']
-UNITS['raw_diagnostic_journal_smoke'] = ['tests/RawDiagnosticJournalSmoke.cpp']
-if settings.raw_diagnostic_baseline_source:
-    diagnostic_baseline_source = settings.raw_diagnostic_baseline_source.resolve()
-    UNITS['raw_diagnostic_baseline'] = [str(diagnostic_baseline_source / 'source/CameraRawRecovery.cpp'),
-        str(diagnostic_baseline_source / 'source/UnifiedSignatureScanner.cpp'), str(ROOT / 'tests/RawRangeBudgetCli.cpp')]
+UNITS['heif_budget'] = ['source/HeifAvifRecovery.cpp', 'source/HeifBuiltinDecoder.cpp',
+    'source/UnifiedSignatureScanner.cpp', 'tests/HeifBudgetCli.cpp']
+if settings.heif_baseline_source:
+    heif_baseline_source = settings.heif_baseline_source.resolve()
+    UNITS['heif_budget_baseline'] = [str(heif_baseline_source / 'source/HeifAvifRecovery.cpp'),
+        str(heif_baseline_source / 'source/HeifBuiltinDecoder.cpp'),
+        str(heif_baseline_source / 'source/UnifiedSignatureScanner.cpp'), str(ROOT / 'tests/HeifBudgetCli.cpp')]
 if settings.raw_baseline_source:
     baseline_source = settings.raw_baseline_source.resolve()
     UNITS['raw_bounded_baseline'] = [str(baseline_source / 'source/CameraRawRecovery.cpp'),
@@ -114,10 +115,10 @@ def build(item):
         command = ['g++', '-std=c++17', '-O2', '-I' + str(baseline_source / 'source')]
     if name == 'raw_range_budget_baseline':
         command = ['g++', '-std=c++17', '-O2', '-I' + str(range_baseline_source / 'source')]
-    if name == 'raw_diagnostic_baseline':
-        command = ['g++', '-std=c++17', '-O2', '-I' + str(diagnostic_baseline_source / 'source'), '-DRAW_RANGE_BUDGET_CURRENT=1']
-    if name == 'raw_diagnostic':
-        command += ['-DRAW_DIAGNOSTIC_CLI=1', '-DRAW_RANGE_BUDGET_CURRENT=1']
+    if name == 'heif_budget_baseline':
+        command = ['g++', '-std=c++17', '-O2', '-I' + str(heif_baseline_source / 'source')]
+    if name == 'heif_budget':
+        command += ['-DHEIF_PROGRESS_CURRENT=1']
     if name == 'raw_range_budget':
         command += ['-DRAW_RANGE_BUDGET_CURRENT=1']
     if name in ('raw_bounded_tiny', 'raw_bounded_fault'):
@@ -177,12 +178,12 @@ raw_range_budget_command = [sys.executable, str(ROOT / 'tests/RawRangeBudgetRegr
 if settings.raw_range_baseline_source:
     raw_range_budget_command += ['--baseline-cli', str(BIN / 'raw_range_budget_baseline')]
 tasks.append(('RawRangeBudgetRegression', 'Python runtime', raw_range_budget_command))
-raw_diagnostic_command = [sys.executable, str(ROOT / 'tests/RawDiagnosticRegression.py'),
-    str(BIN / 'raw_diagnostic'), str(BIN / 'raw_diagnostic_journal_smoke'),
-    '--report', str(BIN / 'raw_diagnostic.json')]
-if settings.raw_diagnostic_baseline_source:
-    raw_diagnostic_command += ['--baseline-cli', str(BIN / 'raw_diagnostic_baseline')]
-tasks.append(('RawDiagnosticRegression', 'Python runtime', raw_diagnostic_command))
+heif_budget_command = [sys.executable, str(ROOT / 'tests/HeifBudgetRegression.py'), str(BIN / 'heif_budget'),
+    '--report', str(BIN / 'heif_budget.json')]
+if settings.heif_baseline_source:
+    heif_budget_command += ['--baseline-cli', str(BIN / 'heif_budget_baseline')]
+tasks.append(('HeifBudgetRegression', 'Python runtime', heif_budget_command))
+
 
 runtime = [
     ('JpegExportLimitRealSmoke', 'jpeg'), ('PngWicCacheRealSmoke', 'png'),

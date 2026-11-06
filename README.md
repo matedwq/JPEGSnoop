@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b6
+
+HEIC/HEIF/AVIF traversal follow-up. Validated oversized box spans stop early while compatible historical partial prefixes and nested/later signatures remain eligible. A fixed metadata read cache, byte-for-byte brand recognition and exact zero-width `iloc` summation reduce unnecessary work. No new count or time quotas are introduced. The default inclusive 2048 bytes–200 MiB range and worker settings are retained.
+
+The b5 JSONL journals, DIAGNOSTICS directory creation and collector tools are removed. On-screen RAW/HEIF progress and ordinary JPEG reports remain. See [CHANGES_1.8.6.5.9b6_RU.md](CHANGES_1.8.6.5.9b6_RU.md). Build/test status: [release/1.8.6.5.9b6 Actions](https://github.com/matedwq/JPEGSnoop/actions?query=branch%3Arelease%2F1.8.6.5.9b6). The actual 4.5-GiB source has not been provided or tested.
+
+Historical release notes follow.
+
 # JPEGsnoop Modern 1.8.6.5.9b5
 
 Diagnostic build based on b4. Extraction decisions and the inclusive 2048 bytes–200 MiB default are retained. RAW processing automatically writes two live rotating JSONL parts in `EXTRACTED/DIAGNOSTICS` (8 MiB total per input). The header records the running build, executable, actual size limits, selected formats and Repair setting. The journal captures TIFF entry/header bytes, pointer outcomes, traversal queues, source and scratch I/O, CPU and memory. Journal failure does not control recovery.

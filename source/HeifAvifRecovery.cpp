@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -75,9 +76,89 @@ bool Size(FILE* file, std::uint64_t& bytes)
     return Seek(file, 0);
 }
 
-bool Read(FILE* file, std::uint64_t at, unsigned char* out, std::size_t count)
+bool Read(FILE* file, std::uint64_t at, unsigned char* out, std::size_t count,
+    Progress* trace = nullptr)
 {
-    return Seek(file, at) && std::fread(out, 1, count, file) == count;
+    if (!trace) return Seek(file, at) && std::fread(out, 1, count, file) == count;
+    const auto start = std::chrono::steady_clock::now();
+    trace->lastReadOffset = at; trace->lastReadBytes = count;
+    ++trace->sourceReadCalls;
+    const bool positioned = Seek(file, at);
+    const std::size_t got = positioned ? std::fread(out, 1, count, file) : 0;
+    trace->sourceReadBytes += got;
+    if (!positioned || got != count) ++trace->sourceReadFailures;
+    const auto elapsed = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start).count());
+    trace->sourceReadUs += elapsed;
+    trace->sourceReadMaxUs = (std::max)(trace->sourceReadMaxUs, elapsed);
+    return positioned && got == count;
+}
+
+class ProgressReporter {
+    ProgressCallback callback_;
+    void* context_;
+    const Statistics& stats_;
+    std::uint64_t maximum_;
+    Progress state_;
+    std::chrono::steady_clock::time_point last_;
+public:
+    ProgressReporter(ProgressCallback callback, void* context, const Statistics& stats,
+        std::uint64_t maximum) : callback_(callback), context_(context), stats_(stats), maximum_(maximum) {}
+    Progress& State() noexcept { return state_; }
+    void Pulse(bool force = false) noexcept {
+        if (!callback_) return;
+        try {
+            const auto now = std::chrono::steady_clock::now();
+            if (!force && now - last_ < std::chrono::seconds(1)) return;
+            last_ = now;
+            state_.inputBytes = stats_.inputBytes;
+            state_.exportLimitBytes = maximum_;
+            state_.candidatesSeen = stats_.candidates;
+            state_.exportedFiles = stats_.complete + stats_.partial;
+            state_.exportedBytes = stats_.exportedBytes;
+            state_.rejectedCandidates = stats_.rejected;
+            state_.sizeSkipped = stats_.skippedSize;
+            callback_(state_, context_);
+        } catch (...) {} // Observations never control recovery.
+    }
+    void Begin(std::uint64_t at) noexcept {
+        const Progress previous = state_;
+        state_ = Progress();
+        state_.sourceReadCalls = previous.sourceReadCalls;
+        state_.sourceReadBytes = previous.sourceReadBytes;
+        state_.sourceReadFailures = previous.sourceReadFailures;
+        state_.sourceReadUs = previous.sourceReadUs;
+        state_.sourceReadMaxUs = previous.sourceReadMaxUs;
+        state_.optionalReadFailures = previous.optionalReadFailures;
+        state_.candidateOffset = state_.absoluteOffset = at;
+        state_.sourceRemaining = stats_.inputBytes - at;
+        state_.candidateActive = true; state_.stage = "heif-candidate-enter"; Pulse(true);
+    }
+    void End() noexcept { state_.candidateActive = false; state_.stage = "heif-candidate-leave"; Pulse(true); }
+};
+
+struct CandidateScope {
+    ProgressReporter* progress;
+    CandidateScope(ProgressReporter* p, std::uint64_t at) : progress(p) { if (progress) progress->Begin(at); }
+    ~CandidateScope() { if (progress) progress->End(); }
+};
+
+bool ExportLimitProven(Inspection& result, std::uint64_t end,
+    std::uint64_t maximum, ProgressReporter* progress)
+{
+    if (!maximum || end <= maximum) return false;
+    result.bytes = end;
+    result.exportLimitReached = true;
+    result.complete = false;
+    result.verdict = "EXPORT_LIMIT_PROVEN";
+    result.detail = "Validated BMFF box span exceeds export maximum; full classification unfinished";
+    if (progress) {
+        progress->State().exportLimitReached = true;
+        progress->State().exportSpanLowerBound = end;
+        progress->State().stage = "heif-export-limit";
+        progress->Pulse(true);
+    }
+    return true;
 }
 
 std::uint64_t BE(const unsigned char* b, unsigned n)
@@ -97,16 +178,38 @@ void WriteBE(unsigned char* b, std::uint64_t v, unsigned n)
 
 struct Reader {
     FILE* file;
-    std::uint64_t start;
-    std::uint64_t limit;
+    std::uint64_t start, limit;
     bool legacyBounds;
-    Reader(FILE* stream, std::uint64_t s, std::uint64_t len, bool legacy = false) :
-        file(stream), start(s),
+    ProgressReporter* progress;
+    mutable unsigned char cache[16384];
+    mutable std::uint64_t cachedAt = 0;
+    mutable std::size_t cachedBytes = 0;
+    Reader(FILE* stream, std::uint64_t s, std::uint64_t len, bool legacy = false,
+        ProgressReporter* reporter = nullptr) : file(stream), start(s),
         limit(legacy ? std::min<std::uint64_t>(len, 128ULL * 1024 * 1024 * 1024) : len),
-        legacyBounds(legacy) {}
+        legacyBounds(legacy), progress(reporter) {}
+    Progress* Trace() const { return progress ? &progress->State() : nullptr; }
     bool Get(std::uint64_t rel, unsigned char* b, std::size_t n) const {
-        return rel <= limit && n <= limit - rel &&
-            Read(file, start + rel, b, n);
+        if (rel > limit || n > limit - rel) return false;
+        if (!n || n > sizeof(cache)) return Read(file, start + rel, b, n, Trace());
+        if (rel >= cachedAt && rel - cachedAt <= cachedBytes &&
+            n <= cachedBytes - static_cast<std::size_t>(rel - cachedAt)) {
+            std::memcpy(b, cache + static_cast<std::size_t>(rel - cachedAt), n);
+            return true;
+        }
+        // Prefetch is optional: a failure in bytes the old parser did not yet
+        // need must not reject an otherwise readable header or item field.
+        if (!std::ferror(file) && !std::feof(file)) {
+            const auto take = static_cast<std::size_t>((std::min<std::uint64_t>)(sizeof(cache), limit - rel));
+            cachedBytes = 0;
+            if (Read(file, start + rel, cache, take, Trace())) {
+                cachedAt = rel; cachedBytes = take;
+                std::memcpy(b, cache, n); return true;
+            }
+            if (Trace()) ++Trace()->optionalReadFailures;
+            std::clearerr(file);
+        }
+        return Read(file, start + rel, b, n, Trace());
     }
 };
 
@@ -142,6 +245,10 @@ bool BoxAt(const Reader& r, std::uint64_t at, Box& box)
         box.toEnd = true;
         return true;
     }
+    if (r.Trace()) {
+        auto& p = *r.Trace(); p.boxRelative = box.at; p.boxBytes = box.bytes;
+        std::memcpy(p.boxType, box.type, sizeof(p.boxType));
+    }
     return box.bytes >= box.header;
 }
 
@@ -150,18 +257,20 @@ bool Is(const Box& box, const char* type)
     return std::memcmp(box.type, type, 4) == 0;
 }
 
-bool Brand(const std::string& b, const char* names)
+void IncludeBrand(const unsigned char* b, bool& heic, bool& avif, bool& heif)
 {
-    for (const char* s = names; *s; s += 5)
-        if (b.compare(0, 4, s, 4) == 0) return true;
-    return false;
-}
-
-void IncludeBrand(const std::string& b, bool& heic, bool& avif, bool& heif)
-{
-    if (Brand(b, "avif avis ")) avif = true;
-    if (Brand(b, "heic heix hevc hevx heis heim hevm hevs ")) heic = true;
-    if (Brand(b, "mif1 msf1 miaf heif ")) heif = true;
+    // Compare the same four bytes as before, without constructing a string
+    // and walking every brand list for each word in an untrusted ftyp box.
+    if (b[0] == 'a' && (!std::memcmp(b, "avif", 4) || !std::memcmp(b, "avis", 4))) avif = true;
+    if (b[0] == 'h') {
+        if (!std::memcmp(b, "heic", 4) || !std::memcmp(b, "heix", 4) ||
+            !std::memcmp(b, "hevc", 4) || !std::memcmp(b, "hevx", 4) ||
+            !std::memcmp(b, "heis", 4) || !std::memcmp(b, "heim", 4) ||
+            !std::memcmp(b, "hevm", 4) || !std::memcmp(b, "hevs", 4)) heic = true;
+        if (!std::memcmp(b, "heif", 4)) heif = true;
+    }
+    if (b[0] == 'm' && (!std::memcmp(b, "mif1", 4) || !std::memcmp(b, "msf1", 4) ||
+        !std::memcmp(b, "miaf", 4))) heif = true;
 }
 
 struct Iloc {
@@ -201,7 +310,17 @@ bool CheckIloc(const Reader& r, const Iloc& loc,
     if (!Pull(r, pos, end, vf == 2 ? 4 : 2, items) ||
         (r.legacyBounds && items > 100000))
         return false;
+    if (r.Trace()) {
+        auto& p = *r.Trace(); p.ilocRelative = loc.at; p.ilocBytes = loc.bytes;
+        p.ilocVersion = static_cast<unsigned>(vf); p.itemCount = items;
+        p.offsetWidth = os; p.lengthWidth = ls; p.baseWidth = bs; p.indexWidth = is;
+    }
     for (std::uint64_t i = 0; i < items; ++i) {
+        if (r.progress && i % 1024 == 0) {
+            auto& p = *r.Trace(); p.stage = "heif-iloc-items";
+            p.itemIndex = i; p.absoluteOffset = r.start + pos;
+            p.arrayIndex = i; p.arrayCount = items; r.progress->Pulse();
+        }
         std::uint64_t ignored = 0, method = 0, base = 0, count = 0;
         if (!Pull(r, pos, end, vf == 2 ? 4 : 2, ignored)) return false;
         if (vf && !Pull(r, pos, end, 2, method)) return false;
@@ -209,11 +328,23 @@ bool CheckIloc(const Reader& r, const Iloc& loc,
         if (!Pull(r, pos, end, 2, ignored) ||
             !Pull(r, pos, end, bs, base) ||
             !Pull(r, pos, end, 2, count)) return false;
+        if (r.Trace()) { r.Trace()->extentCount = count; r.Trace()->extentIndex = 0; }
+        if (!os && !ls && (!vf || !is)) {
+            result.itemExtents += static_cast<unsigned>(count);
+            if (r.Trace()) r.Trace()->zeroWidthExtents += count;
+            continue;
+        }
         for (std::uint64_t j = 0; j < count; ++j) {
+            if (r.progress && j % 1024 == 0) {
+                auto& p = *r.Trace(); p.stage = "heif-iloc-extents";
+                p.itemIndex = i; p.extentIndex = j; p.absoluteOffset = r.start + pos;
+                p.arrayIndex = j; p.arrayCount = count; r.progress->Pulse();
+            }
             std::uint64_t offset = 0, bytes = 0;
             if (vf && is && !Pull(r, pos, end, is, ignored)) return false;
             if (!Pull(r, pos, end, os, offset) ||
                 !Pull(r, pos, end, ls, bytes)) return false;
+            if (r.Trace()) { r.Trace()->extentOffset = offset; r.Trace()->extentBytes = bytes; }
             ++result.itemExtents;
             if (!bytes || method > 1) continue; // Open-ended or derived items.
             const std::uint64_t limit = method ? idatBytes : r.limit;
@@ -244,6 +375,10 @@ bool ParseMeta(const Reader& r, const Box& meta, Inspection& result,
     // avoids allocating one Iloc record for every untrusted metadata box.
     for (std::uint64_t n = 0; pos + 8 <= end &&
         (!r.legacyBounds || n < 1000000); ++n) {
+        if (r.progress && n % 1024 == 0) {
+            auto& p = *r.Trace(); p.stage = "heif-meta-index"; p.metaPass = 1;
+            p.boxIndex = n; p.absoluteOffset = r.start + pos; r.progress->Pulse();
+        }
         Box child;
         if (!BoxAt(r, pos, child) || child.toEnd || child.bytes > end - pos)
             return false;
@@ -256,7 +391,12 @@ bool ParseMeta(const Reader& r, const Box& meta, Inspection& result,
     }
     if (pos != end) return false;
     pos = meta.at + meta.header + 4;
+    std::uint64_t checked = 0;
     while (pos < end) {
+        if (r.progress && checked++ % 1024 == 0) {
+            auto& p = *r.Trace(); p.stage = "heif-meta-parse"; p.metaPass = 2;
+            p.boxIndex = checked - 1; p.absoluteOffset = r.start + pos; r.progress->Pulse();
+        }
         Box child;
         if (!BoxAt(r, pos, child) || child.toEnd || child.bytes > end - pos)
             return false;
@@ -268,31 +408,55 @@ bool ParseMeta(const Reader& r, const Box& meta, Inspection& result,
     return true;
 }
 
-Inspection Parse(FILE* file, std::uint64_t at, std::uint64_t length, bool legacyBounds = false)
+Inspection Parse(FILE* file, std::uint64_t at, std::uint64_t length, bool legacyBounds = false,
+    ProgressReporter* progress = nullptr, std::uint64_t maximum = 0)
 {
     Inspection result;
     result.sourceOffset = at;
+    if (progress) {
+        auto& p = progress->State(); p.legacySpan = legacyBounds;
+        p.exportLimitReached = false; p.exportSpanLowerBound = 0;
+        p.stage = "heif-header"; p.boxType[0] = 0;
+        p.boxRelative = p.boxBytes = p.boxIndex = 0;
+        p.arrayIndex = p.arrayCount = p.itemIndex = p.itemCount = 0;
+        p.extentIndex = p.extentCount = p.brandsRead = p.brandCount = p.metaPass = 0;
+    }
     if (at > length || length - at < 24) return result;
-    Reader reader(file, at, length - at, legacyBounds);
+    Reader reader(file, at, length - at, legacyBounds, progress);
     Box first;
     if (!BoxAt(reader, 0, first) || !Is(first, "ftyp") || first.toEnd ||
         (legacyBounds && first.bytes > 1024 * 1024) || first.bytes > reader.limit ||
         first.bytes < first.header + 8 ||
         (first.bytes - first.header - 8) % 4) return result;
+    if (progress) {
+        auto& p = progress->State(); p.legacySpan = legacyBounds;
+        p.exportLimitReached = false; p.exportSpanLowerBound = 0;
+        p.readerLimit = reader.limit; p.stage = "heif-ftyp";
+    }
+    // Every accepted original includes the complete validated ftyp span.
+    // Historical partial parsing also rejects ftyp >1 MiB, so the compatible
+    // fallback is still checked by CarveFile before skipping the candidate.
+    if (ExportLimitProven(result, first.bytes, maximum, progress)) return result;
     bool heicBrand = false, avifBrand = false, heifBrand = false;
     unsigned char value[4] = {};
     if (!reader.Get(first.header, value, 4)) return result;
     result.majorBrand.assign(reinterpret_cast<const char*>(value), 4);
-    IncludeBrand(result.majorBrand, heicBrand, avifBrand, heifBrand);
+    IncludeBrand(value, heicBrand, avifBrand, heifBrand);
     std::vector<unsigned char> brandWindow(static_cast<std::size_t>(
         std::min<std::uint64_t>(65536, first.bytes - first.header - 8)));
+    if (progress) progress->State().brandCount = (first.bytes - first.header - 8) / 4;
     for (std::uint64_t pos = first.header + 8; pos < first.bytes;) {
+        if (progress) {
+            auto& p = progress->State(); p.stage = "heif-brands";
+            p.absoluteOffset = at + pos; p.brandsRead = (pos - first.header - 8) / 4;
+            p.arrayIndex = p.brandsRead; p.arrayCount = p.brandCount;
+            progress->Pulse();
+        }
         const std::size_t bytes = static_cast<std::size_t>(
             std::min<std::uint64_t>(brandWindow.size(), first.bytes - pos));
         if (!reader.Get(pos, brandWindow.data(), bytes)) return Inspection();
         for (std::size_t i = 0; i < bytes; i += 4)
-            IncludeBrand(std::string(reinterpret_cast<const char*>(brandWindow.data() + i), 4),
-                heicBrand, avifBrand, heifBrand);
+            IncludeBrand(brandWindow.data() + i, heicBrand, avifBrand, heifBrand);
         pos += bytes;
     }
     result.format = avifBrand ? "AVIF" : (heicBrand ? "HEIC" : (heifBrand ? "HEIF" : ""));
@@ -304,6 +468,10 @@ Inspection Parse(FILE* file, std::uint64_t at, std::uint64_t length, bool legacy
     std::uint64_t pos = 0;
     for (std::uint64_t n = 0; pos + 8 <= reader.limit &&
         (!legacyBounds || n < 1000000); ++n) {
+        if (progress && n % 1024 == 0) {
+            auto& p = progress->State(); p.stage = "heif-boxes";
+            p.boxIndex = n; p.absoluteOffset = at + pos; progress->Pulse();
+        }
         Box box;
         if (!BoxAt(reader, pos, box)) break;
         if (n == 0 && (!Is(box, "ftyp") || box.bytes != first.bytes))
@@ -344,6 +512,10 @@ Inspection Parse(FILE* file, std::uint64_t at, std::uint64_t length, bool legacy
             }
             break;
         }
+        // A validated in-bounds positive box is always included in pos;
+        // damaged/truncated boxes are deliberately handled above, unchanged.
+        if (ExportLimitProven(result, pos + box.bytes, maximum, progress)) return result;
+        if (progress) progress->State().exportSpanLowerBound = pos + box.bytes;
         ++result.boxes;
         if (Is(box, "meta")) {
             meta = true;
@@ -453,7 +625,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& formats,
     bool /*deepCheck*/, Statistics& stats, std::vector<Recovered>* exported,
     const modernscan::Index* signatures, std::uint64_t maxExportBytes,
-    std::uint64_t minExportBytes)
+    std::uint64_t minExportBytes, ProgressCallback callback, void* progressContext)
 {
     stats = Statistics();
     File scan = Open(input, L"rb"), probe = Open(input, L"rb");
@@ -472,14 +644,21 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::size_t slash = outputPrefix.find_last_of(L"\\/");
     const std::wstring root = slash == std::wstring::npos ? L"." : outputPrefix.substr(0, slash);
     const std::wstring name = slash == std::wstring::npos ? outputPrefix : outputPrefix.substr(slash + 1);
+    ProgressReporter notifier(callback, progressContext, stats, maxExportBytes);
+    ProgressReporter* progress = callback ? &notifier : nullptr;
+    if (progress) progress->Pulse(true);
     std::vector<unsigned char> buffer(kBlock + 31);
     for (std::uint64_t base = 0; base < stats.inputBytes; base += kBlock) {
+        if (progress) {
+            progress->State().stage = "heif-scan"; progress->State().absoluteOffset = base;
+            progress->State().candidateActive = false; progress->Pulse();
+        }
         if (signatures && !signatures->MayContain(modernscan::Family::Heif,
             base, std::min<std::uint64_t>(stats.inputBytes, base + kBlock)))
             continue;
         const std::size_t len = static_cast<std::size_t>(
             std::min<std::uint64_t>(buffer.size(), stats.inputBytes - base));
-        if (!Read(scan.get(), base, buffer.data(), len)) {
+        if (!Read(scan.get(), base, buffer.data(), len, progress ? &progress->State() : nullptr)) {
             stats.error = "HEIF source stream read failed";
             return false;
         }
@@ -489,24 +668,27 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
             const unsigned char* b = buffer.data() + i;
             if (b[4] != 'f' || std::memcmp(b + 4, "ftyp", 4)) continue;
             ++stats.candidates;
-            Inspection info = Parse(probe.get(), base + i, stats.inputBytes);
-            if (info.format.empty() || !info.hasImageData || info.bytes < 24 ||
-                !Selected(formats, info.format)) {
+            CandidateScope candidateProgress(progress, base + i);
+            Inspection info = Parse(probe.get(), base + i, stats.inputBytes, false, progress, maxExportBytes);
+            if (!info.exportLimitReached && (info.format.empty() || !info.hasImageData || info.bytes < 24 ||
+                !Selected(formats, info.format))) {
                 ++stats.rejected;
                 continue;
             }
-            if (maxExportBytes && info.bytes > maxExportBytes) {
-                Inspection legacy = Parse(probe.get(), base + i, stats.inputBytes, true);
-                if (!legacy.format.empty() && legacy.hasImageData && legacy.bytes >= 24 &&
+            if (info.exportLimitReached || (maxExportBytes && info.bytes > maxExportBytes)) {
+                Inspection legacy = Parse(probe.get(), base + i, stats.inputBytes, true, progress, maxExportBytes);
+                if (!legacy.exportLimitReached && !legacy.format.empty() && legacy.hasImageData && legacy.bytes >= 24 &&
                     Selected(formats, legacy.format) &&
                     !modernexport::OutsideRange(legacy.bytes, minExportBytes, maxExportBytes)) {
                     legacy.complete = false;
                     legacy.damaged = true;
                     legacy.exportRangeFallback = true;
                     legacy.verdict = "EXPORT_RANGE_FALLBACK";
-                    legacy.detail = "Discovered span exceeds export maximum; legacy partial span retained";
+                    legacy.detail = info.exportLimitReached ?
+                        "Compatibility prefix retained; full BMFF classification unfinished after proven size excess" :
+                        "Discovered span exceeds export maximum; legacy partial span retained";
                     if (report) std::fprintf(report.get(),
-                        "EXPORT_RANGE_FALLBACK type=%s offset=%llu full_bytes=%llu retained_bytes=%llu max=%llu\n",
+                        "EXPORT_RANGE_FALLBACK type=%s offset=%llu span_bytes_or_proven_min=%llu retained_bytes=%llu max=%llu\n",
                         legacy.format.c_str(), static_cast<unsigned long long>(base + i),
                         static_cast<unsigned long long>(info.bytes),
                         static_cast<unsigned long long>(legacy.bytes),
@@ -563,6 +745,10 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
         static_cast<unsigned long long>(stats.partial));
     if (report && stats.skippedSize) std::fprintf(report.get(),
         "SkippedBySizeLimit=%llu\n", static_cast<unsigned long long>(stats.skippedSize));
+    if (progress) {
+        progress->State().stage = "heif-scan-end"; progress->State().candidateActive = false;
+        progress->State().absoluteOffset = stats.inputBytes; progress->Pulse(true);
+    }
     return !report || std::fflush(report.get()) == 0;
 }
 

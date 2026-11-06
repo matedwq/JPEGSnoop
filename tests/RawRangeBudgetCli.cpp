@@ -1,9 +1,6 @@
 // Range-aware runtime probe; compiles unchanged against frozen 59b3.
 #include "CameraRawRecovery.h"
 #include "UnifiedSignatureScanner.h"
-#ifdef RAW_DIAGNOSTIC_CLI
-#include "RawDiagnosticJournal.h"
-#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -17,17 +14,11 @@ namespace {
 struct Observation {
     std::uint64_t calls = 0, cuts = 0, enters = 0, leaves = 0;
     std::uint64_t arrayIndex = 0, arrayCount = 0;
-#ifdef RAW_DIAGNOSTIC_CLI
-    rawdiagnostic::Journal journal;
-#endif
 };
 
 void Observe(const modernraw::Progress& p, void* opaque)
 {
     Observation& state = *static_cast<Observation*>(opaque);
-#ifdef RAW_DIAGNOSTIC_CLI
-    state.journal.Observe(p);
-#endif
     ++state.calls;
     state.arrayIndex = (std::max)(state.arrayIndex, p.arrayIndex);
     state.arrayCount = (std::max)(state.arrayCount, p.arrayCount);
@@ -56,11 +47,7 @@ void Observe(const modernraw::Progress& p, void* opaque)
 int main(int argc, char** argv)
 {
     // INPUT OUTPUT_DIRECTORY FORMAT_CSV REPAIR INDEX MAX_BYTES MIN_BYTES
-#ifdef RAW_DIAGNOSTIC_CLI
-    if (argc != 8 && argc != 9) return 2;
-#else
     if (argc != 8) return 2;
-#endif
     namespace fs = std::filesystem;
     const fs::path input = fs::u8path(argv[1]), output = fs::u8path(argv[2]);
     fs::create_directories(output);
@@ -87,22 +74,9 @@ int main(int argc, char** argv)
     modernraw::Statistics stats;
     std::vector<modernraw::Recovered> originals;
     Observation observed;
-#ifdef RAW_DIAGNOSTIC_CLI
-    const int diagnosticMode = argc == 9 ? std::atoi(argv[8]) : 1;
-    rawdiagnostic::Options options;
-    options.build = "diagnostic-regression";
-    options.source = input.u8string(); options.batchFormats = csv;
-    options.inputBytes = fs::file_size(input); options.minimum = minimum; options.maximum = maximum;
-    options.repair = repair; options.indexed = hints != nullptr;
-    if (diagnosticMode) observed.journal.Open((output /
-        (diagnosticMode == 2 ? "missing/diagnostic.jsonl" : "diagnostic.jsonl")).wstring(), options);
-#endif
     const bool ok = modernraw::CarveFile(input.wstring(), (output / "original").wstring(),
         (output / "report.txt").wstring(), formats, repair, stats, &originals,
         hints, maximum, minimum, &Observe, &observed);
-#ifdef RAW_DIAGNOSTIC_CLI
-    observed.journal.Finish(stats);
-#endif
     if (!ok) std::fprintf(stderr, "RAW failed: %s\n", stats.error.c_str());
     unsigned ordinal = 0;
     for (const auto& item : originals) {

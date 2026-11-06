@@ -1,3 +1,11 @@
+1.8.6.5.9b6 x64 (2026-11-06) - HEIF traversal follow-up without b5 journals
+	- Validated oversized ftyp/meta/box spans stop before needless metadata work
+	- Compatible old partial prefixes and all later/nested signatures retained
+	- Exact zero-width iloc summation; fixed 16-KiB metadata read cache
+	- Fast four-byte brand checks preserve AVIF/HEIC/HEIF priority
+	- b5 JSONL journals and collectors removed; ordinary JPG logs retained
+	- Default 2048 bytes..200 MiB and worker settings unchanged
+
 1.8.6.5.9b5 x64 (2026-11-06) - diagnostic build: live bounded RAW journals
 	- Extraction decisions, inclusive size range and worker settings retained from b4
 	- RAW entry/header bytes, pointers, queue, source/scratch IO, CPU and memory

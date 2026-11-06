@@ -80,30 +80,6 @@ struct Progress {
     bool legacySpan = false;
     bool exportLimitReached = false;
     std::uint64_t exportLimitBytes = 0, exportSpanLowerBound = 0;
-    // Diagnostic observations only; none of these fields constrain traversal.
-    std::uint64_t sourceReadCalls = 0, sourceReadBytes = 0, sourceReadFailures = 0;
-    std::uint64_t sourceReadUs = 0, sourceReadMaxUs = 0;
-    std::uint64_t lastReadOffset = 0, lastReadBytes = 0;
-    std::uint64_t sourceRemaining = 0, readerLimit = 0, firstIfdRelative = 0;
-    unsigned tiffMagic = 0;
-    bool littleEndian = false, bigTiff = false;
-    char headerHex[33] = {}, entryHex[41] = {};
-    std::uint64_t entryOffset = 0, valueOffsetRelative = 0, valueBytes = 0;
-    std::uint64_t valueCount = 0;
-    unsigned tag = 0, valueType = 0, valueUnit = 0;
-    bool valueInline = false;
-    std::uint64_t pointersRead = 0, pointersZero = 0, pointersBelowHeader = 0, pointersOutside = 0;
-    std::uint64_t pointersVisited = 0, pointersQueued = 0, pointersAdded = 0;
-    std::uint64_t farProbes = 0, farValid = 0, farReadFailures = 0;
-    std::uint64_t invalidIfds = 0, validIfds = 0, arraysInvalid = 0, arraysRepeated = 0;
-    std::uint64_t firstPointerValues[8] = {};
-    unsigned firstPointerActions[8] = {}, firstPointerCount = 0;
-    std::uint64_t lastPointerIndex = 0, lastPointerValue = 0;
-    unsigned lastPointerAction = 0;
-    std::uint64_t candidatesSeen = 0, exportedFiles = 0, exportedBytes = 0;
-    std::uint64_t rejectedCandidates = 0, sizeSkipped = 0, traversalFailures = 0;
-    std::uint64_t storeReadBytes[4] = {}, storeWriteBytes[4] = {}, storeRehashes[4] = {};
-    unsigned scratchSlot = 0;
 };
 
 using ProgressCallback = void (*)(const Progress&, void* context);

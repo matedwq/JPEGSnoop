@@ -86,7 +86,7 @@
     <OutDir>$(SolutionDir)x64\Release\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <LinkIncremental>false</LinkIncremental>
-    <TargetName>JPEGsnoop-1.8.6.5.9b5</TargetName>
+    <TargetName>JPEGsnoop-1.8.6.5.9b6</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
@@ -310,7 +310,6 @@
     <ClInclude Include="source\WebpRecovery.h" />
     <ClInclude Include="source\TiffDngRecovery.h" />
     <ClInclude Include="source\CameraRawRecovery.h" />
-    <ClInclude Include="source\RawDiagnosticJournal.h" />
     <ClInclude Include="source\HeifAvifRecovery.h" />
     <ClInclude Include="source\HeifBuiltinDecoder.h" />
     <ClInclude Include="source\ExtraImageRecovery.h" />

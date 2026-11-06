@@ -54,6 +54,8 @@ def invoke(executable, source, destination, *, formats='*', workers=0,
     configured = f'NATIVE_DEFAULTS min={MIN_BYTES} max={MAX_BYTES} configured_workers=1 requested_workers={workers or 1}'
     assert configured in text, text
     assert 'NATIVE_BATCH_SUCCESS' in text, text
+    assert not (output / 'DIAGNOSTICS').exists(), output
+    assert not list(output.rglob('*.jsonl')), output
     assert f'Batch workers: requested {workers or 1}, started ' in text, text
     return output, logs, text
 
@@ -102,25 +104,8 @@ def run_with_windows_memory(command, timeout, metrics, private_limit):
 
 
 def originals(directory):
-    images = []
-    for path in directory.rglob('*'):
-        if not path.is_file() or path.suffix.lower() in ('.txt', '.tsv', '.csv'):
-            continue
-        relative = path.relative_to(directory)
-        # The diagnostic build deliberately adds these two journal parts.
-        # Exclude only a correctly named, identified journal in its dedicated
-        # folder: arbitrary JSONL files and every image still count as output.
-        if (relative.parts[0] == 'DIAGNOSTICS' and len(relative.parts) == 2 and
-                re.fullmatch(r'\d{8,10}\.raw_diagnostic(?:\.run\d+)?\.jsonl'
-                             r'(?:\.tail(?:\.run\d+)?\.jsonl)?', path.name)):
-            assert path.stat().st_size <= 4 * 1024 * 1024, path
-            with path.open(encoding='utf-8') as handle:
-                header = json.loads(handle.readline())
-            assert (header.get('event') == 'header' and header.get('schema') == 1 and
-                    header.get('format') == 'JPEGsnoop RAW diagnostics'), (path, header)
-            continue
-        images.append(path)
-    return sorted(images)
+    return sorted(path for path in directory.rglob('*') if path.is_file()
+                  and path.suffix.lower() not in ('.txt', '.tsv', '.csv'))
 
 
 def native_manifest(directory, sources):
@@ -624,28 +609,8 @@ def native_raw_export_range_sparse(candidate, root):
     positions = [status.index('Stage: ' + stage + ' | ') for stage in stage_order]
     assert positions == sorted(positions), status
     assert 'NATIVE_LAST_FINISHED ' + str(source) in status
-    diagnostic_files = sorted((output / 'DIAGNOSTICS').glob('*.jsonl'))
-    assert len(diagnostic_files) == 2, diagnostic_files
-    diagnostic_rows = []
-    for path in diagnostic_files:
-        payload = path.read_bytes()
-        assert payload.endswith(b'\n') and len(payload) <= 4 * 1024 * 1024
-        part = [json.loads(line) for line in payload.decode('utf-8').splitlines()]
-        assert part[0]['event'] == 'header' and part[0]['build'] == '1.8.6.5.9b5'
-        assert part[0]['min_bytes'] == MIN_BYTES and part[0]['max_bytes'] == MAX_BYTES
-        assert part[0]['input_bytes'] == logical and part[0]['formats'] == '*'
-        assert part[0]['source'] == str(source) and part[0]['executable']
-        diagnostic_rows += part
-    assert any(r.get('export_limit_proven') and r['span_lower_bound'] > MAX_BYTES
-               for r in diagnostic_rows), diagnostic_rows
-    assert any(r.get('event') == 'carve-end' and r['exported_files'] == 4
-               and r['source_read_calls'] > 0 for r in diagnostic_rows)
-    assert any(r.get('event') == 'raw-stage-end' for r in diagnostic_rows)
-    assert any(r.get('process_private_bytes', 0) > 0 and r.get('worker_user_us', 0) > 0
-               for r in diagnostic_rows)
     assert not list(output.rglob('*.csv'))
     return {'status': 'PASS', 'logical_bytes': logical, 'allocated_bytes': allocated,
-            'diagnostic_parts': len(diagnostic_files), 'diagnostic_rows': len(diagnostic_rows),
             'candidate_offset': candidate_at, 'ifd_offset': ifd_at,
             'relative_ifd': relative_ifd, 'declared_array_count': array_count,
             'nonzero_metadata_candidate': nonzero_candidate,
@@ -656,6 +621,51 @@ def native_raw_export_range_sparse(candidate, root):
             'modern_report_ranges': modern_ranges, 'legacy_source_offsets': actual_legacy_offsets,
             'raw_progress_notices': raw, 'memory': metrics, 'process_timeout_seconds': 600,
             'scope': 'synthetic sparse witness geometry through actual All Formats MFC Batch; nested/later originals and post-RAW HEIF/Extra stages retained; no actual user-file or huge historical run'}
+
+
+
+def native_heif_budget_sparse(candidate, root):
+    from HeifBudgetRegression import container, zero_extents, ftyp
+    import struct
+    root.mkdir()
+    inputs = root / 'inputs'; inputs.mkdir()
+    source = inputs / 'heif_budget_4_5g.bin'
+    logical = (1 << 32) + (1 << 29)
+    giant, huge_meta, zero_at = 64 * 1024 * 1024, 128 * 1024 * 1024, 512 * 1024 * 1024
+    nested, zero, avif = container(), zero_extents(65538, 65535), container(b'avif', b'avifmif1')
+    large_ftyp = struct.pack('>I4s4sI', 2 * 1024 * 1024 * 1024 + 16, b'ftyp', b'heic', 0)
+    large_meta = ftyp() + struct.pack('>I4s', 300 * 1024 * 1024, b'meta')
+    heif_sources = [(giant + 65536, 'HEIC', nested), (zero_at, 'HEIC', zero),
+                    ((1 << 32) + 65536, 'AVIF', avif)]
+    images = fixture_images()
+    others = [(giant + 131072, 'JPG', images['jpeg']),
+              ((1 << 32) + 131072, 'PNG', images['png']),
+              ((1 << 32) + 196608, 'GIF', images['extra'])]
+    spans = [(giant, large_ftyp), (huge_meta, large_meta)] + [(at, data) for at, _, data in heif_sources + others]
+    spans.append((logical - 1, b'\0'))
+    allocated = write_windows_sparse(source, spans)
+    metrics = {}
+    output, _, status = invoke(candidate, inputs, root / 'candidate', formats='*',
+        memory_metrics=metrics, private_limit=384 * 1024 * 1024, timeout=600)
+    files = originals(output)
+    actual_heif = Counter((p.relative_to(output).parts[0], p.stat().st_size, digest(p.read_bytes()))
+        for p in files if p.relative_to(output).parts[0] in ('HEIC', 'HEIF', 'AVIF'))
+    expected_heif = Counter((kind, len(data), digest(data)) for _, kind, data in heif_sources)
+    assert actual_heif == expected_heif, (actual_heif, expected_heif)
+    for kind in ('PNG', 'GIF'):
+        actual = Counter((p.stat().st_size, digest(p.read_bytes())) for p in files if p.relative_to(output).parts[0] == kind)
+        expected = Counter((len(data), digest(data)) for _, family, data in others if family == kind)
+        assert actual == expected, (kind, actual, expected)
+    jpeg = [p for p in files if p.relative_to(output).parts[0] == 'JPG']
+    assert len(jpeg) == 2 and all(digest(p.read_bytes()) == digest(images['jpeg']) for p in jpeg), jpeg
+    assert any('.carver.export.' in p.name for p in jpeg) and any('.legacy.export.' in p.name for p in jpeg)
+    assert re.search(r'HEIC/HEIF/AVIF: extracted 3, deep checked 0', status), status
+    assert 'NATIVE_LAST_FINISHED ' + str(source) in status
+    assert not list(output.rglob('*.csv'))
+    return {'status': 'PASS', 'logical_bytes': logical, 'allocated_bytes': allocated,
+        'heif_originals': 3, 'jpeg_originals': 2, 'later_families': ['PNG', 'GIF'],
+        'zero_width_extents': 65538 * 65535, 'memory': metrics,
+        'journals_created': False, 'scope': 'synthetic sparse all-format MFC Batch; actual user source unavailable'}
 
 
 def main():
@@ -688,6 +698,7 @@ def main():
             ('native_stage_progress', lambda: native_stage_progress(args.candidate_exe, root / 'stage_progress')),
             ('native_raw_inbounds_sparse', lambda: native_raw_inbounds_sparse(args.candidate_exe, root / 'raw_inbounds')),
             ('native_raw_export_range_sparse', lambda: native_raw_export_range_sparse(args.candidate_exe, root / 'raw_export_range')),
+            ('native_heif_budget_sparse', lambda: native_heif_budget_sparse(args.candidate_exe, root / 'heif_budget')),
         ]
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2), encoding='utf-8')

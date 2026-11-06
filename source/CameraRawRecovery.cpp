@@ -15,7 +15,6 @@
 #include <cwchar>
 #include <exception>
 #include <limits>
-#include <iterator>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -78,33 +77,9 @@ bool Size(FILE* f, std::uint64_t& n)
     return Seek(f, 0);
 }
 
-bool Read(FILE* f, std::uint64_t off, unsigned char* b, std::size_t n,
-    Progress* trace = nullptr)
+bool Read(FILE* f, std::uint64_t off, unsigned char* b, std::size_t n)
 {
-    if (!trace) return Seek(f, off) && std::fread(b, 1, n, f) == n;
-    const auto start = std::chrono::steady_clock::now();
-    trace->lastReadOffset = off;
-    trace->lastReadBytes = n;
-    ++trace->sourceReadCalls;
-    const bool positioned = Seek(f, off);
-    const std::size_t got = positioned ? std::fread(b, 1, n, f) : 0;
-    trace->sourceReadBytes += got;
-    if (!positioned || got != n) ++trace->sourceReadFailures;
-    const auto elapsed = static_cast<std::uint64_t>(std::chrono::duration_cast<
-        std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
-    trace->sourceReadUs += elapsed;
-    trace->sourceReadMaxUs = (std::max)(trace->sourceReadMaxUs, elapsed);
-    return positioned && got == n;
-}
-
-void Hex(const unsigned char* bytes, unsigned count, char* output)
-{
-    const char* digits = "0123456789abcdef";
-    for (unsigned i = 0; i < count; ++i) {
-        output[i * 2] = digits[bytes[i] >> 4];
-        output[i * 2 + 1] = digits[bytes[i] & 15];
-    }
-    output[count * 2] = 0;
+    return Seek(f, off) && std::fread(b, 1, n, f) == n;
 }
 
 std::uint64_t Num(const unsigned char* b, unsigned n, bool little)
@@ -139,13 +114,12 @@ struct Reader {
     bool little;
     bool big;
     bool legacyBounds;
-    Progress* trace;
     Reader(FILE* f, std::uint64_t pos, std::uint64_t available,
-           bool le, bool bt, bool legacy = false, Progress* diagnostics = nullptr) : file(f), start(pos),
+           bool le, bool bt, bool legacy = false) : file(f), start(pos),
         limit(legacy ? std::min<std::uint64_t>(available, 128ULL * 1024 * 1024 * 1024) : available),
-        little(le), big(bt), legacyBounds(legacy), trace(diagnostics) {}
+        little(le), big(bt), legacyBounds(legacy) {}
     bool Get(std::uint64_t at, unsigned char* b, std::size_t n) const {
-        return at <= limit && n <= limit - at && Read(file, start + at, b, n, trace);
+        return at <= limit && n <= limit - at && Read(file, start + at, b, n);
     }
     std::uint64_t Num(const unsigned char* b, unsigned n) const {
         return modernraw::Num(b, n, little);
@@ -166,7 +140,6 @@ class ProgressReporter {
     ProgressCallback callback_;
     void* context_;
     std::uint64_t inputBytes_;
-    const Statistics* statistics_;
     Progress state_;
     RecoveryTraversal::StorageMetrics completed_;
     RecoveryTraversal::StorageMetrics live_[4];
@@ -187,9 +160,8 @@ class ProgressReporter {
         }
     }
 public:
-    ProgressReporter(ProgressCallback callback, void* context, std::uint64_t bytes,
-        const Statistics* statistics = nullptr) :
-        callback_(callback), context_(context), inputBytes_(bytes), statistics_(statistics), completed_(), live_(), last_() {
+    ProgressReporter(ProgressCallback callback, void* context, std::uint64_t bytes) :
+        callback_(callback), context_(context), inputBytes_(bytes), completed_(), live_(), last_() {
         state_.inputBytes = bytes;
     }
     Progress& State() noexcept { return state_; }
@@ -199,14 +171,6 @@ public:
             const auto now = std::chrono::steady_clock::now();
             if (!immediate && now - last_ < std::chrono::seconds(1)) return;
             last_ = now;
-            if (statistics_) {
-                state_.candidatesSeen = statistics_->candidates;
-                state_.exportedFiles = statistics_->complete + statistics_->partial;
-                state_.exportedBytes = statistics_->exportedBytes;
-                state_.rejectedCandidates = statistics_->rejected;
-                state_.sizeSkipped = statistics_->skippedSize;
-                state_.traversalFailures = statistics_->traversalFailures;
-            }
             const Progress snapshot = state_;
             callback_(snapshot, context_);
         } catch (...) {
@@ -215,18 +179,8 @@ public:
         }
     }
     void BeginCandidate(std::uint64_t offset) noexcept {
-        const Progress previous = state_;
         state_ = Progress();
-        state_.sourceReadCalls = previous.sourceReadCalls;
-        state_.sourceReadBytes = previous.sourceReadBytes;
-        state_.sourceReadFailures = previous.sourceReadFailures;
-        state_.sourceReadUs = previous.sourceReadUs;
-        state_.sourceReadMaxUs = previous.sourceReadMaxUs;
-        state_.lastReadOffset = previous.lastReadOffset;
-        state_.lastReadBytes = previous.lastReadBytes;
-        state_.exportLimitBytes = previous.exportLimitBytes;
         state_.inputBytes = inputBytes_;
-        state_.sourceRemaining = inputBytes_ - offset;
         state_.candidateOffset = offset;
         state_.absoluteOffset = offset;
         state_.candidateActive = true;
@@ -242,9 +196,6 @@ public:
     }
     void SetMetrics(unsigned slot, const RecoveryTraversal::StorageMetrics& metrics) noexcept {
         live_[slot] = metrics;
-        state_.storeReadBytes[slot] = metrics.readBytes;
-        state_.storeWriteBytes[slot] = metrics.writeBytes;
-        state_.storeRehashes[slot] = metrics.rehashes;
         Totals();
     }
     void Retire(unsigned slot) noexcept {
@@ -256,7 +207,6 @@ public:
     }
     void Storage(unsigned slot, const RecoveryTraversal::StorageActivity& activity) noexcept {
         SetMetrics(slot, activity.metrics);
-        state_.scratchSlot = slot;
         state_.stage = activity.stage;
         state_.scratchDone = activity.done;
         state_.scratchTotal = activity.total;
@@ -306,8 +256,7 @@ public:
 };
 
 void Reference(Inspection& result, std::uint64_t& end,
-               std::uint64_t off, std::uint64_t bytes, std::uint64_t limit,
-               ProgressReporter* progress = nullptr)
+               std::uint64_t off, std::uint64_t bytes, std::uint64_t limit)
 {
     if (!off || !bytes) return;
     if (off >= limit) { result.damaged = true; return; }
@@ -315,7 +264,6 @@ void Reference(Inspection& result, std::uint64_t& end,
         result.damaged = true;
         end = std::max(end, limit);
     } else end = std::max(end, off + bytes);
-    if (progress) progress->State().exportSpanLowerBound = end;
 }
 
 // Only a range already included by the historical span calculation can
@@ -381,7 +329,7 @@ void Segments(Inspection& result, std::uint64_t& end,
         }
         if (!offset || !length) continue;
         if (offset >= limit) { result.damaged = true; continue; }
-        Reference(result, end, offset, length, limit, progress);
+        Reference(result, end, offset, length, limit);
         result.hasRawData = true;
         ++result.segments;
         if (exportMaximum && end > exportMaximum) {
@@ -442,12 +390,6 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
     Inspection r;
     r.sourceOffset = at;
     if (progress) {
-        auto& state = progress->State();
-        state.pending = state.visited = 0;
-        state.entryIndex = state.entryCount = state.arrayIndex = state.arrayCount = 0;
-        state.tag = state.valueType = state.valueUnit = state.firstPointerCount = 0;
-        state.valueCount = state.valueBytes = state.valueOffsetRelative = state.entryOffset = 0;
-        state.entryHex[0] = state.headerHex[0] = 0;
         progress->State().legacySpan = legacyBounds;
         progress->State().exportLimitReached = false;
         progress->State().exportLimitBytes = exportMaximum;
@@ -455,7 +397,7 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
     }
     if (at > length || length - at < 8) return r;
     unsigned char h[16] = {};
-    if (!Read(file, at, h, 8, progress ? &progress->State() : nullptr)) return r;
+    if (!Read(file, at, h, 8)) return r;
     if (!((h[0] == 'I' && h[1] == 'I') ||
           (h[0] == 'M' && h[1] == 'M'))) return r;
     const bool little = h[0] == 'I';
@@ -464,26 +406,14 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
     const bool rw2 = magic == 85;
     const bool big = magic == 43;
     if (!big && magic != 42 && !customOrf && !rw2) return r;
-    if (big && (length - at < 16 || !Read(file, at, h, 16, progress ? &progress->State() : nullptr) ||
+    if (big && (length - at < 16 || !Read(file, at, h, 16) ||
         Num(h + 4, 2, little) != 8 || Num(h + 6, 2, little))) return r;
     const bool cr2 = magic == 42 && length - at >= 16 &&
-        Read(file, at + 8, h + 8, 8, progress ? &progress->State() : nullptr) && h[8] == 'C' &&
+        Read(file, at + 8, h + 8, 8) && h[8] == 'C' &&
         h[9] == 'R' && h[10] == 2;
     const unsigned header = big ? 16 : 8;
-    Reader reader(file, at, length - at, little, big, legacyBounds, progress ? &progress->State() : nullptr);
+    Reader reader(file, at, length - at, little, big, legacyBounds);
     const std::uint64_t first = Num(h + (big ? 8 : 4), big ? 8 : 4, little);
-    if (progress) {
-        auto& snapshot = progress->State();
-        snapshot.sourceRemaining = length - at;
-        snapshot.readerLimit = reader.limit;
-        snapshot.firstIfdRelative = first;
-        snapshot.tiffMagic = magic;
-        snapshot.littleEndian = little;
-        snapshot.bigTiff = big;
-        Hex(h, big || cr2 ? 16 : 8, snapshot.headerHex);
-        snapshot.stage = "tiff-header";
-        progress->Pulse(true);
-    }
     if (first < header || first >= reader.limit) return r;
     r.format = cr2 ? "CR2" : (customOrf ? "ORF" : (rw2 ? "RW2" : ""));
     const unsigned countSize = big ? 8 : 2;
@@ -550,9 +480,6 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
             snapshot.absoluteOffset = at + job.at;
             snapshot.entryIndex = snapshot.entryCount = 0;
             snapshot.arrayIndex = snapshot.arrayCount = 0;
-            snapshot.tag = snapshot.valueType = snapshot.valueUnit = snapshot.firstPointerCount = 0;
-            snapshot.entryOffset = snapshot.valueCount = snapshot.valueBytes = snapshot.valueOffsetRelative = 0;
-            snapshot.entryHex[0] = 0;
             snapshot.visited = visited.Size();
             snapshot.pending = pending.Size();
             progress->Pulse();
@@ -564,7 +491,6 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
             job.at <= reader.limit && countSize <= reader.limit - job.at &&
             entries <= (reader.limit - job.at - countSize) / entrySize &&
             reader.limit - job.at - countSize - entries * entrySize >= pointerSize;
-        if (progress) { if (bound) ++progress->State().validIfds; else ++progress->State().invalidIfds; }
         if (!bound) {
             if (job.next && !r.invalidNextIfd) {
                 r.invalidNextIfd = true;
@@ -576,7 +502,7 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
         const std::uint64_t size = entries * entrySize + pointerSize;
         recoverytiff::Entries<Reader> table(reader, job.at + countSize, entries, entrySize);
         ++r.ifds;
-        Reference(r, end, job.at, countSize + size, reader.limit, progress);
+        Reference(r, end, job.at, countSize + size, reader.limit);
         if (exportMaximum && end > exportMaximum) {
             if (progress) {
                 progress->State().entryIndex = 0;
@@ -607,26 +533,13 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
             const unsigned unit = Unit(type);
             const std::uint64_t count = reader.Value(e + 4, big ? 8 : 4);
             const std::uint64_t off = reader.Value(e + (big ? 12 : 8), inlineSize);
-            if (progress) {
-                auto& snapshot = progress->State();
-                snapshot.entryIndex = i; snapshot.entryCount = entries;
-                snapshot.entryOffset = at + job.at + countSize + i * entrySize;
-                snapshot.tag = tag; snapshot.valueType = type; snapshot.valueUnit = unit;
-                snapshot.valueCount = count; snapshot.valueOffsetRelative = off;
-                snapshot.valueBytes = 0; snapshot.valueInline = false;
-                Hex(e, entrySize, snapshot.entryHex);
-            }
             if (!unit || !count) continue;
             if (count > std::numeric_limits<std::uint64_t>::max() / unit) {
                 r.damaged = true;
                 continue;
             }
             const std::uint64_t bytes = count * unit;
-            if (progress) {
-                progress->State().valueBytes = bytes;
-                progress->State().valueInline = bytes <= inlineSize;
-            }
-            if (bytes > inlineSize) Reference(r, end, off, bytes, reader.limit, progress);
+            if (bytes > inlineSize) Reference(r, end, off, bytes, reader.limit);
             if (exportMaximum && end > exportMaximum) {
                 if (progress) {
                     progress->State().entryIndex = i;
@@ -653,7 +566,6 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                 tag == 34853) {
                 IntegralArray values;
                 if (!Array(reader, e, type, count, bytes, off, inlineSize, values)) {
-                    if (progress) ++progress->State().arraysInvalid;
                     r.damaged = true;
                     continue;
                 }
@@ -679,15 +591,7 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                 if (tag == 325) tileSize = std::move(values);
                 if (tag == 330 || tag == 34665 || tag == 34853) {
                     if (!values.Inline() && !followedArrays.Insert(
-                        values.Offset(), values.Size(), values.Unit())) {
-                        if (progress) ++progress->State().arraysRepeated;
-                        continue;
-                    }
-                    if (progress) {
-                        progress->State().firstPointerCount = 0;
-                        std::fill(std::begin(progress->State().firstPointerValues), std::end(progress->State().firstPointerValues), 0);
-                        std::fill(std::begin(progress->State().firstPointerActions), std::end(progress->State().firstPointerActions), 0);
-                    }
+                        values.Offset(), values.Size(), values.Unit())) continue;
                     unsigned farProbes = 0;
                     for (std::uint64_t j = 0; j < values.Size(); ++j) {
                         if (progress && j % 1024 == 0) {
@@ -700,44 +604,16 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                                 at + job.at + countSize + i * entrySize + (big ? 12u : 8u) :
                                 at + values.Offset() + j * values.Unit();
                             snapshot.visited = visited.Size(); snapshot.pending = pending.Size();
-                            progress->Pulse(j == 0 && values.Size() >= 500000);
+                            progress->Pulse();
                         }
                         std::uint64_t v = 0;
                         if (!values.Get(j, v)) { r.damaged = true; break; }
-                        const auto observedPointer = [&](unsigned action) {
-                            if (!progress) return;
-                            auto& snapshot = progress->State();
-                            snapshot.lastPointerIndex = j; snapshot.lastPointerValue = v;
-                            snapshot.lastPointerAction = action;
-                            if (j < 8) {
-                                snapshot.firstPointerValues[j] = v;
-                                snapshot.firstPointerActions[j] = action;
-                                snapshot.firstPointerCount = static_cast<unsigned>(j + 1);
-                            }
-                        };
-                        if (progress) {
-                            ++progress->State().pointersRead;
-                            if (!v) ++progress->State().pointersZero;
-                        }
-                        if (v < header) {
-                            if (progress) ++progress->State().pointersBelowHeader;
-                            observedPointer(1); continue;
-                        } // Preserve the existing loose SubIFD policy.
+                        if (v < header) continue; // Preserve the existing loose SubIFD policy.
                         // Reject impossible locations before creating graph state.
                         // Their surviving metadata span was already accounted above.
-                        if (!canHoldIfd(v)) {
-                            if (progress) ++progress->State().pointersOutside;
-                            observedPointer(2); r.damaged = true; continue;
-                        }
+                        if (!canHoldIfd(v)) { r.damaged = true; continue; }
                         std::uint64_t existing = 0;
-                        if (visited.Find(v, existing)) {
-                            if (progress) ++progress->State().pointersVisited;
-                            observedPointer(3); continue;
-                        }
-                        if (queued.Find(v, existing)) {
-                            if (progress) ++progress->State().pointersQueued;
-                            observedPointer(4); continue;
-                        }
+                        if (visited.Find(v, existing) || queued.Find(v, existing)) continue;
                         // A fresh admitted child will eventually be visited by
                         // the unlimited primary traversal. Validate its exact
                         // count/table bounds before using that future span as
@@ -747,7 +623,6 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                             (farProbes < 16 || j % 1024 == 0) &&
                             !std::ferror(file) && !std::feof(file)) {
                             if (farProbes < 16) ++farProbes;
-                            if (progress) ++progress->State().farProbes;
                             unsigned char farCountRaw[8] = {};
                             const bool readCount = reader.Get(v, farCountRaw, countSize);
                             const std::uint64_t farEntries = readCount ? reader.Value(farCountRaw, countSize) : 0;
@@ -755,11 +630,8 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                                 countSize <= reader.limit - v &&
                                 farEntries <= (reader.limit - v - countSize) / entrySize &&
                                 reader.limit - v - countSize - farEntries * entrySize >= pointerSize;
-                            if (progress && !readCount) ++progress->State().farReadFailures;
                             if (validFar) {
-                                if (progress) ++progress->State().farValid;
-                                observedPointer(6);
-                                Reference(r, end, v, countSize + farEntries * entrySize + pointerSize, reader.limit, progress);
+                                Reference(r, end, v, countSize + farEntries * entrySize + pointerSize, reader.limit);
                                 if (progress) {
                                     progress->State().ifdOffset = at + v;
                                     progress->State().absoluteOffset = at + v;
@@ -776,8 +648,6 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                             if (!readCount) std::clearerr(file);
                         }
                         queued.Put(v, pending.Push({v, 0, 0, false}));
-                        if (progress) ++progress->State().pointersAdded;
-                        observedPointer(5);
                     }
                     if (progress) {
                         progress->State().arrayIndex = values.Size();
@@ -798,7 +668,7 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
         if (rw2 && !strips.Size() && rw2Offset && stripSize.Size() == 1) {
             std::uint64_t length = 0;
             if (stripSize.Get(0, length) && length && rw2Offset < reader.limit) {
-                Reference(r, end, rw2Offset, length, reader.limit, progress);
+                Reference(r, end, rw2Offset, length, reader.limit);
                 r.hasRawData = true;
                 ++r.segments;
             } else r.damaged = true;
@@ -808,7 +678,7 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
         Segments(r, end, tiles, tileSize, reader.limit, legacyBounds, progress, at, exportMaximum);
         if (r.exportLimitReached) return r;
         if (jpegOffset && jpegSize && jpegOffset < reader.limit) {
-            Reference(r, end, jpegOffset, jpegSize, reader.limit, progress);
+            Reference(r, end, jpegOffset, jpegSize, reader.limit);
             ++r.segments;
             if (limitReached()) return r;
         }
@@ -932,18 +802,13 @@ Inspection ParseCr3(FILE* file, std::uint64_t at, std::uint64_t length,
     Inspection r;
     r.sourceOffset = at;
     if (at > length || length - at < 24) return r;
-    Reader reader(file, at, length - at, false, false, legacyBounds, progress ? &progress->State() : nullptr);
+    Reader reader(file, at, length - at, false, false, legacyBounds);
     unsigned char h[32] = {};
     if (!reader.Get(0, h, 24) || std::memcmp(h + 4, "ftyp", 4) ||
         std::memcmp(h + 8, "crx ", 4)) return r;
     const std::uint64_t ftyp = Big32(h);
     if (ftyp < 16 || (legacyBounds && ftyp > 1024 * 1024) || ftyp > reader.limit) return r;
     r.format = "CR3";
-    if (progress) {
-        progress->State().sourceRemaining = length - at;
-        progress->State().readerLimit = reader.limit;
-        Hex(h, 16, progress->State().headerHex);
-    }
     bool moov = false, mdat = false;
     std::uint64_t end = 0;
     for (std::uint64_t boxes = 0; end + 8 <= reader.limit &&
@@ -958,10 +823,6 @@ Inspection ParseCr3(FILE* file, std::uint64_t at, std::uint64_t length,
         }
         unsigned char b[16] = {};
         if (!reader.Get(end, b, 8) || !BoxName(b + 4)) break;
-        if (progress) {
-            Hex(b, 8, progress->State().entryHex);
-            progress->State().entryOffset = at + end;
-        }
         std::uint64_t size = Big32(b);
         unsigned header = 8;
         if (size == 1) {
@@ -992,7 +853,6 @@ Inspection ParseCr3(FILE* file, std::uint64_t at, std::uint64_t length,
             break;
         }
         end += size;
-        if (progress) progress->State().exportSpanLowerBound = end;
         if (progress) {
             progress->State().entryIndex = boxes + 1;
             progress->State().absoluteOffset = at + end;
@@ -1083,9 +943,9 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring root = sep == std::wstring::npos ? L"." : outputPrefix.substr(0, sep);
     const std::wstring name = sep == std::wstring::npos ?
         outputPrefix : outputPrefix.substr(sep + 1);
-    ProgressReporter notifier(progressCallback, progressContext, stats.inputBytes, &stats);
+    ProgressReporter notifier(progressCallback, progressContext, stats.inputBytes);
     ProgressReporter* progress = progressCallback ? &notifier : nullptr;
-    if (progress) { progress->State().exportLimitBytes = maxExportBytes; progress->Pulse(true); }
+    if (progress) progress->Pulse(true);
     const bool wantRaf = Enabled(selectedFormats, "RAF");
     const bool wantCr3 = Enabled(selectedFormats, "CR3");
     const bool wantTiffRaw = Enabled(selectedFormats, "NEF") ||
@@ -1110,7 +970,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
             continue;
         const std::size_t length = static_cast<std::size_t>(
             std::min<std::uint64_t>(window.size(), stats.inputBytes - base));
-        if (!Read(scan.get(), base, window.data(), length, progress ? &progress->State() : nullptr)) {
+        if (!Read(scan.get(), base, window.data(), length)) {
             stats.error = "RAW stream read failure";
             return false;
         }
