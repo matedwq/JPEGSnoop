@@ -266,6 +266,29 @@ void Reference(Inspection& result, std::uint64_t& end,
     } else end = std::max(end, off + bytes);
 }
 
+// Only a range already included by the historical span calculation can
+// prove oversize. Declared counts, absolute source offsets and queue sizes
+// alone cannot justify stopping a forensic parse.
+bool ProvenExportLimit(Inspection& result, std::uint64_t end,
+    std::uint64_t maximum, ProgressReporter* progress)
+{
+    if (!maximum || end <= maximum) return false;
+    result.bytes = end;
+    result.complete = false;
+    result.exportLimitReached = true;
+    result.verdict = "EXPORT_LIMIT_PROVEN";
+    result.detail = "Referenced RAW span exceeds export maximum; remaining full traversal not performed";
+    if (progress) {
+        auto& snapshot = progress->State();
+        snapshot.stage = "export-limit";
+        snapshot.exportLimitReached = true;
+        snapshot.exportLimitBytes = maximum;
+        snapshot.exportSpanLowerBound = end;
+        progress->Pulse(true);
+    }
+    return true;
+}
+
 using IntegralArray = recoverytiff::IntegralArray<Reader>;
 
 bool Array(const Reader& r, const unsigned char* e, unsigned type,
@@ -280,7 +303,8 @@ bool Array(const Reader& r, const unsigned char* e, unsigned type,
 void Segments(Inspection& result, std::uint64_t& end,
     const IntegralArray& offsets, const IntegralArray& lengths,
     std::uint64_t limit, bool legacyBounds = false,
-    ProgressReporter* progress = nullptr, std::uint64_t sourceStart = 0)
+    ProgressReporter* progress = nullptr, std::uint64_t sourceStart = 0,
+    std::uint64_t exportMaximum = 0)
 {
     if (!offsets.Size() && !lengths.Size()) return;
     if (!offsets.Size() || offsets.Size() != lengths.Size()) {
@@ -308,6 +332,15 @@ void Segments(Inspection& result, std::uint64_t& end,
         Reference(result, end, offset, length, limit);
         result.hasRawData = true;
         ++result.segments;
+        if (exportMaximum && end > exportMaximum) {
+            if (progress) {
+                progress->State().arrayIndex = i;
+                progress->State().arrayCount = count;
+                progress->State().absoluteOffset = sourceStart + offset;
+            }
+            ProvenExportLimit(result, end, exportMaximum, progress);
+            return;
+        }
     }
     if (progress) {
         progress->State().arrayIndex = count;
@@ -351,11 +384,17 @@ std::string Identify(const std::string& make, bool cfa, unsigned compression)
 }
 
 Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
-    bool legacyBounds = false, ProgressReporter* progress = nullptr)
+    bool legacyBounds = false, ProgressReporter* progress = nullptr,
+    std::uint64_t exportMaximum = 0)
 {
     Inspection r;
     r.sourceOffset = at;
-    if (progress) progress->State().legacySpan = legacyBounds;
+    if (progress) {
+        progress->State().legacySpan = legacyBounds;
+        progress->State().exportLimitReached = false;
+        progress->State().exportLimitBytes = exportMaximum;
+        progress->State().exportSpanLowerBound = 0;
+    }
     if (at > length || length - at < 8) return r;
     unsigned char h[16] = {};
     if (!Read(file, at, h, 8)) return r;
@@ -405,6 +444,16 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
     bool cfa = false;
     bool isDng = false;
     std::uint64_t end = cr2 ? 16 : header;
+    const auto limitReached = [&]() {
+        if (!exportMaximum || end <= exportMaximum) return false;
+        if (progress) {
+            pendingProgress.Sync(); queuedProgress.Sync(); visitedProgress.Sync();
+            progress->State().visited = visited.Size();
+            progress->State().pending = pending.Size();
+        }
+        return ProvenExportLimit(r, end, exportMaximum, progress);
+    };
+    if (limitReached()) return r;
     while (pending.Size() && (!legacyBounds || r.ifds < 1024)) {
         Follow job = {};
         if (!pending.Pop(job))
@@ -454,6 +503,14 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
         recoverytiff::Entries<Reader> table(reader, job.at + countSize, entries, entrySize);
         ++r.ifds;
         Reference(r, end, job.at, countSize + size, reader.limit);
+        if (exportMaximum && end > exportMaximum) {
+            if (progress) {
+                progress->State().entryIndex = 0;
+                progress->State().entryCount = entries;
+            }
+            limitReached();
+            return r;
+        }
         IntegralArray strips, stripSize, tiles, tileSize;
         RecoveryTraversal::DescriptorSet followedArrays;
         StorageProgressWatch<RecoveryTraversal::DescriptorSet> arraysProgress(followedArrays, progress, 3);
@@ -483,6 +540,16 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
             }
             const std::uint64_t bytes = count * unit;
             if (bytes > inlineSize) Reference(r, end, off, bytes, reader.limit);
+            if (exportMaximum && end > exportMaximum) {
+                if (progress) {
+                    progress->State().entryIndex = i;
+                    progress->State().entryCount = entries;
+                    progress->State().arrayIndex = progress->State().arrayCount = 0;
+                    progress->State().absoluteOffset = at + job.at + countSize + i * entrySize;
+                }
+                limitReached();
+                return r;
+            }
             if (tag == 50706 && type == 1 && count == 4) isDng = true;
             if (tag == 271 && type == 2 && count >= 2 && count < 256) {
                 std::vector<unsigned char> raw(static_cast<std::size_t>(count));
@@ -525,6 +592,7 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                 if (tag == 330 || tag == 34665 || tag == 34853) {
                     if (!values.Inline() && !followedArrays.Insert(
                         values.Offset(), values.Size(), values.Unit())) continue;
+                    unsigned farProbes = 0;
                     for (std::uint64_t j = 0; j < values.Size(); ++j) {
                         if (progress && j % 1024 == 0) {
                             pendingProgress.Sync(); queuedProgress.Sync(); visitedProgress.Sync(); arraysProgress.Sync();
@@ -546,6 +614,39 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                         if (!canHoldIfd(v)) { r.damaged = true; continue; }
                         std::uint64_t existing = 0;
                         if (visited.Find(v, existing) || queued.Find(v, existing)) continue;
+                        // A fresh admitted child will eventually be visited by
+                        // the unlimited primary traversal. Validate its exact
+                        // count/table bounds before using that future span as
+                        // a size proof. The legacy pass has an IFD-count limit,
+                        // so the same lookahead would not be sound there.
+                        if (!legacyBounds && exportMaximum && v > exportMaximum &&
+                            (farProbes < 16 || j % 1024 == 0) &&
+                            !std::ferror(file) && !std::feof(file)) {
+                            if (farProbes < 16) ++farProbes;
+                            unsigned char farCountRaw[8] = {};
+                            const bool readCount = reader.Get(v, farCountRaw, countSize);
+                            const std::uint64_t farEntries = readCount ? reader.Value(farCountRaw, countSize) : 0;
+                            const bool validFar = readCount && farEntries &&
+                                countSize <= reader.limit - v &&
+                                farEntries <= (reader.limit - v - countSize) / entrySize &&
+                                reader.limit - v - countSize - farEntries * entrySize >= pointerSize;
+                            if (validFar) {
+                                Reference(r, end, v, countSize + farEntries * entrySize + pointerSize, reader.limit);
+                                if (progress) {
+                                    progress->State().ifdOffset = at + v;
+                                    progress->State().absoluteOffset = at + v;
+                                    progress->State().entryIndex = 0;
+                                    progress->State().entryCount = farEntries;
+                                    progress->State().arrayIndex = j;
+                                    progress->State().arrayCount = values.Size();
+                                }
+                                if (limitReached()) return r;
+                            }
+                            // This optional probe started with clean stream
+                            // flags. Do not let a failed probe poison normal
+                            // queueing or later, historically required reads.
+                            if (!readCount) std::clearerr(file);
+                        }
                         queued.Put(v, pending.Push({v, 0, 0, false}));
                     }
                     if (progress) {
@@ -556,6 +657,9 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
             }
         }
         if (progress) {
+            pendingProgress.Sync(); queuedProgress.Sync(); visitedProgress.Sync(); arraysProgress.Sync();
+            progress->State().visited = visited.Size();
+            progress->State().pending = pending.Size();
             progress->State().entryIndex = entries;
             progress->State().entryCount = entries;
         }
@@ -568,11 +672,15 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                 r.hasRawData = true;
                 ++r.segments;
             } else r.damaged = true;
-        } else Segments(r, end, strips, stripSize, reader.limit, legacyBounds, progress, at);
-        Segments(r, end, tiles, tileSize, reader.limit, legacyBounds, progress, at);
+            if (limitReached()) return r;
+        } else Segments(r, end, strips, stripSize, reader.limit, legacyBounds, progress, at, exportMaximum);
+        if (r.exportLimitReached) return r;
+        Segments(r, end, tiles, tileSize, reader.limit, legacyBounds, progress, at, exportMaximum);
+        if (r.exportLimitReached) return r;
         if (jpegOffset && jpegSize && jpegOffset < reader.limit) {
             Reference(r, end, jpegOffset, jpegSize, reader.limit);
             ++r.segments;
+            if (limitReached()) return r;
         }
         const std::uint64_t nextAt = job.at + countSize + entries * entrySize;
         if (progress) progress->State().absoluteOffset = at + nextAt;
@@ -893,51 +1001,72 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
             try {
                 info = isRaf ? ParseRaf(probe.get(), at, stats.inputBytes) :
                     (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes, false, progress) :
-                             ParseTiff(probe.get(), at, stats.inputBytes, false, progress));
+                             ParseTiff(probe.get(), at, stats.inputBytes, false, progress, maxExportBytes));
             } catch (const std::exception& error) {
                 traversalFailure(at, error);
                 continue; // A failed candidate must not hide later images.
             }
-            if (info.format.empty() || !info.hasRawData || info.bytes < 8 ||
-                !Enabled(selectedFormats, info.format)) {
+            // A proven oversized span may stop before its vendor or image
+            // tags are reached. The compatible legacy-prefix check therefore
+            // has to run before the ordinary format/data acceptance filter.
+            if (!info.exportLimitReached && (info.format.empty() || !info.hasRawData || info.bytes < 8 ||
+                !Enabled(selectedFormats, info.format))) {
                 ++stats.rejected;
                 continue;
             }
-            if (maxExportBytes && info.bytes > maxExportBytes) {
+            if (info.exportLimitReached || (maxExportBytes && info.bytes > maxExportBytes)) {
                 Inspection legacy;
                 try {
                     legacy = isRaf ? ParseRaf(probe.get(), at, stats.inputBytes, true) :
                         (isCr3 ? ParseCr3(probe.get(), at, stats.inputBytes, true, progress) :
-                                 ParseTiff(probe.get(), at, stats.inputBytes, true, progress));
+                                 ParseTiff(probe.get(), at, stats.inputBytes, true, progress, maxExportBytes));
                 } catch (const std::exception& error) {
                     traversalFailure(at, error);
                     continue;
                 }
-                if (!legacy.format.empty() && legacy.hasRawData && legacy.bytes >= 8 &&
+                if (!legacy.exportLimitReached && !legacy.format.empty() && legacy.hasRawData && legacy.bytes >= 8 &&
                     Enabled(selectedFormats, legacy.format) &&
                     !modernexport::OutsideRange(legacy.bytes, minExportBytes, maxExportBytes)) {
                     legacy.complete = false;
                     legacy.damaged = true;
                     legacy.exportRangeFallback = true;
                     legacy.verdict = "EXPORT_RANGE_FALLBACK";
-                    legacy.detail = "Discovered span exceeds export maximum; legacy partial span retained";
-                    if (report) std::fprintf(report.get(),
-                        "EXPORT_RANGE_FALLBACK type=%s offset=%llu full_bytes=%llu retained_bytes=%llu max=%llu\n",
-                        legacy.format.c_str(), static_cast<unsigned long long>(at),
-                        static_cast<unsigned long long>(info.bytes),
-                        static_cast<unsigned long long>(legacy.bytes),
-                        static_cast<unsigned long long>(maxExportBytes));
+                    legacy.detail = info.exportLimitReached ?
+                        "Compatibility prefix retained; full RAW classification unfinished after proven size excess" :
+                        "Discovered span exceeds export maximum; legacy partial span retained";
+                    if (report) {
+                        if (info.exportLimitReached) std::fprintf(report.get(),
+                            "EXPORT_RANGE_FALLBACK type=%s offset=%llu proven_min_bytes=%llu retained_bytes=%llu max=%llu full_traversal=0 export_limit_proven=1 classification_unfinished=1\n",
+                            legacy.format.c_str(), static_cast<unsigned long long>(at),
+                            static_cast<unsigned long long>(info.bytes),
+                            static_cast<unsigned long long>(legacy.bytes),
+                            static_cast<unsigned long long>(maxExportBytes));
+                        else std::fprintf(report.get(),
+                            "EXPORT_RANGE_FALLBACK type=%s offset=%llu full_bytes=%llu retained_bytes=%llu max=%llu\n",
+                            legacy.format.c_str(), static_cast<unsigned long long>(at),
+                            static_cast<unsigned long long>(info.bytes),
+                            static_cast<unsigned long long>(legacy.bytes),
+                            static_cast<unsigned long long>(maxExportBytes));
+                    }
                     info = std::move(legacy);
                 }
             }
             if (modernexport::OutsideRange(info.bytes, minExportBytes, maxExportBytes)) {
                 ++stats.skippedSize;
-                if (report) std::fprintf(report.get(),
-                    "SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu min=%llu max=%llu\n",
-                    info.format.c_str(), static_cast<unsigned long long>(at),
-                    static_cast<unsigned long long>(info.bytes),
-                    static_cast<unsigned long long>(minExportBytes),
-                    static_cast<unsigned long long>(maxExportBytes));
+                if (report) {
+                    if (info.exportLimitReached) std::fprintf(report.get(),
+                        "SKIPPED_SIZE_LIMIT type=%s offset=%llu proven_min_bytes=%llu min=%llu max=%llu full_traversal=0 export_limit_proven=1 classification_unfinished=1\n",
+                        info.format.c_str(), static_cast<unsigned long long>(at),
+                        static_cast<unsigned long long>(info.bytes),
+                        static_cast<unsigned long long>(minExportBytes),
+                        static_cast<unsigned long long>(maxExportBytes));
+                    else std::fprintf(report.get(),
+                        "SKIPPED_SIZE_LIMIT type=%s offset=%llu bytes=%llu min=%llu max=%llu\n",
+                        info.format.c_str(), static_cast<unsigned long long>(at),
+                        static_cast<unsigned long long>(info.bytes),
+                        static_cast<unsigned long long>(minExportBytes),
+                        static_cast<unsigned long long>(maxExportBytes));
+                }
                 continue;
             }
             std::wstring extension = Wide(info.format);
@@ -1057,7 +1186,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 {
     repair = RepairResult();
     const Inspection& info = original.inspection;
-    if (info.exportRangeFallback) return true;
+    if (info.exportRangeFallback || info.exportLimitReached) return true;
     if (maxExportBytes && info.bytes > maxExportBytes) {
         repair.status = "SKIPPED_SIZE_LIMIT";
         repair.detail = "Repaired camera RAW would exceed the batch export limit";

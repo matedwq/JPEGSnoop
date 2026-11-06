@@ -3,6 +3,7 @@
 
 Usage: python tests/Run_Portable_Regression.py --build-dir /tmp/jpeg-tests
 Optional: --baseline-bin /path/to/frozen/reference/clis
+RAW range comparison: --raw-range-baseline-source /path/to/frozen/59b3/source
 Requires g++/GNU ld, Python and Pillow. This does not build the MFC GUI.
 """
 import argparse
@@ -19,6 +20,8 @@ parser.add_argument('--build-dir', type=Path, required=True)
 parser.add_argument('--baseline-bin', type=Path)
 parser.add_argument('--raw-baseline-source', type=Path,
                     help='Frozen 59b source used to compile the common RAW runtime probe')
+parser.add_argument('--raw-range-baseline-source', type=Path,
+                    help='Frozen 59b3 source for the RAW export-range probe; separate from --raw-baseline-source')
 parser.add_argument('--reuse-builds', action='store_true')
 settings = parser.parse_args()
 ROOT = settings.source_root.resolve()
@@ -83,11 +86,18 @@ UNITS['raw_bounded'] = ['source/CameraRawRecovery.cpp', 'source/UnifiedSignature
                         'tests/RawBoundedTraversalCli.cpp']
 UNITS['raw_bounded_tiny'] = UNITS['raw_bounded']
 UNITS['raw_bounded_fault'] = UNITS['raw_bounded']
+UNITS['raw_range_budget'] = ['source/CameraRawRecovery.cpp', 'source/UnifiedSignatureScanner.cpp',
+                            'tests/RawRangeBudgetCli.cpp']
 if settings.raw_baseline_source:
     baseline_source = settings.raw_baseline_source.resolve()
     UNITS['raw_bounded_baseline'] = [str(baseline_source / 'source/CameraRawRecovery.cpp'),
         str(baseline_source / 'source/UnifiedSignatureScanner.cpp'),
         str(ROOT / 'tests/RawBoundedTraversalCli.cpp')]
+if settings.raw_range_baseline_source:
+    range_baseline_source = settings.raw_range_baseline_source.resolve()
+    UNITS['raw_range_budget_baseline'] = [str(range_baseline_source / 'source/CameraRawRecovery.cpp'),
+        str(range_baseline_source / 'source/UnifiedSignatureScanner.cpp'),
+        str(ROOT / 'tests/RawRangeBudgetCli.cpp')]
 
 
 def build(item):
@@ -95,6 +105,10 @@ def build(item):
     command = ['g++', '-std=c++17', '-O2', '-Isource']
     if name == 'raw_bounded_baseline':
         command = ['g++', '-std=c++17', '-O2', '-I' + str(baseline_source / 'source')]
+    if name == 'raw_range_budget_baseline':
+        command = ['g++', '-std=c++17', '-O2', '-I' + str(range_baseline_source / 'source')]
+    if name == 'raw_range_budget':
+        command += ['-DRAW_RANGE_BUDGET_CURRENT=1']
     if name in ('raw_bounded_tiny', 'raw_bounded_fault'):
         command += ['-DJPEGSNOOP_TRAVERSAL_RAM_BYTES=256']
     if name == 'raw_bounded_fault':
@@ -147,6 +161,11 @@ raw_bounded_command = [sys.executable, str(ROOT / 'tests/RawBoundedTraversalRegr
 if settings.raw_baseline_source:
     raw_bounded_command += ['--baseline-cli', str(BIN / 'raw_bounded_baseline')]
 tasks.append(('RawBoundedTraversalRegression', 'Python runtime', raw_bounded_command))
+raw_range_budget_command = [sys.executable, str(ROOT / 'tests/RawRangeBudgetRegression.py'),
+    str(BIN / 'raw_range_budget'), '--report', str(BIN / 'raw_range_budget.json')]
+if settings.raw_range_baseline_source:
+    raw_range_budget_command += ['--baseline-cli', str(BIN / 'raw_range_budget_baseline')]
+tasks.append(('RawRangeBudgetRegression', 'Python runtime', raw_range_budget_command))
 
 runtime = [
     ('JpegExportLimitRealSmoke', 'jpeg'), ('PngWicCacheRealSmoke', 'png'),
@@ -257,6 +276,8 @@ report = {
 }
 if not settings.baseline_bin:
     report['limits'].append('No frozen reference CLI baseline supplied')
+if not settings.raw_range_baseline_source:
+    report['limits'].append('No frozen 59b3 source supplied for RAW export-range comparison')
 (BIN / 'test_results_final.json').write_text(json.dumps(report, ensure_ascii=False, indent=2))
 print('FINAL', report['passed'], 'PASS;', report['failed'], 'FAIL;',
       report['not_run_prerequisite'], 'NOT_RUN_PREREQUISITE')

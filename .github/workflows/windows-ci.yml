@@ -2,7 +2,7 @@ name: Windows x64 build and extraction regressions
 
 on:
   push:
-    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3]
+    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4]
   workflow_dispatch:
   pull_request:
     branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57]
@@ -26,6 +26,11 @@ jobs:
         with:
           ref: b47ad937bc9c40b2365b40e61ef503a714c11b0a
           path: _baseline_b_source
+      - name: Check out frozen 1.8.6.5.9b3 RAW range reference
+        uses: actions/checkout@v4
+        with:
+          ref: cddf75b4e78296cc2c9b93acb33dc30df2adc98a
+          path: _baseline_b3_source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -62,6 +67,14 @@ jobs:
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
         run: ./tests/Run_Windows_Raw_Bounded.ps1 -BaselineSourceRoot ./_baseline_b_source
+      - name: Verify RAW export-range proof and continued search against frozen b3
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/Run_Windows_Raw_Range.ps1 -BaselineSourceRoot ./_baseline_b3_source
+      - name: Verify read-only RAW metadata sampling with PowerShell
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: powershell
+        run: ./tests/ExtractRawMetadataSmoke.ps1
       - name: Test actual Windows MFC Batch against frozen reference
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
@@ -70,7 +83,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.5.9b3-windows-test-results
+          name: JPEGsnoop-1.8.6.5.9b4-windows-test-results
           if-no-files-found: warn
           retention-days: 14
           path: |
@@ -82,13 +95,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b3.exe'
+          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b4.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Release executable not found' }
-          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b3.exe'
-          git archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b3-source.zip HEAD
+          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b4.exe'
+          git archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b4-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Matching source archive failed' }
           @(
-            'JPEGsnoop 1.8.6.5.9b3 - Release x64',
+            'JPEGsnoop 1.8.6.5.9b4 - Release x64',
             "Commit: $env:GITHUB_SHA",
             "MSVC: $env:VCToolsVersion",
             "Windows validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
@@ -100,7 +113,7 @@ jobs:
       - name: Publish tested executable and matching source code
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.5.9b3-x64
+          name: JPEGsnoopModern-1.8.6.5.9b4-x64
           if-no-files-found: error
           retention-days: 30
           path: package/

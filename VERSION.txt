@@ -1,3 +1,13 @@
+1.8.6.5.9b4 x64 (2026-11-06) - proven RAW export-range termination with exact legacy fallback
+	- Stop only a candidate traversal whose proven relative end exceeds the configured maximum
+	- Preserve the same eligible legacy span; continue every global signature and other selected formats
+	- No metadata count quota; maximum 0 keeps unlimited-range traversal semantics
+	- Add frozen b3 comparisons, synthetic sparse continuation and read-only metadata capture checks
+	- Keep 2048 B/200 MiB defaults, workers, pixels and existing output/log settings
+	- See release/1.8.6.5.9b4 Actions; the actual 4.5-GiB input was not supplied or tested
+
+// ==================================
+
 1.8.6.5.9b3 x64 (2026-11-06) - RAW disk-table rehash fix and GUI stage heartbeat
 	- Stop repeated disk-table rebuilding after its occupancy reaches half capacity
 	- Surface current Batch stage and RAW traversal heartbeat through the GUI

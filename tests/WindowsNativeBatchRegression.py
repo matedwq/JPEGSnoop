@@ -512,6 +512,115 @@ def native_raw_inbounds_sparse(candidate, root):
             'scope': 'real RAW-only MFC Batch with >4GiB IN-BOUNDS links, steady queued replacements and valid RAWs beyond 4GiB; no baseline huge run'}
 
 
+def native_raw_export_range_sparse(candidate, root):
+    """Synthetic witness geometry through actual All Formats MFC Batch.
+
+    The actual user source was unavailable. Only its reported offsets/count
+    are reproduced; no huge historical traversal is launched for comparison.
+    """
+    import struct
+    from RawBoundedTraversalRegression import ALL_RAW, simple_raw, raf_raw, cr3_raw
+
+    root.mkdir()
+    inputs = root / 'inputs'
+    inputs.mkdir()
+    source = inputs / 'raw_export_range_4_5g.bin'
+    candidate_at, ifd_at, array_count = 454807548, 685903943, 939524312
+    logical = (1 << 32) + (1 << 29)
+    relative_ifd = ifd_at - candidate_at
+    assert relative_ifd > MAX_BYTES and array_count * 4 <= logical - candidate_at
+    # Custom ORF magic isolates the huge graph from independent TIFF/DNG code.
+    # The far *valid directory*, rather than its pointer alone, proves oversize.
+    directory = struct.pack('<H', 1) + struct.pack('<HHII', 330, 4, array_count, 0) + bytes(4)
+    nonzero_candidate = 128 * 1024 * 1024
+    nonzero_directory = (struct.pack('<H', 1) +
+                         struct.pack('<HHII', 330, 4, array_count, 256) + bytes(4))
+    spans = [(nonzero_candidate, b'IIRO' + struct.pack('<I', 8) + nonzero_directory),
+             (candidate_at, b'IIRO' + struct.pack('<I', relative_ifd)), (ifd_at, directory)]
+    raw_locations = [(ifd_at + 65536, 'ORF', simple_raw('ORF')),
+                     (ifd_at + 131072, 'NEF', simple_raw('NEF')),
+                     ((1 << 32) + 65536, 'RAF', raf_raw()),
+                     ((1 << 32) + 131072, 'CR3', cr3_raw())]
+    images = fixture_images()
+    later = (1 << 32) + (1 << 20)
+    sentinel_locations = [(candidate_at + 65536, 'JPG', images['jpeg']),
+                          (later, 'JPG', images['jpeg']),
+                          (later + 65536, 'PNG', images['png']),
+                          (later + 131072, 'HEIC', images['heif']),
+                          (later + 196608, 'GIF', images['extra'])]
+    spans += [(at, data) for at, _, data in raw_locations + sentinel_locations]
+    spans.append((logical - 1, b'\0'))
+    allocated = write_windows_sparse(source, spans)
+    assert source.stat().st_size == logical
+    # Bounded reads only: never source.read_bytes(), even for the manifest.
+    with source.open('rb') as handle:
+        for at, payload in spans:
+            handle.seek(at)
+            assert handle.read(len(payload)) == payload
+
+    metrics = {}
+    started = time.perf_counter()
+    try:
+        output, logs, status = invoke(candidate, inputs, root / 'candidate', formats='*',
+                                      memory_metrics=metrics, private_limit=384 * 1024 * 1024,
+                                      timeout=600)
+    except Exception as error:
+        metrics['elapsed_seconds_before_failure'] = time.perf_counter() - started
+        raise AssertionError(('Native RAW export-range Batch failed', metrics, str(error))) from error
+    files = originals(output)
+    raw_files = [p for p in files if p.relative_to(output).parts[0] in ALL_RAW]
+    expected_raw = Counter((kind, len(data), digest(data)) for _, kind, data in raw_locations)
+    actual_raw = Counter((p.relative_to(output).parts[0], p.stat().st_size,
+                          digest(p.read_bytes())) for p in raw_files)
+    assert actual_raw == expected_raw and len(raw_files) == 4, (actual_raw, expected_raw)
+    assert re.search(r'Camera RAW: extracted 4, deep checked 0', status), status
+
+    jpg_files = [p for p in files if p.relative_to(output).parts[0] == 'JPG']
+    modern = [p for p in jpg_files if '.carver.export.' in p.name]
+    legacy = [p for p in jpg_files if '.legacy.export.' in p.name]
+    jpeg_offsets = [at for at, kind, _ in sentinel_locations if kind == 'JPG']
+    expected_jpeg = Counter({digest(images['jpeg']): 2})
+    assert len(jpg_files) == 4 and len(modern) == len(legacy) == 2, jpg_files
+    assert Counter(digest(p.read_bytes()) for p in modern) == expected_jpeg
+    assert Counter(digest(p.read_bytes()) for p in legacy) == expected_jpeg
+    actual_legacy_offsets = []
+    for path in legacy:
+        evidence = re.search(r'\.at([0-9A-Fa-f]{16})\.legacy\.export\.', path.name)
+        assert evidence, path
+        actual_legacy_offsets.append(int(evidence[1], 16))
+    assert Counter(actual_legacy_offsets) == Counter(jpeg_offsets), actual_legacy_offsets
+    reports = list(logs.rglob('*_report.txt'))
+    assert len(reports) == 1, reports
+    modern_ranges = [(int(start), int(end), int(size)) for start, end, size in re.findall(
+        r'^EOI_FOUND_NOT_PIXEL_VERIFIED start=(\d+) end=(\d+) bytes=(\d+)',
+        reports[0].read_text(encoding='utf-8-sig'), re.M)]
+    assert Counter(modern_ranges) == Counter((at, at + len(images['jpeg']), len(images['jpeg']))
+                                            for at in jpeg_offsets), modern_ranges
+    for kind in ('PNG', 'HEIC', 'GIF'):
+        found = [p for p in files if p.relative_to(output).parts[0] == kind]
+        expected = Counter((len(data), digest(data)) for _, family, data in sentinel_locations
+                           if family == kind)
+        assert Counter((p.stat().st_size, digest(p.read_bytes())) for p in found) == expected, (kind, found)
+    stages, raw, invalid, finished = delivered_notices(status)
+    assert stages > 0 and raw >= 1 and invalid == 0 and finished == 1, status
+    stage_order = ['Camera RAW', 'HEIC/HEIF/AVIF', 'Extra images']
+    positions = [status.index('Stage: ' + stage + ' | ') for stage in stage_order]
+    assert positions == sorted(positions), status
+    assert 'NATIVE_LAST_FINISHED ' + str(source) in status
+    assert not list(output.rglob('*.csv'))
+    return {'status': 'PASS', 'logical_bytes': logical, 'allocated_bytes': allocated,
+            'candidate_offset': candidate_at, 'ifd_offset': ifd_at,
+            'relative_ifd': relative_ifd, 'declared_array_count': array_count,
+            'nonzero_metadata_candidate': nonzero_candidate,
+            'raw_originals': 4, 'modern_jpeg': 2, 'legacy_jpeg': 2,
+            'later_sentinel_families': ['PNG', 'HEIC', 'GIF'], 'formats': '*',
+            'raw_locations': [(at, kind, len(data), digest(data)) for at, kind, data in raw_locations],
+            'sentinel_locations': [(at, kind, len(data), digest(data)) for at, kind, data in sentinel_locations],
+            'modern_report_ranges': modern_ranges, 'legacy_source_offsets': actual_legacy_offsets,
+            'raw_progress_notices': raw, 'memory': metrics, 'process_timeout_seconds': 600,
+            'scope': 'synthetic sparse witness geometry through actual All Formats MFC Batch; nested/later originals and post-RAW HEIF/Extra stages retained; no actual user-file or huge historical run'}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--reference-exe', type=Path, required=True)
@@ -541,6 +650,7 @@ def main():
             ('native_raw_bounded', lambda: raw_bounded_batch(args.candidate_exe, root / 'raw_bounded')),
             ('native_stage_progress', lambda: native_stage_progress(args.candidate_exe, root / 'stage_progress')),
             ('native_raw_inbounds_sparse', lambda: native_raw_inbounds_sparse(args.candidate_exe, root / 'raw_inbounds')),
+            ('native_raw_export_range_sparse', lambda: native_raw_export_range_sparse(args.candidate_exe, root / 'raw_export_range')),
         ]
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2), encoding='utf-8')

@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b4
+
+RAW export-range follow-up. Traversal of one RAW candidate can stop early only after a validated source span proves that the configured maximum is exceeded. A bounded far-IFD count/table lookahead adds proof only to the primary traversal; it never extends the historical legacy pass. Exact compatible partial-output bytes are retained, and an unfinished full classification is labelled partial and excluded from repair. This is not a directory/entry/time quota: later signatures and all other selected formats continue. The inclusive default **2048 bytes–200 MiB** range, worker settings, report/log settings and `OutputLogDirectory` remain unchanged.
+
+Current Windows build and regression status: [GitHub Actions for release/1.8.6.5.9b4](https://github.com/matedwq/JPEGSnoop/actions?query=branch%3Arelease%2F1.8.6.5.9b4). The user's reference is **1688 outputs**, but the actual approximately **4.5 GiB input was not provided or tested**; parity on that input is not established. After successful Windows CI, validate all previously selected formats on that single problem input in a new output folder. See [CHANGES_1.8.6.5.9b4_RU.md](CHANGES_1.8.6.5.9b4_RU.md) for the proof condition, checks and optional read-only metadata capture.
+
+The b3 and earlier release notes are retained below.
+
 # JPEGsnoop Modern 1.8.6.5.9b3
 
 Traversal performance and Batch progress follow-up. This version fixes repeated disk hash-table rebuilds at the half-capacity boundary and adds on-screen stage/RAW progress diagnostics. Exact traversal and source-byte exports are retained; pixel decoding is unchanged and no overlapping-candidate cache is added. The default inclusive **2048 bytes–200 MiB** export range, worker settings, report/log settings and `OutputLogDirectory` remain unchanged.

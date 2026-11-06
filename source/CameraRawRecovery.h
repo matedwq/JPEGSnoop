@@ -14,6 +14,9 @@ struct Inspection {
     std::string verdict;
     std::string detail;
     bool complete = false;
+    // No output is complete when this is true: bytes is only a proven lower
+    // bound above the configured maximum, not a fully traversed stream length.
+    bool exportLimitReached = false;
     bool exportRangeFallback = false;
     bool damaged = false;
     bool invalidNextIfd = false;
@@ -75,6 +78,8 @@ struct Progress {
     std::uint64_t scratchDone = 0, scratchTotal = 0;
     bool candidateActive = false;
     bool legacySpan = false;
+    bool exportLimitReached = false;
+    std::uint64_t exportLimitBytes = 0, exportSpanLowerBound = 0;
 };
 
 using ProgressCallback = void (*)(const Progress&, void* context);
