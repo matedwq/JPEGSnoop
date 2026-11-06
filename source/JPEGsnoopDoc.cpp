@@ -613,6 +613,10 @@ struct DecoderThreadScope
 		  previousLog(glb_pDocLog)
 	{
 		config.bInteractive = false;
+		// Batch exports use the marker pass and original source spans.
+		// Skip only the legacy Huffman/IDCT preview pass; WIC integrity and
+		// Repair still run independently. This is a worker-local config copy.
+		config.bDecodeScanImg = false;
 		// The legacy JPEG decoder still extracts every candidate, but no
 		// longer accumulates an unused per-file TXT journal in worker RAM.
 		log.Disable();

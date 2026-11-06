@@ -60,6 +60,26 @@ int RunNativeBatchHarness(int argc, wchar_t** argv)
     if (argc != 9) return 92;
     NativeBatchNotices state;
     if (_wfopen_s(&state.log, argv[8], L"wb") != 0 || !state.log) return 94;
+    // Exercise the real production scope and its restoration, independently
+    // of image results. The same driver also builds against frozen b6.
+    const bool appPixelBefore = theApp.m_pAppConfig->bDecodeScanImg;
+    CSnoopConfig* configBefore = glb_workerConfig;
+    CDocLog* logBefore = glb_pDocLog;
+    bool batchPixels = false;
+    {
+        DecoderThreadScope scope;
+        batchPixels = scope.config.bDecodeScanImg;
+        if (glb_workerConfig != &scope.config || glb_pDocLog != &scope.log)
+            ::ExitProcess(98);
+    }
+    if (glb_workerConfig != configBefore || glb_pDocLog != logBefore ||
+        theApp.m_pAppConfig->bDecodeScanImg != appPixelBefore)
+        ::ExitProcess(99);
+    CString pixelMode;
+    pixelMode.Format(_T("NATIVE_PIXEL_MODE batch=%u app_before=%u app_after=%u tls_restored=1"),
+        batchPixels ? 1u : 0u, appPixelBefore ? 1u : 0u,
+        theApp.m_pAppConfig->bDecodeScanImg ? 1u : 0u);
+    NativeBatchLog(state.log, pixelMode);
     WNDCLASS descriptor = {};
     descriptor.lpfnWndProc = NativeBatchWindow;
     descriptor.hInstance = AfxGetInstanceHandle();

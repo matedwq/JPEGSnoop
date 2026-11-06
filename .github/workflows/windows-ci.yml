@@ -2,7 +2,7 @@ name: Windows x64 build and extraction regressions
 
 on:
   push:
-    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4, diagnostic/1.8.6.5.9b5, release/1.8.6.5.9b6]
+    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4, diagnostic/1.8.6.5.9b5, release/1.8.6.5.9b6, release/1.8.6.5.9b7]
   workflow_dispatch:
   pull_request:
     branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57]
@@ -39,6 +39,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check out frozen b6 for legacy pixel-pass parity
+        uses: actions/checkout@v4
+        with:
+          ref: a5608a2037cb4c307d98752016d0a7b8783a3b04
+          path: _baseline_b6_source
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
@@ -47,6 +52,7 @@ jobs:
         run: |
           ./Restore_WebP.ps1
           ./_baseline_source/Restore_WebP.ps1
+          ./_baseline_b6_source/Restore_WebP.ps1
       - name: Install independent test image generator
         shell: pwsh
         run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
@@ -88,29 +94,35 @@ jobs:
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
         run: ./tests/Run_Windows_Native_Batch.ps1 -BaselineSourceRoot ./_baseline_source
+      - name: Require exact b6 original/partial/repair parity with legacy pixel pass disabled
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b6_source
       - name: Save Windows regression diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.5.9b6-windows-test-results
+          name: JPEGsnoop-1.8.6.5.9b7-windows-test-results
           if-no-files-found: warn
           retention-days: 14
           path: |
             _test_bin/*.json
             _native_batch_test/native_batch_comparison.json
+            _native_batch_test/legacy_pixel_parity.json
             _native_batch_test/results_*/**/native_status.txt
             _native_batch_test/results_*/**/logs/**/*_report.txt
+            _native_batch_test/pixel_results_*/**/native_status.txt
       - name: Package matching executable and source code
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b6.exe'
+          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b7.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Release executable not found' }
-          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b6.exe'
-          git archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b6-source.zip HEAD
+          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b7.exe'
+          git archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b7-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Matching source archive failed' }
           @(
-            'JPEGsnoop 1.8.6.5.9b6 - Release x64',
+            'JPEGsnoop 1.8.6.5.9b7 - Release x64',
             "Commit: $env:GITHUB_SHA",
             "MSVC: $env:VCToolsVersion",
             "Windows validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
@@ -122,7 +134,7 @@ jobs:
       - name: Publish tested executable and matching source code
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.5.9b6-x64
+          name: JPEGsnoopModern-1.8.6.5.9b7-x64
           if-no-files-found: error
           retention-days: 30
           path: package/

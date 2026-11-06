@@ -14,9 +14,9 @@ match = re.search(r'#define VERSION_STR _T\("([^"\r\n]+)"\)', header)
 assert match, 'Program version must be declared in snoop.h'
 version = match.group(1)
 assert re.fullmatch(r'\d+(?:\.\d+){4}(?:[a-z]\d*)?', version), version
-assert version == '1.8.6.5.9b6', version
-assert re.search(r'FILEVERSION\s+1,8,6,566\b', resource), 'Windows numeric file version must be 1.8.6.566'
-assert re.search(r'PRODUCTVERSION\s+1,8,6,566\b', resource), 'Windows numeric product version must be 1.8.6.566'
+assert version == '1.8.6.5.9b7', version
+assert re.search(r'FILEVERSION\s+1,8,6,567\b', resource), 'Windows numeric file version must be 1.8.6.567'
+assert re.search(r'PRODUCTVERSION\s+1,8,6,567\b', resource), 'Windows numeric product version must be 1.8.6.567'
 assert f'VALUE "FileVersion", "{version}"' in resource
 assert f'VALUE "ProductVersion", "{version}"' in resource
 assert f'JPEGsnoop Modern {version}' in readme
@@ -29,7 +29,7 @@ assert f'JPEGsnoopModern-{version}' in workflow
 build_script = root / f'Build_{version}.ps1'
 assert build_script.is_file(), build_script
 assert f'JPEGsnoop-{version}.exe' in build_script.read_text(encoding='utf-8-sig')
-for previous in ('1.8.6.5.9b', '1.8.6.5.9b2', '1.8.6.5.9b3', '1.8.6.5.9b4', '1.8.6.5.9b5'):
+for previous in ('1.8.6.5.9b', '1.8.6.5.9b2', '1.8.6.5.9b3', '1.8.6.5.9b4', '1.8.6.5.9b5', '1.8.6.5.9b6'):
     assert f'Build_{version}.ps1' in (root / f'Build_{previous}.ps1').read_text(encoding='utf-8-sig')
 if re.search(r'[a-z]\d*$', version):
     assert 'FILEFLAGS 0x2L' in resource, 'Test-build Windows resource must be prerelease'

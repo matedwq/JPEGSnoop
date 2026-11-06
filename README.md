@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b7
+
+First isolated JPEG performance change after b6: Batch workers omit the redundant legacy Huffman/IDCT pixel-preview pass. Marker parsing, modern and legacy source-byte extraction, WIC integrity and selected Repair operations remain active. The worker uses its own configuration copy; interactive pixel-decode preferences are preserved.
+
+The inclusive 2048 bytes–200 MiB range, worker settings, RAW/HEIF fixes, JP2/J2K exact duplicate prevention and ordinary logs are retained. No b5 diagnostic journals, bounded partial exports or modern entropy-search changes are introduced. See [CHANGES_1.8.6.5.9b7_RU.md](CHANGES_1.8.6.5.9b7_RU.md). [Windows build and no-loss validation](https://github.com/matedwq/JPEGSnoop/actions?query=branch%3Arelease%2F1.8.6.5.9b7).
+
+Historical release notes follow.
+
 # JPEGsnoop Modern 1.8.6.5.9b6
 
 HEIC/HEIF/AVIF traversal follow-up. Validated oversized box spans stop early while compatible historical partial prefixes and nested/later signatures remain eligible. A fixed metadata read cache, byte-for-byte brand recognition and exact zero-width `iloc` summation reduce unnecessary work. No new count or time quotas are introduced. The default inclusive 2048 bytes–200 MiB range and worker settings are retained.

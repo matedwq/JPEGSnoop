@@ -1,3 +1,10 @@
+1.8.6.5.9b7 x64 (2026-11-06) - omit redundant legacy pixel preview in Batch
+	- Keep full marker parsing, both JPEG engines and exact export spans
+	- Worker-local bDecodeScanImg=false; interactive preference stays unchanged
+	- WIC integrity, Auto Repair and standalone Repair remain enabled as selected
+	- Default 2048 bytes..200 MiB, worker settings and b6 recovery fixes retained
+	- No bounded partial copies, modern entropy memchr changes or diagnostic journals
+
 1.8.6.5.9b6 x64 (2026-11-06) - HEIF traversal follow-up without b5 journals
 	- Validated oversized ftyp/meta/box spans stop before needless metadata work
 	- Compatible old partial prefixes and all later/nested signatures retained
