@@ -41,7 +41,7 @@ jobs:
       - name: Verify legacy thumbnail position types with MSVC
         shell: pwsh
         run: |
-          cl /nologo /EHsc /std:c++14 /W4 /WX tests/LegacyThumbnailBoundsSmoke.cpp /Fe:LegacyThumbnailBoundsSmoke.exe
+          cl /nologo /EHsc /std:c++14 /W4 /WX /Isource tests/LegacyThumbnailBoundsSmoke.cpp /Fe:LegacyThumbnailBoundsSmoke.exe
           if ($LASTEXITCODE -ne 0) { throw 'Thumbnail helper compilation failed' }
           ./LegacyThumbnailBoundsSmoke.exe
           if ($LASTEXITCODE -ne 0) { throw 'Thumbnail helper regression failed' }
