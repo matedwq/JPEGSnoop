@@ -42,6 +42,7 @@ $jpegAvx2 = Join-Path $bin 'JpegAvx2.obj'
 if ($LASTEXITCODE -ne 0) { throw 'AVX2 scanner compilation failed' }
 Compile-Carver 'jpeg' @('source\JpegCarver.cpp', 'tests\JpegCarverCli.cpp') @($jpegAvx2)
 Compile-Carver 'jpeg_carver_smoke' @('source\JpegCarver.cpp', 'tests\JpegCarverSmoke.cpp') @($jpegAvx2)
+Compile-Carver 'jpeg_reader_memchr' @('tests\JpegReaderMemchrSmoke.cpp') @($jpegAvx2)
 Compile-Carver 'jpeg_integrity_smoke' @('source\JpegIntegrity.cpp', 'tests\JpegIntegritySmoke.cpp')
 Compile-Carver 'jpeg_repair_smoke' @('source\JpegIntegrity.cpp', 'source\JpegRepair.cpp', 'tests\JpegRepairSmoke.cpp')
 Compile-Carver 'jpeg_automatic_repair_smoke' @('source\JpegCarver.cpp', 'source\JpegIntegrity.cpp',
@@ -146,6 +147,7 @@ function Run-Test([string] $command, [string[]] $arguments = @()) {
 }
 
 Run-Test (Join-Path $bin 'safe_export.exe')
+Run-Test (Join-Path $bin 'jpeg_reader_memchr.exe') @($bin)
 Run-Test (Join-Path $bin 'safe_export_recovery_regression.exe')
 Run-Test (Join-Path $bin 'export_size_range.exe')
 Run-Test (Join-Path $bin 'legacy_export_span.exe')

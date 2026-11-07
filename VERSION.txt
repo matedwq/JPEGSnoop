@@ -1,3 +1,10 @@
+1.8.6.5.9b9 x64 (2026-11-07) - cached memchr search inside JPEG streams
+	- Skip non-FF entropy and damaged-stream bytes through bounded cache searches
+	- Keep marker parsing, offsets, original/bounded files, names and Repair identical to b8
+	- Preserve immediate FF handling, cache-boundary bytes and short-read/EOF behavior
+	- Default 2048 bytes..200 MiB, configured workers and ordinary reports unchanged
+	- No b5 journals or JPEG selection/validation changes
+
 1.8.6.5.9b8 x64 (2026-11-07) - additive bounded partial JPEG prefixes
 	- Keep every b7 primary export, byte span and primary filename
 	- Save one additional .partial.bounded.jpg before a suspicious damaged-stream boundary

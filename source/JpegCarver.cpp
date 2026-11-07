@@ -152,6 +152,32 @@ public:
 		}
 		return buffer_[static_cast<std::size_t>(pos_++ - start_)];
 	}
+	// Match the scalar Read loop exactly: consume through the first FF,
+	// leaving its following byte to the unchanged marker parser. Search only
+	// initialized bytes in the current cache, including short final reads.
+	bool SkipToFF() {
+		while (pos_ < size_) {
+			if (pos_ < start_ || pos_ - start_ >= count_) {
+				const int first = Read();
+				if (first < 0) return false;
+				if (first == 0xFF) return true;
+				continue;
+			}
+			const std::size_t relative = static_cast<std::size_t>(pos_ - start_);
+			const unsigned char* begin = buffer_ + relative;
+			// Dense FF00/RST data needs no library call for an immediate hit.
+			if (*begin == 0xFF) { ++pos_; return true; }
+			const std::size_t available = static_cast<std::size_t>(
+				std::min<std::uint64_t>(count_ - relative, size_ - pos_));
+			const void* found = std::memchr(begin + 1, 0xFF, available - 1);
+			if (found) {
+				pos_ += static_cast<const unsigned char*>(found) - begin + 1;
+				return true;
+			}
+			pos_ += available;
+		}
+		return false;
+	}
 	int Read16() {
 		const int hi = Read();
 		const int lo = Read();
@@ -213,7 +239,7 @@ Image ParseImage(Reader& rd, std::uint64_t start)
 			while (rd.Pos() < rd.Size()) {
 				const int c = rd.Read();
 				if (c < 0) break;
-				if (c != 0xFF) continue;
+				if (c != 0xFF && !rd.SkipToFF()) break;
 				const std::uint64_t ffPos = rd.Pos() - 1;
 				int next = rd.Read();
 				while (next == 0xFF) next = rd.Read();
@@ -231,7 +257,7 @@ Image ParseImage(Reader& rd, std::uint64_t start)
 			while (rd.Pos() < rd.Size()) {
 				const int c = rd.Read();
 				if (c < 0) break;
-				if (c != 0xFF) continue;
+				if (c != 0xFF && !rd.SkipToFF()) break;
 				const std::uint64_t ffPos = rd.Pos() - 1;
 				int next = rd.Read();
 				while (next == 0xFF) next = rd.Read();

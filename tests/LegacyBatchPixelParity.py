@@ -172,13 +172,14 @@ def main():
     parser.add_argument('--work-dir', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--allow-bounded', action='store_true')
+    parser.add_argument('--bounded-fixture', action='store_true')
     parser.add_argument('--reference-pixels-off', action='store_true')
     args = parser.parse_args()
     assert os.name == 'nt'
     root = args.work_dir.resolve(); root.mkdir(parents=True, exist_ok=False)
     reference, candidate = args.reference_exe.resolve(), args.candidate_exe.resolve()
     inputs = root / 'inputs'; kinds = corpus(inputs)
-    if args.allow_bounded:
+    if args.allow_bounded or args.bounded_fixture:
         full = padded_jpeg(8192)
         (inputs / 'bounded_with_later.bin').write_bytes(
             full[:-2] + b'\xff\xe2\0\x01' + b'foreign tail' * 80 + full)

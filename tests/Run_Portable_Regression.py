@@ -19,6 +19,7 @@ parser.add_argument('--source-root', type=Path, default=Path(__file__).resolve()
 parser.add_argument('--build-dir', type=Path, required=True)
 parser.add_argument('--baseline-bin', type=Path)
 parser.add_argument('--jpeg-baseline-source', type=Path, help='Frozen b7 source for additive bounded-prefix parity')
+parser.add_argument('--jpeg-entropy-baseline-source', type=Path, help='Frozen b8 source for exact memchr parity')
 parser.add_argument('--raw-baseline-source', type=Path,
                     help='Frozen 59b source used to compile the common RAW runtime probe')
 parser.add_argument('--raw-range-baseline-source', type=Path,
@@ -93,6 +94,14 @@ UNITS['raw_range_budget'] = ['source/CameraRawRecovery.cpp', 'source/UnifiedSign
 UNITS['heif_budget'] = ['source/HeifAvifRecovery.cpp', 'source/HeifBuiltinDecoder.cpp',
     'source/UnifiedSignatureScanner.cpp', 'tests/HeifBudgetCli.cpp']
 UNITS['jpeg_bounded_fault'] = ['source/JpegCarver.cpp', 'tests/JpegCarverCli.cpp']
+UNITS['jpeg_reader_memchr'] = ['tests/JpegReaderMemchrSmoke.cpp']
+if settings.jpeg_entropy_baseline_source:
+    entropy_baseline = settings.jpeg_entropy_baseline_source.resolve()
+    UNITS['jpeg_entropy_baseline'] = [str(entropy_baseline / 'source/JpegCarver.cpp'),
+                                    str(entropy_baseline / 'tests/JpegCarverCli.cpp')]
+    UNITS['jpeg_parse_baseline'] = [str(entropy_baseline / 'source/JpegCarver.cpp'),
+                                  str(ROOT / 'tests/JpegParseBenchmarkCli.cpp')]
+    UNITS['jpeg_parse_benchmark'] = ['source/JpegCarver.cpp', 'tests/JpegParseBenchmarkCli.cpp']
 if settings.jpeg_baseline_source:
     jpeg_baseline_source = settings.jpeg_baseline_source.resolve()
     UNITS['jpeg_bounded_baseline'] = [str(jpeg_baseline_source / 'source/JpegCarver.cpp'),
@@ -117,6 +126,8 @@ if settings.raw_range_baseline_source:
 def build(item):
     name, files = item
     command = ['g++', '-std=c++17', '-O2', '-Isource']
+    if name == 'jpeg_parse_baseline':
+        command = ['g++', '-std=c++17', '-O2', '-I' + str(entropy_baseline / 'source')]
     if name == 'raw_bounded_baseline':
         command = ['g++', '-std=c++17', '-O2', '-I' + str(baseline_source / 'source')]
     if name == 'raw_range_budget_baseline':
@@ -158,6 +169,16 @@ if any(b.get('returncode', 0) for b in builds):
     raise SystemExit('Build failed')
 
 tasks = []
+tasks.append(('JpegReaderMemchrSmoke', 'C++ runtime', [str(BIN / 'jpeg_reader_memchr'), str(BIN)]))
+if settings.jpeg_entropy_baseline_source:
+    tasks.append(('JpegEntropyMemchrRegression', 'Python runtime',
+        [sys.executable, str(ROOT / 'tests/JpegEntropyMemchrRegression.py'),
+         '--cli', str(BIN / 'jpeg'), '--indexed-cli', str(BIN / 'jpeg_indexed'),
+         '--baseline-cli', str(BIN / 'jpeg_entropy_baseline'), '--report', str(BIN / 'jpeg_entropy_memchr.json')]))
+    tasks.append(('JpegParseBenchmark', 'Python runtime + measurements',
+        [sys.executable, str(ROOT / 'tests/JpegParseBenchmark.py'),
+         '--reference-cli', str(BIN / 'jpeg_parse_baseline'),
+         '--candidate-cli', str(BIN / 'jpeg_parse_benchmark'), '--report', str(BIN / 'jpeg_parse_benchmark.json')]))
 bounded_command = [sys.executable, str(ROOT / 'tests/JpegBoundedPartialRegression.py'),
     '--cli', str(BIN / 'jpeg'), '--indexed-cli', str(BIN / 'jpeg_indexed'),
     '--fault-cli', str(BIN / 'jpeg_bounded_fault'), '--report', str(BIN / 'jpeg_bounded.json')]
@@ -278,7 +299,9 @@ def run(task):
 
 
 with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
-    tests = list(executor.map(run, tasks))
+    tests = list(executor.map(run, [task for task in tasks if task[0] != 'JpegParseBenchmark']))
+# Keep measurements away from the suite's concurrent compilers/RAW tests.
+tests += [run(task) for task in tasks if task[0] == 'JpegParseBenchmark']
 for item in tests:
     print(item['status'], item['name'])
 if source_fingerprints() != tested_sources:

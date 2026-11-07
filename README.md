@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b9
+
+Uses bounded `memchr` searches in the existing 64-KiB JPEG Reader cache to skip bytes before the next FF in entropy and damaged-stream resynchronization. Immediate FF hits keep a scalar fast path. Marker interpretation, cache refill, source spans, filenames, bounded partial exports and selected integrity/Repair remain identical to b8.
+
+The default inclusive 2048 bytes–200 MiB range and configured workers remain. This is a speed optimization; no additional findings or pixel changes are intended. See [CHANGES_1.8.6.5.9b9_RU.md](CHANGES_1.8.6.5.9b9_RU.md). [Windows build and validation](https://github.com/matedwq/JPEGSnoop/actions?query=branch%3Arelease%2F1.8.6.5.9b9).
+
+Historical release notes follow.
+
 # JPEGsnoop Modern 1.8.6.5.9b8
 
 Adds an optional recovery result, `*.partial.bounded.jpg`, before the first suspicious boundary of a damaged JPEG stream. Every b7 primary export keeps its original bytes and filename; additional prefixes use their own numbering and the same inclusive export limits. A prefix can be saved even when the long primary exceeds the maximum. It is a heuristic recovery alternative, not a repaired or verified-complete image.
