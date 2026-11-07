@@ -1,3 +1,10 @@
+1.8.6.5.9b10 x64 (2026-11-07) - avoid repeated RAW pointer-array work
+	- Memoize fully scanned SubIFD arrays within each TIFF RAW candidate
+	- Cache already admitted small pointer targets before disk-table lookups
+	- Fixed memory, exact descriptor matches, collision rescans and failed-read retries
+	- Preserve traversal order, source spans, exports, Repair, defaults and workers
+	- No count/time cutoffs or b5 diagnostic journals
+
 1.8.6.5.9b9 x64 (2026-11-07) - cached memchr search inside JPEG streams
 	- Skip non-FF entropy and damaged-stream bytes through bounded cache searches
 	- Keep marker parsing, offsets, original/bounded files, names and Repair identical to b8

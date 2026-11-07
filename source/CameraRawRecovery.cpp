@@ -8,6 +8,8 @@
 #include "RecoveryTraversalStore.h"
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -426,6 +428,17 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
     };
     RecoveryTraversal::SpillStack<Follow> pending;
     RecoveryTraversal::OffsetMap queued, visited;
+    // Every admitted target stays queued or visited until this parse ends.
+    // Cache small targets without repeatedly probing disk-backed hash pages
+    // for BYTE/SHORT SubIFD arrays. NextIFD ownership/repair remains unchanged.
+    std::bitset<65536> knownSmallTargets;
+    struct CompletedArray {
+        std::uint64_t offset = 0, count = 0;
+        unsigned unit = 0;
+    };
+    // An evicted/colliding descriptor is merely scanned again. This fixed
+    // exact-match cache adds no scratch-file failures or traversal quotas.
+    std::array<CompletedArray, 512> completedArrays{};
     StorageProgressWatch<RecoveryTraversal::SpillStack<Follow>> pendingProgress(pending, progress, 0);
     StorageProgressWatch<RecoveryTraversal::OffsetMap> queuedProgress(queued, progress, 1);
     StorageProgressWatch<RecoveryTraversal::OffsetMap> visitedProgress(visited, progress, 2);
@@ -592,6 +605,13 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                 if (tag == 330 || tag == 34665 || tag == 34853) {
                     if (!values.Inline() && !followedArrays.Insert(
                         values.Offset(), values.Size(), values.Unit())) continue;
+                    const std::array<std::uint64_t, 3> arrayKey =
+                        {{values.Offset(), values.Size(), values.Unit()}};
+                    const std::size_t slot = RecoveryTraversal::detail::KeyHash<3>()(arrayKey) % completedArrays.size();
+                    CompletedArray& completed = completedArrays[slot];
+                    if (!values.Inline() && completed.count == values.Size() &&
+                        completed.offset == values.Offset() && completed.unit == values.Unit()) continue;
+                    bool arrayComplete = true;
                     unsigned farProbes = 0;
                     for (std::uint64_t j = 0; j < values.Size(); ++j) {
                         if (progress && j % 1024 == 0) {
@@ -607,13 +627,22 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                             progress->Pulse();
                         }
                         std::uint64_t v = 0;
-                        if (!values.Get(j, v)) { r.damaged = true; break; }
+                        if (!values.Get(j, v)) { r.damaged = true; arrayComplete = false; break; }
                         if (v < header) continue; // Preserve the existing loose SubIFD policy.
+                        const bool small = v < knownSmallTargets.size();
+                        if (small && knownSmallTargets[static_cast<std::size_t>(v)]) continue;
                         // Reject impossible locations before creating graph state.
                         // Their surviving metadata span was already accounted above.
-                        if (!canHoldIfd(v)) { r.damaged = true; continue; }
+                        if (!canHoldIfd(v)) {
+                            r.damaged = true;
+                            if (small) knownSmallTargets.set(static_cast<std::size_t>(v));
+                            continue;
+                        }
                         std::uint64_t existing = 0;
-                        if (visited.Find(v, existing) || queued.Find(v, existing)) continue;
+                        if (visited.Find(v, existing) || queued.Find(v, existing)) {
+                            if (small) knownSmallTargets.set(static_cast<std::size_t>(v));
+                            continue;
+                        }
                         // A fresh admitted child will eventually be visited by
                         // the unlimited primary traversal. Validate its exact
                         // count/table bounds before using that future span as
@@ -648,7 +677,12 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                             if (!readCount) std::clearerr(file);
                         }
                         queued.Put(v, pending.Push({v, 0, 0, false}));
+                        if (small) knownSmallTargets.set(static_cast<std::size_t>(v));
                     }
+                    // Failed/partial reads are never remembered as complete:
+                    // a later IFD may retry the same descriptor successfully.
+                    if (!values.Inline() && arrayComplete)
+                        completed = {values.Offset(), values.Size(), values.Unit()};
                     if (progress) {
                         progress->State().arrayIndex = values.Size();
                         progress->State().arrayCount = values.Size();

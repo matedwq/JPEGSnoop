@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b10
+
+Avoids repeated RAW SubIFD work on damaged TIFF-like input. A fixed exact-match memo remembers fully scanned pointer arrays across IFDs; an 8-KiB bitmap caches already admitted small targets before disk-backed queue/visited lookups. Cache collisions rescan, partial reads retry, and NextIFD repair ownership remains unchanged. No traversal count/time quota is introduced.
+
+Source spans, classification, filenames, bounded JPEG copies, selected Repair, default inclusive 2048 bytes–200 MiB limits and configured workers are retained. No b5 diagnostic journals are added. See [CHANGES_1.8.6.5.9b10_RU.md](CHANGES_1.8.6.5.9b10_RU.md). [Windows build and validation](https://github.com/matedwq/JPEGSnoop/actions?query=branch%3Arelease%2F1.8.6.5.9b10).
+
+Historical release notes follow.
+
 # JPEGsnoop Modern 1.8.6.5.9b9
 
 Uses bounded `memchr` searches in the existing 64-KiB JPEG Reader cache to skip bytes before the next FF in entropy and damaged-stream resynchronization. Immediate FF hits keep a scalar fast path. Marker interpretation, cache refill, source spans, filenames, bounded partial exports and selected integrity/Repair remain identical to b8.

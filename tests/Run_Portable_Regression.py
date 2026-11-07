@@ -22,6 +22,7 @@ parser.add_argument('--jpeg-baseline-source', type=Path, help='Frozen b7 source 
 parser.add_argument('--jpeg-entropy-baseline-source', type=Path, help='Frozen b8 source for exact memchr parity')
 parser.add_argument('--raw-baseline-source', type=Path,
                     help='Frozen 59b source used to compile the common RAW runtime probe')
+parser.add_argument('--raw-pointer-baseline-source', type=Path, help='Frozen b9 source for pointer memo parity')
 parser.add_argument('--raw-range-baseline-source', type=Path,
                     help='Frozen 59b3 source for the RAW export-range probe; separate from --raw-baseline-source')
 parser.add_argument('--heif-baseline-source', type=Path, help='Frozen b5 source for HEIF output/repair parity')
@@ -95,6 +96,12 @@ UNITS['heif_budget'] = ['source/HeifAvifRecovery.cpp', 'source/HeifBuiltinDecode
     'source/UnifiedSignatureScanner.cpp', 'tests/HeifBudgetCli.cpp']
 UNITS['jpeg_bounded_fault'] = ['source/JpegCarver.cpp', 'tests/JpegCarverCli.cpp']
 UNITS['jpeg_reader_memchr'] = ['tests/JpegReaderMemchrSmoke.cpp']
+if settings.raw_pointer_baseline_source:
+    pointer_baseline = settings.raw_pointer_baseline_source.resolve()
+    UNITS['raw_pointer_memo'] = ['source/CameraRawRecovery.cpp', 'source/UnifiedSignatureScanner.cpp',
+                               'tests/RawRangeBudgetCli.cpp']
+    UNITS['raw_pointer_memo_baseline'] = [str(pointer_baseline / 'source/CameraRawRecovery.cpp'),
+        str(pointer_baseline / 'source/UnifiedSignatureScanner.cpp'), str(ROOT / 'tests/RawRangeBudgetCli.cpp')]
 if settings.jpeg_entropy_baseline_source:
     entropy_baseline = settings.jpeg_entropy_baseline_source.resolve()
     UNITS['jpeg_entropy_baseline'] = [str(entropy_baseline / 'source/JpegCarver.cpp'),
@@ -126,6 +133,10 @@ if settings.raw_range_baseline_source:
 def build(item):
     name, files = item
     command = ['g++', '-std=c++17', '-O2', '-Isource']
+    if name == 'raw_pointer_memo_baseline':
+        command = ['g++', '-std=c++17', '-O2', '-I' + str(pointer_baseline / 'source')]
+    if name in ('raw_pointer_memo', 'raw_pointer_memo_baseline'):
+        command += ['-DRAW_RANGE_BUDGET_CURRENT', '-DRAW_POINTER_WRAP_FREAD', '-Wl,--wrap=fread']
     if name == 'jpeg_parse_baseline':
         command = ['g++', '-std=c++17', '-O2', '-I' + str(entropy_baseline / 'source')]
     if name == 'raw_bounded_baseline':
@@ -169,6 +180,11 @@ if any(b.get('returncode', 0) for b in builds):
     raise SystemExit('Build failed')
 
 tasks = []
+if settings.raw_pointer_baseline_source:
+    tasks.append(('RawPointerMemoRegression', 'Python runtime + transient read fault',
+        [sys.executable, str(ROOT / 'tests/RawPointerMemoRegression.py'),
+         '--cli', str(BIN / 'raw_pointer_memo'), '--baseline-cli', str(BIN / 'raw_pointer_memo_baseline'),
+         '--fault-supported', '--report', str(BIN / 'raw_pointer_memo.json')]))
 tasks.append(('JpegReaderMemchrSmoke', 'C++ runtime', [str(BIN / 'jpeg_reader_memchr'), str(BIN)]))
 if settings.jpeg_entropy_baseline_source:
     tasks.append(('JpegEntropyMemchrRegression', 'Python runtime',

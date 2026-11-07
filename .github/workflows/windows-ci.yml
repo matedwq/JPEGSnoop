@@ -2,7 +2,7 @@ name: Windows x64 build and extraction regressions
 
 on:
   push:
-    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4, diagnostic/1.8.6.5.9b5, release/1.8.6.5.9b6, release/1.8.6.5.9b9]
+    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4, diagnostic/1.8.6.5.9b5, release/1.8.6.5.9b6, release/1.8.6.5.9b10]
   workflow_dispatch:
   pull_request:
     branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57]
@@ -67,6 +67,14 @@ jobs:
       - name: Restore frozen b8 WebP library
         shell: pwsh
         run: ./_baseline_b8_source/Restore_WebP.ps1
+      - name: Check out frozen b9 for RAW pointer and exact Batch parity
+        uses: actions/checkout@v4
+        with:
+          ref: 59101b1804e1339cc7957a0f8cfff42eafdd9e16
+          path: _baseline_b9_source
+      - name: Restore frozen b9 WebP library
+        shell: pwsh
+        run: ./_baseline_b9_source/Restore_WebP.ps1
       - name: Install independent test image generator
         shell: pwsh
         run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
@@ -100,6 +108,10 @@ jobs:
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
         run: ./tests/Run_Windows_Jpeg_Memchr.ps1 -BaselineSourceRoot ./_baseline_b8_source
+      - name: Compare RAW pointer memo bytes, inspection and repairs with frozen b9
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/Run_Windows_Raw_Pointer_Memo.ps1 -BaselineSourceRoot ./_baseline_b9_source
       - name: Verify RAW export-range proof and continued search against frozen b3
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
@@ -128,11 +140,15 @@ jobs:
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
         run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b8_source -ReferencePixelsOff -ExactOutputs -ReferenceName b8
+      - name: Require exact b9 original, bounded and Repair outputs with one/two workers
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b9_source -ReferencePixelsOff -ExactOutputs -ReferenceName b9
       - name: Save Windows regression diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.5.9b9-windows-test-results
+          name: JPEGsnoop-1.8.6.5.9b10-windows-test-results
           if-no-files-found: warn
           retention-days: 14
           path: |
@@ -146,13 +162,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b9.exe'
+          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b10.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Release executable not found' }
-          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b9.exe'
-          git -c core.autocrlf=false archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b9-source.zip HEAD
+          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b10.exe'
+          git -c core.autocrlf=false archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b10-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Matching source archive failed' }
           @(
-            'JPEGsnoop 1.8.6.5.9b9 - Release x64',
+            'JPEGsnoop 1.8.6.5.9b10 - Release x64',
             "Commit: $env:GITHUB_SHA",
             "MSVC: $env:VCToolsVersion",
             "Windows validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
@@ -164,7 +180,7 @@ jobs:
       - name: Publish tested executable and matching source code
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.5.9b9-x64
+          name: JPEGsnoopModern-1.8.6.5.9b10-x64
           if-no-files-found: error
           retention-days: 30
           path: package/

@@ -10,6 +10,24 @@
 #include <string>
 #include <vector>
 
+#ifdef RAW_POINTER_WRAP_FREAD
+static std::uint64_t readCalls = 0, readBytes = 0, readFaults = 0;
+extern "C" std::size_t __real_fread(void*, std::size_t, std::size_t, FILE*);
+extern "C" std::size_t __wrap_fread(void* p, std::size_t size, std::size_t n, FILE* file)
+{
+    ++readCalls;
+    const char* fault = std::getenv("JPEGSNOOP_POINTER_READ_FAULT_AT");
+    if (fault && !readFaults && size * n == 4096 &&
+        ftello(file) == static_cast<off_t>(std::strtoull(fault, nullptr, 10))) {
+        ++readFaults;
+        return 0;
+    }
+    const auto got = __real_fread(p, size, n, file);
+    readBytes += size * got;
+    return got;
+}
+#endif
+
 namespace {
 struct Observation {
     std::uint64_t calls = 0, cuts = 0, enters = 0, leaves = 0;
@@ -105,5 +123,9 @@ int main(int argc, char** argv)
         static_cast<unsigned long long>(observed.calls), static_cast<unsigned long long>(observed.cuts),
         static_cast<unsigned long long>(observed.enters), static_cast<unsigned long long>(observed.leaves),
         static_cast<unsigned long long>(observed.arrayIndex), static_cast<unsigned long long>(observed.arrayCount));
+#ifdef RAW_POINTER_WRAP_FREAD
+    std::printf("read_audit\t%llu\t%llu\t%llu\n", static_cast<unsigned long long>(readCalls),
+        static_cast<unsigned long long>(readBytes), static_cast<unsigned long long>(readFaults));
+#endif
     return ok ? 0 : 1;
 }
