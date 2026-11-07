@@ -5,6 +5,21 @@
 #include <cstdlib>
 #include <string>
 
+#ifdef JPEG_BOUNDED_WRAP_LINK
+#include <cerrno>
+#include <cstring>
+extern "C" int __real_link(const char*, const char*);
+extern "C" int __wrap_link(const char* from, const char* to)
+{
+	if (std::getenv("JPEGSNOOP_TEST_BOUNDED_WRITE_FAULT") &&
+		std::strstr(to, ".partial.bounded")) {
+		errno = ENOSPC;
+		return -1;
+	}
+	return __real_link(from, to);
+}
+#endif
+
 int main(int argc, char** argv)
 {
 	if (argc != 4 && argc != 5) {

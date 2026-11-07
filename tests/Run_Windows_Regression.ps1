@@ -208,6 +208,9 @@ foreach ($name in @('BatchCompactReportsSmoke.py',
     Run-Test 'python' @((Join-Path $root ('tests\' + $name)))
 }
 Run-Test 'python' @((Join-Path $root 'tests\JpegExportLimitRealSmoke.py'), (Join-Path $bin 'jpeg.exe'))
+Run-Test 'python' @((Join-Path $root 'tests\JpegBoundedPartialRegression.py'),
+                    '--cli', (Join-Path $bin 'jpeg.exe'), '--indexed-cli', (Join-Path $bin 'jpeg_indexed.exe'),
+                    '--report', (Join-Path $bin 'jpeg_bounded_current.json'))
 Run-Test 'python' @((Join-Path $root 'tests\PngWicCacheRealSmoke.py'), (Join-Path $bin 'png.exe'))
 Run-Test 'python' @((Join-Path $root 'tests\ExtraWicCacheRealSmoke.py'), (Join-Path $bin 'extra.exe'))
 Run-Test 'python' @((Join-Path $root 'tests\HeifWorkerCacheRealSmoke.py'), (Join-Path $bin 'heif.exe'))

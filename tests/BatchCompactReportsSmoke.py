@@ -12,7 +12,9 @@ assert 'modernjpeg::RecoverFile((LPCTSTR)file, (LPCTSTR)prefix' in doc
 assert 'RecoveryReport report(reportFile, stats)' in carver
 assert 'file_(OpenUniqueFile(path, stats.reportPath))' in carver
 assert 'stats_.reportError' in carver  # Report failure is surfaced independently.
-assert 'report.Finish();\n\treturn true;' in carver  # Extraction survives report I/O.
+# Actual report-failure survival (with primary and bounded outputs) is checked
+# by JpegRecoveryRegressionSmoke; an additional export failure may return false.
+assert 'report.Finish();' in carver
 assert 'legacyDecoder->DoBatchFileProcess(0, false, pool.extractJpg' in doc
 assert 'log.Disable();' in doc
 assert 'if (bWriteLog) {' in legacy and 'DoLogSave(strFnameLog)' in legacy

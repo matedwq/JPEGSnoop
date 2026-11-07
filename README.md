@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b8
+
+Adds an optional recovery result, `*.partial.bounded.jpg`, before the first suspicious boundary of a damaged JPEG stream. Every b7 primary export keeps its original bytes and filename; additional prefixes use their own numbering and the same inclusive export limits. A prefix can be saved even when the long primary exceeds the maximum. It is a heuristic recovery alternative, not a repaired or verified-complete image.
+
+The default 2048 bytes–200 MiB range, selected integrity/Auto Repair, worker settings and all b7 fixes remain. No b5 diagnostic journals or modern entropy-search optimization is introduced. See [CHANGES_1.8.6.5.9b8_RU.md](CHANGES_1.8.6.5.9b8_RU.md). [Windows build and validation](https://github.com/matedwq/JPEGSnoop/actions?query=branch%3Arelease%2F1.8.6.5.9b8).
+
+Historical release notes follow.
+
 # JPEGsnoop Modern 1.8.6.5.9b7
 
 First isolated JPEG performance change after b6: Batch workers omit the redundant legacy Huffman/IDCT pixel-preview pass. Marker parsing, modern and legacy source-byte extraction, WIC integrity and selected Repair operations remain active. The worker uses its own configuration copy; interactive pixel-decode preferences are preserved.

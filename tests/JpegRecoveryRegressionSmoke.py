@@ -181,22 +181,29 @@ def main():
 
         # A damaged marker sequence after a credible SOF/SOS remains available as raw evidence.
         dubious = full[:-2] + b"\xff\xdb\x00\x02\x12\xff\xd9"
+        bounded_dubious = full[:-2] + b"\xff\xdb\x00\x02"
         status, paths = recover(dubious, "dubious")
-        assert status["dubious"] == "1" and len(paths) == 1, status
+        assert status["dubious"] == "1" and len(paths) == 2, status
         assert ".dubious." in paths[0].name and paths[0].read_bytes() == dubious
+        assert '.partial.bounded.' in paths[1].name and paths[1].read_bytes() == bounded_dubious
 
         # Resynchronization keeps the original span through EOI without unrelated trailing bytes.
         status, paths = recover(dubious + b"T" * (2 * 1024 * 1024 + 37), "dubious_trailing")
-        assert status["dubious"] == "1" and len(paths) == 1, status
+        assert status["dubious"] == "1" and len(paths) == 2, status
         assert paths[0].read_bytes() == dubious, "Damaged transition swallowed bytes after EOI"
+        assert paths[1].read_bytes() == bounded_dubious
+
+        status, paths = recover(dubious, "bounded_missing_report", missing_report=True)
+        assert status['report_warning'] == '1'
+        assert [p.read_bytes() for p in paths] == [dubious, bounded_dubious]
 
         # If the damaged transition reaches another SOI, retain both distinct raw spans.
         first_span = dubious[:-2]
         status, paths = recover(first_span + full, "dubious_next_soi")
-        assert status["complete"] == "1" and len(paths) == 2, status
-        assert [path.read_bytes() for path in paths] == [first_span, full], \
+        assert status["complete"] == "1" and len(paths) == 3, status
+        assert [path.read_bytes() for path in paths] == [first_span, bounded_dubious, full], \
             "Damaged transition swallowed the following JPEG or lost its first span"
-        assert status["partial"] == "1" and int(status["dubious"]) <= 1, status
+        assert status["partial"] == "2" and int(status["dubious"]) <= 1, status
 
         # A frame may defer its height to DNL within the first entropy-coded scan.
         dnl = bytearray(full)

@@ -1,3 +1,10 @@
+1.8.6.5.9b8 x64 (2026-11-07) - additive bounded partial JPEG prefixes
+	- Keep every b7 primary export, byte span and primary filename
+	- Save one additional .partial.bounded.jpg before a suspicious damaged-stream boundary
+	- Check original and additional ranges independently; keep selected integrity/Repair
+	- Default 2048 bytes..200 MiB, workers and all b7 fixes retained
+	- No b5 diagnostic journals or modern entropy memchr changes
+
 1.8.6.5.9b7 x64 (2026-11-06) - omit redundant legacy pixel preview in Batch
 	- Keep full marker parsing, both JPEG engines and exact export spans
 	- Worker-local bDecodeScanImg=false; interactive preference stays unchanged

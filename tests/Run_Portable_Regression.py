@@ -18,6 +18,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source-root', type=Path, default=Path(__file__).resolve().parents[1])
 parser.add_argument('--build-dir', type=Path, required=True)
 parser.add_argument('--baseline-bin', type=Path)
+parser.add_argument('--jpeg-baseline-source', type=Path, help='Frozen b7 source for additive bounded-prefix parity')
 parser.add_argument('--raw-baseline-source', type=Path,
                     help='Frozen 59b source used to compile the common RAW runtime probe')
 parser.add_argument('--raw-range-baseline-source', type=Path,
@@ -91,6 +92,11 @@ UNITS['raw_range_budget'] = ['source/CameraRawRecovery.cpp', 'source/UnifiedSign
                             'tests/RawRangeBudgetCli.cpp']
 UNITS['heif_budget'] = ['source/HeifAvifRecovery.cpp', 'source/HeifBuiltinDecoder.cpp',
     'source/UnifiedSignatureScanner.cpp', 'tests/HeifBudgetCli.cpp']
+UNITS['jpeg_bounded_fault'] = ['source/JpegCarver.cpp', 'tests/JpegCarverCli.cpp']
+if settings.jpeg_baseline_source:
+    jpeg_baseline_source = settings.jpeg_baseline_source.resolve()
+    UNITS['jpeg_bounded_baseline'] = [str(jpeg_baseline_source / 'source/JpegCarver.cpp'),
+                                    str(jpeg_baseline_source / 'tests/JpegCarverCli.cpp')]
 if settings.heif_baseline_source:
     heif_baseline_source = settings.heif_baseline_source.resolve()
     UNITS['heif_budget_baseline'] = [str(heif_baseline_source / 'source/HeifAvifRecovery.cpp'),
@@ -133,6 +139,8 @@ def build(item):
         command += ['-ffp-contract=off']
     if name == 'jpeg_recovery_regression':
         command += ['-DJPEG_REGRESSION_WRAP_FREAD', '-Wl,--wrap=fread']
+    if name == 'jpeg_bounded_fault':
+        command += ['-DJPEG_BOUNDED_WRAP_LINK', '-Wl,--wrap=link']
     if name == 'safe_export_recovery_regression':
         command += ['-pthread']
     command += files + ['-o', str(BIN / name)]
@@ -150,6 +158,12 @@ if any(b.get('returncode', 0) for b in builds):
     raise SystemExit('Build failed')
 
 tasks = []
+bounded_command = [sys.executable, str(ROOT / 'tests/JpegBoundedPartialRegression.py'),
+    '--cli', str(BIN / 'jpeg'), '--indexed-cli', str(BIN / 'jpeg_indexed'),
+    '--fault-cli', str(BIN / 'jpeg_bounded_fault'), '--report', str(BIN / 'jpeg_bounded.json')]
+if settings.jpeg_baseline_source:
+    bounded_command += ['--baseline-cli', str(BIN / 'jpeg_bounded_baseline')]
+tasks.append(('JpegBoundedPartialRegression', 'Python runtime', bounded_command))
 (BIN / 'carver_case').mkdir(exist_ok=True)
 for name in list(UNITS)[:13]:
     if name in ('avx2', 'idct') and not AVX2:

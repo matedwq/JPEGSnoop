@@ -1,4 +1,4 @@
-"""Real MFC Batch: compare every original/partial/repair file against frozen b6.
+"""Real MFC Batch: retain every frozen-reference original/partial/repair file.
 
 Uses the same production harness for both source trees. No carver or decoder
 is mocked; only GUI startup is replaced. Also measures the JPEG-only workload.
@@ -116,26 +116,31 @@ def manifest(output):
     return Counter(records)
 
 
-def run_pair(reference, candidate, inputs, root, *, repair=False, workers=1, existing=False):
+def run_pair(reference, candidate, inputs, root, *, repair=False, workers=1, existing=False,
+             allow_bounded=False, reference_pixels_off=False):
     results, timings, statuses = {}, {}, {}
-    for tag, exe in [('b6', reference), ('b7', candidate)]:
+    for tag, exe in [('reference', reference), ('candidate', candidate)]:
         start = time.perf_counter()
         out, _, status = native.invoke(exe, inputs, root / tag, formats='JPG', workers=workers,
                                       auto_repair=repair, repair_existing=existing)
         timings[tag] = time.perf_counter() - start
-        expected = '1' if tag == 'b6' else '0'
+        expected = '1' if tag == 'reference' and not reference_pixels_off else '0'
         assert f'NATIVE_PIXEL_MODE batch={expected} app_before=1 app_after=1 tls_restored=1' in status, status
         statuses[tag] = status
         results[tag] = manifest(out)
-    assert results['b6'], 'Control recovered nothing'
-    missing, added = results['b6'] - results['b7'], results['b7'] - results['b6']
-    assert not missing and not added, ('b6/b7 byte/name/count difference', missing, added)
-    repaired = sum(count for (name, _, _), count in results['b6'].items() if 'RECOVERED/' in name)
+    assert results['reference'], 'Control recovered nothing'
+    missing, added = results['reference'] - results['candidate'], results['candidate'] - results['reference']
+    unexpected = Counter({key: count for key, count in added.items()
+                          if not allow_bounded or '.partial.bounded.' not in key[0]})
+    assert not missing and not unexpected, ('Frozen reference byte/name/count difference', missing, unexpected)
+    if allow_bounded and not existing:
+        assert added, 'Bounded Batch fixture did not produce any additional output'
+    repaired = sum(count for (name, _, _), count in results['reference'].items() if 'RECOVERED/' in name)
     if repair or existing:
         assert repaired, 'Repair comparison did not exercise any repaired output'
-    return {'status': 'PASS', 'outputs': sum(results['b7'].values()), 'repaired': repaired,
+    return {'status': 'PASS', 'outputs': sum(results['candidate'].values()), 'repaired': repaired,
             'workers': workers, 'auto_repair': repair, 'repair_existing': existing,
-            'missing': 0, 'added': 0, 'seconds': timings}
+            'missing': 0, 'added': sum(added.values()), 'seconds': timings}
 
 
 def benchmark(reference, candidate, root):
@@ -145,9 +150,9 @@ def benchmark(reference, candidate, root):
     (inputs / 'photos.bin').write_bytes(b'\x33'.join([jpeg] * 12))
     scenarios = {}
     for repair in (False, True):
-        times = {'b6': [], 'b7': []}
+        times = {'reference': [], 'candidate': []}
         for repeat in range(3):
-            for tag, exe in [('b6', reference), ('b7', candidate)]:
+            for tag, exe in [('reference', reference), ('candidate', candidate)]:
                 start = time.perf_counter()
                 out, _, _ = native.invoke(exe, inputs, root / f'{repair}_{repeat}_{tag}', formats='JPG', auto_repair=repair)
                 times[tag].append(time.perf_counter() - start)
@@ -155,7 +160,7 @@ def benchmark(reference, candidate, root):
                 assert len(files) == 24 and all(p.read_bytes() == jpeg for p in files)
         medians = {tag: statistics.median(values) for tag, values in times.items()}
         scenarios['repair_on' if repair else 'repair_off'] = {
-            'seconds': times, 'median': medians, 'speedup': medians['b6'] / medians['b7'], 'outputs': 24}
+            'seconds': times, 'median': medians, 'speedup': medians['reference'] / medians['candidate'], 'outputs': 24}
     return {'status': 'PASS', 'input_bytes': len(jpeg) * 12 + 11, 'scenarios': scenarios,
             'scope': 'synthetic JPEG-only Batch, 12 JPEGs, one worker, original and legacy copies'}
 
@@ -166,11 +171,18 @@ def main():
     parser.add_argument('--candidate-exe', type=Path, required=True)
     parser.add_argument('--work-dir', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--allow-bounded', action='store_true')
+    parser.add_argument('--reference-pixels-off', action='store_true')
     args = parser.parse_args()
     assert os.name == 'nt'
     root = args.work_dir.resolve(); root.mkdir(parents=True, exist_ok=False)
     reference, candidate = args.reference_exe.resolve(), args.candidate_exe.resolve()
     inputs = root / 'inputs'; kinds = corpus(inputs)
+    if args.allow_bounded:
+        full = padded_jpeg(8192)
+        (inputs / 'bounded_with_later.bin').write_bytes(
+            full[:-2] + b'\xff\xe2\0\x01' + b'foreign tail' * 80 + full)
+        kinds['bounded_with_later'] += 1
     source_hashes = {p.name: native.digest(p.read_bytes()) for p in inputs.iterdir()}
     result = {'status': 'PENDING', 'min_bytes': native.MIN_BYTES, 'max_bytes': native.MAX_BYTES,
               'input_files': len(source_hashes), 'corpus': dict(kinds), 'checks': {}}
@@ -183,21 +195,24 @@ def main():
         args.report.write_text(json.dumps(result, indent=2), encoding='utf-8')
         print(name, result['checks'][name]['status'], flush=True)
     common = root / 'all_formats'; common.mkdir()
-    check('all_formats_b6_parity', lambda: native.compare_native(reference, candidate, common))
+    check('all_formats_reference_parity', lambda: native.compare_native(reference, candidate, common))
     for repair in (False, True):
         for workers in (1, 2):
             name = f'jpeg_repair_{int(repair)}_workers_{workers}'
-            check(name, lambda r=repair, w=workers, n=name: run_pair(reference, candidate, inputs, root / n, repair=r, workers=w))
+            check(name, lambda r=repair, w=workers, n=name: run_pair(reference, candidate, inputs, root / n,
+                repair=r, workers=w, allow_bounded=args.allow_bounded,
+                reference_pixels_off=args.reference_pixels_off))
     existing = root / 'existing_inputs'; existing.mkdir()
     (existing / 'truncated.jpg').write_bytes(padded_jpeg(8192)[:-2])
     (existing / 'complete.jpg').write_bytes(padded_jpeg(8192))
-    check('standalone_repair_existing', lambda: run_pair(reference, candidate, existing, root / 'repair_existing', existing=True))
+    check('standalone_repair_existing', lambda: run_pair(reference, candidate, existing, root / 'repair_existing',
+        existing=True, reference_pixels_off=args.reference_pixels_off))
     check('jpeg_batch_benchmark', lambda: benchmark(reference, candidate, root / 'benchmark'))
     assert source_hashes == {p.name: native.digest(p.read_bytes()) for p in inputs.iterdir()}, 'Inputs changed'
     result['status'] = 'PASS' if all(v['status'] == 'PASS' for v in result['checks'].values()) else 'FAIL'
     args.report.write_text(json.dumps(result, indent=2), encoding='utf-8')
     if result['status'] != 'PASS':
-        raise SystemExit('Frozen-b6 legacy Batch pixel parity failed')
+        raise SystemExit('Frozen-reference Batch parity failed')
 
 
 if __name__ == '__main__':

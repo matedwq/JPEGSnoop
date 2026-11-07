@@ -17,6 +17,9 @@ struct Statistics {
 	std::uint64_t skippedSize = 0; // Structurally accepted but exceeds the batch export limit.
 	std::uint64_t recovered = 0;
 	std::uint64_t incomplete = 0;
+	std::uint64_t bounded = 0; // Additional prefixes; included in incomplete.
+	std::uint64_t boundedSkippedSize = 0;
+	std::uint64_t boundedFailed = 0; // Optional write failures do not stop the search.
 	unsigned maxWidth = 0;
 	unsigned maxHeight = 0;
 	bool avx2 = false;

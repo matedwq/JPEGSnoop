@@ -169,6 +169,7 @@ enum class Quality { Invalid, Complete, Incomplete, Dubious };
 struct Image {
 	Quality quality = Quality::Invalid;
 	std::uint64_t end = 0;    // exclusive file offset
+	std::uint64_t boundedEnd = 0; // Optional prefix; never replaces end.
 	unsigned width = 0;
 	unsigned height = 0;
 	unsigned segments = 0;
@@ -180,6 +181,12 @@ bool IsFrameMarker(int marker)
 	return (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC);
 }
 
+bool CredibleBetweenScans(int marker)
+{
+	return marker == 0xC4 || marker == 0xCC || marker == 0xDA ||
+		marker == 0xDB || marker == 0xDC || marker == 0xDD;
+}
+
 Image ParseImage(Reader& rd, std::uint64_t start)
 {
 	Image image;
@@ -188,9 +195,15 @@ Image ParseImage(Reader& rd, std::uint64_t start)
 	bool hasSof = false;
 	bool inScan = false;
 	std::uint64_t entropyStart = 0;
+	const auto rememberBound = [&](std::uint64_t boundary) {
+		if (!image.boundedEnd && hasSof && image.scans &&
+			boundary > entropyStart && boundary - start > 32)
+			image.boundedEnd = boundary;
+	};
 	// Structural damage after a frame/scan must not silently discard the
 	// original. Keep it explicitly dubious, independently of decoder support.
-	const auto damaged = [&]() {
+	const auto damaged = [&](std::uint64_t boundary) {
+		rememberBound(boundary);
 		if (hasSof && image.scans && rd.Size() > entropyStart) {
 			image.quality = Quality::Dubious;
 			image.end = rd.Size();
@@ -212,7 +225,7 @@ Image ParseImage(Reader& rd, std::uint64_t start)
 		return image;
 	};
 	while (rd.Pos() < rd.Size()) {
-		const std::uint64_t markerOffset = rd.Pos();
+		std::uint64_t markerOffset = rd.Pos();
 		int marker = -1;
 		if (inScan) {
 			while (rd.Pos() < rd.Size()) {
@@ -236,12 +249,14 @@ Image ParseImage(Reader& rd, std::uint64_t start)
 					return image;
 				}
 				marker = next;
+				markerOffset = ffPos;
+				if (!CredibleBetweenScans(marker)) rememberBound(ffPos);
 				break;
 			}
 			if (marker < 0) break;
 			inScan = false;
 		} else {
-			if (rd.Read() != 0xFF) return damaged();
+			if (rd.Read() != 0xFF) return damaged(markerOffset);
 			marker = rd.Read();
 			while (marker == 0xFF) marker = rd.Read();
 		}
@@ -260,21 +275,23 @@ Image ParseImage(Reader& rd, std::uint64_t start)
 			return image;
 		}
 		if (marker == 0xD8 || marker == 0x00 || (marker >= 0xD0 && marker <= 0xD7))
-			return damaged();
+			return damaged(markerOffset);
 		// Every length-bearing segment advances the reader by at least two
 		// bytes. Do not reject valid metadata solely for an arbitrary count.
 		if (image.segments != (std::numeric_limits<unsigned>::max)()) ++image.segments;
 		const int length = rd.Read16();
-		if (length < 2 || static_cast<std::uint64_t>(length - 2) > rd.Size() - rd.Pos())
+		if (length < 2 || static_cast<std::uint64_t>(length - 2) > rd.Size() - rd.Pos()) {
+			rememberBound(markerOffset);
 			break;
+		}
 		const std::uint64_t segmentEnd = rd.Pos() + static_cast<unsigned>(length - 2);
 		if (IsFrameMarker(marker)) {
-			if (length < 8) return damaged();
+			if (length < 8) return damaged(markerOffset);
 			const int precision = rd.Read();
 			const int height = rd.Read16();
 			const int width = rd.Read16();
 			if (precision < 2 || precision > 16 || width <= 0 || height < 0)
-				return damaged();
+				return damaged(markerOffset);
 			image.width = static_cast<unsigned>(width);
 			image.height = static_cast<unsigned>(height);
 			hasSof = true; // A zero height may be supplied later by DNL.
@@ -286,12 +303,12 @@ Image ParseImage(Reader& rd, std::uint64_t start)
 			inScan = image.scans != 0;
 		}
 		if (marker == 0xDA) {
-			if (!hasSof || length < 6) return damaged();
+			if (!hasSof || length < 6) return damaged(markerOffset);
 			++image.scans;
 			inScan = true;
 			entropyStart = segmentEnd;
 		}
-		if (!rd.Seek(segmentEnd)) return damaged();
+		if (!rd.Seek(segmentEnd)) return damaged(markerOffset);
 	}
 	// A short entropy payload can be a real small photo. Keep its bytes;
 	// verification and repair operate on separate copies after extraction.
@@ -375,6 +392,48 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 	report.Write("JPEGsnoop Modern 64-bit JPEG recovery\nInput size: %llu bytes\nCPU scan: %s\n",
 		static_cast<unsigned long long>(stats.inputBytes), stats.avx2 ? "AVX2" : "SSE2/scalar");
 	Reader reader(probe.get(), stats.inputBytes);
+	const auto recoverBounded = [&](std::uint64_t offset, const Image& image) {
+		if (image.quality == Quality::Complete || image.boundedEnd <= offset + 32 ||
+			image.boundedEnd >= image.end)
+			return true;
+		const std::uint64_t bytes = image.boundedEnd - offset;
+		if (modernexport::OutsideRange(bytes, minJpegBytes, maxJpegBytes)) {
+			++stats.boundedSkippedSize;
+			return true;
+		}
+		// A separate sequence keeps every pre-b8 primary filename unchanged,
+		// including when an oversized primary is skipped but its prefix fits.
+		const unsigned number = static_cast<unsigned>(stats.bounded + stats.boundedFailed + 1);
+		wchar_t suffix[64] = {};
+		std::swprintf(suffix, sizeof(suffix)/sizeof(suffix[0]),
+			L".%06u.partial.bounded.jpg", number);
+		std::wstring actualDestination;
+		bool copied = false;
+		{
+			ScopedMilliseconds copyTimer(stats.copyMs);
+			copied = CopyRange(probe.get(), outputPrefix + suffix,
+				offset, image.boundedEnd, actualDestination);
+		}
+		if (!copied) {
+			++stats.boundedFailed;
+			stats.error = L"Cannot write additional bounded JPEG; search continued";
+			report.Write("BOUNDED_WRITE_FAILED start=%llu end=%llu bytes=%llu\n",
+				static_cast<unsigned long long>(offset),
+				static_cast<unsigned long long>(image.boundedEnd),
+				static_cast<unsigned long long>(bytes));
+			return true;
+		}
+		++stats.bounded;
+		++stats.incomplete;
+		stats.exportedBytes += bytes;
+		if (exportedPaths) exportedPaths->push_back(actualDestination);
+		report.Write("TRUNCATED_BOUNDED start=%llu end=%llu bytes=%llu size=%ux%u segments=%u scans=%u\n",
+			static_cast<unsigned long long>(offset),
+			static_cast<unsigned long long>(image.boundedEnd),
+			static_cast<unsigned long long>(bytes),
+			image.width, image.height, image.segments, image.scans);
+		return true;
+	};
 	const auto recoverCandidate = [&](std::uint64_t offset) {
 		++stats.candidates;
 		Image image;
@@ -403,9 +462,9 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 					static_cast<unsigned long long>(image.end - offset),
 					static_cast<unsigned long long>(minJpegBytes),
 					static_cast<unsigned long long>(maxJpegBytes));
-				return true; // Keep scanning other candidates; never truncate to satisfy a size bound.
+				return recoverBounded(offset, image);
 			}
-			const unsigned number = static_cast<unsigned>(stats.recovered + stats.incomplete + 1);
+			const unsigned number = static_cast<unsigned>(stats.recovered + stats.incomplete - stats.bounded + 1);
 			wchar_t suffix[64] = {};
 #if defined(_WIN32)
 			swprintf_s(suffix, sizeof(suffix)/sizeof(suffix[0]),
@@ -436,6 +495,7 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 				static_cast<unsigned long long>(image.end),
 				static_cast<unsigned long long>(image.end - offset),
 				image.width, image.height, image.segments, image.scans);
+			recoverBounded(offset, image);
 		}
 		return true;
 	};
@@ -494,8 +554,13 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 	if (stats.skippedSize)
 		report.Write("JPEGsSkippedBySizeLimit=%llu\n",
 			static_cast<unsigned long long>(stats.skippedSize));
+	if (stats.bounded || stats.boundedSkippedSize || stats.boundedFailed)
+		report.Write("BoundedPartialCopies=%llu BoundedSkippedSize=%llu BoundedWriteFailed=%llu\n",
+			static_cast<unsigned long long>(stats.bounded),
+			static_cast<unsigned long long>(stats.boundedSkippedSize),
+			static_cast<unsigned long long>(stats.boundedFailed));
 	report.Finish();
-	return true;
+	return stats.boundedFailed == 0;
 }
 
 } // namespace modernjpeg
