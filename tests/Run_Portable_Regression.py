@@ -180,6 +180,9 @@ if any(b.get('returncode', 0) for b in builds):
     raise SystemExit('Build failed')
 
 tasks = []
+tasks.append(('RawWindowsMacroCompatibility', 'compile compatibility',
+    ['g++', '-std=c++14', '-Dsmall=char', '-I' + str(ROOT / 'source'),
+     '-fsyntax-only', str(ROOT / 'source/CameraRawRecovery.cpp')]))
 if settings.raw_pointer_baseline_source:
     tasks.append(('RawPointerMemoRegression', 'Python runtime + transient read fault',
         [sys.executable, str(ROOT / 'tests/RawPointerMemoRegression.py'),

@@ -629,18 +629,18 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                         std::uint64_t v = 0;
                         if (!values.Get(j, v)) { r.damaged = true; arrayComplete = false; break; }
                         if (v < header) continue; // Preserve the existing loose SubIFD policy.
-                        const bool small = v < knownSmallTargets.size();
-                        if (small && knownSmallTargets[static_cast<std::size_t>(v)]) continue;
+                        const bool cacheableTarget = v < knownSmallTargets.size();
+                        if (cacheableTarget && knownSmallTargets[static_cast<std::size_t>(v)]) continue;
                         // Reject impossible locations before creating graph state.
                         // Their surviving metadata span was already accounted above.
                         if (!canHoldIfd(v)) {
                             r.damaged = true;
-                            if (small) knownSmallTargets.set(static_cast<std::size_t>(v));
+                            if (cacheableTarget) knownSmallTargets.set(static_cast<std::size_t>(v));
                             continue;
                         }
                         std::uint64_t existing = 0;
                         if (visited.Find(v, existing) || queued.Find(v, existing)) {
-                            if (small) knownSmallTargets.set(static_cast<std::size_t>(v));
+                            if (cacheableTarget) knownSmallTargets.set(static_cast<std::size_t>(v));
                             continue;
                         }
                         // A fresh admitted child will eventually be visited by
@@ -677,7 +677,7 @@ Inspection ParseTiff(FILE* file, std::uint64_t at, std::uint64_t length,
                             if (!readCount) std::clearerr(file);
                         }
                         queued.Put(v, pending.Push({v, 0, 0, false}));
-                        if (small) knownSmallTargets.set(static_cast<std::size_t>(v));
+                        if (cacheableTarget) knownSmallTargets.set(static_cast<std::size_t>(v));
                     }
                     // Failed/partial reads are never remembered as complete:
                     // a later IFD may retry the same descriptor successfully.
