@@ -25,6 +25,16 @@ int main(int argc, char** argv)
         if (const char* fail = std::getenv("TIFF_FAIL_AFTER"))
             RecoveryTraversal::Testing::FailAfter(std::strtoll(fail, nullptr, 10));
 #endif
+#ifdef TIFF_INITIAL_IFD_PROOF
+        if (argc == 5 && std::string(argv[1]) == "--initial-proof") {
+            auto file = moderntiff::Open(fs::u8path(argv[2]).wstring(), L"rb");
+            std::uint64_t bytes = 0;
+            if (!file || !moderntiff::FileSize(file.get(), bytes)) return 3;
+            std::printf("proof\t%d\n", moderntiff::InitialIfdExceedsMaximum(file.get(),
+                std::strtoull(argv[3], nullptr, 10), bytes, std::strtoull(argv[4], nullptr, 10)));
+            return 0;
+        }
+#endif
         if (argc == 4 && std::string(argv[1]) == "--inspect") {
             FILE* file = std::fopen(argv[2], "rb");
             if (!file) return 3;
@@ -44,7 +54,20 @@ int main(int argc, char** argv)
         modernscan::Index index;
         modernscan::Statistics scan;
         const modernscan::Index* hints = nullptr;
-        if (std::atoi(argv[6])) {
+        if (const char* known = std::getenv("TIFF_TRAVERSAL_HINTS")) {
+            // Test-only exact hints for sparse witnesses; no full-input indexing claim.
+            index.inputBytes = fs::file_size(input);
+            auto& hits = index.offsets[static_cast<unsigned>(modernscan::Family::Tiff)];
+            std::string csv(known);
+            for (std::size_t begin = 0; begin < csv.size();) {
+                const auto end = csv.find(',', begin);
+                hits.push_back(std::strtoull(csv.substr(begin, end - begin).c_str(), nullptr, 10));
+                if (end == std::string::npos) break;
+                begin = end + 1;
+            }
+            std::sort(hits.begin(), hits.end());
+            hints = &index;
+        } else if (std::atoi(argv[6])) {
             if (!modernscan::ScanFile(input.wstring(), index, scan)) return 4;
             hints = &index;
         }

@@ -27,6 +27,7 @@ parser.add_argument('--raw-range-baseline-source', type=Path,
                     help='Frozen 59b3 source for the RAW export-range probe; separate from --raw-baseline-source')
 parser.add_argument('--heif-baseline-source', type=Path, help='Frozen b5 source for HEIF output/repair parity')
 parser.add_argument('--tiff-baseline-source', type=Path, help='Frozen b10 source for bounded TIFF traversal parity')
+parser.add_argument('--tiff-initial-baseline-source', type=Path, help='Frozen b11 source for first-IFD proof parity')
 parser.add_argument('--reuse-builds', action='store_true')
 settings = parser.parse_args()
 ROOT = settings.source_root.resolve()
@@ -138,9 +139,21 @@ if settings.tiff_baseline_source:
     UNITS['tiff_traversal_baseline'] = ['tests/TiffTraversalCli.cpp', str(tiff_baseline / 'source/UnifiedSignatureScanner.cpp')]
 
 
+if settings.tiff_initial_baseline_source:
+    initial_baseline = settings.tiff_initial_baseline_source.resolve()
+    UNITS['tiff_initial'] = ['tests/TiffTraversalCli.cpp', 'source/UnifiedSignatureScanner.cpp']
+    UNITS['tiff_initial_baseline'] = ['tests/TiffTraversalCli.cpp', str(initial_baseline / 'source/UnifiedSignatureScanner.cpp')]
+
+
 def build(item):
     name, files = item
     command = ['g++', '-std=c++17', '-O2', '-Isource']
+    if name in ('tiff_initial', 'tiff_initial_baseline'):
+        command += ['-DJPEGSNOOP_TRAVERSAL_TESTING']
+    if name == 'tiff_initial':
+        command += ['-DTIFF_INITIAL_IFD_PROOF']
+    if name == 'tiff_initial_baseline':
+        command += ['-DTIFF_TRAVERSAL_SOURCE="' + str(initial_baseline / 'source/TiffDngRecovery.cpp') + '"']
     if name == 'tiff_traversal_baseline':
         command += ['-DTIFF_TRAVERSAL_SOURCE="' + str(tiff_baseline / 'source/TiffDngRecovery.cpp') + '"']
     if name == 'raw_pointer_memo_baseline':
@@ -204,6 +217,11 @@ if settings.tiff_baseline_source:
             [sys.executable, str(ROOT / 'tests' / (test + '.py')),
              '--cli', str(BIN / 'tiff_traversal'), '--baseline-cli', str(BIN / 'tiff_traversal_baseline'),
              '--report', str(BIN / (test + '.json'))]))
+if settings.tiff_initial_baseline_source:
+    tasks.append(('TiffInitialIfdProofRegression', 'Python real parser runtime',
+        [sys.executable, str(ROOT / 'tests/TiffInitialIfdProofRegression.py'),
+         '--cli', str(BIN / 'tiff_initial'), '--baseline-cli', str(BIN / 'tiff_initial_baseline'),
+         '--baseline-faults', '--report', str(BIN / 'tiff_initial_ifd_proof.json')]))
 tasks.append(('JpegReaderMemchrSmoke', 'C++ runtime', [str(BIN / 'jpeg_reader_memchr'), str(BIN)]))
 if settings.jpeg_entropy_baseline_source:
     tasks.append(('JpegEntropyMemchrRegression', 'Python runtime',

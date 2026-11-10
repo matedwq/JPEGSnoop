@@ -426,6 +426,25 @@ def delivered_notices(status):
     return tuple(map(int, match.groups()))
 
 
+def native_tiff_initial_ifd_sparse(candidate, root):
+    from TiffInitialIfdProofRegression import witness_spans
+    root.mkdir()
+    inputs = root / 'inputs'
+    inputs.mkdir()
+    source = inputs / 'initial_ifd_sparse_12_9g.bin'
+    logical, _, spans, expected_images = witness_spans()
+    allocated = write_windows_sparse(source, spans)
+    metrics = {}
+    output, logs, status = invoke(candidate, inputs, root / 'batch', formats='TIFF,DNG',
+        auto_repair=True, memory_metrics=metrics, private_limit=384 * 1024 * 1024, timeout=300)
+    images = originals(output)
+    assert Counter(digest(p.read_bytes()) for p in images) == Counter(digest(x) for x in expected_images)
+    assert len(images) == 2 and 'NATIVE_LAST_FINISHED ' + str(source) in status
+    assert 'Stage: TIFF/DNG | ' in status and not list(logs.rglob('*_report.txt'))
+    return {'status': 'PASS', 'logical_bytes': logical, 'allocated_bytes': allocated,
+            'originals': 2, 'memory': metrics, 'scope': 'full TIFF/DNG MFC scan of synthetic sparse dump geometry; nested and later images retained; original user input not supplied'}
+
+
 def native_remaining_stage(candidate, root):
     root.mkdir()
     inputs = root / 'inputs'
@@ -716,6 +735,7 @@ def main():
             ('native_raw_bounded', lambda: raw_bounded_batch(args.candidate_exe, root / 'raw_bounded')),
             ('native_stage_progress', lambda: native_stage_progress(args.candidate_exe, root / 'stage_progress')),
             ('native_remaining_stage', lambda: native_remaining_stage(args.candidate_exe, root / 'remaining_stage')),
+            ('native_tiff_initial_ifd_sparse', lambda: native_tiff_initial_ifd_sparse(args.candidate_exe, root / 'tiff_initial_ifd')),
             ('native_raw_inbounds_sparse', lambda: native_raw_inbounds_sparse(args.candidate_exe, root / 'raw_inbounds')),
             ('native_raw_export_range_sparse', lambda: native_raw_export_range_sparse(args.candidate_exe, root / 'raw_export_range')),
             ('native_heif_budget_sparse', lambda: native_heif_budget_sparse(args.candidate_exe, root / 'heif_budget')),

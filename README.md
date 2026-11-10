@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b12
+
+Skips a TIFF/DNG candidate before graph expansion when its first directory plus the mandatory minimum IFD size already exceeds the configured export maximum. Both current and historical partial exports need that first directory, so this proof preserves eligible outputs. Other signatures, including nested/later images, continue scanning. Inclusive limits, max=0 unlimited mode, configured workers and selected Repair remain.
+
+The change addresses the 1.23-billion-pointer TIFF graph identified in a b11 thread snapshot. The original 12.9-GiB source was not supplied; tests reconstruct its header/array geometry in a sparse synthetic input. See [changes and validation](CHANGES_1.8.6.5.9b12_RU.md). No production diagnostic journals are introduced.
+
+Historical release notes follow.
+
 # JPEGsnoop Modern 1.8.6.5.9b11
 
 TIFF/DNG directory traversal now keeps exact graph state in bounded RAM and spills larger queues to temporary disk storage. Completed shared pointer arrays are cached with exact descriptor checks. This extends the RAW memory work to the independent TIFF/DNG engine.

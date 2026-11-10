@@ -186,6 +186,32 @@ void AccountSegments(Inspection& r, std::uint64_t& end,
     }
 }
 
+// Every accepted TIFF in either the unlimited or historical traversal must
+// contain its first nonempty IFD: count + at least one entry + NextIFD link.
+// Its relative location alone can prove that no permitted export is possible.
+// No graph work or allocation is needed for this proof. A failed optional
+// header read falls back to the original parser instead of rejecting a file.
+bool InitialIfdExceedsMaximum(FILE* file, std::uint64_t start,
+    std::uint64_t size, std::uint64_t maximum)
+{
+    if (!maximum || start > size || size - start < 8) return false;
+    unsigned char h[16] = {};
+    if (!ReadAt(file, start, h, 8)) return false;
+    const bool little = h[0] == 'I' && h[1] == 'I';
+    if (!little && !(h[0] == 'M' && h[1] == 'M')) return false;
+    const std::uint64_t magic = Number(h + 2, 2, little);
+    if (magic != 42 && magic != 43) return false;
+    const bool big = magic == 43;
+    const unsigned headerBytes = big ? 16u : 8u;
+    if (big && (size - start < 16 || !ReadAt(file, start, h, 16) ||
+        Number(h + 4, 2, little) != 8 || Number(h + 6, 2, little))) return false;
+    const std::uint64_t first = Number(h + (big ? 8 : 4), big ? 8 : 4, little);
+    if (first < headerBytes || first >= size - start) return false;
+    const unsigned minimumIfdBytes = big ? 36u : 18u;
+    // Subtraction keeps the comparison safe for extreme 64-bit offsets.
+    return first > maximum || minimumIfdBytes > maximum - first;
+}
+
 Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 	bool /*deepCheck*/, bool legacyBounds = false)
 {
@@ -483,6 +509,14 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefixTiff,
 				continue;
 			const std::uint64_t offset = base + i;
 			++stats.candidates;
+            if (InitialIfdExceedsMaximum(probe.get(), offset, stats.inputBytes, maxExportBytes)) {
+                ++stats.skippedSize;
+                if (report) std::fprintf(report.get(),
+                    "SKIPPED_INITIAL_IFD_SPAN offset=%llu max=%llu\n",
+                    static_cast<unsigned long long>(offset),
+                    static_cast<unsigned long long>(maxExportBytes));
+                continue; // Other TIFF signatures, including nested ones, still run.
+            }
 			Inspection info = Parse(probe.get(), offset, stats.inputBytes, deepCheck);
 			if (!info.tiffHeader || info.bytes < 8 ||
 				(!info.hasImageData && !info.dng) ||
