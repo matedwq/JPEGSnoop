@@ -125,9 +125,11 @@ LRESULT CMainFrame::OnBatchProgress(WPARAM, LPARAM lParam)
 	if (!notice)
 		return 0;
 	CString status;
+    const bool hasActiveStage = !notice->activeStage.IsEmpty();
 	status.Format(_T("Batch %u/%u: %s [%s]"), notice->current,
-		notice->total, notice->finishedFile ? _T("finished") : _T("processing"),
-		(LPCTSTR)notice->filename);
+		notice->total, hasActiveStage ? _T("processing") :
+            (notice->finishedFile ? _T("finished") : _T("processing")),
+		(LPCTSTR)(hasActiveStage ? notice->activeStage : notice->filename));
 	m_wndStatusBar.SetPaneText(0, status);
 	if (notice->diagnostic) {
 		CJPEGsnoopDoc* doc = DYNAMIC_DOWNCAST(CJPEGsnoopDoc, GetActiveDocument());

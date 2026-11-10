@@ -1,3 +1,10 @@
+1.8.6.5.9b11 x64 (2026-11-10) - bounded TIFF graph and remaining-worker status
+	- Exact TIFF/DNG queues and visited/descriptor sets spill to disk
+	- Fully scanned shared pointer arrays use bounded exact-match caches
+	- Finished inputs no longer hide the remaining active input and stage
+	- Preserve TIFF bytes, Repair, default export range and worker count
+	- One-off external thread snapshot utility; no b5 diagnostic journals
+
 1.8.6.5.9b10 x64 (2026-11-07) - avoid repeated RAW pointer-array work
 	- Memoize fully scanned SubIFD arrays within each TIFF RAW candidate
 	- Cache already admitted small pointer targets before disk-table lookups

@@ -5,17 +5,17 @@
 #include "ExportSizeRange.h"
 #include "SafeExport.h"
 #include "RecoveryTiffTools.h"
+#include "RecoveryTraversalStore.h"
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
 #include <limits>
 #include <memory>
-#include <set>
-#include <map>
-#include <tuple>
 #include <vector>
 
 #ifdef _WIN32
@@ -211,22 +211,31 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 	Reader reader(file, start, size - start, r.littleEndian, r.bigTiff, legacyBounds);
 	if (firstIfd < headerSize || firstIfd >= reader.limit) return r;
 	r.tiffHeader = true;
-	std::vector<Follow> pending;
-	pending.push_back({firstIfd, 0, 0, false});
-	std::set<std::uint64_t> visited;
-    std::map<std::uint64_t, std::size_t> queued;
-    queued[firstIfd] = 0;
+    // Exact graph state spills to disk instead of growing with untrusted
+    // SubIFD counts. Preserve the original LIFO order and NextIFD ownership.
+    RecoveryTraversal::SpillStack<Follow> pending;
+    RecoveryTraversal::OffsetMap visited, queued;
+    queued.Put(firstIfd, pending.Push({firstIfd, 0, 0, false}));
+    std::bitset<65536> knownSmallTargets;
+    struct CompletedArray {
+        std::uint64_t offset = 0, count = 0;
+        unsigned unit = 0;
+    };
+    // An exact-match hit avoids expanding an already completed array again.
+    // Collisions/evictions merely cause another scan; incomplete reads retry.
+    std::array<CompletedArray, 512> completedArrays{};
 	std::uint64_t maxEnd = headerSize;
 	const unsigned countBytes = r.bigTiff ? 8 : 2;
 	const unsigned entryBytes = r.bigTiff ? 20 : 12;
 	const unsigned offsetBytes = r.bigTiff ? 8 : 4;
 	const unsigned inlineBytes = r.bigTiff ? 8 : 4;
-	while (!pending.empty() && (!legacyBounds || r.ifds < 1024)) {
-		const Follow job = pending.back();
-		pending.pop_back();
-		queued.erase(job.rel);
+	while (pending.Size() && (!legacyBounds || r.ifds < 1024)) {
+        Follow job = {};
+        if (!pending.Pop(job))
+            throw RecoveryTraversal::TraversalIoError("TIFF directory stack underflow");
+        queued.Erase(job.rel);
 		unsigned char countRaw[8] = {};
-		const bool duplicate = !visited.insert(job.rel).second;
+		const bool duplicate = !visited.Insert(job.rel);
 		const bool countRead = !duplicate && reader.Get(job.rel, countRaw, countBytes);
 		const std::uint64_t entries = countRead ? reader.Num(countRaw, countBytes) : 0;
 		const bool bound = countRead && entries >= 1 && (!legacyBounds || entries <= 8192) &&
@@ -246,7 +255,7 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
         ++r.ifds;
         MarkEnd(r, maxEnd, job.rel, countBytes + tableLength, reader.limit);
         IntegralArray strips, stripSizes, tiles, tileSizes;
-        std::set<std::tuple<std::uint64_t, std::uint64_t, unsigned>> followedArrays;
+        RecoveryTraversal::DescriptorSet followedArrays;
         std::uint64_t jpegPos = 0, jpegLength = 0;
 		for (std::uint64_t i = 0; i < entries; ++i) {
 			const unsigned char* e = table.Get(i);
@@ -299,14 +308,31 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 				default:
                     // Repeated SubIFD arrays can alias the same input bytes.
                     // Do not repeatedly expand an identical on-disk array.
-                    if (!v.Inline() && !followedArrays.insert(
-                        std::make_tuple(v.Offset(), v.Size(), v.Unit())).second) break;
-                    for (std::uint64_t j = 0; j < v.Size(); ++j) {
-                        std::uint64_t rel = 0;
-                        if (!v.Get(j, rel)) { r.otherDamage = true; break; }
-                        if (!rel || visited.count(rel) || queued.count(rel)) continue;
-                        queued[rel] = pending.size();
-                        pending.push_back({rel, 0, 0, false});
+                    if (!v.Inline() && !followedArrays.Insert(
+                        v.Offset(), v.Size(), v.Unit())) break;
+                    {
+                        const std::array<std::uint64_t, 3> key =
+                            {{v.Offset(), v.Size(), v.Unit()}};
+                        CompletedArray& completed = completedArrays[
+                            RecoveryTraversal::detail::KeyHash<3>()(key) % completedArrays.size()];
+                        if (!v.Inline() && completed.count == v.Size() &&
+                            completed.offset == v.Offset() && completed.unit == v.Unit()) break;
+                        bool arrayComplete = true;
+                        for (std::uint64_t j = 0; j < v.Size(); ++j) {
+                            std::uint64_t rel = 0;
+                            if (!v.Get(j, rel)) { r.otherDamage = true; arrayComplete = false; break; }
+                            if (!rel) continue;
+                            const bool cacheableTarget = rel < knownSmallTargets.size();
+                            if (cacheableTarget && knownSmallTargets[static_cast<std::size_t>(rel)]) continue;
+                            std::uint64_t existing = 0;
+                            if (!visited.Find(rel, existing) && !queued.Find(rel, existing))
+                                queued.Put(rel, pending.Push({rel, 0, 0, false}));
+                            // Admitted targets remain queued or visited for the
+                            // whole parse, including impossible damaged addresses.
+                            if (cacheableTarget) knownSmallTargets.set(static_cast<std::size_t>(rel));
+                        }
+                        if (!v.Inline() && arrayComplete)
+                            completed = {v.Offset(), v.Size(), v.Unit()};
                     }
 					break;
 				}
@@ -333,24 +359,23 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
         if (!reader.Get(linkRelative, nextRaw, offsetBytes)) { r.otherDamage = true; continue; }
         const std::uint64_t next = reader.Num(nextRaw, offsetBytes);
         if (next) {
-            if (visited.count(next)) {
+            std::uint64_t existing = 0;
+            if (visited.Find(next, existing)) {
                 if (!r.invalidNextIfd) {
                     r.invalidNextIfd = true;
                     r.brokenNextPointerOffset = linkRelative;
                     r.brokenNextPointerBytes = offsetBytes;
                 } else r.otherDamage = true;
             } else {
-                const auto found = queued.find(next);
-                if (found == queued.end()) {
-                    queued[next] = pending.size();
-                    pending.push_back({next, linkRelative, offsetBytes, true});
-                } else if (!pending[found->second].next) {
-                    pending[found->second] = {next, linkRelative, offsetBytes, true};
+                if (!queued.Find(next, existing)) {
+                    queued.Put(next, pending.Push({next, linkRelative, offsetBytes, true}));
+                } else if (!pending.Read(existing).next) {
+                    pending.Update(existing, {next, linkRelative, offsetBytes, true});
                 }
             }
         }
     }
-    if (!pending.empty()) r.otherDamage = true;
+    if (pending.Size()) r.otherDamage = true;
 
 	r.bytes = maxEnd;
 	r.complete = r.hasImageData && r.ifds && !r.invalidNextIfd &&

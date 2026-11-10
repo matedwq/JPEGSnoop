@@ -2,7 +2,7 @@ name: Windows x64 build and extraction regressions
 
 on:
   push:
-    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4, diagnostic/1.8.6.5.9b5, release/1.8.6.5.9b6, release/1.8.6.5.9b10]
+    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4, diagnostic/1.8.6.5.9b5, release/1.8.6.5.9b6, release/1.8.6.5.9b11]
   workflow_dispatch:
   pull_request:
     branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57]
@@ -36,6 +36,11 @@ jobs:
         with:
           ref: 7449744f829fc7a485e3b68210be4bcf2e178a48
           path: _baseline_b5_source
+      - name: Check out frozen b10 for TIFF traversal and Batch parity
+        uses: actions/checkout@v4
+        with:
+          ref: 13b7a412544320bb05ed1a08cd0eba7bdd0a4487
+          path: _baseline_b10_source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -72,6 +77,9 @@ jobs:
         with:
           ref: 59101b1804e1339cc7957a0f8cfff42eafdd9e16
           path: _baseline_b9_source
+      - name: Restore frozen b10 WebP library
+        shell: pwsh
+        run: ./_baseline_b10_source/Restore_WebP.ps1
       - name: Restore frozen b9 WebP library
         shell: pwsh
         run: ./_baseline_b9_source/Restore_WebP.ps1
@@ -112,6 +120,10 @@ jobs:
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
         run: ./tests/Run_Windows_Raw_Pointer_Memo.ps1 -BaselineSourceRoot ./_baseline_b9_source
+      - name: Compare bounded TIFF traversal and repairs with frozen b10
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/Run_Windows_Tiff_Traversal.ps1 -BaselineSourceRoot ./_baseline_b10_source
       - name: Verify RAW export-range proof and continued search against frozen b3
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
@@ -144,11 +156,29 @@ jobs:
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
         run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b9_source -ReferencePixelsOff -ExactOutputs -ReferenceName b9
+      - name: Require exact b10 Batch originals and repairs with one/two workers
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b10_source -ReferencePixelsOff -ExactOutputs -ReferenceName b10
+      - name: Validate one-off minimal thread snapshot
+        shell: pwsh
+        run: |
+          $snapshotDir = Join-Path $PWD '_test_bin/dump_smoke'
+          $captureTarget = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 30' -PassThru
+          try {
+            ./tools/Capture-JPEGsnoopThreadDump.ps1 -TargetProcessId $captureTarget.Id -OutputDirectory $snapshotDir
+            $dump = @(Get-ChildItem -LiteralPath $snapshotDir -Filter '*.dmp')
+            if ($dump.Count -ne 1) { throw 'One thread snapshot expected' }
+            & python -c "import struct,sys; b=open(sys.argv[1],'rb').read(); n,d=struct.unpack_from('<II',b,8); flags=struct.unpack_from('<Q',b,24)[0]; streams={struct.unpack_from('<III',b,d+12*i)[0] for i in range(n)}; assert b[:4]==b'MDMP' and not flags & 2 and {3,4,17} <= streams; print('Minimal thread snapshot smoke PASS:',len(b),'bytes')" $dump[0].FullName
+            if ($LASTEXITCODE -ne 0) { throw 'Minimal snapshot stream validation failed' }
+          } finally {
+            Stop-Process -Id $captureTarget.Id -ErrorAction SilentlyContinue
+          }
       - name: Save Windows regression diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.5.9b10-windows-test-results
+          name: JPEGsnoop-1.8.6.5.9b11-windows-test-results
           if-no-files-found: warn
           retention-days: 14
           path: |
@@ -162,13 +192,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b10.exe'
+          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b11.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Release executable not found' }
-          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b10.exe'
-          git -c core.autocrlf=false archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b10-source.zip HEAD
+          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b11.exe'
+          Copy-Item -LiteralPath 'tools/Capture-JPEGsnoopThreadDump.ps1' -Destination 'package/Capture-JPEGsnoopThreadDump.ps1'
+          git -c core.autocrlf=false archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b11-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Matching source archive failed' }
           @(
-            'JPEGsnoop 1.8.6.5.9b10 - Release x64',
+            'JPEGsnoop 1.8.6.5.9b11 - Release x64',
             "Commit: $env:GITHUB_SHA",
             "MSVC: $env:VCToolsVersion",
             "Windows validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
@@ -180,7 +211,7 @@ jobs:
       - name: Publish tested executable and matching source code
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.5.9b10-x64
+          name: JPEGsnoopModern-1.8.6.5.9b11-x64
           if-no-files-found: error
           retention-days: 30
           path: package/

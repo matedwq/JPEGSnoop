@@ -426,6 +426,25 @@ def delivered_notices(status):
     return tuple(map(int, match.groups()))
 
 
+def native_remaining_stage(candidate, root):
+    root.mkdir()
+    inputs = root / 'inputs'
+    inputs.mkdir()
+    slow = inputs / '000_slow.bin'
+    # The large source keeps one worker scanning while a second finishes.
+    # This checks the actual window payload, not just the registry helper.
+    with slow.open('wb') as stream:
+        stream.truncate(256 * 1024 * 1024)
+    quick = inputs / '001_fast.bin'
+    quick.write_bytes(fixture_images()['jpeg'])
+    _, _, status = invoke(candidate, inputs, root / 'batch', formats='JPG', workers=2)
+    matches = [line for line in status.splitlines() if line.startswith('NATIVE_REMAINING ') and
+               '001_fast.bin -> Stage: ' in line and '000_slow.bin' in line]
+    assert matches, status
+    assert 'NATIVE_LAST_FINISHED Stage:' not in status
+    return {'status': 'PASS', 'scope': 'actual worker completion retains the remaining input/stage in its UI payload'}
+
+
 def native_stage_progress(candidate, root):
     root.mkdir()
     inputs = root / 'inputs'
@@ -696,6 +715,7 @@ def main():
             ('native_large_sparse', lambda: large_sparse_batch(args.candidate_exe, root / 'large_sparse')),
             ('native_raw_bounded', lambda: raw_bounded_batch(args.candidate_exe, root / 'raw_bounded')),
             ('native_stage_progress', lambda: native_stage_progress(args.candidate_exe, root / 'stage_progress')),
+            ('native_remaining_stage', lambda: native_remaining_stage(args.candidate_exe, root / 'remaining_stage')),
             ('native_raw_inbounds_sparse', lambda: native_raw_inbounds_sparse(args.candidate_exe, root / 'raw_inbounds')),
             ('native_raw_export_range_sparse', lambda: native_raw_export_range_sparse(args.candidate_exe, root / 'raw_export_range')),
             ('native_heif_budget_sparse', lambda: native_heif_budget_sparse(args.candidate_exe, root / 'heif_budget')),

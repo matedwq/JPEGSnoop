@@ -40,6 +40,11 @@ LRESULT CALLBACK NativeBatchWindow(HWND window, UINT message, WPARAM wp, LPARAM 
             state->lastFinished = notice->filename;
         }
         NativeBatchLog(state->log, notice->filename);
+#ifdef JPEGSNOOP_BATCH_ACTIVE_STAGE_NOTICE
+        if (notice->finishedFile && !notice->activeStage.IsEmpty())
+            NativeBatchLog(state->log, _T("NATIVE_REMAINING ") + notice->filename +
+                _T(" -> ") + notice->activeStage);
+#endif
         return 0;
     }
     if (state && message == WM_JPEGSNOOP_BATCH_FINISHED) {

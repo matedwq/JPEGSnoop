@@ -1,3 +1,13 @@
+# JPEGsnoop Modern 1.8.6.5.9b11
+
+TIFF/DNG directory traversal now keeps exact graph state in bounded RAM and spills larger queues to temporary disk storage. Completed shared pointer arrays are cached with exact descriptor checks. This extends the RAW memory work to the independent TIFF/DNG engine.
+
+Batch status now retains the filename and stage of remaining active workers when another input finishes. No production diagnostic journals are added.
+
+Default inclusive 2048 bytes–200 MiB export limits, selected Repair and configured workers are retained. This fixes a reproduced TIFF memory defect; it does not establish the cause of the reported 66-GB hang without another run. See [changes and validation](CHANGES_1.8.6.5.9b11_RU.md).
+
+Historical release notes follow.
+
 # JPEGsnoop Modern 1.8.6.5.9b10
 
 Avoids repeated RAW SubIFD work on damaged TIFF-like input. A fixed exact-match memo remembers fully scanned pointer arrays across IFDs; an 8-KiB bitmap caches already admitted small targets before disk-backed queue/visited lookups. Cache collisions rescan, partial reads retry, and NextIFD repair ownership remains unchanged. No traversal count/time quota is introduced.

@@ -26,6 +26,7 @@ parser.add_argument('--raw-pointer-baseline-source', type=Path, help='Frozen b9 
 parser.add_argument('--raw-range-baseline-source', type=Path,
                     help='Frozen 59b3 source for the RAW export-range probe; separate from --raw-baseline-source')
 parser.add_argument('--heif-baseline-source', type=Path, help='Frozen b5 source for HEIF output/repair parity')
+parser.add_argument('--tiff-baseline-source', type=Path, help='Frozen b10 source for bounded TIFF traversal parity')
 parser.add_argument('--reuse-builds', action='store_true')
 settings = parser.parse_args()
 ROOT = settings.source_root.resolve()
@@ -80,6 +81,7 @@ UNITS['png_recovery_regression'] = [
     'source/PngRecovery.cpp', 'source/UnifiedSignatureScanner.cpp',
     'tests/PngRecoveryRegressionCli.cpp']
 UNITS['png_recovery_regression_indexed'] = UNITS['png_recovery_regression']
+UNITS['batch_active_stages'] = ['tests/BatchActiveStagesRegression.cpp']
 UNITS['legacy_large_input'] = ['tests/LegacyLargeInputSmoke.cpp']
 UNITS['legacy_thumbnail_bounds'] = ['tests/LegacyThumbnailBoundsSmoke.cpp']
 UNITS['safe_export_recovery_regression'] = ['tests/SafeExportRecoveryRegression.cpp']
@@ -130,9 +132,17 @@ if settings.raw_range_baseline_source:
         str(ROOT / 'tests/RawRangeBudgetCli.cpp')]
 
 
+if settings.tiff_baseline_source:
+    tiff_baseline = settings.tiff_baseline_source.resolve()
+    UNITS['tiff_traversal'] = ['tests/TiffTraversalCli.cpp', 'source/UnifiedSignatureScanner.cpp']
+    UNITS['tiff_traversal_baseline'] = ['tests/TiffTraversalCli.cpp', str(tiff_baseline / 'source/UnifiedSignatureScanner.cpp')]
+
+
 def build(item):
     name, files = item
     command = ['g++', '-std=c++17', '-O2', '-Isource']
+    if name == 'tiff_traversal_baseline':
+        command += ['-DTIFF_TRAVERSAL_SOURCE="' + str(tiff_baseline / 'source/TiffDngRecovery.cpp') + '"']
     if name == 'raw_pointer_memo_baseline':
         command = ['g++', '-std=c++17', '-O2', '-I' + str(pointer_baseline / 'source')]
     if name in ('raw_pointer_memo', 'raw_pointer_memo_baseline'):
@@ -163,7 +173,7 @@ def build(item):
         command += ['-DJPEG_REGRESSION_WRAP_FREAD', '-Wl,--wrap=fread']
     if name == 'jpeg_bounded_fault':
         command += ['-DJPEG_BOUNDED_WRAP_LINK', '-Wl,--wrap=link']
-    if name == 'safe_export_recovery_regression':
+    if name in ('safe_export_recovery_regression', 'batch_active_stages'):
         command += ['-pthread']
     command += files + ['-o', str(BIN / name)]
     if REUSE and (BIN / name).is_file():
@@ -188,6 +198,12 @@ if settings.raw_pointer_baseline_source:
         [sys.executable, str(ROOT / 'tests/RawPointerMemoRegression.py'),
          '--cli', str(BIN / 'raw_pointer_memo'), '--baseline-cli', str(BIN / 'raw_pointer_memo_baseline'),
          '--fault-supported', '--report', str(BIN / 'raw_pointer_memo.json')]))
+if settings.tiff_baseline_source:
+    for test in ('TiffTraversalRegression', 'TiffTraversalMemoryRegression'):
+        tasks.append((test, 'Python real parser runtime',
+            [sys.executable, str(ROOT / 'tests' / (test + '.py')),
+             '--cli', str(BIN / 'tiff_traversal'), '--baseline-cli', str(BIN / 'tiff_traversal_baseline'),
+             '--report', str(BIN / (test + '.json'))]))
 tasks.append(('JpegReaderMemchrSmoke', 'C++ runtime', [str(BIN / 'jpeg_reader_memchr'), str(BIN)]))
 if settings.jpeg_entropy_baseline_source:
     tasks.append(('JpegEntropyMemchrRegression', 'Python runtime',
@@ -216,6 +232,7 @@ for name in list(UNITS)[:13]:
     elif name == 'integrity_smoke':
         arguments = [str(BIN / 'integrity_sample.jpg')]
     tasks.append((name, 'C++ runtime', [str(BIN / name)] + arguments))
+tasks.append(('batch_active_stages', 'C++ concurrent runtime', [str(BIN / 'batch_active_stages')]))
 tasks.append(('legacy_large_input', 'C++ runtime', [str(BIN / 'legacy_large_input')]))
 tasks.append(('legacy_thumbnail_bounds', 'C++ runtime', [str(BIN / 'legacy_thumbnail_bounds')]))
 tasks.append(('safe_export_recovery_regression', 'C++ runtime', [str(BIN / 'safe_export_recovery_regression')]))

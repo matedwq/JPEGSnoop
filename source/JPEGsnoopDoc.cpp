@@ -25,6 +25,7 @@
 #include "JPEGsnoopDoc.h"
 #include "MainFrm.h"
 #include "BatchNotifications.h"
+#include "BatchActiveStages.h"
 #include "JpegCarver.h"
 #include "JpegIntegrity.h"
 #include "JpegRepair.h"
@@ -642,7 +643,8 @@ void BuildBatchDirectoryPath(const CString& outputFile)
 }
 
 void PostBatchProgress(HWND window, unsigned current, unsigned total,
-	const CString& file, bool finishedFile, bool diagnostic = false)
+	const CString& file, bool finishedFile, bool diagnostic = false,
+    const CString& activeStage = CString())
 {
 	std::unique_ptr<CBatchProgressNotice> notice(new CBatchProgressNotice);
 	notice->current = current;
@@ -650,6 +652,7 @@ void PostBatchProgress(HWND window, unsigned current, unsigned total,
 	notice->finishedFile = finishedFile;
 	notice->diagnostic = diagnostic;
 	notice->filename = file;
+    notice->activeStage = activeStage;
 	if (::PostMessage(window, WM_JPEGSNOOP_BATCH_PROGRESS, 0,
 		reinterpret_cast<LPARAM>(notice.get())))
 		notice.release();
@@ -657,6 +660,7 @@ void PostBatchProgress(HWND window, unsigned current, unsigned total,
 
 struct BatchPool
 {
+    BatchActiveStages<CString> activeStages;
 	BatchWorkerContext& job;
 	CJPEGsnoopCore& catalog;
 	unsigned total;
@@ -1799,13 +1803,25 @@ void InspectAndRepair(BatchPool& pool,
 void PostBatchThrottled(BatchPool& pool, unsigned current, const CString& file,
 	bool completed, bool stageTransition = false, bool statusOnly = false)
 {
+    const DWORD worker = ::GetCurrentThreadId();
+    if (completed) pool.activeStages.Finish(worker);
+    else if (statusOnly) pool.activeStages.Update(worker, file);
 	const DWORD now = ::GetTickCount();
 	std::atomic<DWORD>& clock = statusOnly ? pool.lastStageNotice : pool.lastNotice;
 	DWORD previous = clock.load();
-	if (stageTransition || current == pool.total || now - previous >= 150) {
+    const bool lastRemaining = completed && current < pool.total && pool.total - current == 1;
+	if (stageTransition || current == pool.total || lastRemaining || now - previous >= 150) {
 		if (stageTransition) clock.store(now);
-		if (stageTransition || current == pool.total || clock.compare_exchange_strong(previous, now))
-			PostBatchProgress(pool.job.notifyWindow, current, pool.total, file, completed);
+        if (stageTransition || current == pool.total || lastRemaining || clock.compare_exchange_strong(previous, now)) {
+            const auto active = pool.activeStages.Read(worker);
+            CString label = active.label;
+            if (active.count > 1) {
+                CString suffix;
+                suffix.Format(_T(" | active: %u"), static_cast<unsigned>(active.count));
+                label += suffix;
+            }
+            PostBatchProgress(pool.job.notifyWindow, current, pool.total, file, completed, false, label);
+        }
 	}
 }
 
@@ -1817,9 +1833,12 @@ void PostBatchStage(BatchPool& pool, const CString& file, LPCTSTR stage, std::ui
 {
     try {
         const bool force = inputBytes >= 64ULL * 1024 * 1024;
-        if (!force && ::GetTickCount() - pool.lastStageNotice.load() < 150) return;
         const CString label = _T("Stage: ") + CString(stage) + _T(" | ") +
             CString(PathFindFileName(static_cast<LPCTSTR>(file)));
+        // Keep the latest phase even when its UI notice is throttled. Another
+        // worker finishing must not hide the input that is still processing.
+        pool.activeStages.Update(::GetCurrentThreadId(), label);
+        if (!force && ::GetTickCount() - pool.lastStageNotice.load() < 150) return;
         PostBatchThrottled(pool, pool.finished.load(), label, false, force, true);
     } catch (CException* error) {
         error->Delete();
@@ -1956,6 +1975,17 @@ void RecordUnifiedSignature(BatchPool& pool, const CString& source,
 		std::fflush(pool.unifiedReport) != 0) ++pool.failures;
 }
 
+class ActiveBatchFileScope {
+    BatchPool& pool_;
+    const DWORD worker_ = ::GetCurrentThreadId();
+public:
+    ActiveBatchFileScope(BatchPool& pool, const CString& file) : pool_(pool) {
+        pool_.activeStages.Start(worker_, _T("Stage: Starting | ") +
+            CString(PathFindFileName(static_cast<LPCTSTR>(file))));
+    }
+    ~ActiveBatchFileScope() { pool_.activeStages.Finish(worker_); }
+};
+
 UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 {
 	BatchPool& pool = *static_cast<BatchPool*>(parameter);
@@ -1979,6 +2009,7 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 		// The user may have pressed Stop during the queue claim above.
 		if (pool.job.stopRequested && pool.job.stopRequested->load()) break;
 		const CString file = pool.catalog.GetBatchFileInfo(index);
+        ActiveBatchFileScope activeFile(pool, file);
 		PostBatchThrottled(pool, pool.finished.load(), file, false);
 		BatchPerformanceScope measure(pool, index, file);
 		measure.perf.legacyIdctAvx2 = legacyIdctAvx2;

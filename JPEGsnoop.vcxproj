@@ -86,7 +86,7 @@
     <OutDir>$(SolutionDir)x64\Release\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <LinkIncremental>false</LinkIncremental>
-    <TargetName>JPEGsnoop-1.8.6.5.9b10</TargetName>
+    <TargetName>JPEGsnoop-1.8.6.5.9b11</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
@@ -281,6 +281,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="source\AboutDlg.h" />
+    <ClInclude Include="source\BatchActiveStages.h" />
     <ClInclude Include="source\BatchNotifications.h" />
     <ClInclude Include="source\BatchDlg.h" />
     <ClInclude Include="source\CntrItem.h" />
