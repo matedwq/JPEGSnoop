@@ -33,7 +33,8 @@ def generate(source_root, build_dir):
     assert text.count('struct BatchWorkerContext') == 1
     (build_dir / 'NativeBatchDoc.cpp').write_text(
         '#include "' + doc.as_posix() + '"\n' +
-        (templates / 'WindowsNativeBatchDriver.inl').read_text(), encoding='utf-8-sig')
+        (templates / 'WindowsNativeBatchDriver.inl').read_text().replace(
+            '#include "VideoDialogsNative.inl"', '#include "' + (templates / 'VideoDialogsNative.inl').as_posix() + '"'), encoding='utf-8-sig')
 
     tree = ET.parse(source_root / 'JPEGsnoop.vcxproj')
     project = tree.getroot()

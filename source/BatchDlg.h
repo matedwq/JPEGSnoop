@@ -57,6 +57,7 @@ public:
 	afx_msg void	OnBnClickedBtnDirExtractBrowse();
 	afx_msg void	OnBnClickedBtnFormats();
 	afx_msg void	OnBnClickedRepairExisting();
+    afx_msg void OnVideoRange();
 
 	BOOL			m_bProcessSubdir;
 	BOOL			m_bExtractAll;
@@ -69,6 +70,8 @@ public:
 	UINT			m_nMaxExportValue;
 	int				m_nMinExportUnit;
 	int				m_nMaxExportUnit;
+    UINT m_nVideoMinValue = 2048, m_nVideoMaxValue = 20;
+    int m_nVideoMinUnit = 0, m_nVideoMaxUnit = 3;
 	BOOL			m_bAutoRepair;
 	BOOL			m_bRepairExisting;
 };

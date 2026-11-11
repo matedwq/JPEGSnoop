@@ -105,6 +105,8 @@
     <ClCompile Include="source\HeifBuiltinDecoder.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="source\VideoRecovery.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="source\VideoRangeDlg.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="source\ExtraImageRecovery.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -270,6 +272,8 @@
     <ClInclude Include="source\HeifBuiltinDecoder.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="source\VideoRecovery.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="source\VideoRangeDlg.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="source\ExtraImageRecovery.h">
       <Filter>Header Files</Filter>
     </ClInclude>

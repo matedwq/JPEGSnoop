@@ -1,3 +1,11 @@
+# JPEGsnoop Modern 1.8.6.5.9b13
+
+Adds byte-preserving video recovery with a separate Video export range dialog (default 2048 bytes–20 GiB per part), Main / RAW / Video format groups and a part manifest. Image limits remain independent at their existing settings (default 2048 bytes–200 MiB). No video decoding or automatic repair runs during recovery.
+
+Recognizes MP4/MOV, MKV/WebM, AVI, MPEG-TS/M2TS, MPEG-PS, FLV, ASF/WMV and IVF containers, plus header-bearing H.264/H.265, MPEG-1/2, MPEG-4 Visual and VC-1 elementary streams. AV1/VP9/VP8 are recovered inside recognizable containers/IVF. Exported fragments can be incomplete; arbitrary missing or reordered source fragments cannot be rebuilt automatically. [Russian usage and limits](CHANGES_1.8.6.5.9b13_RU.md).
+
+Historical release notes follow.
+
 # JPEGsnoop Modern 1.8.6.5.9b12
 
 Skips a TIFF/DNG candidate before graph expansion when its first directory plus the mandatory minimum IFD size already exceeds the configured export maximum. Both current and historical partial exports need that first directory, so this proof preserves eligible outputs. Other signatures, including nested/later images, continue scanning. Inclusive limits, max=0 unlimited mode, configured workers and selected Repair remain.

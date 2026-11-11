@@ -16,12 +16,13 @@ public:
 
 protected:
 	enum { IDD = IDD_FORMATSELECTDLG };
-	CCheckListBox m_list;
+	CCheckListBox m_lists[3];
 	virtual BOOL OnInitDialog();
 	virtual void DoDataExchange(CDataExchange* data);
 	virtual void OnOK();
 	afx_msg void OnAllToggle();
 	afx_msg void OnSelectAll();
 	afx_msg void OnSelectNone();
+    afx_msg void OnGroupSelect(UINT id);
 	DECLARE_MESSAGE_MAP()
 };

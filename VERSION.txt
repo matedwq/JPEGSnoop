@@ -1,3 +1,9 @@
+1.8.6.5.9b13 x64 (2026-11-11) - video recovery and independent video export range
+	- Main / RAW / Video format groups; separate persisted Video Export Range dialog
+	- Byte-preserving containers and header-bearing elementary streams
+	- Contiguous parts default 2048 bytes to 20 GiB; manifest and exact part joining tool
+	- Image defaults unchanged; no video decode/Repair or production diagnostic traces
+
 1.8.6.5.9b12 x64 (2026-11-10) - reject provably oversized initial TIFF directories early
 	- First IFD plus minimum directory bytes must fit the configured export maximum
 	- Skip impossible candidates before graph construction; continue nested/later signatures

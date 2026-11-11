@@ -2,7 +2,7 @@ name: Windows x64 build and extraction regressions
 
 on:
   push:
-    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4, diagnostic/1.8.6.5.9b5, release/1.8.6.5.9b6, release/1.8.6.5.9b12]
+    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4, diagnostic/1.8.6.5.9b5, release/1.8.6.5.9b6, release/1.8.6.5.9b12, release/1.8.6.5.9b13]
   workflow_dispatch:
   pull_request:
     branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57]
@@ -46,6 +46,11 @@ jobs:
         with:
           ref: eecae61fb860c9403cdb84723e747abf5945edf1
           path: _baseline_b11_source
+      - name: Check out frozen b12 for image and Repair parity
+        uses: actions/checkout@v4
+        with:
+          ref: 298239f337aac8aeb93dccb52a1a63bfbcac2080
+          path: _baseline_b12_source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -91,6 +96,9 @@ jobs:
       - name: Restore frozen b9 WebP library
         shell: pwsh
         run: ./_baseline_b9_source/Restore_WebP.ps1
+      - name: Restore frozen b12 WebP library
+        shell: pwsh
+        run: ./_baseline_b12_source/Restore_WebP.ps1
       - name: Install independent test image generator
         shell: pwsh
         run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
@@ -101,10 +109,10 @@ jobs:
       - name: Retain matching Release debug symbols for thread snapshots
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.5.9b12-symbols-x64
+          name: JPEGsnoop-1.8.6.5.9b13-symbols-x64
           if-no-files-found: error
           retention-days: 30
-          path: x64/Release/JPEGsnoop-1.8.6.5.9b12.pdb
+          path: x64/Release/JPEGsnoop-1.8.6.5.9b13.pdb
       - name: Verify legacy thumbnail position types with MSVC
         shell: pwsh
         run: |
@@ -183,6 +191,14 @@ jobs:
         if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
         shell: pwsh
         run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b11_source -ReferencePixelsOff -ExactOutputs -ReferenceName b11
+      - name: Require exact b12 image Batch originals and repairs with one/two workers
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b12_source -ReferencePixelsOff -ExactOutputs -ReferenceName b12
+      - name: Test native video Batch, independent dialogs and exact part assembly
+        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        shell: pwsh
+        run: python tests/WindowsVideoBatchRegression.py --exe _native_batch_test/candidate/out/NativeBatchHarness.exe --work-dir _native_batch_test/video --report _test_bin/video_native.json
       - name: Validate one-off minimal thread snapshot
         shell: pwsh
         run: |
@@ -201,11 +217,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.5.9b12-windows-test-results
+          name: JPEGsnoop-1.8.6.5.9b13-windows-test-results
           if-no-files-found: warn
           retention-days: 14
           path: |
             _test_bin/*.json
+            _native_batch_test/video/dialogs/*.bmp
+            _native_batch_test/video/**/native_status.txt
+            _native_batch_test/video/**/video_parts*.tsv
             _native_batch_test/native_batch_comparison.json
             _native_batch_test/legacy_pixel_parity*.json
             _native_batch_test/results_*/**/native_status.txt
@@ -215,14 +234,16 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b12.exe'
+          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b13.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Release executable not found' }
-          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b12.exe'
+          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b13.exe'
           Copy-Item -LiteralPath 'tools/Capture-JPEGsnoopThreadDump.ps1' -Destination 'package/Capture-JPEGsnoopThreadDump.ps1'
-          git -c core.autocrlf=false archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b12-source.zip HEAD
+          Copy-Item -LiteralPath 'tools/Assemble-VideoParts.ps1' -Destination 'package/Assemble-VideoParts.ps1'
+          Copy-Item -LiteralPath 'CHANGES_1.8.6.5.9b13_RU.md' -Destination 'package/CHANGES_1.8.6.5.9b13_RU.md'
+          git -c core.autocrlf=false archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b13-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Matching source archive failed' }
           @(
-            'JPEGsnoop 1.8.6.5.9b12 - Release x64',
+            'JPEGsnoop 1.8.6.5.9b13 - Release x64',
             "Commit: $env:GITHUB_SHA",
             "MSVC: $env:VCToolsVersion",
             "Windows validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
@@ -234,7 +255,7 @@ jobs:
       - name: Publish tested executable and matching source code
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.5.9b12-x64
+          name: JPEGsnoopModern-1.8.6.5.9b13-x64
           if-no-files-found: error
           retention-days: 30
           path: package/

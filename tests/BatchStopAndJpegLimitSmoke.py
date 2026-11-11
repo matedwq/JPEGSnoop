@@ -25,8 +25,8 @@ assert '#define VERSION_STR _T("' in code("source/snoop.h")
 assert 'MENUITEM "Stop Batch Process",           ID_FILE_STOPBATCHPROCESS' in resources
 assert 'ID_FILE_STOPBATCHPROCESS        32887' in ids
 assert 'IDC_EDIT_EXPORT_LIMIT_MB        1141' in ids
-assert '"Minimum extracted file size:"' in resources
-assert '"Maximum extracted file size (0=unlimited):"' in resources
+assert '"Minimum image file size:"' in resources
+assert '"Maximum image size (0=unlimited):"' in resources
 assert 'IDC_EDIT_MIN_EXPORT_VALUE' in ids
 assert 'IDC_COMBO_MIN_EXPORT_UNIT' in ids
 assert 'IDC_COMBO_MAX_EXPORT_UNIT' in ids

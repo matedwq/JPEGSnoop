@@ -1,0 +1,90 @@
+// Included only in an isolated Windows native harness, never production.
+#include "FormatSelectDlg.h"
+#include "VideoRangeDlg.h"
+
+namespace {
+bool CaptureVideoDialog(CWnd& window,const CString& path) {
+    window.ShowWindow(SW_SHOW);window.UpdateWindow();
+    CRect rect;window.GetWindowRect(&rect);
+    const int width=rect.Width(),height=rect.Height();
+    HDC source=::GetWindowDC(window.GetSafeHwnd());
+    HDC memory=::CreateCompatibleDC(source);
+    HBITMAP bitmap=::CreateCompatibleBitmap(source,width,height);
+    if(!source || !memory || !bitmap)return false;
+    const HGDIOBJ old=::SelectObject(memory,bitmap);
+    const bool captured=::PrintWindow(window.GetSafeHwnd(),memory,0)!=0;
+    BITMAPINFO info={};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=width;info.bmiHeader.biHeight=height;
+    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=24;info.bmiHeader.biCompression=BI_RGB;
+    const DWORD stride=(width*3+3)&~3;
+    std::vector<unsigned char> pixels(static_cast<std::size_t>(stride)*height);
+    ::SelectObject(memory,old);
+    bool okay=captured && ::GetDIBits(memory,bitmap,0,height,pixels.data(),&info,DIB_RGB_COLORS)!=0;
+    ::DeleteObject(bitmap);::DeleteDC(memory);::ReleaseDC(window.GetSafeHwnd(),source);
+    FILE* file=nullptr;
+    if(okay && _wfopen_s(&file,path,L"wb")==0 && file) {
+        BITMAPFILEHEADER header={};header.bfType=0x4d42;
+        header.bfOffBits=sizeof(header)+sizeof(info.bmiHeader);
+        header.bfSize=header.bfOffBits+static_cast<DWORD>(pixels.size());
+        okay=std::fwrite(&header,sizeof(header),1,file)==1 &&
+            std::fwrite(&info.bmiHeader,sizeof(info.bmiHeader),1,file)==1 &&
+            std::fwrite(pixels.data(),1,pixels.size(),file)==pixels.size();
+        if(std::fclose(file))okay=false;
+    } else okay=false;
+    return okay;
+}
+class NativeFormatDialog : public CFormatSelectDlg {
+    CString capture_;
+public:
+    bool verified=false;
+    explicit NativeFormatDialog(const CString& path):capture_(path){m_selection=_T("JPG,DNG,H264");}
+protected:
+    BOOL OnInitDialog() override {
+        CFormatSelectDlg::OnInitDialog();
+        verified=m_lists[0].GetCount()==15 && m_lists[1].GetCount()==10 && m_lists[2].GetCount()==10;
+        verified=verified && CaptureVideoDialog(*this,capture_);
+        // Group commands act only on their own section.
+        SendMessage(WM_COMMAND,IDC_GROUP_VIDEO_ALL);
+        for(int i=0;i<m_lists[2].GetCount();++i)verified=verified && m_lists[2].GetCheck(i);
+        SendMessage(WM_COMMAND,IDC_GROUP_VIDEO_NONE);
+        for(int i=0;i<m_lists[2].GetCount();++i)verified=verified && !m_lists[2].GetCheck(i);
+        // Restore one Video item by item data rather than visual row order.
+        for(int i=0;i<m_lists[2].GetCount();++i)
+            if(m_lists[2].GetTextLen(i)>0) {
+                CString label;m_lists[2].GetText(i,label);
+                if(label.Find(_T("H.264"))==0)m_lists[2].SetCheck(i,TRUE);
+            }
+        PostMessage(WM_COMMAND,IDOK);return TRUE;
+    }
+};
+class NativeRangeDialog : public CVideoRangeDlg {
+    CString capture_;
+public:
+    bool verified=false;
+    explicit NativeRangeDialog(const CString& path):capture_(path){}
+protected:
+    BOOL OnInitDialog() override {
+        CVideoRangeDlg::OnInitDialog();
+        verified=GetDlgItemInt(IDC_VIDEO_MIN_VALUE)==2048 && GetDlgItemInt(IDC_VIDEO_MAX_VALUE)==20 &&
+            static_cast<CComboBox*>(GetDlgItem(IDC_VIDEO_MIN_UNIT))->GetCurSel()==0 &&
+            static_cast<CComboBox*>(GetDlgItem(IDC_VIDEO_MAX_UNIT))->GetCurSel()==3;
+        verified=verified && CaptureVideoDialog(*this,capture_);
+        SetDlgItemInt(IDC_VIDEO_MIN_VALUE,4);SetDlgItemInt(IDC_VIDEO_MAX_VALUE,8);
+        static_cast<CComboBox*>(GetDlgItem(IDC_VIDEO_MIN_UNIT))->SetCurSel(1);
+        PostMessage(WM_COMMAND,IDOK);return TRUE;
+    }
+};
+int VideoDialogSmoke(const CString& folder) {
+    NativeFormatDialog formats(folder+_T("\\formats.bmp"));
+    if(formats.DoModal()!=IDOK || !formats.verified || formats.m_selection!=_T("JPG,DNG,H264"))return 111;
+    const auto& config=*theApp.m_pAppConfig;
+    const unsigned beforeMin=config.nBatchMinExportValue,beforeMax=config.nBatchMaxExportValue;
+    if(config.nBatchVideoMinValue!=2048 || config.nBatchVideoMinUnit!=0 ||
+       config.nBatchVideoMaxValue!=20 || config.nBatchVideoMaxUnit!=3)return 112;
+    NativeRangeDialog range(folder+_T("\\video-range.bmp"));
+    if(range.DoModal()!=IDOK || !range.verified || range.minimumValue!=4 || range.minimumUnit!=1 ||
+       range.maximumValue!=8 || range.maximumUnit!=3)return 113;
+    if(config.nBatchMinExportValue!=beforeMin || config.nBatchMaxExportValue!=beforeMax)return 114;
+    return 0;
+}
+}

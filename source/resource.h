@@ -130,6 +130,23 @@
 #define IDC_EDIT_MIN_EXPORT_VALUE       1142
 #define IDC_COMBO_MIN_EXPORT_UNIT       1143
 #define IDC_COMBO_MAX_EXPORT_UNIT       1144
+#define IDD_VIDEO_RANGE                147
+#define IDC_LIST_RAW_FORMATS          1145
+#define IDC_LIST_VIDEO_FORMATS        1146
+#define IDC_GROUP_MAIN                1147
+#define IDC_GROUP_RAW                 1148
+#define IDC_GROUP_VIDEO               1149
+#define IDC_GROUP_MAIN_ALL            1150
+#define IDC_GROUP_MAIN_NONE           1151
+#define IDC_GROUP_RAW_ALL             1152
+#define IDC_GROUP_RAW_NONE            1153
+#define IDC_GROUP_VIDEO_ALL           1154
+#define IDC_GROUP_VIDEO_NONE          1155
+#define IDC_BTN_VIDEO_RANGE           1156
+#define IDC_VIDEO_MIN_VALUE           1157
+#define IDC_VIDEO_MAX_VALUE           1158
+#define IDC_VIDEO_MIN_UNIT            1159
+#define IDC_VIDEO_MAX_UNIT            1160
 #define ID_CANCEL_EDIT_CNTR             32768
 #define ID_TOOLS_DECODE                 32771
 #define ID_FILE_OFFSET                  32772
@@ -213,9 +230,9 @@
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        147
+#define _APS_NEXT_RESOURCE_VALUE        148
 #define _APS_NEXT_COMMAND_VALUE         32888
-#define _APS_NEXT_CONTROL_VALUE         1142
+#define _APS_NEXT_CONTROL_VALUE         1161
 #define _APS_NEXT_SYMED_VALUE           118
 #endif
 #endif

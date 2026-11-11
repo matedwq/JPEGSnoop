@@ -8,7 +8,7 @@ project = (root / "JPEGsnoop.vcxproj").read_text(encoding="utf-8-sig")
 png = (root / "source" / "PngRecovery.cpp").read_text(encoding="utf-8")
 resources = (root / "source" / "JPEGsnoop.rc").read_text(encoding="cp1252")
 
-assert '_T("PNG"), _T("APNG")' in formats
+assert '_T("PNG")' in formats and '_T("APNG")' in formats
 assert 'formats.Find(_T(",PNG,")) >= 0' in source
 assert 'formats.Find(_T(",APNG,")) >= 0' in source
 assert 'if (pool.extractPng || pool.extractApng)' in source

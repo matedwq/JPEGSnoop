@@ -98,6 +98,8 @@ CSnoopConfig::CSnoopConfig(void)
 	nBatchMinExportUnit = 0;
 	nBatchMaxExportValue = 200;
 	nBatchMaxExportUnit = 2;
+    nBatchVideoMinValue=2048;nBatchVideoMinUnit=0;
+    nBatchVideoMaxValue=20;nBatchVideoMaxUnit=3;
 	bBatchAutoRepair = false;
 	strBatchExtensions = _T(".jpg,.jpeg");	// Default batch extension list
 
@@ -252,6 +254,12 @@ void CSnoopConfig::RegistryLoad()
 	RegistryLoadUint(_T("General\\BatchMaxExportUnit"), 2, nBatchMaxExportUnit);
 	if (nBatchMinExportUnit > 3) nBatchMinExportUnit = 0;
 	if (nBatchMaxExportUnit > 3) nBatchMaxExportUnit = 2;
+    RegistryLoadUint(_T("General\\BatchVideoMinValue"),2048,nBatchVideoMinValue);
+    RegistryLoadUint(_T("General\\BatchVideoMinUnit"),0,nBatchVideoMinUnit);
+    RegistryLoadUint(_T("General\\BatchVideoMaxValue"),20,nBatchVideoMaxValue);
+    RegistryLoadUint(_T("General\\BatchVideoMaxUnit"),3,nBatchVideoMaxUnit);
+    if(nBatchVideoMinUnit>3)nBatchVideoMinUnit=0;
+    if(nBatchVideoMaxUnit>3)nBatchVideoMaxUnit=3;
 	// Independent key: a saved 1.8.5 Deep-analysis preference must NOT
 	// silently enable the new automatic repair feature after an upgrade.
 	RegistryLoadBool(_T("General\\BatchAutoRepair"), 0, bBatchAutoRepair);
@@ -310,6 +318,10 @@ void CSnoopConfig::RegistryStore()
 	RegistryStoreUint(_T("General\\BatchMinExportUnit"), nBatchMinExportUnit);
 	RegistryStoreUint(_T("General\\BatchMaxExportValue"), nBatchMaxExportValue);
 	RegistryStoreUint(_T("General\\BatchMaxExportUnit"), nBatchMaxExportUnit);
+    RegistryStoreUint(_T("General\\BatchVideoMinValue"),nBatchVideoMinValue);
+    RegistryStoreUint(_T("General\\BatchVideoMinUnit"),nBatchVideoMinUnit);
+    RegistryStoreUint(_T("General\\BatchVideoMaxValue"),nBatchVideoMaxValue);
+    RegistryStoreUint(_T("General\\BatchVideoMaxUnit"),nBatchVideoMaxUnit);
 	RegistryStoreBool(_T("General\\BatchAutoRepair"), bBatchAutoRepair);
 	RegistryStoreStr( _T("General\\BatchExtensions"), strBatchExtensions);
 

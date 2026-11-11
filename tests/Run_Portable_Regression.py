@@ -46,6 +46,8 @@ def source_fingerprints():
 tested_sources = source_fingerprints()
 UNITS = {
     'safe_export': ['tests/SafeExportSmoke.cpp'],
+    'video': ['source/VideoRecovery.cpp', 'tests/VideoRecoveryCli.cpp'],
+    'video_core': ['source/VideoRecovery.cpp', 'tests/VideoRecoveryCore.cpp'],
     'export_size_range': ['tests/ExportSizeRangeSmoke.cpp'],
     'legacy_export_span': ['tests/JpegLegacyExportSpanSmoke.cpp'],
     'legacy_scan_fast': ['tests/JpegLegacyScanFastSmoke.cpp'],
@@ -203,6 +205,11 @@ if any(b.get('returncode', 0) for b in builds):
     raise SystemExit('Build failed')
 
 tasks = []
+import tempfile
+tasks.append(('VideoRecoveryCore', 'C++ runtime', [str(BIN / 'video_core'), tempfile.mkdtemp(prefix='video_core_')]))
+tasks.append(('VideoRecoveryRegression', 'Python runtime',
+    [sys.executable, str(ROOT / 'tests/VideoRecoveryRegression.py'), '--cli', str(BIN / 'video'),
+     '--report', str(BIN / 'video_regression.json')]))
 tasks.append(('RawWindowsMacroCompatibility', 'compile compatibility',
     ['g++', '-std=c++14', '-Dsmall=char', '-I' + str(ROOT / 'source'),
      '-fsyntax-only', str(ROOT / 'source/CameraRawRecovery.cpp')]))
@@ -239,7 +246,7 @@ if settings.jpeg_baseline_source:
     bounded_command += ['--baseline-cli', str(BIN / 'jpeg_bounded_baseline')]
 tasks.append(('JpegBoundedPartialRegression', 'Python runtime', bounded_command))
 (BIN / 'carver_case').mkdir(exist_ok=True)
-for name in list(UNITS)[:13]:
+for name in [n for n in UNITS if n not in ('video', 'video_core')][:13]:
     if name in ('avx2', 'idct') and not AVX2:
         continue
     arguments = []

@@ -132,6 +132,7 @@ public:
 	unsigned		nBatchMinExportUnit;	// 0=B, 1=KiB, 2=MiB, 3=GiB
 	unsigned		nBatchMaxExportValue;	// Default 200 MiB
 	unsigned		nBatchMaxExportUnit;	// 0=B, 1=KiB, 2=MiB, 3=GiB
+    unsigned nBatchVideoMinValue, nBatchVideoMinUnit, nBatchVideoMaxValue, nBatchVideoMaxUnit;
 	bool		bBatchAutoRepair;	// Check and attempt repair of every exported JPEG
 	CString		strBatchExtensions;		// Extension list for batch processing (eg. ".jpg,.jpeg")
 

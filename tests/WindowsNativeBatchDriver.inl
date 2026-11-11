@@ -59,8 +59,15 @@ LRESULT CALLBACK NativeBatchWindow(HWND window, UINT message, WPARAM wp, LPARAM 
 }
 }
 
+#ifdef JPEGSNOOP_VIDEO_SUPPORT
+#include "VideoDialogsNative.inl"
+#endif
+
 int RunNativeBatchHarness(int argc, wchar_t** argv)
 {
+#ifdef JPEGSNOOP_VIDEO_SUPPORT
+    if(argc==3 && std::wcscmp(argv[1],L"--video-ui")==0)return VideoDialogSmoke(argv[2]);
+#endif
     // INPUT LOGDIR EXTRACTDIR FORMATS WORKERS AUTOREPAIR REPAIREXISTING LOGFILE
     if (argc != 9) return 92;
     NativeBatchNotices state;
@@ -108,6 +115,11 @@ int RunNativeBatchHarness(int argc, wchar_t** argv)
         theApp.m_pAppConfig->nBatchMinExportUnit);
     job->maxExportBytes = modernexport::ToBytes(theApp.m_pAppConfig->nBatchMaxExportValue,
         theApp.m_pAppConfig->nBatchMaxExportUnit);
+#ifdef JPEGSNOOP_VIDEO_SUPPORT
+    wchar_t testLimit[32]={};
+    if(::GetEnvironmentVariableW(L"JPEGSNOOP_TEST_VIDEO_MAX",testLimit,32))
+        job->videoMaxBytes=_wcstoui64(testLimit,nullptr,10);
+#endif
     job->autoRepair = _wtoi(argv[6]) != 0;
     job->repairExisting = _wtoi(argv[7]) != 0;
     CString defaults;

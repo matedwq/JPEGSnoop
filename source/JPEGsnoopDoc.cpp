@@ -35,6 +35,7 @@
 #include "TiffDngRecovery.h" // Independent TIFF/BigTIFF/DNG module.
 #include "CameraRawRecovery.h" // Independent camera RAW forensic module.
 #include "HeifAvifRecovery.h" // Independent HEIC/HEIF/AVIF ISO BMFF module.
+#include "VideoRecovery.h"
 #include "ExtraImageRecovery.h" // GIF/BMP/PSD/PSB/JPEG 2000/JPEG XL module.
 #include "UnifiedSignatureScanner.h" // Shared conservative candidate index.
 #include "ExportSizeRange.h"
@@ -595,6 +596,8 @@ struct BatchWorkerContext
 	unsigned workers;
 	std::uint64_t minExportBytes;
 	std::uint64_t maxExportBytes;
+    std::uint64_t videoMinBytes=modernvideo::DefaultMinimum;
+    std::uint64_t videoMaxBytes=modernvideo::DefaultMaximum;
 	bool autoRepair;
 	bool repairExisting;
 };
@@ -673,6 +676,12 @@ struct BatchPool
 	std::vector<std::string> rawFormats;
 	std::vector<std::string> heifFormats;
 	std::vector<std::string> extraFormats;
+    std::vector<std::string> videoFormats;
+    modernvideo::ExactIndex videoIndex;
+    std::mutex videoMutex;
+    FILE* videoManifest=nullptr;
+    bool videoManifestFailed=false;
+    std::atomic<std::uint64_t> videoStreams{0},videoParts{0},videoReused{0},videoSkipped{0};
 	std::mutex unifiedReportMutex;
 	FILE* unifiedReport;
 	CString unifiedReportPath;
@@ -829,6 +838,7 @@ struct BatchPool
 		  tiffIntegrityMs(0), rawIntegrityMs(0), heifIntegrityMs(0),
 		  extraIntegrityMs(0), repairMs(0) {}
 	~BatchPool() {
+        if(videoManifest)std::fclose(videoManifest);
 		if (integrityReport) std::fclose(integrityReport);
 		if (recoveryReport) std::fclose(recoveryReport);
 		if (performanceReport) std::fclose(performanceReport);
@@ -1043,6 +1053,26 @@ void RecordBatchIssue(BatchPool& pool, const CString& source,
         TsvField(detail) + "\r\n";
     if (std::fwrite(row.data(), 1, row.size(), pool.issueJournal) != row.size() ||
         std::fflush(pool.issueJournal)) { pool.issueJournalFailed = true; ++pool.failures; }
+}
+
+bool RecordVideoPart(BatchPool& pool,const CString& source,const modernvideo::Recovered& r)
+{
+    std::lock_guard<std::mutex> lock(pool.videoMutex);
+    if(pool.videoManifestFailed)return false;
+    if(!pool.videoManifest)pool.videoManifest=OpenBatchJournal(pool.job.extractDirectory+_T("\\VIDEO"),
+        L"video_parts.tsv", "source_file\tsource_offset\tstream_bytes\tformat\tcodecs\tstructure\tgroup\tpart\tparts\tpart_offset\tbytes\toutput_path\tdecision\r\n");
+    if(!pool.videoManifest){pool.videoManifestFailed=true;return false;}
+    const auto& i=r.inspection;
+    const std::string row=TsvField(source)+"\t"+std::to_string(i.sourceOffset)+"\t"+std::to_string(i.bytes)+"\t"+
+        i.format+"\t"+modernvideo::CodecNames(i.codecs)+"\t"+
+        (i.complete?"STRUCTURE_COMPLETE":i.elementary?"ELEMENTARY_FRAGMENT":"CONTAINER_FRAGMENT")+"\t"+
+        std::to_string(r.group)+"\t"+std::to_string(r.part)+"\t"+std::to_string(r.parts)+"\t"+
+        std::to_string(r.partOffset)+"\t"+std::to_string(r.bytes)+"\t"+TsvField(CString(r.path.c_str()))+"\t"+
+        (r.reused?"EXACT_DUPLICATE_REUSED":"SAVED")+"\r\n";
+    if(std::fwrite(row.data(),1,row.size(),pool.videoManifest)!=row.size() || std::fflush(pool.videoManifest)) {
+        pool.videoManifestFailed=true;return false;
+    }
+    return true;
 }
 
 void RecordJpeg2000Occurrence(BatchPool& pool, const std::wstring& source,
@@ -1986,6 +2016,19 @@ public:
     ~ActiveBatchFileScope() { pool_.activeStages.Finish(worker_); }
 };
 
+struct VideoBatchProgressContext {BatchPool* pool;const CString* file;};
+void ReportVideoBatchProgress(const modernvideo::Progress& p,void* opaque)
+{
+    try {
+        auto& c=*static_cast<VideoBatchProgressContext*>(opaque);
+        CString label;
+        label.Format(_T("Stage: Video %s %s offset=%I64u/%I64u candidate@%I64u part=%I64u | %s"),
+            static_cast<LPCTSTR>(CString(p.stage)),static_cast<LPCTSTR>(CString(p.format)),
+            p.position,p.total,p.candidate,p.part,PathFindFileName(static_cast<LPCTSTR>(*c.file)));
+        PostBatchThrottled(*c.pool,c.pool->finished.load(),label,false,false,true);
+    } catch(CException* error) {error->Delete();} catch(...) {}
+}
+
 UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 {
 	BatchPool& pool = *static_cast<BatchPool*>(parameter);
@@ -2449,6 +2492,27 @@ UINT AFX_CDECL RunBatchChild(LPVOID parameter)
 				}
 				unifiedOutputs.extra = static_cast<unsigned>(extraOutputs.size());
 			}
+            if(!pool.videoFormats.empty()) {
+                PostBatchStage(pool,file,_T("Video"),measure.perf.inputBytes);
+                CString videoPrefix;
+                videoPrefix.Format(_T("%s\\VIDEO\\%08u_%s"),static_cast<LPCTSTR>(pool.job.extractDirectory),
+                    index,PathFindFileName(static_cast<LPCTSTR>(file)));
+                BuildBatchDirectoryPath(videoPrefix+_T(".mp4"));
+                modernvideo::Statistics video;
+                VideoBatchProgressContext context={&pool,&file};
+                const bool okay=TryRecoveryCall([&]() {
+                    return modernvideo::CarveFile(static_cast<LPCTSTR>(file),static_cast<LPCTSTR>(videoPrefix),
+                        pool.videoFormats,video,pool.job.videoMaxBytes,pool.job.videoMinBytes,
+                        [&](const modernvideo::Recovered& r) {return RecordVideoPart(pool,file,r);},
+                        &pool.videoIndex,&ReportVideoBatchProgress,&context);
+                },video.error);
+                pool.videoStreams.fetch_add(video.streams);pool.videoParts.fetch_add(video.parts);
+                pool.videoReused.fetch_add(video.reused);pool.videoSkipped.fetch_add(video.skippedSize);
+                if(!okay) {
+                    MarkBatchFileError(measure.perf,_T("Video"),CString(video.error.c_str()));++pool.failures;
+                    RecordBatchIssue(pool,file,_T("VIDEO_ERROR"),CString(video.error.c_str()));
+                }
+            }
 			const double unifiedWallMs = std::chrono::duration<double, std::milli>(
 				std::chrono::steady_clock::now() - unifiedStart).count();
 			RecordUnifiedSignature(pool, file, index, "DONE", indexed,
@@ -2649,6 +2713,16 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 			formats.Find(_T(",TIFF,")) >= 0);
 		pool.extractDng = !job->repairExisting &&
 			(job->formats == _T("*") || formats.Find(_T(",DNG,")) >= 0);
+        if(!job->repairExisting) {
+            if(job->formats==_T("*"))pool.videoFormats.push_back("VIDEO");
+            else {
+                const char* codes[]={"VIDEO","H264","H265","AV1","VP9","VP8","MPEG2","MPEG4","VC1","MJPEG","OTHER_VIDEO","X264","X265","AV01","VP90"};
+                for(auto code:codes) {
+                    const CString token=_T(",")+CString(code)+_T(",");
+                    if(formats.Find(token)>=0)pool.videoFormats.push_back(code);
+                }
+            }
+        }
 		// All supported camera RAW formats are found in a single independent
 		// scan of each input. The selection dialog controls the format filter.
 		if (!job->repairExisting) {
@@ -3136,6 +3210,12 @@ UINT AFX_CDECL RunBatchWorker(LPVOID parameter)
 			PostBatchProgress(job->notifyWindow, pool.finished.load(), pool.total,
 				exportLimitSummary, false, true);
 		}
+        if(!pool.videoFormats.empty()) {
+            CString summary;
+            summary.Format(_T("Video: streams %I64u, parts %I64u, exact copies reused %I64u; minimum %I64u bytes, maximum part %I64u bytes; skipped outside range %I64u. Parts: VIDEO/video_parts.tsv"),
+                pool.videoStreams.load(),pool.videoParts.load(),pool.videoReused.load(),job->videoMinBytes,job->videoMaxBytes,pool.videoSkipped.load());
+            PostBatchProgress(job->notifyWindow,completedSummaryFiles,pool.total,summary,false,true);
+        }
 		CString legacyDetailSummary;
 		legacyDetailSummary.Format(
 			_T("Legacy stages (sum of workers): initial %.2f s, signature search %.2f s, JPEG parsing %.2f s, export %.2f s, log %.2f s; non-FF bytes skipped in exact signature search %I64u"),
@@ -3284,6 +3364,10 @@ void CJPEGsnoopDoc::DoBatchProcess(CString strBatchDir,bool bRecSubdir,bool bExt
 	myBatchDlg.m_nMinExportUnit = static_cast<int>(m_pAppConfig->nBatchMinExportUnit);
 	myBatchDlg.m_nMaxExportValue = m_pAppConfig->nBatchMaxExportValue;
 	myBatchDlg.m_nMaxExportUnit = static_cast<int>(m_pAppConfig->nBatchMaxExportUnit);
+    myBatchDlg.m_nVideoMinValue=m_pAppConfig->nBatchVideoMinValue;
+    myBatchDlg.m_nVideoMinUnit=static_cast<int>(m_pAppConfig->nBatchVideoMinUnit);
+    myBatchDlg.m_nVideoMaxValue=m_pAppConfig->nBatchVideoMaxValue;
+    myBatchDlg.m_nVideoMaxUnit=static_cast<int>(m_pAppConfig->nBatchVideoMaxUnit);
 	myBatchDlg.m_bAutoRepair = m_pAppConfig->bBatchAutoRepair ? TRUE : FALSE;
 	myBatchDlg.m_bExtractAll = TRUE;
 	if (myBatchDlg.DoModal() != IDOK)
@@ -3300,6 +3384,10 @@ void CJPEGsnoopDoc::DoBatchProcess(CString strBatchDir,bool bRecSubdir,bool bExt
 	m_pAppConfig->nBatchMaxExportUnit = myBatchDlg.m_nMaxExportUnit;
 	if (myBatchDlg.m_nMaxExportUnit == modernexport::MiB)
 		m_pAppConfig->nBatchExportLimitMb = myBatchDlg.m_nMaxExportValue;
+    m_pAppConfig->nBatchVideoMinValue=myBatchDlg.m_nVideoMinValue;
+    m_pAppConfig->nBatchVideoMinUnit=myBatchDlg.m_nVideoMinUnit;
+    m_pAppConfig->nBatchVideoMaxValue=myBatchDlg.m_nVideoMaxValue;
+    m_pAppConfig->nBatchVideoMaxUnit=myBatchDlg.m_nVideoMaxUnit;
 	m_pAppConfig->bBatchAutoRepair = myBatchDlg.m_bAutoRepair != FALSE;
 	m_pAppConfig->Dirty(true);
 
@@ -3316,6 +3404,8 @@ void CJPEGsnoopDoc::DoBatchProcess(CString strBatchDir,bool bRecSubdir,bool bExt
 		myBatchDlg.m_nMinExportUnit);
 	job->maxExportBytes = modernexport::ToBytes(myBatchDlg.m_nMaxExportValue,
 		myBatchDlg.m_nMaxExportUnit);
+    job->videoMinBytes=modernexport::ToBytes(myBatchDlg.m_nVideoMinValue,myBatchDlg.m_nVideoMinUnit);
+    job->videoMaxBytes=modernexport::ToBytes(myBatchDlg.m_nVideoMaxValue,myBatchDlg.m_nVideoMaxUnit);
 	job->autoRepair = myBatchDlg.m_bAutoRepair != FALSE;
 	job->repairExisting = myBatchDlg.m_bRepairExisting != FALSE;
 	if (job->repairExisting) job->autoRepair = false;

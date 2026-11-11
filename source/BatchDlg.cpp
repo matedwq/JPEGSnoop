@@ -23,6 +23,7 @@
 #include "JPEGsnoop.h"
 #include "BatchDlg.h"
 #include "FormatSelectDlg.h"
+#include "VideoRangeDlg.h"
 #include "ExportSizeRange.h"
 
 #include <string>
@@ -140,6 +141,7 @@ void CBatchDlg::DoDataExchange(CDataExchange* pDX)
 
 
 BEGIN_MESSAGE_MAP(CBatchDlg, CDialog)
+    ON_BN_CLICKED(IDC_BTN_VIDEO_RANGE, &CBatchDlg::OnVideoRange)
 	ON_BN_CLICKED(IDC_BTN_DIR_SRC_BROWSE, &CBatchDlg::OnBnClickedBtnDirSrcBrowse)
 	ON_BN_CLICKED(IDC_BTN_DIR_DST_BROWSE, &CBatchDlg::OnBnClickedBtnDirDstBrowse)
 	ON_BN_CLICKED(IDC_BTN_DIR_EXTRACT_BROWSE, &CBatchDlg::OnBnClickedBtnDirExtractBrowse)
@@ -169,6 +171,7 @@ void CBatchDlg::OnBnClickedRepairExisting()
 {
 	if (!UpdateData(TRUE)) return;
 	GetDlgItem(IDC_BTN_FORMATS)->EnableWindow(!m_bRepairExisting);
+    GetDlgItem(IDC_BTN_VIDEO_RANGE)->EnableWindow(!m_bRepairExisting);
 	GetDlgItem(IDC_CHECK_JPEG_AUTO_REPAIR)->EnableWindow(!m_bRepairExisting);
 	GetDlgItem(IDC_EDIT_FORMATS)->EnableWindow(!m_bRepairExisting);
 	GetDlgItem(IDC_EDIT_EXPORT_LIMIT_MB)->EnableWindow(!m_bRepairExisting);
@@ -239,6 +242,17 @@ void CBatchDlg::OnBnClickedBtnFormats()
 	}
 }
 
+void CBatchDlg::OnVideoRange()
+{
+    CVideoRangeDlg dlg(this);
+    dlg.minimumValue=m_nVideoMinValue;dlg.maximumValue=m_nVideoMaxValue;
+    dlg.minimumUnit=m_nVideoMinUnit;dlg.maximumUnit=m_nVideoMaxUnit;
+    if(dlg.DoModal()==IDOK) {
+        m_nVideoMinValue=dlg.minimumValue;m_nVideoMaxValue=dlg.maximumValue;
+        m_nVideoMinUnit=dlg.minimumUnit;m_nVideoMaxUnit=dlg.maximumUnit;
+    }
+}
+
 void CBatchDlg::OnOK()
 {
 	if (!UpdateData(TRUE))
@@ -257,6 +271,11 @@ void CBatchDlg::OnOK()
 		AfxMessageBox(_T("Minimum extracted file size cannot exceed the maximum."));
 		return;
 	}
+    const auto videoMinimum=modernexport::ToBytes(m_nVideoMinValue,m_nVideoMinUnit);
+    const auto videoMaximum=modernexport::ToBytes(m_nVideoMaxValue,m_nVideoMaxUnit);
+    if(!m_bRepairExisting && videoMaximum && videoMinimum>videoMaximum) {
+        AfxMessageBox(_T("Check the separate Video export range: minimum exceeds maximum."));return;
+    }
 	m_strDirSrc.Trim();
 	m_strDirDst.Trim();
 	m_strDirExtract.Trim();

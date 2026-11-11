@@ -24,6 +24,8 @@ function Compile-Carver([string] $name, [string[]] $sources,
     if ($LASTEXITCODE -ne 0) { throw "$name failed MSVC compilation ($LASTEXITCODE)" }
 }
 
+Compile-Carver 'video' @('source\VideoRecovery.cpp', 'tests\VideoRecoveryCli.cpp')
+Compile-Carver 'video_core' @('source\VideoRecovery.cpp', 'tests\VideoRecoveryCore.cpp')
 Compile-Carver 'safe_export' @('tests\SafeExportSmoke.cpp')
 Compile-Carver 'safe_export_recovery_regression' @('tests\SafeExportRecoveryRegression.cpp')
 Compile-Carver 'export_size_range' @('tests\ExportSizeRangeSmoke.cpp')
@@ -209,6 +211,8 @@ foreach ($name in @('BatchCompactReportsSmoke.py',
                     'JpegLegacySingleParseSmoke.py')) {
     Run-Test 'python' @((Join-Path $root ('tests\' + $name)))
 }
+Run-Test (Join-Path $bin 'video_core.exe') @((Join-Path $bin ('video_core_' + [guid]::NewGuid().ToString('N'))))
+Run-Test 'python' @((Join-Path $root 'tests\VideoRecoveryRegression.py'), '--cli', (Join-Path $bin 'video.exe'), '--report', (Join-Path $bin 'video_regression.json'))
 Run-Test 'python' @((Join-Path $root 'tests\JpegExportLimitRealSmoke.py'), (Join-Path $bin 'jpeg.exe'))
 Run-Test 'python' @((Join-Path $root 'tests\JpegBoundedPartialRegression.py'),
                     '--cli', (Join-Path $bin 'jpeg.exe'), '--indexed-cli', (Join-Path $bin 'jpeg_indexed.exe'),

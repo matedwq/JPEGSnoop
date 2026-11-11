@@ -17,6 +17,7 @@ helpers=source[start:end]
 
 code=r'''
 #include "SafeExport.h"
+#include "VideoRecovery.h"
 #include <cassert>
 #include <codecvt>
 #include <cstring>
@@ -57,11 +58,13 @@ struct BatchPool {
     safeexport::ExactContentIndex jpeg2000Index;
     std::atomic<unsigned> finished{0},failures{0};
     unsigned total=0;
-    std::mutex auditMutex;
+    std::mutex auditMutex,videoMutex;
+    FILE* videoManifest=nullptr;
+    bool videoManifestFailed=false;
     FILE* jpeg2000Journal=nullptr;
     FILE* issueJournal=nullptr;
     bool jpeg2000JournalFailed=false,issueJournalFailed=false;
-    ~BatchPool(){if(jpeg2000Journal)std::fclose(jpeg2000Journal);if(issueJournal)std::fclose(issueJournal);}
+    ~BatchPool(){if(videoManifest)std::fclose(videoManifest);if(jpeg2000Journal)std::fclose(jpeg2000Journal);if(issueJournal)std::fclose(issueJournal);}
 };
 void BuildBatchDirectoryPath(const CString&){}
 void PostBatchProgress(void*,unsigned,unsigned,const CString&,bool,bool){}
@@ -88,6 +91,17 @@ void write(const std::string& path,const std::string& bytes){std::ofstream out(p
 int main(){
     assert(TsvField(_T("a\tb\rc\nd\\e"))=="a\\tb\\rc\\nd\\\\e");
     assert(TsvField(_T("Русский"))==u8"Русский");
+    {
+        BatchPool video;video.job.extractDirectory=_T("video");
+        modernvideo::Recovered part;part.path=L"saved\\movie.mp4";
+        part.inspection.format="MP4";part.inspection.codecs=modernvideo::AVC;
+        part.inspection.sourceOffset=4294967301ULL;part.inspection.bytes=21474836481ULL;
+        part.group=1;part.part=1;part.parts=2;part.partOffset=0;part.bytes=21474834433ULL;
+        assert(RecordVideoPart(video,_T("source"),part));
+    }
+    const auto videoRows=contents("video\\VIDEO\\video_parts.tsv");
+    assert(videoRows.find("4294967301\t21474836481\tMP4\tH264")!=std::string::npos);
+    assert(videoRows.find("21474834433\tsaved\\\\movie.mp4\tSAVED")!=std::string::npos);
     std::string error;
     assert(TryRecoveryCall([]{return true;},error)&&error.empty());
     assert(!TryRecoveryCall([]{return false;},error)&&error.empty());
@@ -146,5 +160,5 @@ with tempfile.TemporaryDirectory(prefix='jpegsnoop-batch-boundaries-') as direct
     work=Path(directory);cpp=work/'helpers.cpp';cpp.write_text(code);executable=work/'helpers'
     compiler=shlex.split(os.environ.get('CXX','c++'))
     subprocess.run(compiler+['-std=c++14','-O1','-g','-pthread','-fsanitize=undefined','-fno-sanitize-recover=all',
-        '-I'+str(root/'source'),str(cpp),'-o',str(executable)],check=True)
+        '-I'+str(root/'source'),str(cpp),str(root/'source/VideoRecovery.cpp'),'-o',str(executable)],check=True)
     subprocess.run([str(executable)],cwd=work,check=True,timeout=20)
