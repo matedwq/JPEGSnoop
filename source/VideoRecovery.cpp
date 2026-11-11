@@ -34,12 +34,16 @@ public:
     bool io = false;
     Reader(FILE* f, U64 at, U64 n, std::function<void(U64)> progress = {}) :
         f_(f), start_(at), cache_(65536), readProgress_(std::move(progress)), limit(n) {}
+    // Keep the absolute cache between nearby candidate views. Dense false
+    // headers must not re-read the same 64-KiB window for every candidate.
+    void Reset(U64 at,U64 n) {start_=at;limit=n;io=false;}
     bool Get(U64 at, void* out, std::size_t n) {
         if (at > limit || n > limit - at) return false;
         if (!n) return true;
-        if (cached_ == ~U64(0) || at < cached_ || at - cached_ > loaded_ ||
-            n > loaded_ - static_cast<std::size_t>(at - cached_)) {
-            cached_ = at; loaded_ = static_cast<std::size_t>(
+        const U64 absolute=start_+at;
+        if (cached_ == ~U64(0) || absolute < cached_ || absolute - cached_ > loaded_ ||
+            n > loaded_ - static_cast<std::size_t>(absolute - cached_)) {
+            cached_ = absolute; loaded_ = static_cast<std::size_t>(
                 std::min<U64>(cache_.size(), limit - at));
             if (n > cache_.size()) {
                 cached_ = ~U64(0); loaded_ = 0;
@@ -51,7 +55,7 @@ public:
             }
             if (readProgress_) readProgress_(at);
         }
-        std::memcpy(out, cache_.data() + static_cast<std::size_t>(at - cached_), n);
+        std::memcpy(out, cache_.data() + static_cast<std::size_t>(absolute - cached_), n);
         return true;
     }
     bool Num(U64 at, unsigned n, U64& value, bool le = false) {
@@ -69,12 +73,12 @@ public:
         while (at < limit) {
             unsigned char byte = 0;
             if (!Byte(at, byte)) return limit;
-            const auto relative = static_cast<std::size_t>(at - cached_);
+            const auto relative = static_cast<std::size_t>(start_+at - cached_);
             const auto available = loaded_ - relative;
             const auto found = static_cast<const unsigned char*>(
                 std::memchr(cache_.data() + relative, 1, available));
             if (!found) { at += available; continue; }
-            const U64 one = cached_ + static_cast<U64>(found - cache_.data());
+            const U64 one = cached_ + static_cast<U64>(found - cache_.data()) - start_;
             unsigned char before[3] = {};
             if (one >= 2 && Get(one - 2, before, 2) && !before[0] && !before[1]) {
                 unsigned char third = 1;
@@ -513,14 +517,19 @@ public:
     }
 };
 bool AvcSps(Reader& r,U64 p,U64 n) {
-    Bits b;if(n<4 || !b.Load(r,p,n))return false;
+    // Only profile/constraint/level and seq_parameter_set_id are read here.
+    // Valid id <=31 needs at most 35 RBSP bits total (with escaping <16 bytes).
+    unsigned char first[3]={};
+    if(n<4 || !r.Get(p,first,3) || !first[0] || (first[1]&3) || !first[2])return false;
+    Bits b;if(!b.Load(r,p,std::min<U64>(n,16)))return false;
     unsigned profile=0,reserved=0,level=0,id=0;
     return b.Take(8,profile) && b.Take(8,reserved) && !(reserved&3) &&
         b.Take(8,level) && level && profile && b.UE(id) && id<=31;
 }
 bool Pps(Reader& r,U64 p,U64 n,bool hevc) {
     Bits b;unsigned id=0,sps=0;
-    return n && b.Load(r,p,n) && b.UE(id) && b.UE(sps) &&
+    // Largest allowed ids need at most 28 RBSP bits, including both fields.
+    return n && b.Load(r,p,std::min<U64>(n,16)) && b.UE(id) && b.UE(sps) &&
         id<=(hevc?63u:255u) && sps<=(hevc?15u:31u);
 }
 Inspection Annex(Reader& r,bool hevc,U64& examined) {
@@ -542,7 +551,9 @@ Inspection Annex(Reader& r,bool hevc,U64& examined) {
         }
         if(hevc && type==33) {
             Bits profile; unsigned firstByte=0,discard=0,level=0;
-            if(!profile.Load(r,payload,preview) || !profile.Take(8,firstByte) ||
+            // The general profile/level prefix is 104 unescaped bits; 32 raw
+            // bytes cover every legal emulation-prevention expansion.
+            if(!profile.Load(r,payload,std::min<U64>(preview,32)) || !profile.Take(8,firstByte) ||
                 (!(firstByte&14) && !(firstByte&1)) || !profile.Take(32,discard) ||
                 !profile.Take(32,discard) || !profile.Take(24,discard) ||
                 !profile.Take(8,level) || !level)break;
@@ -740,6 +751,10 @@ bool CarveFile(const std::wstring& input,const std::wstring& prefix,const std::v
     if(!exact){local.reset(new ExactIndex);exact=local.get();}
     Reporter report{progress,context,{}};
     std::vector<unsigned char> data(Block+1024);
+    U64 currentCandidate=0;
+    Reader reader(probe.get(),0,stats.inputBytes,[&](U64 at) {
+        report.Send("parse","",currentCandidate,currentCandidate+at,stats.inputBytes);
+    });
     static const unsigned char zeros[16]={};
     U64 covered=0;
     // A negative proof is specific to AVC, HEVC, MPEG-1/2, MPEG-4 or VC-1.
@@ -798,9 +813,9 @@ bool CarveFile(const std::wstring& input,const std::wstring& prefix,const std::v
             const unsigned owner=kind==Avc?0u:kind==Hevc?1u:2u;
             if(kind==None || (raw && (absolute<rawCovered[owner] || absolute<rawRejected[rawSlot])))continue;
             ++stats.candidates;
-            Reader r(probe.get(),absolute,stats.inputBytes-absolute,[&](U64 at) {
-                report.Send("parse","",absolute,absolute+at,stats.inputBytes);
-            });
+            currentCandidate=absolute;
+            reader.Reset(absolute,stats.inputBytes-absolute);
+            Reader& r=reader;
             report.Send("parse","",absolute,absolute,stats.inputBytes);
             Inspection info;U64 examined=0;
             switch(kind) {

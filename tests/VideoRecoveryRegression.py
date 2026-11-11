@@ -181,6 +181,13 @@ def exercise(cli, report):
             exact_group(run(cli,source,root/('sps-continued-'+str(count))),offset,avc)
         cases.append({'case':'repeated-sps-linear-negative-proof','headers':100000})
 
+        # Invalid dense headers used to allocate/re-read a 64-KiB probe buffer
+        # per start. Reuse must not change results or miss the intact AVI tail.
+        fake=b'\0\0\0\x01\x67\0\0\0'*100000
+        source=root/'dense-false-headers.bin';source.write_bytes(fake+samples['mjpeg.avi'])
+        exact_group(run(cli,source,root/'dense-false-headers'),len(fake),samples['mjpeg.avi'])
+        cases.append({'case':'dense-invalid-headers-reuse-probe-cache','headers':100000})
+
         # Deterministic malformed candidates and hostile counts, with one intact
         # AVI after each payload. A timeout is a regression alarm, not a runtime
         # quota in the product. Also useful under ASan/UBSan.
