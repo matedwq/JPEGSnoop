@@ -523,7 +523,7 @@ bool Pps(Reader& r,U64 p,U64 n,bool hevc) {
     return n && b.Load(r,p,n) && b.UE(id) && b.UE(sps) &&
         id<=(hevc?63u:255u) && sps<=(hevc?15u:31u);
 }
-Inspection Annex(Reader& r,bool hevc) {
+Inspection Annex(Reader& r,bool hevc,U64& examined) {
     Inspection out;U64 p=0,last=0;bool sps=false,pps=false,frame=false;
     for(;;) {
         U64 header=p+3;
@@ -562,11 +562,15 @@ Inspection Annex(Reader& r,bool hevc) {
         if(next>=r.limit)break;
         p=next;
     }
+    // Every inner start reaches the same contiguous NAL boundary. If the
+    // whole interval lacks a required header/frame, no suffix can acquire it.
+    // The invalid boundary itself stays eligible for the outer scanner.
+    examined=last;
     if(!sps || !pps || !frame || out.units<3) return Inspection();
     out.format=hevc?"H265":"H264";out.codecs=hevc?HEVC:AVC;out.bytes=last;
     out.elementary=true;return out;
 }
-Inspection MpegElementary(Reader& r,unsigned first) {
+Inspection MpegElementary(Reader& r,unsigned first,U64& examined) {
     Inspection out; bool config=false,frame=false;U64 p=0,last=0;
     const bool vc=first==0x0f,mp4=first==0xb0;
     for(;;) {
@@ -591,6 +595,7 @@ Inspection MpegElementary(Reader& r,unsigned first) {
         if(next>=r.limit)break;
         p=next;
     }
+    examined=last;
     if(!config || !frame || out.units<2)return Inspection();
     out.format=vc?"VC1":mp4?"M4V":"M2V";out.codecs=vc?VC1:mp4?MPEG4:MPEG2;
     out.bytes=last;out.elementary=true;return out;
@@ -736,7 +741,12 @@ bool CarveFile(const std::wstring& input,const std::wstring& prefix,const std::v
     Reporter report{progress,context,{}};
     std::vector<unsigned char> data(Block+1024);
     static const unsigned char zeros[16]={};
-    U64 covered=0; std::array<U64,3> rawCovered{}; bool observerOkay=true;
+    U64 covered=0;
+    // A negative proof is specific to AVC, HEVC, MPEG-1/2, MPEG-4 or VC-1.
+    // Keep the existing accepted-span ownership unchanged.
+    std::array<U64,3> rawCovered{};
+    std::array<U64,5> rawRejected{};
+    bool observerOkay=true;
     for(U64 base=0;base<stats.inputBytes;base+=Block) {
         const auto n=static_cast<std::size_t>(std::min<U64>(data.size(),stats.inputBytes-base));
         if(!ReadAt(scan.get(),base,data.data(),n)){stats.error="Video source read failed";return false;}
@@ -783,29 +793,37 @@ bool CarveFile(const std::wstring& input,const std::wstring& prefix,const std::v
                     else if(first==0xb3 || first==0xb0 || first==0x0f)kind=MpegEs;
                 }
             }
-            if(kind==None || (kind==Avc && absolute<rawCovered[0]) ||
-                (kind==Hevc && absolute<rawCovered[1]) || (kind==MpegEs && absolute<rawCovered[2]))continue;
+            const bool raw=kind==Avc || kind==Hevc || kind==MpegEs;
+            const unsigned rawSlot=kind==Avc?0u:kind==Hevc?1u:first==0xb0?3u:first==0x0f?4u:2u;
+            const unsigned owner=kind==Avc?0u:kind==Hevc?1u:2u;
+            if(kind==None || (raw && (absolute<rawCovered[owner] || absolute<rawRejected[rawSlot])))continue;
             ++stats.candidates;
             Reader r(probe.get(),absolute,stats.inputBytes-absolute,[&](U64 at) {
                 report.Send("parse","",absolute,absolute+at,stats.inputBytes);
             });
             report.Send("parse","",absolute,absolute,stats.inputBytes);
-            Inspection info;
+            Inspection info;U64 examined=0;
             switch(kind) {
                 case Bmff:info=Mp4(r,false);break;case Fragment:info=Mp4(r,true);break;case QuickTime:info=Mp4(r,false,true);break;
                 case Matroska:info=Mkv(r);break;case Riff:info=Avi(r);break;
                 case IvfKind:info=Ivf(r);break;case Transport:info=Ts(r);break;
                 case Program:info=Ps(r);break;case Flash:info=Flv(r);break;
-                case WindowsMedia:info=Asf(r);break;case Avc:info=Annex(r,false);break;
-                case Hevc:info=Annex(r,true);break;case MpegEs:info=MpegElementary(r,first);break;
+                case WindowsMedia:info=Asf(r);break;case Avc:info=Annex(r,false,examined);break;
+                case Hevc:info=Annex(r,true,examined);break;case MpegEs:info=MpegElementary(r,first,examined);break;
                 default:break;
             }
             if(r.io){stats.error="Video parser read failed";return false;}
             if(info.format.empty() || !info.bytes ||
-                (info.codecs && !(info.codecs&Other) && !(info.codecs&selected))) {++stats.rejected;continue;}
+                (info.codecs && !(info.codecs&Other) && !(info.codecs&selected))) {
+                if(raw)rawRejected[rawSlot]=std::max(rawRejected[rawSlot],absolute+examined);
+                ++stats.rejected;continue;
+            }
             U64 origin=absolute;
             if(info.format=="M2TS" && absolute>=4) {origin-=4;info.bytes+=4;}
-            if(info.bytes<minimum){++stats.skippedSize;continue;}
+            if(info.bytes<minimum){
+                if(raw)rawRejected[rawSlot]=std::max(rawRejected[rawSlot],absolute+examined);
+                ++stats.skippedSize;continue;
+            }
             U64 partSize=0;
             if(!NextPartSize(info.bytes,maximum,minimum,partSize)){
                 stats.error="Video cannot be partitioned within the selected range";return false;
@@ -842,9 +860,8 @@ bool CarveFile(const std::wstring& input,const std::wstring& prefix,const std::v
                 done+=take;
             }
             if(info.trustedSpan)covered=std::max(covered,origin+info.bytes);
-            if(info.elementary) {const unsigned slot=info.codecs==AVC?0u:info.codecs==HEVC?1u:2u;
-                rawCovered[slot]=std::max(rawCovered[slot],origin+info.bytes);}
-            report.Send("saved",info.format,absolute,absolute+info.bytes,stats.inputBytes,part,true);
+            if(info.elementary)rawCovered[owner]=std::max(rawCovered[owner],origin+info.bytes);
+            report.Send("saved",info.format,origin,origin+info.bytes,stats.inputBytes,part,true);
         }
     }
     if(!observerOkay){stats.error="Video files saved, but fragment manifest write failed";return false;}

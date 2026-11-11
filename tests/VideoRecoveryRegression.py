@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import random
+import re
 import subprocess
 import tempfile
 import time
@@ -162,6 +163,23 @@ def exercise(cli, report):
         source = root/'broken.bin';source.write_bytes(broken)
         exact_group(run(cli, source, root/'broken'), offset, samples['mjpeg.avi'])
         cases.append({'case': 'truncation-does-not-hide-later-header'})
+
+        # Valid SPS headers with no PPS or VCL used to trigger quadratic suffix
+        # re-parsing. A negative interval proof must remain codec-specific and
+        # stop before the invalid boundary preceding a real later video.
+        avc=samples['avc.h264']
+        prefixes=[m.start() for m in re.finditer(b'\x00\x00(?:\x00)?\x01',avc)]
+        sps=avc[prefixes[0]:prefixes[1]]
+        assert sps[4]&31==7
+        for count in (2000,100000):
+            bad=sps*count
+            source=root/'repeated-sps.bin';source.write_bytes(bad)
+            assert not run(cli,source,root/('sps-empty-'+str(count)))
+            boundary=bad+b'\0\0\1\xff'
+            offset=len(boundary)
+            source.write_bytes(boundary+avc)
+            exact_group(run(cli,source,root/('sps-continued-'+str(count))),offset,avc)
+        cases.append({'case':'repeated-sps-linear-negative-proof','headers':100000})
 
         # Deterministic malformed candidates and hostile counts, with one intact
         # AVI after each payload. A timeout is a regression alarm, not a runtime
