@@ -1,3 +1,8 @@
+1.8.6.6 x64 (2026-11-20) - stable release of tested 1.8.6.5.9b13
+	- Recovery algorithms, ranges and output bytes retained
+	- Stable executable/resources and About credit: by matedwq
+	- Main history retained; obsolete branches/builds cleaned after publication
+
 1.8.6.5.9b13 x64 (2026-11-11) - video recovery and independent video export range
 	- Main / RAW / Video format groups; separate persisted Video Export Range dialog
 	- Byte-preserving containers and header-bearing elementary streams

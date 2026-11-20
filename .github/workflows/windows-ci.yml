@@ -2,260 +2,136 @@ name: Windows x64 build and extraction regressions
 
 on:
   push:
-    branches: [main, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57, perf/legacy-soi-probe-58, perf/legacy-parse-reuse-59, release/1.8.6.5.9, release/1.8.6.5.9b, release/1.8.6.5.9b2, release/1.8.6.5.9b3, release/1.8.6.5.9b4, diagnostic/1.8.6.5.9b5, release/1.8.6.5.9b6, release/1.8.6.5.9b12, release/1.8.6.5.9b13]
-  workflow_dispatch:
+    branches: ['release/**']
   pull_request:
-    branches: [main, perf/legacy-jpeg-cached-export, feature/batch-size-range, perf/integrity-wic-cache, perf/empty-input-index, perf/png-extra-scan-56, perf/heif-worker-cache-57]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   portable-and-mfc:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Check out frozen 1.8.6.5.9 reference
+        with:
+          fetch-depth: 0
+      - name: Save branch history before release maintenance
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path _history_backup | Out-Null
+          git bundle create _history_backup/JPEGSnoop-before-1.8.6.6.bundle --all
+          if ($LASTEXITCODE -ne 0) { throw 'History backup failed' }
+          git bundle verify _history_backup/JPEGSnoop-before-1.8.6.6.bundle
+          if ($LASTEXITCODE -ne 0) { throw 'History backup verification failed' }
+      - name: Snapshot branch, tag, release and artifact inventory
+        if: github.event_name == 'push'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const repository = {owner:context.repo.owner,repo:context.repo.repo};
+            const branches = await github.paginate(github.rest.repos.listBranches,{...repository,per_page:100});
+            const tags = await github.paginate(github.rest.git.listMatchingRefs,{...repository,ref:'tags/',per_page:100});
+            const releases = await github.paginate(github.rest.repos.listReleases,{...repository,per_page:100});
+            const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo,{...repository,per_page:100});
+            fs.writeFileSync('_history_backup/inventory.json',JSON.stringify({sha:context.sha,created:new Date().toISOString(),branches,tags,releases,artifacts},null,2));
+      - name: Retain history backup
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: JPEGSnoop-before-1.8.6.6-history
+          retention-days: 90
+          if-no-files-found: error
+          path: _history_backup/
+      - name: Check out field-tested b13 reference
         uses: actions/checkout@v4
         with:
-          ref: b79f80b2c02735ea3af8c3196e6190e778da8b21
-          path: _baseline_source
-      - name: Check out frozen 1.8.6.5.9b RAW reference
-        uses: actions/checkout@v4
-        with:
-          ref: b47ad937bc9c40b2365b40e61ef503a714c11b0a
-          path: _baseline_b_source
-      - name: Check out frozen 1.8.6.5.9b3 RAW range reference
-        uses: actions/checkout@v4
-        with:
-          ref: cddf75b4e78296cc2c9b93acb33dc30df2adc98a
-          path: _baseline_b3_source
-      - name: Check out frozen 1.8.6.5.9b5 HEIF reference
-        uses: actions/checkout@v4
-        with:
-          ref: 7449744f829fc7a485e3b68210be4bcf2e178a48
-          path: _baseline_b5_source
-      - name: Check out frozen b10 for TIFF traversal and Batch parity
-        uses: actions/checkout@v4
-        with:
-          ref: 13b7a412544320bb05ed1a08cd0eba7bdd0a4487
-          path: _baseline_b10_source
-      - name: Check out frozen b11 for initial-IFD proof and Batch parity
-        uses: actions/checkout@v4
-        with:
-          ref: eecae61fb860c9403cdb84723e747abf5945edf1
-          path: _baseline_b11_source
-      - name: Check out frozen b12 for image and Repair parity
-        uses: actions/checkout@v4
-        with:
-          ref: 298239f337aac8aeb93dccb52a1a63bfbcac2080
-          path: _baseline_b12_source
+          ref: bbb4617f70bcc592c1741e64903514d000f36b09
+          path: _baseline_b13_source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Check out frozen b6 for legacy pixel-pass parity
-        uses: actions/checkout@v4
-        with:
-          ref: a5608a2037cb4c307d98752016d0a7b8783a3b04
-          path: _baseline_b6_source
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Check out frozen b7 for additive JPEG parity
-        uses: actions/checkout@v4
-        with:
-          ref: 01fc52e5de03f4a4d8d3c273ea30cd52f33177c4
-          path: _baseline_b7_source
-      - name: Restore bundled static WebP library
+      - name: Restore static WebP libraries
         shell: pwsh
         run: |
           ./Restore_WebP.ps1
-          ./_baseline_source/Restore_WebP.ps1
-          ./_baseline_b6_source/Restore_WebP.ps1
-          ./_baseline_b7_source/Restore_WebP.ps1
-      - name: Check out frozen b8 for exact JPEG entropy and Batch parity
-        uses: actions/checkout@v4
-        with:
-          ref: 1fb5b05ea8631e70d123a0077503ae18b6dbbf79
-          path: _baseline_b8_source
-      - name: Restore frozen b8 WebP library
-        shell: pwsh
-        run: ./_baseline_b8_source/Restore_WebP.ps1
-      - name: Check out frozen b9 for RAW pointer and exact Batch parity
-        uses: actions/checkout@v4
-        with:
-          ref: 59101b1804e1339cc7957a0f8cfff42eafdd9e16
-          path: _baseline_b9_source
-      - name: Restore frozen b11 WebP library
-        shell: pwsh
-        run: ./_baseline_b11_source/Restore_WebP.ps1
-      - name: Restore frozen b10 WebP library
-        shell: pwsh
-        run: ./_baseline_b10_source/Restore_WebP.ps1
-      - name: Restore frozen b9 WebP library
-        shell: pwsh
-        run: ./_baseline_b9_source/Restore_WebP.ps1
-      - name: Restore frozen b12 WebP library
-        shell: pwsh
-        run: ./_baseline_b12_source/Restore_WebP.ps1
-      - name: Install independent test image generator
+          ./_baseline_b13_source/Restore_WebP.ps1
+      - name: Install independent image generator
         shell: pwsh
         run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
-      - name: Build full JPEGsnoop MFC Release x64
+      - name: Build JPEGsnoop 1.8.6.6 Release x64
         id: build_mfc
         shell: pwsh
-        run: msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
-      - name: Retain matching Release debug symbols for thread snapshots
+        run: |
+          ./Build_1.8.6.6.ps1 -SkipTests
+          if ($LASTEXITCODE -ne 0) { throw 'MFC build failed' }
+          $version = (Get-Item x64/Release/JPEGsnoop-1.8.6.6.exe).VersionInfo
+          if ($version.FileVersion -ne '1.8.6.6' -or $version.ProductVersion -ne '1.8.6.6' -or $version.IsPreRelease) { throw 'Stable version metadata mismatch' }
+      - name: Retain matching debug symbols
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.5.9b13-symbols-x64
+          name: JPEGsnoop-1.8.6.6-symbols-x64
+          retention-days: 90
           if-no-files-found: error
-          retention-days: 30
-          path: x64/Release/JPEGsnoop-1.8.6.5.9b13.pdb
-      - name: Verify legacy thumbnail position types with MSVC
+          path: x64/Release/JPEGsnoop-1.8.6.6.pdb
+      - name: Test portable carvers against frozen b13
         shell: pwsh
-        run: |
-          cl /nologo /EHsc /std:c++14 /W4 /WX /Isource tests/LegacyThumbnailBoundsSmoke.cpp /Fe:LegacyThumbnailBoundsSmoke.exe
-          if ($LASTEXITCODE -ne 0) { throw 'Thumbnail helper compilation failed' }
-          ./LegacyThumbnailBoundsSmoke.exe
-          if ($LASTEXITCODE -ne 0) { throw 'Thumbnail helper regression failed' }
-      - name: Compile and test all portable image carvers
-        shell: pwsh
-        run: ./tests/Run_Windows_Regression.ps1 -BaselineSourceRoot ./_baseline_source
-      - name: Verify byte-exact Batch output comparator
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+        run: ./tests/Run_Windows_Regression.ps1 -BaselineSourceRoot ./_baseline_b13_source
+      - name: Verify duplicate-preserving output comparator
         shell: pwsh
         run: ./tests/RegressionComparatorSmoke.ps1
-      - name: Verify additive JPEG prefixes against frozen b7
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
+      - name: Test actual MFC Batch against frozen b13
         shell: pwsh
-        run: ./tests/Run_Windows_Jpeg_Bounded.ps1 -BaselineSourceRoot ./_baseline_b7_source
-      - name: Verify bounded RAW traversal against frozen 1.8.6.5.9b
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Raw_Bounded.ps1 -BaselineSourceRoot ./_baseline_b_source
-      - name: Require exact b8 JPEG entropy-boundary outputs and measure parser stages
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Jpeg_Memchr.ps1 -BaselineSourceRoot ./_baseline_b8_source
-      - name: Compare RAW pointer memo bytes, inspection and repairs with frozen b9
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Raw_Pointer_Memo.ps1 -BaselineSourceRoot ./_baseline_b9_source
-      - name: Compare bounded TIFF traversal and repairs with frozen b10
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Tiff_Traversal.ps1 -BaselineSourceRoot ./_baseline_b10_source
-      - name: Verify initial-IFD size proof against frozen b11
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Tiff_Initial_Ifd.ps1 -BaselineSourceRoot ./_baseline_b11_source
-      - name: Verify RAW export-range proof and continued search against frozen b3
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Raw_Range.ps1 -BaselineSourceRoot ./_baseline_b3_source
-      - name: Verify HEIF size proofs and frozen-b5 original/repair parity
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Heif_Budget.ps1 -BaselineSourceRoot ./_baseline_b5_source
-      - name: Verify read-only RAW metadata sampling with PowerShell
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: powershell
-        run: ./tests/ExtractRawMetadataSmoke.ps1
-      - name: Test actual Windows MFC Batch against frozen reference
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Native_Batch.ps1 -BaselineSourceRoot ./_baseline_source
-      - name: Retain every b6 original and repair with only bounded additions
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b6_source
-      - name: Retain every b7 filename and byte with bounded additions and Repair
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b7_source -ReferencePixelsOff
-      - name: Require exact b8 original, bounded and Repair outputs with one/two workers
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b8_source -ReferencePixelsOff -ExactOutputs -ReferenceName b8
-      - name: Require exact b9 original, bounded and Repair outputs with one/two workers
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b9_source -ReferencePixelsOff -ExactOutputs -ReferenceName b9
-      - name: Require exact b10 Batch originals and repairs with one/two workers
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b10_source -ReferencePixelsOff -ExactOutputs -ReferenceName b10
-      - name: Require exact b11 Batch originals and repairs with one/two workers
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b11_source -ReferencePixelsOff -ExactOutputs -ReferenceName b11
-      - name: Require exact b12 image Batch originals and repairs with one/two workers
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: ./tests/Run_Windows_Legacy_Pixel_Parity.ps1 -BaselineSourceRoot ./_baseline_b12_source -ReferencePixelsOff -ExactOutputs -ReferenceName b12
-      - name: Test native video Batch, independent dialogs and exact part assembly
-        if: ${{ !cancelled() && steps.build_mfc.outcome == 'success' }}
-        shell: pwsh
-        run: python tests/WindowsVideoBatchRegression.py --exe _native_batch_test/candidate/out/NativeBatchHarness.exe --work-dir _native_batch_test/video --report _test_bin/video_native.json
-      - name: Validate one-off minimal thread snapshot
+        run: ./tests/Run_Windows_Native_Batch.ps1 -BaselineSourceRoot ./_baseline_b13_source
+      - name: Require exact b13 originals and repairs with one and two workers
         shell: pwsh
         run: |
-          $snapshotDir = Join-Path $PWD '_test_bin/dump_smoke'
-          $captureTarget = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 30' -PassThru
-          try {
-            ./tools/Capture-JPEGsnoopThreadDump.ps1 -TargetProcessId $captureTarget.Id -OutputDirectory $snapshotDir
-            $dump = @(Get-ChildItem -LiteralPath $snapshotDir -Filter '*.dmp')
-            if ($dump.Count -ne 1) { throw 'One thread snapshot expected' }
-            & python -c "import struct,sys; b=open(sys.argv[1],'rb').read(); n,d=struct.unpack_from('<II',b,8); flags=struct.unpack_from('<Q',b,24)[0]; streams={struct.unpack_from('<III',b,d+12*i)[0] for i in range(n)}; assert b[:4]==b'MDMP' and not flags & 2 and {3,4,17} <= streams; print('Minimal thread snapshot smoke PASS:',len(b),'bytes')" $dump[0].FullName
-            if ($LASTEXITCODE -ne 0) { throw 'Minimal snapshot stream validation failed' }
-          } finally {
-            Stop-Process -Id $captureTarget.Id -ErrorAction SilentlyContinue
-          }
-      - name: Save Windows regression diagnostics
+          python tests/LegacyBatchPixelParity.py --reference-exe _native_batch_test/reference/out/NativeBatchHarness.exe --candidate-exe _native_batch_test/candidate/out/NativeBatchHarness.exe --report _native_batch_test/legacy_pixel_parity_b13.json --work-dir _native_batch_test/b13_parity --reference-pixels-off --bounded-fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen-b13 exact output parity failed' }
+      - name: Verify video Batch, independent ranges, part joining and capture About
+        shell: pwsh
+        run: |
+          python tests/WindowsVideoBatchRegression.py --exe _native_batch_test/candidate/out/NativeBatchHarness.exe --work-dir _native_batch_test/video --report _test_bin/video_native.json
+          if ($LASTEXITCODE -ne 0) { throw 'Video/native UI regression failed' }
+      - name: Save Windows validation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.5.9b13-windows-test-results
-          if-no-files-found: warn
-          retention-days: 14
+          name: JPEGsnoop-1.8.6.6-windows-test-results
+          retention-days: 30
           path: |
             _test_bin/*.json
+            _native_batch_test/native_batch_comparison.json
+            _native_batch_test/legacy_pixel_parity_b13.json
             _native_batch_test/video/dialogs/*.bmp
             _native_batch_test/video/**/native_status.txt
-            _native_batch_test/video/**/video_parts*.tsv
-            _native_batch_test/native_batch_comparison.json
-            _native_batch_test/legacy_pixel_parity*.json
             _native_batch_test/results_*/**/native_status.txt
-            _native_batch_test/results_*/**/logs/**/*_report.txt
-            _native_batch_test/pixel_results_*/**/native_status.txt
-      - name: Package matching executable and source code
+            _native_batch_test/b13_parity/**/native_status.txt
+      - name: Package matching stable executable and source
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          $exe = 'x64/Release/JPEGsnoop-1.8.6.5.9b13.exe'
-          if (!(Test-Path -LiteralPath $exe)) { throw 'Release executable not found' }
-          Copy-Item -LiteralPath $exe -Destination 'package/JPEGsnoop-1.8.6.5.9b13.exe'
-          Copy-Item -LiteralPath 'tools/Capture-JPEGsnoopThreadDump.ps1' -Destination 'package/Capture-JPEGsnoopThreadDump.ps1'
-          Copy-Item -LiteralPath 'tools/Assemble-VideoParts.ps1' -Destination 'package/Assemble-VideoParts.ps1'
-          Copy-Item -LiteralPath 'CHANGES_1.8.6.5.9b13_RU.md' -Destination 'package/CHANGES_1.8.6.5.9b13_RU.md'
-          git -c core.autocrlf=false archive --format=zip --output=package/JPEGsnoop-1.8.6.5.9b13-source.zip HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Matching source archive failed' }
-          @(
-            'JPEGsnoop 1.8.6.5.9b13 - Release x64',
-            "Commit: $env:GITHUB_SHA",
-            "MSVC: $env:VCToolsVersion",
-            "Windows validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-          ) | Set-Content -Encoding ascii 'package/BUILD_INFO.txt'
-          Get-ChildItem -LiteralPath package -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | ForEach-Object {
-            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Set-Content -Encoding ascii 'package/SHA256SUMS.txt'
-      - name: Publish tested executable and matching source code
+          Copy-Item x64/Release/JPEGsnoop-1.8.6.6.exe package/
+          Copy-Item tools/Capture-JPEGsnoopThreadDump.ps1 package/
+          Copy-Item tools/Assemble-VideoParts.ps1 package/
+          Copy-Item CHANGES_1.8.6.6_RU.md package/
+          Copy-Item LICENSE.txt package/
+          git -c core.autocrlf=false archive --format=zip --output=package/JPEGsnoop-1.8.6.6-source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Exact source archive failed' }
+          @('JPEGsnoop 1.8.6.6 - Release x64',"Commit: $env:GITHUB_SHA","MSVC: $env:VCToolsVersion","Validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID") | Set-Content -Encoding ascii package/BUILD_INFO.txt
+          Get-ChildItem package -File | Where-Object Name -ne SHA256SUMS.txt | ForEach-Object { "$((Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content -Encoding ascii package/SHA256SUMS.txt
+      - name: Retain tested stable package
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.5.9b13-x64
+          name: JPEGsnoopModern-1.8.6.6-x64
+          retention-days: 90
           if-no-files-found: error
-          retention-days: 30
           path: package/

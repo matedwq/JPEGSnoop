@@ -1,3 +1,17 @@
+# JPEGsnoop Modern 1.8.6.6
+
+Stable release of the field-tested 1.8.6.5.9b13. Recovery algorithms and output bytes are unchanged. The About dialog identifies the Modern x64 build as **by matedwq**; upstream copyright and GPL licensing remain.
+
+- Main / RAW / Video selection; independent Video Export Range dialog.
+- Images: existing settings retained, default **2048 bytes–200 MiB**.
+- Video: default **2048 bytes–20 GiB per contiguous part**, with a part manifest and PowerShell joining tool.
+- H.264/H.265 and popular video containers, including AV1/VP9 inside supported containers.
+- No b5 diagnostic journals; existing recovery-issue and occurrence catalogs remain.
+
+Download the executable and source from [GitHub Releases](https://github.com/matedwq/JPEGSnoop/releases/latest). Build on Windows with Visual Studio 2022 x64, MFC/ATL and Windows SDK: `./Build_1.8.6.6.ps1`.
+
+[Release notes in Russian](CHANGES_1.8.6.6_RU.md). Historical development notes follow.
+
 # JPEGsnoop Modern 1.8.6.5.9b13
 
 Adds byte-preserving video recovery with a separate Video export range dialog (default 2048 bytes–20 GiB per part), Main / RAW / Video format groups and a part manifest. Image limits remain independent at their existing settings (default 2048 bytes–200 MiB). No video decoding or automatic repair runs during recovery.

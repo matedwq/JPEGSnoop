@@ -1,6 +1,7 @@
 // Included only in an isolated Windows native harness, never production.
 #include "FormatSelectDlg.h"
 #include "VideoRangeDlg.h"
+#include "AboutDlg.h"
 
 namespace {
 bool CaptureVideoDialog(CWnd& window,const CString& path) {
@@ -74,6 +75,18 @@ protected:
         PostMessage(WM_COMMAND,IDOK);return TRUE;
     }
 };
+class NativeAboutDialog : public CAboutDlg {
+    CString capture_;
+public:
+    bool verified=false;
+    explicit NativeAboutDialog(const CString& path):capture_(path){}
+protected:
+    BOOL OnInitDialog() override {
+        CAboutDlg::OnInitDialog();
+        verified=CaptureVideoDialog(*this,capture_);
+        PostMessage(WM_COMMAND,IDOK);return TRUE;
+    }
+};
 int VideoDialogSmoke(const CString& folder) {
     NativeFormatDialog formats(folder+_T("\\formats.bmp"));
     if(formats.DoModal()!=IDOK || !formats.verified || formats.m_selection!=_T("JPG,DNG,H264"))return 111;
@@ -85,6 +98,8 @@ int VideoDialogSmoke(const CString& folder) {
     if(range.DoModal()!=IDOK || !range.verified || range.minimumValue!=4 || range.minimumUnit!=1 ||
        range.maximumValue!=8 || range.maximumUnit!=3)return 113;
     if(config.nBatchMinExportValue!=beforeMin || config.nBatchMaxExportValue!=beforeMax)return 114;
+    NativeAboutDialog about(folder+_T("\\about.bmp"));
+    if(about.DoModal()!=IDOK || !about.verified)return 115;
     return 0;
 }
 }
