@@ -10,6 +10,7 @@ import WindowsNativeBatchRegression as native
 def run(exe, root, reference):
     inputs = root / 'inputs'
     if reference:
+        root.mkdir(parents=True)
         jpeg.corpus(inputs)
         mixed = root / 'mixed'
         mixed.mkdir()
