@@ -5,6 +5,7 @@ param([ValidateSet('x64', 'ARM64')][string]$Platform = 'x64')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $MyInvocation.MyCommand.Path
+if ($Platform -eq 'x64') { & (Join-Path $project 'Restore_WebP.ps1') }
 $triplet = if ($Platform -eq 'ARM64') { 'arm64-windows' } else { 'x64-windows' }
 $revision = '9a5dfef5d1a0438a7d24856a85bd60f309d355e9'
 $expectedHash = '6f24b9f2ba5ebb46aad809c8e3488f61edf8d02f59fc24f521c276b7cecaaacb'
@@ -50,7 +51,7 @@ if (-not (Test-Path -LiteralPath $libheif)) {
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
 Copy-Item -Path (Join-Path $dllDirectory '*.dll') -Destination $staging -Force
 
-$licenses = Join-Path $project (Join-Path $runtime 'licenses')
+$licenses = Join-Path $runtime 'licenses'
 New-Item -ItemType Directory -Force -Path $licenses | Out-Null
 $share = Join-Path $installRoot "$triplet/share"
 foreach ($name in @('libheif', 'libde265', 'aom')) {

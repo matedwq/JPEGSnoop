@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: jpegsnoop-arm64-1.8.6.6
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   reference:
@@ -93,11 +93,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
           @('JPEGsnoop 1.8.6.6 Windows ARM64', "Commit: $env:GITHUB_SHA", "MSVC: $env:VCToolsVersion", "Windows native verification: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID") |
             Set-Content -Encoding ascii _arm64_test/package/BUILD_INFO.txt
-          Get-ChildItem _arm64_test/package -File | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } |
+          Get-ChildItem _arm64_test/package -File | Where-Object Name -ne SHA256SUMS.txt | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } |
             Set-Content -Encoding ascii _arm64_test/package/SHA256SUMS.txt
           Copy-Item "_arm64_test/package/$base.exe", "_arm64_test/package/$base-source.zip" _arm64_test/assets/
           Compress-Archive -Path _arm64_test/package/* -DestinationPath "_arm64_test/assets/$base.zip"
-          Get-ChildItem _arm64_test/assets -File | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } |
+          Get-ChildItem _arm64_test/assets -File | Where-Object Name -ne SHA256SUMS-ARM64.txt | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } |
             Set-Content -Encoding ascii _arm64_test/assets/SHA256SUMS-ARM64.txt
       - uses: actions/upload-artifact@v4
         if: always()
@@ -165,6 +165,8 @@ jobs:
             const fs = require('fs');
             const crypto = require('crypto');
             const repo = context.repo;
+            const {data: branch} = await github.rest.git.getRef({...repo, ref: 'heads/port/windows-arm64'});
+            if (branch.object.sha !== context.sha) throw new Error('The ARM64 branch moved during validation');
             const tag = 'v1.8.6.6';
             const {data: release} = await github.rest.repos.getReleaseByTag({...repo, tag});
             if (release.id !== 452387057 || release.draft || release.prerelease) {
