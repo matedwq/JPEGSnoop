@@ -1,4 +1,4 @@
-# Portable production-carver tests compiled with the same MSVC x64 toolchain
+# Portable production-carver tests compiled with the matching MSVC toolchain
 # as the MFC application. Run after ilammy/msvc-dev-cmd sets up cl.exe.
 param([string]$BaselineBin = '', [string]$BaselineSourceRoot = '',
       [ValidateSet('x64', 'ARM64')][string]$Platform = 'x64')
@@ -17,7 +17,7 @@ New-Item -ItemType Directory -Force -Path $bin | Out-Null
 function Compile-Carver([string] $name, [string[]] $sources,
                         [string[]] $libraries = @(), [string[]] $defines = @(),
                         [string] $SourceRoot = $root, [string] $OutputDirectory = $bin) {
-    Write-Host "Compiling $name with MSVC x64..."
+    Write-Host "Compiling $name with MSVC $Platform..."
     $output = Join-Path $OutputDirectory "$name.exe"
     $arguments = @('/nologo', '/EHsc', '/std:c++17', '/MT', '/O2', '/W3',
                    "/I$SourceRoot\source", "/Fo$OutputDirectory\", "/Fe$output")
@@ -281,7 +281,7 @@ if (-not [string]::IsNullOrWhiteSpace($BaselineBin)) {
     Write-Host 'Historical baseline comparison was not run: supply -BaselineBin with frozen reference CLIs.'
 }
 if ($script:runtimeFailures.Count -gt 0) {
-    throw ("Windows x64 regression: $($script:runtimePassed) passed, " +
+    throw ("Windows $Platform regression: $($script:runtimePassed) passed, " +
         "$($script:runtimeFailures.Count) failed:`n" + ($script:runtimeFailures -join "`n"))
 }
-Write-Host "Windows x64 portable-carver regression: PASSED ($($script:runtimePassed) executed cases)."
+Write-Host "Windows $Platform portable-carver regression: PASSED ($($script:runtimePassed) executed cases)."

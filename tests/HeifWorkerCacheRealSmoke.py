@@ -4,6 +4,7 @@ The synthetic containers deliberately have no valid compressed image pixels:
 both successful codec initialization and decoder failure paths must be safe.
 """
 
+import base64
 import os
 import pathlib
 import subprocess
@@ -67,34 +68,33 @@ def main(executable):
                 assert check == status_by_kind[kind], (kind, check, status_by_kind[kind])
             status_by_kind[kind] = check
 
-        # Pillow's Windows wheel may supply a real AVIF encoder even without
-        # an installed system HEIF decoder. If available, fully verify 24
-        # compressed AVIF files using the production WIC/libheif fallback.
-        try:
-            from PIL import Image
-            encoded = root / "actual.avif"
-            Image.new("RGB", (32, 24), (13, 78, 145)).save(encoded, "AVIF")
-        except (ImportError, OSError, ValueError):
-            encoded = None
-        if encoded is not None:
-            actual = encoded.read_bytes()
-            real_source = root / "real_source.bin"
-            real_source.write_bytes(b"\x7f".join([actual] * 24))
-            real_command = [str(executable), str(real_source),
-                            str(root / "real_carved"), str(root / "real_report.txt"),
-                            str(root / "real_repaired"), "AVIF"]
-            real_run = subprocess.run(real_command, env=env, capture_output=True,
-                                      text=True, check=False)
-            assert real_run.returncode == 0, real_run.stderr
-            real_paths = [pathlib.Path(line.split()[1])
-                          for line in real_run.stdout.splitlines()
-                          if line.startswith("original ")]
-            real_verdicts = [tuple(line.split()[1:])
-                             for line in real_run.stdout.splitlines()
-                             if line.startswith("verified ")]
-            assert len(real_paths) == len(real_verdicts) == 24, real_run.stdout[-1800:]
-            assert all(path.read_bytes() == actual for path in real_paths)
-            assert len(set(real_verdicts)) == 1, real_verdicts
+        # A real 32x24 AVIF encoded with Pillow. The Windows ARM64 wheel
+        # may not include the encoder, so use the same bytes on every host.
+        actual = base64.b64decode(
+            b"AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAA"
+            b"AAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEA"
+            b"AQAAAAEAAAETAAAAKgAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAA"
+            b"AABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAIAAAABgAAAAQcGl4aQAAAAADCAgIAAAA"
+            b"DGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAA"
+            b"Mm1kYXQSAAoJGBE/dogIaDQgMhsUx4eGZQIIIJ5QAAAARdWbC68QOk68MiDhVWw="
+        )
+        real_source = root / "real_source.bin"
+        real_source.write_bytes(b"\x7f".join([actual] * 24))
+        real_command = [str(executable), str(real_source),
+                        str(root / "real_carved"), str(root / "real_report.txt"),
+                        str(root / "real_repaired"), "AVIF"]
+        real_run = subprocess.run(real_command, env=env, capture_output=True,
+                                  text=True, check=False)
+        assert real_run.returncode == 0, real_run.stderr
+        real_paths = [pathlib.Path(line.split()[1])
+                      for line in real_run.stdout.splitlines()
+                      if line.startswith("original ")]
+        real_verdicts = [tuple(line.split()[1:])
+                         for line in real_run.stdout.splitlines()
+                         if line.startswith("verified ")]
+        assert len(real_paths) == len(real_verdicts) == 24, real_run.stdout[-1800:]
+        assert all(path.read_bytes() == actual for path in real_paths)
+        assert len(set(real_verdicts)) == 1, real_verdicts
 
     print("HEIF/AVIF worker cache stress: 96 byte-identical images verified")
 
