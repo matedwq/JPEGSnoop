@@ -51,9 +51,12 @@ BOOL CAboutDlg::OnInitDialog()
 	// Dynamically change static text of version number
 	CString strTmp;
 
-	strTmp.Format(_T("Version %s x64"),VERSION_STR);
-	m_staticVerNum.SetString(strTmp);
-	m_staticVerNum.Format(_T("Version %s x64"),VERSION_STR);
+#if defined(_M_ARM64)
+	static_assert(sizeof(void*) == 8, "The Windows ARM64 build must use 64-bit pointers");
+	m_staticVerNum.Format(_T("Version %s ARM64"), VERSION_STR);
+#else
+	m_staticVerNum.Format(_T("Version %s x64"), VERSION_STR);
+#endif
 
 	UpdateData(FALSE);
 

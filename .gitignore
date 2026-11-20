@@ -157,3 +157,9 @@ $RECYCLE.BIN/
 
 # Mac desktop service store files
 .DS_Store
+
+# ARM64 compiler and downloaded codec build output
+ARM64/
+_webp_arm64/
+_arm64_test/
+third_party/heif_runtime/

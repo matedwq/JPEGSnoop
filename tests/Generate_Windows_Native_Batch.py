@@ -13,7 +13,7 @@ NS = 'http://schemas.microsoft.com/developer/msbuild/2003'
 ET.register_namespace('', NS)
 
 
-def generate(source_root, build_dir):
+def generate(source_root, build_dir, platform='x64'):
     source_root, build_dir = source_root.resolve(), build_dir.resolve()
     build_dir.mkdir(parents=True, exist_ok=True)
     templates = Path(__file__).resolve().parent
@@ -70,7 +70,7 @@ def generate(source_root, build_dir):
                 includes = ET.SubElement(settings, f'{{{NS}}}AdditionalIncludeDirectories')
             includes.text = f'{source_root / "source"};{source_root};%(AdditionalIncludeDirectories)'
     properties = ET.SubElement(project, f'{{{NS}}}PropertyGroup',
-                               Condition="'$(Configuration)|$(Platform)'=='Release|x64'")
+                               Condition=f"'$(Configuration)|$(Platform)'=='Release|{platform}'")
     for name, value in [('OutDir', str(build_dir / 'out') + '\\'),
                         ('IntDir', str(build_dir / 'obj') + '\\'),
                         ('TargetName', 'NativeBatchHarness')]:
@@ -90,5 +90,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-root', type=Path, required=True)
     parser.add_argument('--build-dir', type=Path, required=True)
+    parser.add_argument('--platform', choices=('x64', 'ARM64'), default='x64')
     options = parser.parse_args()
-    generate(options.source_root, options.build_dir)
+    generate(options.source_root, options.build_dir, options.platform)

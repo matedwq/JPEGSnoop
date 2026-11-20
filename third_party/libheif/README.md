@@ -21,3 +21,7 @@ threads fetch network data or install Microsoft Store extensions.
 Built-in pixel decoding is optional: without the runtime DLLs JPEGsnoop
 still scans, extracts and preserves HEIC/HEIF/AVIF originals exactly as
 before; only the extra decoded-pixel integrity verification is unavailable.
+
+To stage the optional runtime for Windows ARM64, use
+`./Setup_Codecs.ps1 -Platform ARM64`. ARM64 DLLs are staged separately in
+`third_party/heif_runtime/ARM64` and copied only into the ARM64 build.

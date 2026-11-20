@@ -292,10 +292,14 @@ BEGIN
     LTEXT           "JPEGsnoop",IDC_STATIC,42,6,39,8,SS_NOPREFIX
     LTEXT           "Copyright © 2017 Calvin Hass",IDC_STATIC,42,18,124,8
     DEFPUSHBUTTON   "OK",IDOK,185,7,50,16,WS_GROUP
+#ifdef JPEGSNOOP_ARM64
+    LTEXT           "Modern ARM64 build - 2026 by matedwq",IDC_STATIC,42,30,190,8
+#else
     LTEXT           "Modern x64 build - 2026 by matedwq",IDC_STATIC,42,30,190,8
+#endif
     LTEXT           "www.impulseadventure.com/photo/",IDC_URL,24,74,117,8
     LTEXT           "Documentation and Updates for JPEGsnoop",IDC_URL_DOC,24,56,169,8
-    LTEXT           "Version",IDC_VER_NUM,96,6,86,10
+    LTEXT           "Version",IDC_VER_NUM,84,6,100,10
     GROUPBOX        "",IDC_STATIC,12,44,222,54
 END
 
@@ -634,11 +638,23 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "ImpulseAdventure"
+#ifdef JPEGSNOOP_ARM64
+            VALUE "FileDescription", "JPEGsnoop Modern ARM64"
+#else
             VALUE "FileDescription", "JPEGsnoop Modern x64"
+#endif
             VALUE "FileVersion", "1.8.6.6"
+#ifdef JPEGSNOOP_ARM64
+            VALUE "InternalName", "JPEGsnoop-1.8.6.6-ARM64.exe"
+#else
             VALUE "InternalName", "JPEGsnoop-1.8.6.6.exe"
+#endif
             VALUE "LegalCopyright", "(c) 2017 Calvin Hass.  All rights reserved."
+#ifdef JPEGSNOOP_ARM64
+            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.6-ARM64.exe"
+#else
             VALUE "OriginalFilename", "JPEGsnoop-1.8.6.6.exe"
+#endif
             VALUE "ProductName", "JPEGsnoop"
             VALUE "ProductVersion", "1.8.6.6"
         END

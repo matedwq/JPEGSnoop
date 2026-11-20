@@ -1,17 +1,20 @@
 # Downloads official Microsoft vcpkg once, builds the open-source libheif
 # HEIC/AVIF decoders, and stages ONLY local runtime DLLs for the VS2022 build.
 # No Microsoft Store, admin privileges, system codec installation or updates.
+param([ValidateSet('x64', 'ARM64')][string]$Platform = 'x64')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $MyInvocation.MyCommand.Path
-& (Join-Path $project 'Restore_WebP.ps1')
+$triplet = if ($Platform -eq 'ARM64') { 'arm64-windows' } else { 'x64-windows' }
 $revision = '9a5dfef5d1a0438a7d24856a85bd60f309d355e9'
 $expectedHash = '6f24b9f2ba5ebb46aad809c8e3488f61edf8d02f59fc24f521c276b7cecaaacb'
 $cacheParent = Join-Path $env:LOCALAPPDATA 'JPEGsnoopModern'
 $vcpkgRoot = Join-Path $cacheParent 'vcpkg'
 $vcpkgExe = Join-Path $vcpkgRoot 'vcpkg.exe'
 $installRoot = Join-Path $cacheParent 'vcpkg-installed'
-$staging = Join-Path $project 'third_party\heif_runtime\bin'
+$runtime = Join-Path $project 'third_party/heif_runtime'
+if ($Platform -eq 'ARM64') { $runtime = Join-Path $runtime 'ARM64' }
+$staging = Join-Path $runtime 'bin'
 $env:VCPKG_DISABLE_METRICS = '1'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -35,11 +38,11 @@ if (-not (Test-Path -LiteralPath $vcpkgExe)) {
 }
 if (-not (Test-Path -LiteralPath $vcpkgExe)) { throw 'vcpkg.exe missing after bootstrap.' }
 
-Write-Host 'Building libheif + libde265 (HEIC) + libaom (AVIF) for Windows x64...'
-& $vcpkgExe install --triplet x64-windows "--x-manifest-root=$project" "--x-install-root=$installRoot"
+Write-Host "Building libheif, libde265 (HEIC) and libaom (AVIF) for Windows $Platform..."
+& $vcpkgExe install --triplet $triplet "--x-manifest-root=$project" "--x-install-root=$installRoot"
 if ($LASTEXITCODE -ne 0) { throw 'vcpkg library build failed.' }
 
-$dllDirectory = Join-Path $installRoot 'x64-windows\bin'
+$dllDirectory = Join-Path $installRoot "$triplet/bin"
 $libheif = Join-Path $dllDirectory 'libheif.dll'
 if (-not (Test-Path -LiteralPath $libheif)) {
     throw "libheif.dll not found at $libheif"
@@ -47,9 +50,9 @@ if (-not (Test-Path -LiteralPath $libheif)) {
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
 Copy-Item -Path (Join-Path $dllDirectory '*.dll') -Destination $staging -Force
 
-$licenses = Join-Path $project 'third_party\heif_runtime\licenses'
+$licenses = Join-Path $project (Join-Path $runtime 'licenses')
 New-Item -ItemType Directory -Force -Path $licenses | Out-Null
-$share = Join-Path $installRoot 'x64-windows\share'
+$share = Join-Path $installRoot "$triplet/share"
 foreach ($name in @('libheif', 'libde265', 'aom')) {
     $notice = Join-Path $share "$name\copyright"
     if (Test-Path -LiteralPath $notice) {
@@ -57,7 +60,7 @@ foreach ($name in @('libheif', 'libde265', 'aom')) {
     }
 }
 
-$release = Join-Path $project 'x64\Release'
+$release = Join-Path $project "$Platform/Release"
 if (Test-Path -LiteralPath $release) {
     $releaseCodecs = Join-Path $release 'codecs'
     New-Item -ItemType Directory -Force -Path $releaseCodecs | Out-Null

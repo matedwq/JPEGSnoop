@@ -1,13 +1,16 @@
-param([switch]$SkipTests, [string]$RawBaselineSourceRoot = '', [string]$RawRangeBaselineSourceRoot = '', [string]$HeifBaselineSourceRoot = '')
+param([switch]$SkipTests, [string]$RawBaselineSourceRoot = '', [string]$RawRangeBaselineSourceRoot = '', [string]$HeifBaselineSourceRoot = '', [ValidateSet('x64', 'ARM64')][string]$Platform = 'x64')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 if (-not (Get-Command msbuild -ErrorAction SilentlyContinue) -or
     -not (Get-Command cl -ErrorAction SilentlyContinue)) {
-    throw 'Run this script from the x64 Developer PowerShell for Visual Studio 2022, with MFC/ATL and the Windows SDK installed.'
+    throw 'Run this script from Developer PowerShell targeting the selected architecture for Visual Studio 2022 or 2026, with MFC/ATL and the Windows SDK installed.'
 }
-& (Join-Path $PSScriptRoot 'Restore_WebP.ps1')
+& (Join-Path $PSScriptRoot 'Restore_WebP.ps1') -Platform $Platform
 if (-not $SkipTests) {
-    & (Join-Path $PSScriptRoot 'tests/Run_Windows_Regression.ps1')
+    if ($Platform -eq 'ARM64' -and ($RawBaselineSourceRoot -or $RawRangeBaselineSourceRoot -or $HeifBaselineSourceRoot)) {
+        throw 'Historical baseline options require the x64 test build.'
+    }
+    & (Join-Path $PSScriptRoot 'tests/Run_Windows_Regression.ps1') -Platform $Platform
     & (Join-Path $PSScriptRoot 'tests/RegressionComparatorSmoke.ps1')
     if (-not [string]::IsNullOrWhiteSpace($RawBaselineSourceRoot)) {
         & (Join-Path $PSScriptRoot 'tests/Run_Windows_Raw_Bounded.ps1') -BaselineSourceRoot $RawBaselineSourceRoot
@@ -20,9 +23,10 @@ if (-not $SkipTests) {
     }
     & (Join-Path $PSScriptRoot 'tests/ExtractRawMetadataSmoke.ps1')
 }
-& msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
-if ($LASTEXITCODE -ne 0) { throw 'Windows Release x64 build failed.' }
-$exe = Join-Path $PSScriptRoot 'x64/Release/JPEGsnoop-1.8.6.6.exe'
+& msbuild JPEGsnoop.sln /m /p:Configuration=Release "/p:Platform=$Platform" /verbosity:minimal
+if ($LASTEXITCODE -ne 0) { throw 'Windows Release build failed.' }
+$exeName = if ($Platform -eq 'ARM64') { 'JPEGsnoop-1.8.6.6-ARM64.exe' } else { 'JPEGsnoop-1.8.6.6.exe' }
+$exe = Join-Path $PSScriptRoot "$Platform/Release/$exeName"
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Expected versioned executable was not created.' }
 if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne '1.8.6.6') {
     throw 'Executable FileVersion does not match the 1.8.6.6 source.'
