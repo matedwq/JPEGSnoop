@@ -1,6 +1,6 @@
 {
   "name": "jpegsnoop-modern-codecs",
-  "version-string": "1.8.6.4.6.7",
+  "version-string": "1.8.6.6",
   "dependencies": [
     {
       "name": "libheif",

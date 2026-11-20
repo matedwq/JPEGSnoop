@@ -29,11 +29,6 @@ assert f'JPEGsnoopModern-{version}' in workflow
 build_script = root / f'Build_{version}.ps1'
 assert build_script.is_file(), build_script
 assert f'JPEGsnoop-{version}.exe' in build_script.read_text(encoding='utf-8-sig')
-for previous in ('1.8.6.5.9b', '1.8.6.5.9b2', '1.8.6.5.9b3', '1.8.6.5.9b4', '1.8.6.5.9b5', '1.8.6.5.9b6', '1.8.6.5.9b7', '1.8.6.5.9b8', '1.8.6.5.9b9', '1.8.6.5.9b10', '1.8.6.5.9b11', '1.8.6.5.9b12', '1.8.6.5.9b13'):
-    assert f'Build_{version}.ps1' in (root / f'Build_{previous}.ps1').read_text(encoding='utf-8-sig')
-if re.search(r'[a-z]\d*$', version):
-    assert 'FILEFLAGS 0x2L' in resource, 'Test-build Windows resource must be prerelease'
-    print(f'PASS: test-build version {version}, filename, resource and CI artifact agree')
-else:
-    assert 'FILEFLAGS 0x0L' in resource, 'Stable Windows release must not be prerelease'
-    print(f'PASS: stable version {version} matches Windows resources')
+assert sorted(p.name for p in root.glob('Build_*.ps1')) == [build_script.name]
+assert 'FILEFLAGS 0x0L' in resource, 'Stable Windows release must use stable resource flags'
+print(f'PASS: stable version {version} matches Windows resources')

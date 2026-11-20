@@ -20,7 +20,7 @@ Contents:
 1) FILES
 -------------------
 
-JPEGsnoop is written in Microsoft Visual Studio 2012 Pro (C++) using MFC.
+JPEGsnoop is written in Microsoft Visual Studio 2022 (C++) using MFC.
 
 The project is a SDI (Single Document Interface) with Document-View architecture.
 

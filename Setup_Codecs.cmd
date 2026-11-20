@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 echo.
-echo JPEGsnoop Modern 1.8.6.4.6.7 - offline HEIC/AVIF runtime setup
+echo JPEGsnoop Modern 1.8.6.6 - offline HEIC/AVIF runtime setup
 echo This one-time setup needs Internet and may take a while.
 echo It does NOT install Microsoft Store or system codecs.
 echo.

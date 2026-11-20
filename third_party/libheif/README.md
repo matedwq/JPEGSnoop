@@ -1,6 +1,6 @@
 # HEIC/HEIF/AVIF decoder runtime notices
 
-JPEGsnoop Modern 1.8.6.4.6.7 does not bundle arbitrary downloaded DLLs.
+JPEGsnoop Modern 1.8.6.6 does not bundle arbitrary downloaded DLLs.
 `Setup_Codecs.cmd` compiles official release components into a private
 runtime folder (Windows x64) using Microsoft's vcpkg and the manifest
 at the top level of this project:
