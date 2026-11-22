@@ -1,59 +1,104 @@
-name: Publish verified stable release
+name: Verify or publish stable JPEGSnoop release
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Verify artifacts without publishing, or publish a new version
+        type: choice
+        required: true
+        default: verify
+        options:
+          - verify
+          - publish
+      confirmation:
+        description: 'To publish, type exactly PUBLISH v1.8.6.6'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: publish-stable-${{ github.repository }}
+  group: jpegsnoop-stable-release-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    if: github.ref == 'refs/heads/main' && github.repository == 'matedwq/JPEGSnoop'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+  verify:
+    if: ${{ github.repository == 'matedwq/JPEGSnoop' && github.ref == 'refs/heads/main' }}
+    runs-on: [self-hosted, Linux, X64, jpegsnoop-release]
+    timeout-minutes: 110
     permissions:
-      contents: write
+      contents: read
       actions: write
+    outputs:
+      validation_run: ${{ steps.validation.outputs.run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Confirm main branch and explicit publication intent
+        env:
+          RELEASE_MODE: ${{ inputs.operation }}
+          RELEASE_CONFIRM: ${{ inputs.confirmation }}
+        run: |
+          if [ "$RELEASE_MODE" = "publish" ] && [ "$RELEASE_CONFIRM" != "PUBLISH v1.8.6.6" ]; then
+            echo "::error::Publication requires exact confirmation: PUBLISH v1.8.6.6"
+            exit 1
+          fi
+          echo "Mode: $RELEASE_MODE; no GitHub Release changes will be made during verification."
+
+      - name: Check out exact source commit
+        uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
-      - name: Require successful validation of this exact commit
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check local verification dependencies
+        run: |
+          python3 --version
+          git --version
+
+      - name: Require a successful Windows CI validation of this exact commit
         id: validation
         uses: actions/github-script@v7
         with:
           script: |
-            const repo={owner:context.repo.owner,repo:context.repo.repo};
-            const started=Date.now(); let dispatched=false;
-            while(Date.now()-started<45*60*1000) {
-              const {data}=await github.rest.actions.listWorkflowRuns({...repo,workflow_id:'windows-ci.yml',head_sha:context.sha,per_page:100});
-              const runs=data.workflow_runs.filter(r=>r.head_sha===context.sha && r.head_repository?.full_name===process.env.GITHUB_REPOSITORY);
-              const success=runs.find(r=>r.status==='completed' && r.conclusion==='success');
-              if(success) { core.setOutput('run_id',String(success.id)); core.info(`Validated commit ${context.sha} in run ${success.id}`); return; }
-              const active=runs.some(r=>r.status!=='completed');
-              if(!active && !dispatched) {
-                await github.rest.actions.createWorkflowDispatch({...repo,workflow_id:'windows-ci.yml',ref:'main'});
-                dispatched=true;core.info('Started exact-commit Windows validation.');
-              } else if(!active && dispatched && runs.some(r=>Date.parse(r.created_at)>=started && r.conclusion==='failure')) {
-                throw new Error('Windows validation failed; release was not published.');
+            const repo = {owner:context.repo.owner,repo:context.repo.repo};
+            const started = Date.now();
+            let dispatched = false;
+            while (Date.now()-started < 90*60*1000) {
+              const {data} = await github.rest.actions.listWorkflowRuns({
+                ...repo,workflow_id:'windows-ci.yml',head_sha:context.sha,per_page:100
+              });
+              const runs = data.workflow_runs.filter(r =>
+                r.head_sha===context.sha &&
+                r.head_repository?.full_name===process.env.GITHUB_REPOSITORY);
+              const success = runs.find(r=>r.status==='completed' && r.conclusion==='success');
+              if (success) {
+                core.setOutput('run_id',String(success.id));
+                core.info('Exact-commit Windows CI passed: '+success.id);
+                return;
               }
-              core.info('Waiting for exact-commit Windows validation.');
+              const active = runs.some(r=>r.status!=='completed');
+              if (!active && !dispatched) {
+                await github.rest.actions.createWorkflowDispatch({...repo,workflow_id:'windows-ci.yml',ref:'main'});
+                dispatched = true;
+                core.info('Started exact-commit Windows CI on self-hosted runner.');
+              } else if (!active && dispatched && runs.some(r =>
+                Date.parse(r.created_at)>=started && r.conclusion==='failure')) {
+                throw new Error('Windows CI failed; release verification aborted.');
+              }
               await new Promise(resolve=>setTimeout(resolve,15000));
             }
-            throw new Error('Windows validation did not complete before the publication timeout.');
-      - name: Download tested executable and exact source
+            throw new Error('Exact-commit Windows CI was not successful before the timeout.');
+
+      - name: Download exact tested x64 package
         uses: actions/download-artifact@v4
         with:
           name: JPEGsnoopModern-1.8.6.6-x64
           path: package
           github-token: ${{ github.token }}
           run-id: ${{ steps.validation.outputs.run_id }}
+
       - name: Download matching debug symbols
         uses: actions/download-artifact@v4
         with:
@@ -61,21 +106,58 @@ jobs:
           path: symbols
           github-token: ${{ github.token }}
           run-id: ${{ steps.validation.outputs.run_id }}
-      - name: Verify stable binary, sources, checksums and symbols
+
+      - name: Verify binary, source commit, checksums, and PDB
         env:
           VALIDATION_RUN: ${{ steps.validation.outputs.run_id }}
         run: python3 .github/scripts/verify-stable-package.py
-      - name: Publish complete verified release
+
+      - name: Save verified release preview and proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: JPEGSnoop-1.8.6.6-release-verification
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            release-proof.json
+            release-assets/
+
+  publish:
+    if: ${{ github.repository == 'matedwq/JPEGSnoop' && github.ref == 'refs/heads/main' && inputs.operation == 'publish' && inputs.confirmation == 'PUBLISH v1.8.6.6' }}
+    needs: verify
+    runs-on: [self-hosted, Linux, X64, jpegsnoop-release]
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Check out exact source commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download verified release proof and assets
+        uses: actions/download-artifact@v4
+        with:
+          name: JPEGSnoop-1.8.6.6-release-verification
+          path: .
+
+      - name: Publish only a not-yet-published version
         id: release
         uses: actions/github-script@v7
+        env:
+          RELEASE_MODE: publish
+          RELEASE_CONFIRM: ${{ inputs.confirmation }}
         with:
           script: |
             await require('./.github/scripts/publish-stable.js')({github,context,core});
-      - name: Retain publication evidence
+
+      - name: Save publication evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.6-publication-proof
+          name: JPEGSnoop-1.8.6.6-publication-proof
           if-no-files-found: warn
           retention-days: 90
           path: |
