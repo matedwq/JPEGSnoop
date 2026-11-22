@@ -13,6 +13,8 @@ jobs:
   regression:
     runs-on: [self-hosted, Windows, X64, jpegsnoop]
     timeout-minutes: 120
+    env:
+      PSExecutionPolicyPreference: Bypass
     defaults:
       run:
         shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
