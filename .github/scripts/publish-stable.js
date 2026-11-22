@@ -4,6 +4,8 @@ const crypto = require('crypto');
 module.exports = async ({github,context,core}) => {
   const repository={owner:context.repo.owner,repo:context.repo.repo};
   const proof=JSON.parse(fs.readFileSync('release-proof.json','utf8'));
+  if(process.env.RELEASE_MODE!=='publish' || process.env.RELEASE_CONFIRM!=='PUBLISH v'+proof.version)
+    throw new Error('Publication requires an explicit matching workflow confirmation');
   if(proof.commit!==context.sha || proof.version!=='1.8.6.6')throw new Error('Publication proof mismatch');
   const {data:main}=await github.rest.git.getRef({...repository,ref:'heads/main'});
   if(main.object.sha!==context.sha)throw new Error('Main moved during validation; publication stopped');
@@ -11,12 +13,12 @@ module.exports = async ({github,context,core}) => {
   let release;
   try {release=(await github.rest.repos.getReleaseByTag({...repository,tag})).data;}
   catch(error) {if(error.status!==404)throw error;}
-  if(release && !release.draft) {
+  if(release && !release.draft)
+    throw new Error('Release '+tag+' is already published. Refusing to change its assets or tag; bump the version first.');
+  if(release && release.draft) {
     const {data:ref}=await github.rest.git.getRef({...repository,ref:'tags/'+tag});
-    if(ref.object.sha!==context.sha) {
-      core.notice('This version already has a published release. Bump the version to publish another build.');
-      return;
-    }
+    if(ref.object.sha!==context.sha)
+      throw new Error('Draft release tag points to a different commit; refusing to publish.');
   }
   if(!release) {
     release=(await github.rest.repos.createRelease({...repository,tag_name:tag,
