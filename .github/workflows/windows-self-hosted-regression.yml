@@ -32,17 +32,14 @@ jobs:
           path: _baseline_b13_source
           persist-credentials: false
 
-      - name: Install Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install test image generator
+      - name: Verify preinstalled Python 3.12 and Pillow 11.3.0
         run: |
-          python --version
-          if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 is not available' }
-          python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
-          if ($LASTEXITCODE -ne 0) { throw 'Installing Pillow failed' }
+          $python = 'C:\Python312\python.exe'
+          if (-not (Test-Path -LiteralPath $python)) { throw 'Python 3.12 missing at C:\Python312' }
+          & $python -c "import sys; from PIL import Image; assert sys.version_info[:2] == (3, 12), sys.version; assert Image.__version__ == '11.3.0', Image.__version__; print(sys.version); print('Pillow:', Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 / Pillow 11.3.0 validation failed' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312'
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312\Scripts'
 
       - name: Build MSVC x64 and run frozen b13 regressions
         run: |
@@ -57,6 +54,7 @@ jobs:
             'if errorlevel 1 exit /b 1',
             'where msbuild',
             'if errorlevel 1 exit /b 1',
+            'set "PATH=C:\Python312;C:\Python312\Scripts;%PATH%"',
             'where python',
             'if errorlevel 1 exit /b 1',
             'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%GITHUB_WORKSPACE%\Restore_WebP.ps1"',
