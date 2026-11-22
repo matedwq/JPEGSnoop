@@ -13,15 +13,19 @@ permissions:
 
 jobs:
   portable-and-mfc:
-    runs-on: windows-2022
-    timeout-minutes: 40
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, Windows, X64, jpegsnoop]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Save branch history before release maintenance
         if: github.event_name == 'push'
-        shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path _history_backup | Out-Null
           git bundle create _history_backup/JPEGSnoop-before-1.8.6.6.bundle --all
@@ -49,27 +53,37 @@ jobs:
           if-no-files-found: error
           path: _history_backup/
       - name: Check out field-tested b13 reference
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           ref: bbb4617f70bcc592c1741e64903514d000f36b09
           path: _baseline_b13_source
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+          persist-credentials: false
+      - name: Verify preinstalled Python 3.12 and Pillow 11.3.0
+        run: |
+          $python = 'C:\Python312\python.exe'
+          if (-not (Test-Path -LiteralPath $python)) { throw 'Python 3.12 missing at C:\Python312' }
+          & $python -c "import sys; from PIL import Image; assert sys.version_info[:2] == (3, 12), sys.version; assert Image.__version__ == '11.3.0', Image.__version__; print(sys.version); print('Pillow:', Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 / Pillow 11.3.0 validation failed' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312'
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312\Scripts'
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+          vsversion: '2022'
+      - name: Verify MSVC, MSBuild and Python PATH
+        run: |
+          & cl.exe /Bv
+          if ($LASTEXITCODE -ne 0) { throw 'MSVC compiler not available in workflow environment' }
+          & msbuild.exe -version -nologo
+          if ($LASTEXITCODE -ne 0) { throw 'MSBuild not available in workflow environment' }
+          & python.exe -c "from PIL import Image; print(Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python not available in workflow environment' }
       - name: Restore static WebP libraries
-        shell: pwsh
         run: |
           ./Restore_WebP.ps1
           ./_baseline_b13_source/Restore_WebP.ps1
-      - name: Install independent image generator
-        shell: pwsh
-        run: python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
       - name: Build JPEGsnoop 1.8.6.6 Release x64
         id: build_mfc
-        shell: pwsh
         run: |
           ./Build_1.8.6.6.ps1 -SkipTests
           if ($LASTEXITCODE -ne 0) { throw 'MFC build failed' }
@@ -83,21 +97,16 @@ jobs:
           if-no-files-found: error
           path: x64/Release/JPEGsnoop-1.8.6.6.pdb
       - name: Test portable carvers against frozen b13
-        shell: pwsh
         run: ./tests/Run_Windows_Regression.ps1 -BaselineSourceRoot ./_baseline_b13_source
       - name: Verify duplicate-preserving output comparator
-        shell: pwsh
         run: ./tests/RegressionComparatorSmoke.ps1
       - name: Test actual MFC Batch against frozen b13
-        shell: pwsh
         run: ./tests/Run_Windows_Native_Batch.ps1 -BaselineSourceRoot ./_baseline_b13_source
       - name: Require exact b13 originals and repairs with one and two workers
-        shell: pwsh
         run: |
           python tests/LegacyBatchPixelParity.py --reference-exe _native_batch_test/reference/out/NativeBatchHarness.exe --candidate-exe _native_batch_test/candidate/out/NativeBatchHarness.exe --report _native_batch_test/legacy_pixel_parity_b13.json --work-dir _native_batch_test/b13_parity --reference-pixels-off --bounded-fixture
           if ($LASTEXITCODE -ne 0) { throw 'Frozen-b13 exact output parity failed' }
       - name: Verify video Batch, independent ranges, part joining and capture About
-        shell: pwsh
         run: |
           python tests/WindowsVideoBatchRegression.py --exe _native_batch_test/candidate/out/NativeBatchHarness.exe --work-dir _native_batch_test/video --report _test_bin/video_native.json
           if ($LASTEXITCODE -ne 0) { throw 'Video/native UI regression failed' }
@@ -116,7 +125,6 @@ jobs:
             _native_batch_test/results_*/**/native_status.txt
             _native_batch_test/b13_parity/**/native_status.txt
       - name: Package matching stable executable and source
-        shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
           Copy-Item x64/Release/JPEGsnoop-1.8.6.6.exe package/
