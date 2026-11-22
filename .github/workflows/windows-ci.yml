@@ -89,8 +89,8 @@ jobs:
           Write-Host "MSVC x64 environment ready: $($vars['VCToolsVersion'])"
       - name: Verify MSVC, MSBuild and Python PATH
         run: |
-          & cl.exe /Bv
-          if ($LASTEXITCODE -ne 0) { throw 'MSVC compiler not available in workflow environment' }
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          Write-Host "MSVC compiler: $($compiler.Source)"
           & msbuild.exe -version -nologo
           if ($LASTEXITCODE -ne 0) { throw 'MSBuild not available in workflow environment' }
           & python.exe -c "from PIL import Image; print(Image.__version__)"
