@@ -59,6 +59,12 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: arm64
+      - name: Check out exact previous stable release source
+        uses: actions/checkout@v4
+        with:
+          ref: 49943ad2e939e07ef3d8dee9a01ab5e3c2bc9c79
+          path: _previous_stable
+          persist-credentials: false
       - name: Build native JPEGsnoop and test harness
         shell: pwsh
         run: |
@@ -80,6 +86,24 @@ jobs:
           ./tests/Run_Windows_Regression.ps1 -Platform ARM64
           python tests/WindowsVideoBatchRegression.py --exe _arm64_test/native/out/NativeBatchHarness.exe --work-dir _arm64_test/video --report _test_bin/video_native_arm64.json
           if ($LASTEXITCODE -ne 0) { throw 'ARM64 video or dialog regression failed' }
+      - name: Same-host stable-to-candidate performance and EXE size comparison
+        shell: pwsh
+        run: |
+          ./_previous_stable/Build_1.8.6.6.ps1 -Platform ARM64 -SkipTests
+          if ($LASTEXITCODE -ne 0) { throw 'Previous stable build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root _previous_stable --build-dir _previous_harness --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Previous stable harness generation failed' }
+          msbuild _previous_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Previous stable harness build failed' }
+          python tests/StablePerformanceComparison.py --arch ARM64 --reference-exe _previous_harness/out/NativeBatchHarness.exe --candidate-exe _arm64_test/native/out/NativeBatchHarness.exe --reference-product _previous_stable/ARM64/Release/JPEGsnoop-1.8.6.6-ARM64.exe --candidate-product ARM64/Release/JPEGsnoop-1.8.6.7-ARM64.exe --root "_stable_benchmark_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _test_bin/stable_performance_ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Stable comparison or byte parity failed' }
+      - name: Retain stable performance comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stable-performance-ARM64
+          path: _test_bin/stable_performance_ARM64.json
+          if-no-files-found: warn
       - name: Package ARM64 EXE and matching source
         shell: pwsh
         run: |

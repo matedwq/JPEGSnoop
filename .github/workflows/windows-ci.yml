@@ -58,6 +58,12 @@ jobs:
           ref: bbb4617f70bcc592c1741e64903514d000f36b09
           path: _baseline_b13_source
           persist-credentials: false
+      - name: Check out exact previous stable release source
+        uses: actions/checkout@v4
+        with:
+          ref: 1ff444ebd59c8b6cb2e00d54da660bd05002bec5
+          path: _previous_stable
+          persist-credentials: false
       - name: Verify preinstalled Python 3.12 and Pillow 11.3.0
         run: |
           $python = 'C:\Python312\python.exe'
@@ -141,6 +147,24 @@ jobs:
             _native_batch_test/video/**/native_status.txt
             _native_batch_test/results_*/**/native_status.txt
             _native_batch_test/b13_parity/**/native_status.txt
+      - name: Same-host stable-to-candidate performance and EXE size comparison
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        run: |
+          ./_previous_stable/Build_1.8.6.6.ps1 -SkipTests
+          if ($LASTEXITCODE -ne 0) { throw 'Previous stable build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root _previous_stable --build-dir _previous_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Previous stable harness generation failed' }
+          msbuild _previous_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Previous stable harness build failed' }
+          python tests/StablePerformanceComparison.py --arch x64 --reference-exe _previous_harness/out/NativeBatchHarness.exe --candidate-exe _native_batch_test/candidate/out/NativeBatchHarness.exe --reference-product _previous_stable/x64/Release/JPEGsnoop-1.8.6.6.exe --candidate-product x64/Release/JPEGsnoop-1.8.6.7.exe --root "_stable_benchmark_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _test_bin/stable_performance_x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Stable comparison or byte parity failed' }
+      - name: Retain stable performance comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stable-performance-x64
+          path: _test_bin/stable_performance_x64.json
+          if-no-files-found: warn
       - name: Package matching stable executable and source
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
