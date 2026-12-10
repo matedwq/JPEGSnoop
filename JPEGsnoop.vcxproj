@@ -279,25 +279,43 @@
     </ResourceCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="source\AboutDlg.cpp" />
+    <ClCompile Include="source\AboutDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\BatchDlg.cpp" />
     <ClCompile Include="source\CntrItem.cpp" />
-    <ClCompile Include="source\DbManageDlg.cpp" />
+    <ClCompile Include="source\DbManageDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\DbSigs.cpp" />
-    <ClCompile Include="source\DbSubmitDlg.cpp" />
-    <ClCompile Include="source\DecodeDetailDlg.cpp" />
+    <ClCompile Include="source\DbSubmitDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
+    <ClCompile Include="source\DecodeDetailDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\DecodeDicom.cpp" />
     <ClCompile Include="source\DecodeDicomTags.cpp" />
     <ClCompile Include="source\DecodePs.cpp" />
     <ClCompile Include="source\Dib.cpp" />
     <ClCompile Include="source\DocLog.cpp" />
-    <ClCompile Include="source\ExportDlg.cpp" />
-    <ClCompile Include="source\ExportTiffDlg.cpp" />
-    <ClCompile Include="source\FormatSelectDlg.cpp" />
+    <ClCompile Include="source\ExportDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
+    <ClCompile Include="source\ExportTiffDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
+    <ClCompile Include="source\FormatSelectDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\FileTiff.cpp" />
-    <ClCompile Include="source\FolderDlg.cpp" />
+    <ClCompile Include="source\FolderDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\General.cpp" />
-    <ClCompile Include="source\HyperlinkStatic.cpp" />
+    <ClCompile Include="source\HyperlinkStatic.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\ImgDecode.cpp" />
     <ClCompile Include="source\JpegCarver.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -327,7 +345,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="source\VideoRecovery.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="source\VideoRangeDlg.cpp" />
+    <ClCompile Include="source\VideoRangeDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\ExtraImageRecovery.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -351,21 +371,37 @@
     <ClCompile Include="source\JPEGsnoopDoc.cpp" />
     <ClCompile Include="source\JPEGsnoopView.cpp" />
     <ClCompile Include="source\JPEGsnoopViewImg.cpp" />
-    <ClCompile Include="source\LookupDlg.cpp" />
+    <ClCompile Include="source\LookupDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\MainFrm.cpp" />
     <ClCompile Include="source\Md5.cpp" />
-    <ClCompile Include="source\ModelessDlg.cpp" />
-    <ClCompile Include="source\NoteDlg.cpp" />
-    <ClCompile Include="source\OffsetDlg.cpp" />
-    <ClCompile Include="source\OverlayBufDlg.cpp" />
+    <ClCompile Include="source\ModelessDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
+    <ClCompile Include="source\NoteDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
+    <ClCompile Include="source\OffsetDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
+    <ClCompile Include="source\OverlayBufDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\Registry.cpp" />
-    <ClCompile Include="source\SettingsDlg.cpp" />
+    <ClCompile Include="source\SettingsDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\SnoopConfig.cpp" />
     <ClCompile Include="source\stdafx.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="source\TermsDlg.cpp" />
-    <ClCompile Include="source\UpdateAvailDlg.cpp" />
+    <ClCompile Include="source\TermsDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
+    <ClCompile Include="source\UpdateAvailDlg.cpp">
+      <Optimization Condition="'$(Configuration)'=='Release' And ('$(Platform)'=='x64' Or '$(Platform)'=='ARM64')">MinSpace</Optimization>
+    </ClCompile>
     <ClCompile Include="source\UrlString.cpp" />
     <ClCompile Include="source\WindowBuf.cpp" />
   </ItemGroup>

@@ -1,7 +1,7 @@
-name: 1.8.6.8 R3.1 compact signature table qualification
+name: 1.8.6.8 R3.3 cold UI machine-code optimization
 on:
   push:
-    branches: ['research/1.8.6.8-signature-table']
+    branches: ['research/1.8.6.8-machine-code']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 67975e14367c68f07110b9819e2317024cc5e03c
+          ref: 8780f4e193e8740b9d2deb326f3eec4afa5b4309
           path: _sig_reference
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -89,6 +89,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Reference harness failed' }
           python tests/SignatureTableParity.py --reference _sig_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/signature-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'Signature content or performance requires review' }
+          Push-Location _sig_reference
+          try { ./Build_1.8.6.8.ps1 -Platform x64 -SkipTests } finally { Pop-Location }
+          python tests/ColdCodeAudit.py --reference "_sig_reference/x64/Release/JPEGsnoop-1.8.6.8.exe" --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/cold-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Cold UI size audit requires review' }
+          python tests/StablePerformanceComparison.py --arch x64 --reference-exe _sig_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --reference-product "_sig_reference/x64/Release/JPEGsnoop-1.8.6.8.exe" --candidate-product "x64/Release/JPEGsnoop-1.8.6.8.exe" --root "_cold_benchmark_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/performance-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction parity failed' }
+          $performance = Get-Content _size_report/performance-x64.json -Raw | ConvertFrom-Json
+          if ($performance.status -ne 'PASS') { throw 'Performance requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -104,7 +112,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 67975e14367c68f07110b9819e2317024cc5e03c
+          ref: 8780f4e193e8740b9d2deb326f3eec4afa5b4309
           path: _sig_reference
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -149,6 +157,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Reference harness failed' }
           python tests/SignatureTableParity.py --reference _sig_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/signature-ARM64.json
           if ($LASTEXITCODE -ne 0) { throw 'Signature content or performance requires review' }
+          Push-Location _sig_reference
+          try { ./Build_1.8.6.8.ps1 -Platform ARM64 -SkipTests } finally { Pop-Location }
+          python tests/ColdCodeAudit.py --reference "_sig_reference/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/cold-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Cold UI size audit requires review' }
+          python tests/StablePerformanceComparison.py --arch ARM64 --reference-exe _sig_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --reference-product "_sig_reference/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --candidate-product "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --root "_cold_benchmark_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/performance-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction parity failed' }
+          $performance = Get-Content _size_report/performance-ARM64.json -Raw | ConvertFrom-Json
+          if ($performance.status -ne 'PASS') { throw 'Performance requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

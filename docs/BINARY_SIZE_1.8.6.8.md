@@ -6,3 +6,7 @@ Original: 3348 rows including sentinel, 8 pointers per row, 5969 unique string l
 
 
 R3.1 initial run 48574029058: build failed on both architectures, because replacing strCSig before strCSigRot left two invalid fields[3]]Rot tokens. R3.1a corrects both to field 4 and verifies the mapping of all eight GetDBEntry fields. R2.1 run 48573551116 passed on both architectures: pixel/mask/render equivalence, unchanged toolbar, and 8192-byte PE saving per architecture. R2.1 sizes AMD64 5780480, ARM64 6432768. R3 remains independent until qualified.
+
+
+## R3.3 — cold UI code size experiment
+Independent branch based on qualified R3.1a 8780f4e193e8740b9d2deb326f3eec4afa5b4309. Only 18 dialog/UI translation units use /O1 MinSpace for AMD64 and ARM64 Release. All extraction, JPEG decoders, AVX2, repair, batch supervision, image/video parsing, buffers, configuration and database code retain original optimization settings. No global /Os, /GL or executable packing. Compare exact same source with old settings on same runner; qualify native dialogs, complete GPL, signature table and four extraction benchmark cases with exact output manifests. Reject unless final size and virtual .text decrease and median case ratios <=1.05. Short benchmark REVIEW requires longer follow-up; no production promotion. R3.2b Unicode fix remains separately qualified before integration.
