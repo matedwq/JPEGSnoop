@@ -1,0 +1,136 @@
+name: Deep extraction regression audit
+on:
+  push:
+    branches: ['research/1.8.6.7-extraction-regression']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  amd64:
+    runs-on: [self-hosted, Windows, X64, jpegsnoop]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1ff444ebd59c8b6cb2e00d54da660bd05002bec5
+          path: _audit_reference
+          persist-credentials: false
+      - name: Verify preinstalled Python 3.12 and Pillow 11.3.0
+        run: |
+          $python = 'C:\Python312\python.exe'
+          if (-not (Test-Path -LiteralPath $python)) { throw 'Python 3.12 missing at C:\Python312' }
+          & $python -c "import sys; from PIL import Image; assert sys.version_info[:2] == (3, 12), sys.version; assert Image.__version__ == '11.3.0', Image.__version__; print(sys.version); print('Pillow:', Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 / Pillow 11.3.0 validation failed' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312'
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312\Scripts'
+      - name: Initialize MSVC 2022 from C:\BuildTools2022
+        run: |
+          $vs = 'C:\BuildTools2022\Common7\Tools\VsDevCmd.bat'
+          if (-not (Test-Path -LiteralPath $vs)) { throw "Missing VS developer tools: $vs" }
+          $cmd = Join-Path $env:RUNNER_TEMP 'export-msvc-environment.cmd'
+          Set-Content -LiteralPath $cmd -Encoding ASCII -Value @('@echo off', 'call "C:\BuildTools2022\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul', 'if errorlevel 1 exit /b 1', 'set')
+          $dump = & $cmd
+          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd failed: $LASTEXITCODE" }
+          $vars = @{}
+          foreach ($line in $dump) {
+            if ($line -match '^([^=]+)=(.*)$') { $vars[$matches[1]] = $matches[2] }
+          }
+          if (-not $vars.ContainsKey('VCToolsVersion') -or -not $vars.ContainsKey('PATH')) { throw 'Incomplete MSVC environment' }
+          $keys = @('PATH','INCLUDE','LIB','LIBPATH','VSINSTALLDIR','VCINSTALLDIR','VCToolsInstallDir','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion','VisualStudioVersion','VSCMD_ARG_TGT_ARCH','VSCMD_ARG_HOST_ARCH','VSCMD_VER','FrameworkDir','FrameworkVersion','FrameworkDIR64','FrameworkVersion64','WindowsLibPath','ExtensionSdkDir','Platform','PreferredToolArchitecture','NETFXSDKDir')
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          foreach ($key in $keys) {
+            if ($vars.ContainsKey($key)) {
+              [IO.File]::AppendAllText($env:GITHUB_ENV, "${key}=$($vars[$key])`n", $utf8)
+            }
+          }
+          Write-Host "MSVC x64 environment ready: $($vars['VCToolsVersion'])"
+      - name: Verify MSVC, MSBuild and Python PATH
+        run: |
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          Write-Host "MSVC compiler: $($compiler.Source)"
+          & msbuild.exe -version -nologo
+          if ($LASTEXITCODE -ne 0) { throw 'MSBuild not available in workflow environment' }
+          & python.exe -c "from PIL import Image; print(Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python not available in workflow environment' }
+      - name: Build frozen stable and candidate native MFC harnesses
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        run: |
+          ./Restore_WebP.ps1 -Platform x64
+          ./_audit_reference/Restore_WebP.ps1 
+          python tests/Generate_Windows_Native_Batch.py --source-root _audit_reference --build-dir _audit_old --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
+          msbuild _audit_old/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _audit_new --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
+          msbuild _audit_new/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+      - name: Ground truth and stable extraction comparison
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        run: |
+          python tests/DeepExtractionAudit.py --reference-exe _audit_old/out/NativeBatchHarness.exe --candidate-exe _audit_new/out/NativeBatchHarness.exe --root "_audit_cases_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _audit_report/extraction-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction audit found differential results' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: extraction-audit-x64
+          path: _audit_report/
+          if-no-files-found: warn
+          retention-days: 30
+
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 49943ad2e939e07ef3d8dee9a01ab5e3c2bc9c79
+          path: _audit_reference
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Prepare native ARM64 test host
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'Native ARM64 required' }
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Test dependencies failed' }
+      - name: Build frozen stable and candidate native MFC harnesses
+        shell: pwsh
+        run: |
+          ./Restore_WebP.ps1 -Platform ARM64
+          ./_audit_reference/Restore_WebP.ps1 -Platform ARM64
+          python tests/Generate_Windows_Native_Batch.py --source-root _audit_reference --build-dir _audit_old --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
+          msbuild _audit_old/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _audit_new --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
+          msbuild _audit_new/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+      - name: Ground truth and stable extraction comparison
+        shell: pwsh
+        run: |
+          python tests/DeepExtractionAudit.py --reference-exe _audit_old/out/NativeBatchHarness.exe --candidate-exe _audit_new/out/NativeBatchHarness.exe --root "_audit_cases_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _audit_report/extraction-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction audit found differential results' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: extraction-audit-ARM64
+          path: _audit_report/
+          if-no-files-found: warn
+          retention-days: 30
