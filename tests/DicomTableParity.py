@@ -46,6 +46,7 @@ def main():
         else:
             assert x==y,(x,y)
     execute(a.candidate,'--dicom-missing','unused')
+    assert hashlib.sha256(candidate.read_bytes()).hexdigest()=='000e8ebace93d54a759c42aa82c5737f79d773129e22ed798c1825f44489934c', 'Cross-architecture DICOM digest mismatch'
     samples={'reference':[],'candidate':[]}
     for block in range(7):
         for name in ('reference','candidate') if block%2==0 else ('candidate','reference'):

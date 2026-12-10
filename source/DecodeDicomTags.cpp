@@ -28,6 +28,10 @@
 
 
 // File Meta Elements
+static constexpr TCHAR kDicomExposureMicroAs[] = {0x0045,0x0078,0x0070,0x006f,0x0073,0x0075,0x0072,0x0065,0x0020,0x0069,0x006e,0x0020,0x00b5,0x0041,0x0073,0};
+static constexpr TCHAR kDicomExposureMicroS[] = {0x0045,0x0078,0x0070,0x006f,0x0073,0x0075,0x0072,0x0065,0x0020,0x0054,0x0069,0x006d,0x0065,0x0020,0x0069,0x006e,0x0020,0x00b5,0x0053,0};
+static constexpr TCHAR kDicomCurrentMicroA[] = {0x0058,0x002d,0x0052,0x0061,0x0079,0x0020,0x0054,0x0075,0x0062,0x0065,0x0020,0x0043,0x0075,0x0072,0x0072,0x0065,0x006e,0x0074,0x0020,0x0069,0x006e,0x0020,0x00b5,0x0041,0};
+
 const tsDicomTag asDicomTags[] =
 {
 // Part 10, Section 7.1
@@ -590,7 +594,7 @@ const tsDicomTag asDicomTags[] =
 { 0x0018,0x1150,DICOM_T_UNK,   _T("Exposure Time") },
 { 0x0018,0x1151,DICOM_T_UNK,   _T("X-Ray Tube Current") },
 { 0x0018,0x1152,DICOM_T_UNK,   _T("Exposure") },
-{ 0x0018,0x1153,DICOM_T_UNK,   _T("Exposure in \u00B5As") },
+{ 0x0018,0x1153,DICOM_T_UNK,   kDicomExposureMicroAs },
 { 0x0018,0x1154,DICOM_T_UNK,   _T("Average Pulse Width") },
 { 0x0018,0x1155,DICOM_T_UNK,   _T("Radiation Setting") },
 { 0x0018,0x1156,DICOM_T_UNK,   _T("Rectification Type") },
@@ -811,8 +815,8 @@ const tsDicomTag asDicomTags[] =
 { 0x0018,0x7062,DICOM_T_UNK,   _T("Exposure Control Mode Description") },
 { 0x0018,0x7064,DICOM_T_UNK,   _T("Exposure Status") },
 { 0x0018,0x7065,DICOM_T_UNK,   _T("Phototimer Setting") },
-{ 0x0018,0x8150,DICOM_T_UNK,   _T("Exposure Time in \u00B5S") },
-{ 0x0018,0x8151,DICOM_T_UNK,   _T("X-Ray Tube Current in \u00B5A") },
+{ 0x0018,0x8150,DICOM_T_UNK,   kDicomExposureMicroS },
+{ 0x0018,0x8151,DICOM_T_UNK,   kDicomCurrentMicroA },
 { 0x0018,0x9004,DICOM_T_UNK,   _T("Content Qualification") },
 { 0x0018,0x9005,DICOM_T_UNK,   _T("Pulse Sequence Name") },
 { 0x0018,0x9006,DICOM_T_UNK,   _T("MR Imaging Modifier Sequence") },

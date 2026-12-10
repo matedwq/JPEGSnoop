@@ -1,4 +1,4 @@
-name: 1.8.6.8 R3.2a indexed DICOM lookup and Unicode parity
+name: 1.8.6.8 R3.2b explicit UTF-16 code units and cross-architecture parity
 on:
   push:
     branches: ['research/1.8.6.8-dicom-constants']
