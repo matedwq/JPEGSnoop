@@ -1,0 +1,190 @@
+name: Clean source qualification and AMD64 long timing
+on:
+  push:
+    branches: ['research/1.8.6.7-clean-qualification']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  amd64:
+    runs-on: [self-hosted, Windows, X64, jpegsnoop]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: f5a9e2e2865e85ceb165f030fea8d543be4ed613
+          path: _clean
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1ff444ebd59c8b6cb2e00d54da660bd05002bec5
+          path: _stable
+          persist-credentials: false
+      - name: Verify preinstalled Python 3.12 and Pillow 11.3.0
+        run: |
+          $python = 'C:\Python312\python.exe'
+          if (-not (Test-Path -LiteralPath $python)) { throw 'Python 3.12 missing at C:\Python312' }
+          & $python -c "import sys; from PIL import Image; assert sys.version_info[:2] == (3, 12), sys.version; assert Image.__version__ == '11.3.0', Image.__version__; print(sys.version); print('Pillow:', Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 / Pillow 11.3.0 validation failed' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312'
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312\Scripts'
+      - name: Initialize MSVC 2022 from C:\BuildTools2022
+        run: |
+          $vs = 'C:\BuildTools2022\Common7\Tools\VsDevCmd.bat'
+          if (-not (Test-Path -LiteralPath $vs)) { throw "Missing VS developer tools: $vs" }
+          $cmd = Join-Path $env:RUNNER_TEMP 'export-msvc-environment.cmd'
+          Set-Content -LiteralPath $cmd -Encoding ASCII -Value @('@echo off', 'call "C:\BuildTools2022\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul', 'if errorlevel 1 exit /b 1', 'set')
+          $dump = & $cmd
+          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd failed: $LASTEXITCODE" }
+          $vars = @{}
+          foreach ($line in $dump) {
+            if ($line -match '^([^=]+)=(.*)$') { $vars[$matches[1]] = $matches[2] }
+          }
+          if (-not $vars.ContainsKey('VCToolsVersion') -or -not $vars.ContainsKey('PATH')) { throw 'Incomplete MSVC environment' }
+          $keys = @('PATH','INCLUDE','LIB','LIBPATH','VSINSTALLDIR','VCINSTALLDIR','VCToolsInstallDir','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion','VisualStudioVersion','VSCMD_ARG_TGT_ARCH','VSCMD_ARG_HOST_ARCH','VSCMD_VER','FrameworkDir','FrameworkVersion','FrameworkDIR64','FrameworkVersion64','WindowsLibPath','ExtensionSdkDir','Platform','PreferredToolArchitecture','NETFXSDKDir')
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          foreach ($key in $keys) {
+            if ($vars.ContainsKey($key)) {
+              [IO.File]::AppendAllText($env:GITHUB_ENV, "${key}=$($vars[$key])`n", $utf8)
+            }
+          }
+          Write-Host "MSVC x64 environment ready: $($vars['VCToolsVersion'])"
+      - name: Verify MSVC, MSBuild and Python PATH
+        run: |
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          Write-Host "MSVC compiler: $($compiler.Source)"
+          & msbuild.exe -version -nologo
+          if ($LASTEXITCODE -ne 0) { throw 'MSBuild not available in workflow environment' }
+          & python.exe -c "from PIL import Image; print(Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python not available in workflow environment' }
+      - name: Verify clean tree and build production executable
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        run: |
+          if ((git -C _clean rev-parse HEAD) -ne 'f5a9e2e2865e85ceb165f030fea8d543be4ed613') { throw 'Incorrect clean candidate' }
+          $root = (Get-Location).Path
+          try {
+            ./_clean/Build_1.8.6.7.ps1 -Platform x64
+            if ($LASTEXITCODE -ne 0) { throw 'Clean production build failed' }
+          } finally { Set-Location -LiteralPath $root }
+          python tests/Generate_Windows_Native_Batch.py --source-root _clean --build-dir _clean_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Clean harness generation failed' }
+          msbuild _clean_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Clean harness build failed' }
+      - name: Verify actual video extraction, joining and About dialogs
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        run: |
+          New-Item -ItemType Directory -Force _clean_report | Out-Null
+          python tests/WindowsVideoBatchRegression.py --exe _clean_harness/out/NativeBatchHarness.exe --work-dir "_clean_video_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _clean_report/video-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Clean video/dialog validation failed' }
+      - name: Build exact stable reference harness
+        run: |
+          ./_stable/Restore_WebP.ps1
+          python tests/Generate_Windows_Native_Batch.py --source-root _stable --build-dir _stable_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Reference generation failed' }
+          msbuild _stable_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
+      - name: Long balanced two-worker JPEG comparison
+        run: |
+          python tests/AMD64ParallelTimingR22.py --reference _stable_harness/out/NativeBatchHarness.exe --candidate _clean_harness/out/NativeBatchHarness.exe --root "_r22_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _clean_report/parallel-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Timing or parity gate failed' }
+      - name: Package exact clean source and verified portable executable
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        run: |
+          $name = 'JPEGsnoop-1.8.6.7-x64'
+          $sourceExe = '_clean/x64/Release/JPEGsnoop-1.8.6.7.exe'
+          if ((Get-Item $sourceExe).VersionInfo.FileVersion -ne '1.8.6.7') { throw 'Wrong version' }
+          New-Item -ItemType Directory -Force _clean_assets | Out-Null
+          Copy-Item $sourceExe "_clean_assets/$name.exe"
+          $archive = Join-Path (Get-Location).Path '_clean_assets/JPEGsnoop-1.8.6.7-source.zip'
+          git -C _clean -c core.autocrlf=false archive --format=zip "--output=$archive" HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Clean source archive failed' }
+          Get-ChildItem _clean_assets -File | Where-Object Name -ne SHA256SUMS.txt | ForEach-Object { "$((Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content -Encoding ascii _clean_assets/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clean-release-x64
+          path: _clean_assets/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clean-qualification-x64
+          path: _clean_report/
+          if-no-files-found: warn
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: f5a9e2e2865e85ceb165f030fea8d543be4ed613
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Prepare native ARM64
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'Native ARM64 required' }
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependencies failed' }
+      - name: Verify clean tree and build production executable
+        shell: pwsh
+        run: |
+          if ((git -C _clean rev-parse HEAD) -ne 'f5a9e2e2865e85ceb165f030fea8d543be4ed613') { throw 'Incorrect clean candidate' }
+          $root = (Get-Location).Path
+          try {
+            ./_clean/Build_1.8.6.7.ps1 -Platform ARM64
+            if ($LASTEXITCODE -ne 0) { throw 'Clean production build failed' }
+          } finally { Set-Location -LiteralPath $root }
+          python tests/Generate_Windows_Native_Batch.py --source-root _clean --build-dir _clean_harness --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Clean harness generation failed' }
+          msbuild _clean_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Clean harness build failed' }
+      - name: Verify actual video extraction, joining and About dialogs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force _clean_report | Out-Null
+          python tests/WindowsVideoBatchRegression.py --exe _clean_harness/out/NativeBatchHarness.exe --work-dir "_clean_video_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _clean_report/video-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Clean video/dialog validation failed' }
+      - name: Verify native ARM64 binary
+        shell: pwsh
+        run: |
+          python tests/WindowsArm64BinarySmoke.py _clean/ARM64/Release/JPEGsnoop-1.8.6.7-ARM64.exe --harness _clean_harness/out/NativeBatchHarness.exe --run
+          if ($LASTEXITCODE -ne 0) { throw 'Native ARM64 smoke failed' }
+      - name: Package exact clean source and verified portable executable
+        shell: pwsh
+        run: |
+          $name = 'JPEGsnoop-1.8.6.7-ARM64'
+          $sourceExe = '_clean/ARM64/Release/JPEGsnoop-1.8.6.7-ARM64.exe'
+          if ((Get-Item $sourceExe).VersionInfo.FileVersion -ne '1.8.6.7') { throw 'Wrong version' }
+          New-Item -ItemType Directory -Force _clean_assets | Out-Null
+          Copy-Item $sourceExe "_clean_assets/$name.exe"
+          $archive = Join-Path (Get-Location).Path '_clean_assets/JPEGsnoop-1.8.6.7-source.zip'
+          git -C _clean -c core.autocrlf=false archive --format=zip "--output=$archive" HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Clean source archive failed' }
+          Get-ChildItem _clean_assets -File | Where-Object Name -ne SHA256SUMS.txt | ForEach-Object { "$((Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content -Encoding ascii _clean_assets/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clean-release-ARM64
+          path: _clean_assets/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clean-qualification-ARM64
+          path: _clean_report/
+          if-no-files-found: warn
