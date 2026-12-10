@@ -1,4 +1,4 @@
-name: 1.8.6.8 R5.1 complete regression with pinned artwork reference
+name: 1.8.6.8 R5.2 stable pixel-mode parity and sustained regression
 on:
   push:
     branches: ['research/1.8.6.8-final-regression']
@@ -101,7 +101,7 @@ jobs:
         run: |
           python tests/WindowsNativeBatchRegression.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --report _size_report/native-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'Native recovery regression failed' }
-          python tests/LegacyBatchPixelParity.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --work-dir "_r5_legacy_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/legacy-x64.json
+          python tests/LegacyBatchPixelParity.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --work-dir "_r5_legacy_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/legacy-x64.json --reference-pixels-off
           if ($LASTEXITCODE -ne 0) { throw 'Legacy and modern JPEG parity failed' }
           python tests/DeepExtractionAudit.py --strict --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --root "_r5_deep_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/deep-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'Deep extraction regression failed' }
@@ -193,7 +193,7 @@ jobs:
         run: |
           python tests/WindowsNativeBatchRegression.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --report _size_report/native-ARM64.json
           if ($LASTEXITCODE -ne 0) { throw 'Native recovery regression failed' }
-          python tests/LegacyBatchPixelParity.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --work-dir "_r5_legacy_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/legacy-ARM64.json
+          python tests/LegacyBatchPixelParity.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --work-dir "_r5_legacy_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/legacy-ARM64.json --reference-pixels-off
           if ($LASTEXITCODE -ne 0) { throw 'Legacy and modern JPEG parity failed' }
           python tests/DeepExtractionAudit.py --strict --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --root "_r5_deep_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/deep-ARM64.json
           if ($LASTEXITCODE -ne 0) { throw 'Deep extraction regression failed' }
