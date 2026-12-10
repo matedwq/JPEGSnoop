@@ -9,3 +9,5 @@ The harness uses real MFC Batch, identical source copies and settings, all forma
 Only aggregate counts/status are uploaded. No media, private paths, filenames or per-file hashes are uploaded. Private detailed manifests and differing shards remain locally; successful temporary shards are removed to conserve disk space. For permanent evidence set the optional local work root. No full disk scanning or automatic search for user data.
 
 Limitations: AMD64 real-world run only unless authorized corpus access exists on a native ARM64 host. Byte identity of outputs is differential evidence, not independent ground truth for every media object; R3 provides complementary synthetic provenance/range tests. No assumption that the number in a collection label equals number of input files.
+
+2026-12-10: R4 now checks exact staged production candidate f5a9e2e2865e85ceb165f030fea8d543be4ed613, including the R3.2 CR3 boundary correction. A changed CR3 span must be reviewed, not silently treated as a regression or accepted. Prior preflight 48536770721 was BLOCKED; both original collection paths were unavailable.
