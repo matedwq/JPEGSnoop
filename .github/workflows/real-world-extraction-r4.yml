@@ -1,0 +1,97 @@
+name: Real-world extraction regression R4
+on:
+  push:
+    branches: ['research/1.8.6.7-real-world-regression']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-field-corpora:
+    runs-on: [self-hosted, Windows, X64, jpegsnoop]
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+    env:
+      R4_CONFIG_1137: ${{ secrets.JPEGSNOOP_R4_ROOT_1137 }}
+      R4_CONFIG_14587: ${{ secrets.JPEGSNOOP_R4_ROOT_14587 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify preinstalled Python 3.12 and Pillow 11.3.0
+        run: |
+          $python = 'C:\Python312\python.exe'
+          if (-not (Test-Path -LiteralPath $python)) { throw 'Python 3.12 missing at C:\Python312' }
+          & $python -c "import sys; from PIL import Image; assert sys.version_info[:2] == (3, 12), sys.version; assert Image.__version__ == '11.3.0', Image.__version__; print(sys.version); print('Pillow:', Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 / Pillow 11.3.0 validation failed' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312'
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312\Scripts'
+      - name: Initialize MSVC 2022 from C:\BuildTools2022
+        run: |
+          $vs = 'C:\BuildTools2022\Common7\Tools\VsDevCmd.bat'
+          if (-not (Test-Path -LiteralPath $vs)) { throw "Missing VS developer tools: $vs" }
+          $cmd = Join-Path $env:RUNNER_TEMP 'export-msvc-environment.cmd'
+          Set-Content -LiteralPath $cmd -Encoding ASCII -Value @('@echo off', 'call "C:\BuildTools2022\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul', 'if errorlevel 1 exit /b 1', 'set')
+          $dump = & $cmd
+          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd failed: $LASTEXITCODE" }
+          $vars = @{}
+          foreach ($line in $dump) {
+            if ($line -match '^([^=]+)=(.*)$') { $vars[$matches[1]] = $matches[2] }
+          }
+          if (-not $vars.ContainsKey('VCToolsVersion') -or -not $vars.ContainsKey('PATH')) { throw 'Incomplete MSVC environment' }
+          $keys = @('PATH','INCLUDE','LIB','LIBPATH','VSINSTALLDIR','VCINSTALLDIR','VCToolsInstallDir','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion','VisualStudioVersion','VSCMD_ARG_TGT_ARCH','VSCMD_ARG_HOST_ARCH','VSCMD_VER','FrameworkDir','FrameworkVersion','FrameworkDIR64','FrameworkVersion64','WindowsLibPath','ExtensionSdkDir','Platform','PreferredToolArchitecture','NETFXSDKDir')
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          foreach ($key in $keys) {
+            if ($vars.ContainsKey($key)) {
+              [IO.File]::AppendAllText($env:GITHUB_ENV, "${key}=$($vars[$key])`n", $utf8)
+            }
+          }
+          Write-Host "MSVC x64 environment ready: $($vars['VCToolsVersion'])"
+      - name: Verify MSVC, MSBuild and Python PATH
+        run: |
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          Write-Host "MSVC compiler: $($compiler.Source)"
+          & msbuild.exe -version -nologo
+          if ($LASTEXITCODE -ne 0) { throw 'MSBuild not available in workflow environment' }
+          & python.exe -c "from PIL import Image; print(Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python not available in workflow environment' }
+      - name: Check only explicitly configured corpus directories
+        id: corpus
+        run: |
+          python tests/RealWorldExtractionAudit.py --preflight --summary _r4_public/summary.json
+          if ($LASTEXITCODE -ne 0) { throw 'Corpus preflight failed' }
+          $s = Get-Content _r4_public/summary.json -Raw | ConvertFrom-Json
+          $ready = $s.collections.'1137'.configured_and_accessible -or $s.collections.'14587'.configured_and_accessible
+          "ready=$($ready.ToString().ToLowerInvariant())" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        if: steps.corpus.outputs.ready == 'true'
+        with:
+          ref: 1ff444ebd59c8b6cb2e00d54da660bd05002bec5
+          path: _r4_reference
+          persist-credentials: false
+      - name: Build both native AMD64 Batch harnesses
+        if: steps.corpus.outputs.ready == 'true'
+        run: |
+          ./Restore_WebP.ps1
+          ./_r4_reference/Restore_WebP.ps1
+          python tests/Generate_Windows_Native_Batch.py --source-root _r4_reference --build-dir _r4_old --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
+          msbuild _r4_old/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _r4_new --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
+          msbuild _r4_new/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+      - name: Compare field corpora locally without exporting private data
+        if: steps.corpus.outputs.ready == 'true'
+        run: |
+          python tests/RealWorldExtractionAudit.py --reference-exe _r4_old/out/NativeBatchHarness.exe --candidate-exe _r4_new/out/NativeBatchHarness.exe --summary _r4_public/summary.json
+          if ($LASTEXITCODE -ne 0) { throw 'R4 found differences or infrastructure errors' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R4-aggregate-counts-only
+          path: _r4_public/summary.json
+          if-no-files-found: warn
+          retention-days: 30
