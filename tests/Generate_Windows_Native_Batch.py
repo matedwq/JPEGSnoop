@@ -25,7 +25,10 @@ def generate(source_root, build_dir, platform='x64'):
     removed = app[begin:end]
     assert re.search(r'}\s*$', removed), 'Unexpected InitInstance endpoint'
     assert removed.count('CJPEGsnoopApp::') < 20 and '\nvoid CJPEGsnoopApp::' not in removed
-    replacement = '#include <shellapi.h>\n' + (templates / 'WindowsNativeBatchEntry.inl').read_text()
+    replacement = '#include <shellapi.h>\n'
+    if 'extern const tsDicomTag asDicomTags[];' in (source_root / 'source/DecodeDicom.h').read_text():
+        replacement += '#define JPEGSNOOP_DICOM_CONST_TEST 1\n'
+    replacement += (templates / 'WindowsNativeBatchEntry.inl').read_text()
     (build_dir / 'NativeBatchApp.cpp').write_text(app[:begin] + replacement + '\n' + app[end:], encoding='utf-8-sig')
     doc = source_root / 'source/JPEGsnoopDoc.cpp'
     text = doc.read_text(encoding='utf-8-sig')

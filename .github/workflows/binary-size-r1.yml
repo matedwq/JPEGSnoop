@@ -1,7 +1,7 @@
-name: 1.8.6.8 R2 native PNG icon resource qualification
+name: 1.8.6.8 R3.2 immutable DICOM tables qualification
 on:
   push:
-    branches: ['research/1.8.6.8-binary-size']
+    branches: ['research/1.8.6.8-dicom-constants']
   workflow_dispatch:
 permissions:
   contents: read
@@ -84,6 +84,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
           python tests/NativeIconParity.py --reference "_size_reference/JPEGsnoop-1.8.6.7-x64.exe" --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/icons-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'Native icon equivalence failed' }
+          ./_r1_source/Restore_WebP.ps1 -Platform x64
+          python tests/Generate_Windows_Native_Batch.py --source-root _r1_source --build-dir _dicom_reference_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
+          msbuild _dicom_reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
+          python tests/DicomTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/dicom-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'DICOM table parity or timing failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -139,6 +146,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
           python tests/NativeIconParity.py --reference "_size_reference/JPEGsnoop-1.8.6.7-ARM64.exe" --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/icons-ARM64.json
           if ($LASTEXITCODE -ne 0) { throw 'Native icon equivalence failed' }
+          ./_r1_source/Restore_WebP.ps1 -Platform ARM64
+          python tests/Generate_Windows_Native_Batch.py --source-root _r1_source --build-dir _dicom_reference_harness --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
+          msbuild _dicom_reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
+          python tests/DicomTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/dicom-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'DICOM table parity or timing failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

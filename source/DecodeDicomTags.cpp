@@ -28,7 +28,7 @@
 
 
 // File Meta Elements
-struct tsDicomTag asDicomTags[] =
+const tsDicomTag asDicomTags[] =
 {
 // Part 10, Section 7.1
 { 0x0002,0x0000,DICOM_T_TYPE1, _T("File Meta Information Group Length") },
@@ -3879,7 +3879,7 @@ struct tsDicomTag asDicomTags[] =
 };
 
 
-struct tsDicomTagSpec asTagSpecial[] =
+const tsDicomTagSpec asTagSpecial[] =
 {
 	// Backround details in:
 	// - Part 5, Section 10
@@ -3929,3 +3929,8 @@ struct tsDicomTagSpec asTagSpecial[] =
 
 };
 
+
+const unsigned kDicomTagCount = static_cast<unsigned>(_countof(asDicomTags));
+const unsigned kDicomSpecialCount = static_cast<unsigned>(_countof(asTagSpecial));
+static_assert(_countof(asDicomTags) == 3730, "DICOM tag inventory");
+static_assert(_countof(asTagSpecial) == 38, "DICOM UID inventory");
