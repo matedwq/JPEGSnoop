@@ -2,6 +2,10 @@ from pathlib import Path
 import base64
 import hashlib
 import re
+import io
+import struct
+import sys
+from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
 expected = {
@@ -34,9 +38,55 @@ for name, size, packed in entries:
                 out.append(src[p])
                 p += 1
     assert p == len(src) and len(out) == size and len(src) < size
-    assert hashlib.sha1(f'blob {size}\0'.encode() + out).hexdigest() == expected[name]
+    if name != 'jpegsnoop-prog-icon1-novista.ico':
+        assert hashlib.sha1(f'blob {size}\\0'.encode() + out).hexdigest() == expected[name]
+    else:
+        reference_header = Path(sys.argv[1]).read_text()
+        item = next(m for m in re.finditer(r'\{"([^"]+)", (\d+), "([^"]+)"\}', reference_header) if m[1] == name)
+        original_size = int(item[2])
+        data = base64.b64decode(item[3])
+        original = bytearray()
+        at = 0
+        while len(original) < original_size:
+            flags = data[at]; at += 1
+            for bit in range(8):
+                if len(original) == original_size: break
+                if flags & (1 << bit):
+                    lo, hi = data[at:at+2]; at += 2
+                    distance = lo | ((hi >> 4) << 8)
+                    for _ in range((hi & 15)+3): original.append(original[-distance])
+                else:
+                    original.append(data[at]); at += 1
+        assert hashlib.sha1(f'blob {len(original)}\0'.encode()+original).hexdigest()==expected[name]
+        count=struct.unpack_from('<H',original,4)[0]
+        assert count==struct.unpack_from('<H',out,4)[0]==9
+        for i in range(count):
+            off=6+i*16
+            old_len,old_pos=struct.unpack_from('<II',original,off+8)
+            new_len,new_pos=struct.unpack_from('<II',out,off+8)
+            old=original[old_pos:old_pos+old_len]
+            new=out[new_pos:new_pos+new_len]
+            w,h=original[off],original[off+1]
+            assert out[off:off+2]==original[off:off+2]
+            if i<6:
+                assert new==old and out[off:off+8]==original[off:off+8]
+                continue
+            assert new.startswith(b'\x89PNG\r\n\x1a\n')
+            rgba=Image.open(io.BytesIO(new)).convert('RGBA')
+            assert rgba.size==(w,h)
+            pixels=rgba.tobytes()
+            stride=((w+31)//32)*4
+            for y in range(h):
+                for x in range(w):
+                    p=40+((h-1-y)*w+x)*4
+                    b,g,r,a=old[p:p+4]
+                    assert pixels[(y*w+x)*4:(y*w+x+1)*4]==bytes((r,g,b,a))
+                    mask=old[40+w*h*4+(h-1-y)*stride+x//8]
+                    assert bool(mask & (128>>(x%8)))==(a==0)
+            print(f'PASS: icon {w}x{h} exact RGBA and alpha mask {old_len} -> {new_len}')
+        assert len(out)<len(original)
     assert not (root / 'res' / name).exists()
-    print(f'PASS: {name} {size} -> {len(src)} bytes; exact original')
+    print(f'PASS: {name} {size} -> {len(src)} bytes; verified lossless')
 license = (root / 'LICENSE.txt').read_text(encoding='ascii').encode('ascii')
 literal = (root / 'source/AboutLicense.h').read_text()
 size = int(re.search(r'kAboutLicenseBytes = (\d+)', literal)[1])

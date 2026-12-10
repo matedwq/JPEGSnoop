@@ -1,4 +1,4 @@
-name: 1.8.6.8 R1 compressed license and PE size audit
+name: 1.8.6.8 R2 native PNG icon resource qualification
 on:
   push:
     branches: ['research/1.8.6.8-binary-size']
@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 67975e14367c68f07110b9819e2317024cc5e03c
+          path: _r1_source
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -64,7 +69,7 @@ jobs:
         run: |
           ./Build_1.8.6.8.ps1 -Platform x64 -SkipTests
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-          python tests/EmbeddedArtworkSmoke.py
+          python tests/EmbeddedArtworkSmoke.py _r1_source/source/EmbeddedImages.h
           if ($LASTEXITCODE -ne 0) { throw 'Exact resource comparison failed' }
           python tests/BuildVersionSmoke.py
           if ($LASTEXITCODE -ne 0) { throw 'Version test failed' }
@@ -77,6 +82,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Video and About validation failed' }
           python tests/BinarySizeAudit.py --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --reference "_size_reference/JPEGsnoop-1.8.6.7-x64.exe" --report _size_report/sections-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
+          python tests/NativeIconParity.py --reference "_size_reference/JPEGsnoop-1.8.6.7-x64.exe" --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/icons-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Native icon equivalence failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -89,6 +96,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 67975e14367c68f07110b9819e2317024cc5e03c
+          path: _r1_source
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -112,7 +124,7 @@ jobs:
         run: |
           ./Build_1.8.6.8.ps1 -Platform ARM64 -SkipTests
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-          python tests/EmbeddedArtworkSmoke.py
+          python tests/EmbeddedArtworkSmoke.py _r1_source/source/EmbeddedImages.h
           if ($LASTEXITCODE -ne 0) { throw 'Exact resource comparison failed' }
           python tests/BuildVersionSmoke.py
           if ($LASTEXITCODE -ne 0) { throw 'Version test failed' }
@@ -125,6 +137,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Video and About validation failed' }
           python tests/BinarySizeAudit.py --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --reference "_size_reference/JPEGsnoop-1.8.6.7-ARM64.exe" --report _size_report/sections-ARM64.json
           if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
+          python tests/NativeIconParity.py --reference "_size_reference/JPEGsnoop-1.8.6.7-ARM64.exe" --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/icons-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Native icon equivalence failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
