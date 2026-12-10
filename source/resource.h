@@ -147,6 +147,7 @@
 #define IDC_VIDEO_MAX_VALUE           1158
 #define IDC_VIDEO_MIN_UNIT            1159
 #define IDC_VIDEO_MAX_UNIT            1160
+#define IDC_ABOUT_LICENSE               1161
 #define ID_CANCEL_EDIT_CNTR             32768
 #define ID_TOOLS_DECODE                 32771
 #define ID_FILE_OFFSET                  32772
@@ -232,7 +233,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        148
 #define _APS_NEXT_COMMAND_VALUE         32888
-#define _APS_NEXT_CONTROL_VALUE         1161
+#define _APS_NEXT_CONTROL_VALUE         1162
 #define _APS_NEXT_SYMED_VALUE           118
 #endif
 #endif

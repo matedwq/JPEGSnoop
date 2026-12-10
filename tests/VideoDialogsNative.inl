@@ -83,8 +83,21 @@ public:
 protected:
     BOOL OnInitDialog() override {
         CAboutDlg::OnInitDialog();
-        verified=CaptureVideoDialog(*this,capture_);
-        PostMessage(WM_COMMAND,IDOK);return TRUE;
+        CString version, license;
+        GetDlgItemText(IDC_VER_NUM,version);
+        GetDlgItemText(IDC_ABOUT_LICENSE,license);
+        auto* edit=static_cast<CEdit*>(GetDlgItem(IDC_ABOUT_LICENSE));
+        int begin=-1,end=-1;edit->GetSel(begin,end);
+#if defined(_M_ARM64)
+        const TCHAR* arch=_T("ARM64");
+#else
+        const TCHAR* arch=_T("AMD64");
+#endif
+        verified=version.Find(arch)>=0 && version.Find(VERSION_STR)>=0 &&
+            license.Find(_T("GNU GENERAL PUBLIC LICENSE"))>=0 && license.GetLength()>17000 &&
+            begin==0 && end==0 && ::GetFocus()==GetDlgItem(IDOK)->GetSafeHwnd() &&
+            (edit->GetStyle() & ES_READONLY)!=0 && CaptureVideoDialog(*this,capture_);
+        PostMessage(WM_COMMAND,IDOK);return FALSE;
     }
 };
 int VideoDialogSmoke(const CString& folder) {

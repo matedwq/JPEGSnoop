@@ -1350,18 +1350,16 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
         return true;
     }
     const std::string check = VerifyImage(saved, after.width, after.height);
-    if (check == "DECODE_FAILED") {
-        Delete(saved);
-        repair.status = "UNVERIFIED";
-        repair.detail = "Pixel decoding failed after the structural correction";
-        return true;
-    }
+    // WIC codec availability and sensor-data support vary with Windows.
+    // The validated IFD correction is useful even without decoded pixels.
     repair.status = check == "DECODE_OK" ? "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";
     repair.method = "ZERO_DANGLING_NEXT_IFD";
     repair.outputPath = saved;
     repair.detail = check == "DECODE_OK" ?
         "Dangling NextIFD removed; WIC decoded first frame" :
         "Dangling NextIFD removed; directory structure verified without RAW codec";
+    if (check == "DECODE_FAILED")
+        repair.detail = "Dangling NextIFD removed; directory structure verified; pixel decoding failed";
     return true;
 }
 

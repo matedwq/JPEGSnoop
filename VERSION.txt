@@ -1,5 +1,1 @@
-1.8.6.6 x64 (2026-11-20) - stable release
-	- Main, RAW and Video format groups
-	- Image export defaults to 2048 B to 200 MiB
-	- Independent video export range defaults to 2048 B to 20 GiB per part
-	- About credit: Modern x64 build - 2026 by matedwq
+1.8.6.7 x64 / ARM64

@@ -1,0 +1,207 @@
+name: Windows ARM64 native build and release
+
+on:
+  push:
+    branches: [port/windows-arm64]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jpegsnoop-arm64-1.8.6.6
+  cancel-in-progress: true
+
+jobs:
+  reference:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 1280b399c1dfad81069610c3d4f5c9e8095be073
+          path: _arm64_test/reference_source
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Record native x64 reference exports
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Test dependencies failed' }
+          ./_arm64_test/reference_source/Restore_WebP.ps1
+          python tests/Generate_Windows_Native_Batch.py --source-root _arm64_test/reference_source --build-dir _arm64_test/reference
+          if ($LASTEXITCODE -ne 0) { throw 'Could not generate reference project' }
+          msbuild _arm64_test/reference/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build x64 reference' }
+          python tests/WindowsArm64Parity.py --exe _arm64_test/reference/out/NativeBatchHarness.exe --root _arm64_test/parity --reference
+          if ($LASTEXITCODE -ne 0) { throw 'Could not record x64 exports' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm64-parity-reference
+          path: _arm64_test/parity/
+          if-no-files-found: error
+          retention-days: 14
+
+  native:
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Build native JPEGsnoop and test harness
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'A native Windows ARM64 host is required' }
+          ./Build_1.8.6.6.ps1 -Platform ARM64 -SkipTests
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _arm64_test/native --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Could not generate ARM64 test project' }
+          msbuild _arm64_test/native/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build ARM64 test harness' }
+          python tests/WindowsArm64BinarySmoke.py ARM64/Release/JPEGsnoop-1.8.6.6-ARM64.exe --harness _arm64_test/native/out/NativeBatchHarness.exe --run
+          if ($LASTEXITCODE -ne 0) { throw 'Native binary validation failed' }
+          $version = (Get-Item ARM64/Release/JPEGsnoop-1.8.6.6-ARM64.exe).VersionInfo
+          if ($version.FileVersion -ne '1.8.6.6' -or $version.FileDescription -ne 'JPEGsnoop Modern ARM64' -or $version.IsPreRelease) { throw 'ARM64 Windows version metadata mismatch' }
+      - name: Test carvers, video and real dialogs on ARM64
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64 test dependencies failed' }
+          ./tests/Run_Windows_Regression.ps1 -Platform ARM64
+          python tests/WindowsVideoBatchRegression.py --exe _arm64_test/native/out/NativeBatchHarness.exe --work-dir _arm64_test/video --report _test_bin/video_native_arm64.json
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64 video or dialog regression failed' }
+      - name: Package ARM64 EXE and matching source
+        shell: pwsh
+        run: |
+          $base = 'JPEGsnoop-1.8.6.6-ARM64'
+          New-Item -ItemType Directory -Force _arm64_test/package, _arm64_test/assets | Out-Null
+          Copy-Item "ARM64/Release/$base.exe" _arm64_test/package/
+          Copy-Item LICENSE.txt, CHANGES_1.8.6.6_RU.md, tools/Assemble-VideoParts.ps1 _arm64_test/package/
+          Copy-Item third_party/libwebp/COPYING _arm64_test/package/libwebp-COPYING.txt
+          Copy-Item third_party/libwebp/PATENTS _arm64_test/package/libwebp-PATENTS.txt
+          git -c core.autocrlf=false archive --format=zip "--output=_arm64_test/package/$base-source.zip" HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+          @('JPEGsnoop 1.8.6.6 Windows ARM64', "Commit: $env:GITHUB_SHA", "MSVC: $env:VCToolsVersion", "Windows native verification: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID") |
+            Set-Content -Encoding ascii _arm64_test/package/BUILD_INFO.txt
+          Get-ChildItem _arm64_test/package -File | Where-Object Name -ne SHA256SUMS.txt | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } |
+            Set-Content -Encoding ascii _arm64_test/package/SHA256SUMS.txt
+          Copy-Item "_arm64_test/package/$base.exe", "_arm64_test/package/$base-source.zip" _arm64_test/assets/
+          Compress-Archive -Path _arm64_test/package/* -DestinationPath "_arm64_test/assets/$base.zip"
+          Get-ChildItem _arm64_test/assets -File | Where-Object Name -ne SHA256SUMS-ARM64.txt | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } |
+            Set-Content -Encoding ascii _arm64_test/assets/SHA256SUMS-ARM64.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jpegsnoop-arm64-test-results
+          path: |
+            _test_bin/*.json
+            _arm64_test/video/dialogs/*.bmp
+            ARM64/Release/JPEGsnoop-1.8.6.6-ARM64.pdb
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jpegsnoop-arm64-release-assets
+          path: _arm64_test/assets/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jpegsnoop-arm64-harness
+          path: _arm64_test/native/out/NativeBatchHarness.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  parity:
+    needs: [native, reference]
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-parity-reference
+          path: _arm64_test/parity
+      - uses: actions/download-artifact@v4
+        with:
+          name: jpegsnoop-arm64-harness
+          path: _arm64_test/harness
+      - name: Compare native ARM64 exports with native x64
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'A native Windows ARM64 host is required' }
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Test dependencies failed' }
+          python tests/WindowsArm64Parity.py --exe _arm64_test/harness/NativeBatchHarness.exe --root _arm64_test/parity
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64 recovery parity failed' }
+
+  publish:
+    needs: [native, parity]
+    if: github.repository == 'matedwq/JPEGSnoop' && github.ref == 'refs/heads/port/windows-arm64'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: jpegsnoop-arm64-release-assets
+          path: assets
+      - name: Add the verified ARM64 assets to release 1.8.6.6
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const crypto = require('crypto');
+            const repo = context.repo;
+            const {data: branch} = await github.rest.git.getRef({...repo, ref: 'heads/port/windows-arm64'});
+            if (branch.object.sha !== context.sha) throw new Error('The ARM64 branch moved during validation');
+            const tag = 'v1.8.6.6';
+            const {data: release} = await github.rest.repos.getReleaseByTag({...repo, tag});
+            if (release.id !== 452387057 || release.draft || release.prerelease) {
+              throw new Error('Expected the published stable 1.8.6.6 release');
+            }
+            const expected = new Map(fs.readFileSync('assets/SHA256SUMS-ARM64.txt', 'utf8')
+              .trim().split(/\r?\n/).map(line => {
+                const [digest, name] = line.split('  ');
+                return [name, digest];
+              }));
+            const base = 'JPEGsnoop-1.8.6.6-ARM64';
+            const names = [base + '.exe', base + '-source.zip', base + '.zip'];
+            if (expected.size !== names.length) throw new Error('Incomplete ARM64 checksum manifest');
+            const existing = await github.paginate(github.rest.repos.listReleaseAssets,
+              {...repo, release_id: release.id, per_page: 100});
+            for (const name of [...names, 'SHA256SUMS-ARM64.txt']) {
+              const data = fs.readFileSync('assets/' + name);
+              const hash = crypto.createHash('sha256').update(data).digest('hex');
+              if (names.includes(name) && expected.get(name) !== hash) throw new Error('Checksum mismatch: ' + name);
+              let item = existing.find(asset => asset.name === name);
+              if (!item) {
+                item = (await github.rest.repos.uploadReleaseAsset({...repo, release_id: release.id,
+                  name, data, headers: {'content-type': 'application/octet-stream', 'content-length': data.length}})).data;
+              }
+              if (item.size !== data.length || item.digest !== 'sha256:' + hash) {
+                throw new Error('Published asset mismatch: ' + name);
+              }
+              core.info(item.browser_download_url);
+            }
+            const marker = '### Windows ARM64';
+            if (!(release.body || '').includes(marker)) {
+              const run = 'https://github.com/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + context.runId;
+              await github.rest.repos.updateRelease({...repo, release_id: release.id,
+                body: (release.body || '').trimEnd() + '\n\n' + marker +
+                  '\n\nНативная 64-битная сборка для Windows на ARM. В About и свойствах EXE указано ARM64.' +
+                  '\n\nФайлы: ' + base + '.exe, пакет ARM64 ZIP, исходники и SHA-256.' +
+                  '\n\nСборка и проверки на Windows ARM64: ' + run + '\n'});
+            }

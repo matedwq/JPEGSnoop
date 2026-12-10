@@ -1,18 +1,25 @@
-# Portable production-carver tests compiled with the same MSVC x64 toolchain
+# Portable production-carver tests compiled with the matching MSVC toolchain
 # as the MFC application. Run after ilammy/msvc-dev-cmd sets up cl.exe.
-param([string]$BaselineBin = '', [string]$BaselineSourceRoot = '')
+param([string]$BaselineBin = '', [string]$BaselineSourceRoot = '',
+      [ValidateSet('x64', 'ARM64')][string]$Platform = 'x64')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+if ($Platform -eq 'ARM64' -and $env:VSCMD_ARG_TGT_ARCH -ne 'arm64') {
+    throw 'ARM64 tests require the ARM64 compiler environment.'
+}
+if ($Platform -eq 'ARM64' -and $BaselineSourceRoot) {
+    throw 'Compile the historical x64 reference separately.'
+}
 $bin = Join-Path $root '_test_bin'
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 
 function Compile-Carver([string] $name, [string[]] $sources,
                         [string[]] $libraries = @(), [string[]] $defines = @(),
                         [string] $SourceRoot = $root, [string] $OutputDirectory = $bin) {
-    Write-Host "Compiling $name with MSVC x64..."
+    Write-Host "Compiling $name with MSVC $Platform..."
     $output = Join-Path $OutputDirectory "$name.exe"
-    $arguments = @('/nologo', '/EHsc', '/std:c++17', '/O2', '/W3',
+    $arguments = @('/nologo', '/EHsc', '/std:c++17', '/MT', '/O2', '/W3',
                    "/I$SourceRoot\source", "/Fo$OutputDirectory\", "/Fe$output")
     foreach ($definition in $defines) { $arguments += "/D$definition" }
     foreach ($file in $sources) { $arguments += (Join-Path $SourceRoot $file) }
@@ -38,24 +45,30 @@ Compile-Carver 'legacy_thumbnail_bounds' @('tests\LegacyThumbnailBoundsSmoke.cpp
 Compile-Carver 'legacy_large_input' @('tests\LegacyLargeInputSmoke.cpp')
 # Production compiles its AVX2 scanner separately; the runtime dispatcher in
 # JpegCarver never executes it on an unsupported CPU.
-$jpegAvx2 = Join-Path $bin 'JpegAvx2.obj'
-& cl.exe /nologo /EHsc /std:c++17 /O2 /arch:AVX2 /c "/Fo$jpegAvx2" `
-    (Join-Path $root 'source\JpegAvx2.cpp')
-if ($LASTEXITCODE -ne 0) { throw 'AVX2 scanner compilation failed' }
-Compile-Carver 'jpeg' @('source\JpegCarver.cpp', 'tests\JpegCarverCli.cpp') @($jpegAvx2)
-Compile-Carver 'jpeg_carver_smoke' @('source\JpegCarver.cpp', 'tests\JpegCarverSmoke.cpp') @($jpegAvx2)
-Compile-Carver 'jpeg_reader_memchr' @('tests\JpegReaderMemchrSmoke.cpp') @($jpegAvx2)
+$jpegAvx2 = @()
+if ($Platform -eq 'x64') {
+    $jpegAvx2Object = Join-Path $bin 'JpegAvx2.obj'
+    & cl.exe /nologo /EHsc /std:c++17 /MT /O2 /arch:AVX2 /c "/Fo$jpegAvx2Object" `
+        (Join-Path $root 'source\JpegAvx2.cpp')
+    if ($LASTEXITCODE -ne 0) { throw 'AVX2 scanner compilation failed' }
+    $jpegAvx2 = @($jpegAvx2Object)
+}
+Compile-Carver 'jpeg' @('source\JpegCarver.cpp', 'tests\JpegCarverCli.cpp') $jpegAvx2
+Compile-Carver 'jpeg_carver_smoke' @('source\JpegCarver.cpp', 'tests\JpegCarverSmoke.cpp') $jpegAvx2
+Compile-Carver 'jpeg_reader_memchr' @('tests\JpegReaderMemchrSmoke.cpp') $jpegAvx2
 Compile-Carver 'jpeg_integrity_smoke' @('source\JpegIntegrity.cpp', 'tests\JpegIntegritySmoke.cpp')
 Compile-Carver 'jpeg_repair_smoke' @('source\JpegIntegrity.cpp', 'source\JpegRepair.cpp', 'tests\JpegRepairSmoke.cpp')
 Compile-Carver 'jpeg_automatic_repair_smoke' @('source\JpegCarver.cpp', 'source\JpegIntegrity.cpp',
-                       'source\JpegRepair.cpp', 'tests\JpegAutomaticRepairSmoke.cpp') @($jpegAvx2)
+                       'source\JpegRepair.cpp', 'tests\JpegAutomaticRepairSmoke.cpp') $jpegAvx2
 Compile-Carver 'jpeg_repair' @('source\JpegIntegrity.cpp', 'source\JpegRepair.cpp', 'tests\JpegRepairCli.cpp')
 Compile-Carver 'jpeg_recovery_regression' @('source\JpegCarver.cpp', 'source\JpegIntegrity.cpp',
                        'source\JpegRepair.cpp', 'source\UnifiedSignatureScanner.cpp',
-                       'tests\JpegRecoveryRegressionCli.cpp') @($jpegAvx2)
+                       'tests\JpegRecoveryRegressionCli.cpp') $jpegAvx2
 Compile-Carver 'png' @('source\PngRecovery.cpp', 'tests\PngRecoveryCli.cpp')
-$webpLibs = @((Join-Path $root 'third_party\libwebp\lib\libwebp.lib'),
-              (Join-Path $root 'third_party\libwebp\lib\libwebpdemux.lib'))
+$webpLibraryDir = Join-Path $root 'third_party/libwebp/lib'
+if ($Platform -eq 'ARM64') { $webpLibraryDir = Join-Path $webpLibraryDir 'ARM64' }
+$webpLibs = @((Join-Path $webpLibraryDir 'libwebpdemux.lib'), (Join-Path $webpLibraryDir 'libwebp.lib'))
+if ($Platform -eq 'ARM64') { $webpLibs += (Join-Path $webpLibraryDir 'libsharpyuv.lib') }
 Compile-Carver 'webp' @('source\WebpRecovery.cpp', 'tests\WebpRecoveryCli.cpp') $webpLibs @('WEBP_BUNDLED_CODEC')
 Compile-Carver 'tiff' @('source\TiffDngRecovery.cpp', 'tests\TiffDngRecoveryCli.cpp')
 Compile-Carver 'raw' @('source\CameraRawRecovery.cpp', 'tests\CameraRawRecoveryCli.cpp')
@@ -69,7 +82,7 @@ Compile-Carver 'extra' @('source\ExtraImageRecovery.cpp', 'tests\ExtraImageRecov
 $sharedIndex = 'source\UnifiedSignatureScanner.cpp'
 Compile-Carver 'index_scanner' @($sharedIndex, 'tests\UnifiedSignatureScannerCli.cpp')
 Compile-Carver 'jpeg_indexed' @('source\JpegCarver.cpp', $sharedIndex,
-                              'tests\JpegCarverCli.cpp') @($jpegAvx2) @('UNIFIED_SCAN_CLI')
+                              'tests\JpegCarverCli.cpp') $jpegAvx2 @('UNIFIED_SCAN_CLI')
 Compile-Carver 'png_indexed' @('source\PngRecovery.cpp', $sharedIndex,
                              'tests\PngRecoveryCli.cpp') @() @('UNIFIED_SCAN_CLI')
 Compile-Carver 'webp_indexed' @('source\WebpRecovery.cpp', $sharedIndex,
@@ -94,12 +107,14 @@ Compile-Carver 'png_recovery_regression_indexed' @('source\PngRecovery.cpp',
 
 # Keep the scalar test translation unit at the baseline CPU target. Only the
 # implementations below are compiled with AVX2, matching production dispatch.
-$jpegIdctAvx2 = Join-Path $bin 'JpegIdctAvx2.obj'
-& cl.exe /nologo /EHsc /std:c++17 /O2 /fp:precise /arch:AVX2 /c "/Fo$jpegIdctAvx2" `
-    (Join-Path $root 'source\JpegIdctAvx2.cpp')
-if ($LASTEXITCODE -ne 0) { throw 'AVX2 IDCT compilation failed' }
-Compile-Carver 'legacy_idct_avx2_smoke' @('tests\JpegLegacyIdctAvx2Smoke.cpp') @($jpegIdctAvx2)
-Compile-Carver 'jpeg_avx2_smoke' @('tests\JpegAvx2Smoke.cpp') @($jpegAvx2)
+if ($Platform -eq 'x64') {
+    $jpegIdctAvx2 = Join-Path $bin 'JpegIdctAvx2.obj'
+    & cl.exe /nologo /EHsc /std:c++17 /MT /O2 /fp:precise /arch:AVX2 /c "/Fo$jpegIdctAvx2" `
+        (Join-Path $root 'source\JpegIdctAvx2.cpp')
+    if ($LASTEXITCODE -ne 0) { throw 'AVX2 IDCT compilation failed' }
+    Compile-Carver 'legacy_idct_avx2_smoke' @('tests\JpegLegacyIdctAvx2Smoke.cpp') @($jpegIdctAvx2)
+    Compile-Carver 'jpeg_avx2_smoke' @('tests\JpegAvx2Smoke.cpp') $jpegAvx2
+}
 
 # Build the reference from a separate, frozen checkout; never use candidate
 # sources or headers for these seven executables.
@@ -111,7 +126,7 @@ if (-not [string]::IsNullOrWhiteSpace($BaselineSourceRoot)) {
     $BaselineBin = Join-Path $bin 'baseline'
     New-Item -ItemType Directory -Force -Path $BaselineBin | Out-Null
     $baselineAvx2 = Join-Path $BaselineBin 'JpegAvx2.obj'
-    & cl.exe /nologo /EHsc /std:c++17 /O2 /arch:AVX2 /c "/Fo$baselineAvx2" `
+    & cl.exe /nologo /EHsc /std:c++17 /MT /O2 /arch:AVX2 /c "/Fo$baselineAvx2" `
         (Join-Path $BaselineSourceRoot 'source\JpegAvx2.cpp')
     if ($LASTEXITCODE -ne 0) { throw 'Baseline AVX2 scanner compilation failed' }
     $baselineWebp = @((Join-Path $BaselineSourceRoot 'third_party\libwebp\lib\libwebp.lib'),
@@ -170,7 +185,7 @@ try {
 Run-Test (Join-Path $bin 'jpeg_repair_smoke.exe')
 Run-Test (Join-Path $bin 'jpeg_automatic_repair_smoke.exe')
 $avx2Type = 'System.Runtime.Intrinsics.X86.Avx2' -as [type]
-if ($null -ne $avx2Type -and $avx2Type::IsSupported) {
+if ($Platform -eq 'x64' -and $null -ne $avx2Type -and $avx2Type::IsSupported) {
     Run-Test (Join-Path $bin 'legacy_idct_avx2_smoke.exe')
     Run-Test (Join-Path $bin 'jpeg_avx2_smoke.exe')
 } else {
@@ -266,7 +281,7 @@ if (-not [string]::IsNullOrWhiteSpace($BaselineBin)) {
     Write-Host 'Historical baseline comparison was not run: supply -BaselineBin with frozen reference CLIs.'
 }
 if ($script:runtimeFailures.Count -gt 0) {
-    throw ("Windows x64 regression: $($script:runtimePassed) passed, " +
+    throw ("Windows $Platform regression: $($script:runtimePassed) passed, " +
         "$($script:runtimeFailures.Count) failed:`n" + ($script:runtimeFailures -join "`n"))
 }
-Write-Host "Windows x64 portable-carver regression: PASSED ($($script:runtimePassed) executed cases)."
+Write-Host "Windows $Platform portable-carver regression: PASSED ($($script:runtimePassed) executed cases)."

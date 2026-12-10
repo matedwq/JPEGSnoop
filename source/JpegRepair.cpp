@@ -186,17 +186,19 @@ bool RepairExistingJpeg(const std::wstring& source,
 		result.detail = result.before.detail;
 		return false;
 	}
-	if (result.before.verdict == "DECODE_OK") {
-		result.detail = "Original fully decodes; no repair necessary";
-		return true;
-	}
-
+	const bool originalDecodes = result.before.verdict == "DECODE_OK";
 	const bool appendEoi = result.before.verdict == "TRUNCATED" &&
 		result.before.detail == "JPEG stream ended before EOI" &&
 		result.before.scans > 0 && result.before.width && result.before.height;
 	const bool insertDht = result.before.huffmanTables == 0 &&
 		result.before.scans > 0 && result.before.quantizationTables > 0 &&
 		(result.before.structureComplete || appendEoi);
+	// Some WIC versions implicitly supply the standard tables. Still write
+	// the explicit tables for baseline streams so other decoders can open them.
+	if (originalDecodes && !insertDht) {
+		result.detail = "Original fully decodes; no repair necessary";
+		return true;
+	}
 	if (!appendEoi && !insertDht) {
 		result.status = "UNSUPPORTED";
 		result.detail = result.before.detail;
@@ -211,8 +213,12 @@ bool RepairExistingJpeg(const std::wstring& source,
 	}
 	std::uint64_t insertion = 0;
 	if (insertDht && !LocateBaselineSos(input.get(), insertion)) {
-		result.status = "UNSUPPORTED";
-		result.detail = "Missing DHT, but not a supported baseline JPEG";
+		if (originalDecodes) {
+			result.detail = "Original fully decodes; no applicable baseline repair";
+		} else {
+			result.status = "UNSUPPORTED";
+			result.detail = "Missing DHT, but not a supported baseline JPEG";
+		}
 		return true;
 	}
 	if (insertion > result.before.bytes) {

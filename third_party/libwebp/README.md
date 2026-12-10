@@ -22,3 +22,8 @@ decoder code.
 No libwebp encoder or remuxing functions are used. Deep checks decode
 still WebP frames or all animation frames, while the original carved
 bitstream is always written unchanged.
+
+For **Windows ARM64**, `Restore_WebP.ps1 -Platform ARM64` checks the SHA-256 of
+the upstream 1.6.0 source archive and builds the static ARM64 libraries with
+MSVC, CMake and Ninja. They are staged under `lib/ARM64` and linked with the
+ARM64 executable using /MT.

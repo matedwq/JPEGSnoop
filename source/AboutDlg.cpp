@@ -17,53 +17,31 @@
 //
 
 #include "stdafx.h"
-#include "jpegsnoop.h"
+#include "JPEGsnoop.h"
 #include "AboutDlg.h"
+#include "AboutLicense.h"
 
-
-CAboutDlg::CAboutDlg() : CDialog(CAboutDlg::IDD)
-, m_staticVerNum(_T(""))
-{
-}
-
-void CAboutDlg::DoDataExchange(CDataExchange* pDX)
-{
-	CDialog::DoDataExchange(pDX);
-	DDX_Control(pDX, IDC_URL, m_staticURL);
-	DDX_Control(pDX, IDC_URL_DOC, m_staticURLdoc);
-	DDX_Text(pDX, IDC_VER_NUM, m_staticVerNum);
-}
-
-BEGIN_MESSAGE_MAP(CAboutDlg, CDialog)
-END_MESSAGE_MAP()
-
-
-
-// CjpegsnoopApp message handlers
-
+CAboutDlg::CAboutDlg() : CDialog(IDD_ABOUTBOX) {}
 
 BOOL CAboutDlg::OnInitDialog()
 {
-	CDialog::OnInitDialog();
-
-	// TODO:  Add extra initialization here
-
-	// Dynamically change static text of version number
-	CString strTmp;
-
-	strTmp.Format(_T("Version %s x64"),VERSION_STR);
-	m_staticVerNum.SetString(strTmp);
-	m_staticVerNum.Format(_T("Version %s x64"),VERSION_STR);
-
-	UpdateData(FALSE);
-
-
-	// Update the URLs
-	m_staticURL.SetHyperlink(_T("http://www.impulseadventure.com/photo/"));
-	strTmp.Format(_T("http://www.impulseadventure.com/photo/jpeg-snoop.html?ver=%s"),VERSION_STR);
-	m_staticURLdoc.SetHyperlink(strTmp);
-
-	return TRUE;  // return TRUE unless you set the focus to a control
-	// EXCEPTION: OCX Property Pages should return FALSE
+    CDialog::OnInitDialog();
+#if defined(_M_ARM64)
+    const TCHAR* architecture = _T("ARM64");
+#elif defined(_M_X64)
+    const TCHAR* architecture = _T("AMD64");
+#else
+    const TCHAR* architecture = _T("x86");
+#endif
+    CString version;
+    version.Format(_T("Version %s (%s)"), VERSION_STR, architecture);
+    SetDlgItemText(IDC_VER_NUM, version);
+    CString license(kAboutLicense);
+    license.Replace(_T("\n"), _T("\r\n"));
+    auto* edit = static_cast<CEdit*>(GetDlgItem(IDC_ABOUT_LICENSE));
+    edit->SetWindowText(license);
+    edit->SetSel(0, 0);
+    edit->LineScroll(-edit->GetFirstVisibleLine());
+    GetDlgItem(IDOK)->SetFocus();
+    return FALSE;
 }
-

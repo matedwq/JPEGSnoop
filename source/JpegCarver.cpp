@@ -16,7 +16,7 @@
 #include <memory>
 #include <vector>
 
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && defined(_M_X64)
 #include <intrin.h>
 #include <emmintrin.h>
 extern "C" std::size_t JpegFindFFAvx2(const unsigned char*, std::size_t, std::size_t);

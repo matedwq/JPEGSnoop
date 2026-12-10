@@ -1,4 +1,5 @@
 """Static verification that WebP is independently connected to MFC batch UI."""
+import os
 from pathlib import Path
 
 project = Path(__file__).resolve().parents[1]
@@ -13,8 +14,12 @@ assert 'source\\WebpRecovery.h' in vcxproj
 assert '<PrecompiledHeader>NotUsing</PrecompiledHeader>' in vcxproj
 assert 'WEBP_BUNDLED_CODEC' in vcxproj
 assert 'libwebpdemux.lib;libwebp.lib' in vcxproj
-assert (project / 'third_party' / 'libwebp' / 'lib' / 'libwebp.lib').is_file()
-assert (project / 'third_party' / 'libwebp' / 'lib' / 'libwebpdemux.lib').is_file()
+lib_dir = project / 'third_party' / 'libwebp' / 'lib'
+if os.environ.get('VSCMD_ARG_TGT_ARCH', '').lower() == 'arm64':
+    lib_dir = lib_dir / 'ARM64'
+    assert (lib_dir / 'libsharpyuv.lib').is_file()
+assert (lib_dir / 'libwebp.lib').is_file()
+assert (lib_dir / 'libwebpdemux.lib').is_file()
 assert '#include "WebpRecovery.h"' in source
 assert 'formats.Find(_T(",WEBP,"))' in source
 assert 'pool.extractWebp = !job->repairExisting' in source
