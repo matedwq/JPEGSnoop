@@ -166,6 +166,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('reference-exe','candidate-exe','root','report'):
         p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--strict',action='store_true',help='No exemptions relative to published stable')
     args=p.parse_args()
     args.reference_exe=args.reference_exe.resolve()
     args.candidate_exe=args.candidate_exe.resolve()
@@ -201,7 +202,7 @@ def main():
             # Intentional R3.1 correction: only three previously identified CR3
             # clean sources, exact old observed spans and exact expected new spans.
             corrected=[]
-            if name=='clean':
+            if name=='clean' and not args.strict:
                 for source_name in ('raw_start_input.bin','raw_sector_input.dat','raw_block_input.raw'):
                     expected=Counter((v['source'],'CR3',tuple(sorted(t['offset'] for t in truth if t['source']==source_name)),v['bytes'],v['sha256']) for v in truth if v['source']==source_name)
                     old=Counter({k:n for k,n in before.items() if k[0]==source_name and k[1]=='CR3'})
