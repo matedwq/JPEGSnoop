@@ -98,6 +98,11 @@ protected:
             license.Find(_T("GNU GENERAL PUBLIC LICENSE"))>=0 && license.GetLength()>17000 &&
             begin==0 && end==0 && ::GetFocus()==GetDlgItem(IDOK)->GetSafeHwnd() &&
             (edit->GetStyle() & ES_READONLY)!=0 && CaptureVideoDialog(*this,capture_);
+        CFile text;
+        if (verified && text.Open(capture_ + _T(".license.txt"), CFile::modeCreate | CFile::modeWrite | CFile::typeBinary)) {
+            text.Write(license.GetString(), static_cast<UINT>(license.GetLength() * sizeof(TCHAR)));
+            text.Close();
+        } else verified = false;
         // Only the current source has the new license control. The frozen
         // reference must remain buildable without changing its resources.
 #else

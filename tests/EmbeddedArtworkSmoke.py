@@ -37,7 +37,7 @@ for name, size, packed in entries:
     assert hashlib.sha1(f'blob {size}\0'.encode() + out).hexdigest() == expected[name]
     assert not (root / 'res' / name).exists()
     print(f'PASS: {name} {size} -> {len(src)} bytes; exact original')
-license = (root / 'LICENSE.txt').read_bytes()
+license = (root / 'LICENSE.txt').read_text(encoding='ascii').encode('ascii')
 literal = (root / 'source/AboutLicense.h').read_text()
 size = int(re.search(r'kAboutLicenseBytes = (\d+)', literal)[1])
 packed = bytes(int(v, 16) for v in re.findall(r'0x([0-9a-f]{2})', literal))

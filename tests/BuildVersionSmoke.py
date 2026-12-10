@@ -8,7 +8,7 @@ resource = (root / 'source/JPEGsnoop.rc').read_text(encoding='cp1252')
 project = (root / 'JPEGsnoop.vcxproj').read_text(encoding='utf-8-sig')
 readme = (root / 'README.md').read_text(encoding='utf-8-sig')
 history = (root / 'VERSION.txt').read_text(encoding='utf-8-sig')
-workflow = (root / '.github/workflows/windows-ci.yml').read_text(encoding='utf-8-sig')
+workflow = (root / '.github/workflows/binary-size-r1.yml').read_text(encoding='utf-8-sig')
 
 match = re.search(r'#define VERSION_STR _T\("([^"\r\n]+)"\)', header)
 assert match, 'Program version must be declared in snoop.h'
@@ -25,7 +25,7 @@ assert f'{version} x64' in history
 assert f'<TargetName>JPEGsnoop-{version}</TargetName>' in project
 assert f'"OriginalFilename", "JPEGsnoop-{version}.exe"' in resource
 assert f'JPEGsnoop-{version}.exe' in workflow
-assert f'JPEGsnoopModern-{version}' in workflow
+assert 'name: binary-size-x64' in workflow and 'name: binary-size-ARM64' in workflow
 build_script = root / f'Build_{version}.ps1'
 assert build_script.is_file(), build_script
 assert f'JPEGsnoop-{version}.exe' in build_script.read_text(encoding='utf-8-sig')

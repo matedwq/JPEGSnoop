@@ -99,7 +99,9 @@ def main(exe, work, report):
     ui=subprocess.run([str(exe),'--video-ui',str(screen)],capture_output=True,timeout=30)
     assert ui.returncode==0,('Native format/range dialogs',ui.returncode,ui.stderr)
     assert all((screen/name).stat().st_size>10000 for name in ('formats.bmp','video-range.bmp'))
-    result={'status':'PASS','runs':results,'native_dialogs':'PASS','part_joining':'byte-exact, overwrite/missing-part refused'}
+    displayed=(screen/'about.bmp.license.txt').read_bytes().decode('utf-16-le').replace('\r\n','\n')
+    assert displayed==(root/'LICENSE.txt').read_text(encoding='ascii'), 'Displayed GPL differs from original license'
+    result={'status':'PASS','runs':results,'about_license_exact':True,'native_dialogs':'PASS','part_joining':'byte-exact, overwrite/missing-part refused'}
     report.write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result,indent=2))
 
 
