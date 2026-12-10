@@ -5,6 +5,8 @@ import re
 import io
 import struct
 import sys
+import os
+import subprocess
 from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
@@ -41,7 +43,15 @@ for name, size, packed in entries:
     if name != 'jpegsnoop-prog-icon1-novista.ico':
         assert hashlib.sha1(f'blob {size}\0'.encode() + out).hexdigest() == expected[name]
     else:
-        reference_header = Path(sys.argv[1]).read_text()
+        # The complete regression launcher invokes this script without args.
+        # Always require the exact original artwork, never skip pixel checks.
+        reference_path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('JPEGSNOOP_ARTWORK_REFERENCE')
+        if reference_path:
+            reference_header = Path(reference_path).read_text()
+        else:
+            reference_header = subprocess.check_output(
+                ['git','-C',str(root),'show','f5a9e2e2865e85ceb165f030fea8d543be4ed613:source/EmbeddedImages.h'],
+                text=True, encoding='utf-8')
         item = next(m for m in re.finditer(r'\{"([^"]+)", (\d+), "([^"]+)"\}', reference_header) if m[1] == name)
         original_size = int(item[2])
         data = base64.b64decode(item[3])

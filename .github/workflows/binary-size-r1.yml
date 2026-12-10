@@ -1,4 +1,4 @@
-name: 1.8.6.8 R5 full native regression and performance
+name: 1.8.6.8 R5.1 complete regression with pinned artwork reference
 on:
   push:
     branches: ['research/1.8.6.8-final-regression']
@@ -67,7 +67,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Python not available in workflow environment' }
       - name: Build and measure 1.8.6.8 candidate
         run: |
-          ./Build_1.8.6.8.ps1 -Platform x64 
+          $env:JPEGSNOOP_ARTWORK_REFERENCE = (Resolve-Path _r1_source/source/EmbeddedImages.h).Path
+          ./Build_1.8.6.8.ps1 -Platform x64
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           python tests/EmbeddedArtworkSmoke.py _r1_source/source/EmbeddedImages.h
           if ($LASTEXITCODE -ne 0) { throw 'Exact resource comparison failed' }
@@ -100,7 +101,7 @@ jobs:
         run: |
           python tests/WindowsNativeBatchRegression.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --report _size_report/native-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'Native recovery regression failed' }
-          python tests/LegacyBatchPixelParity.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --report _size_report/legacy-x64.json
+          python tests/LegacyBatchPixelParity.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --work-dir "_r5_legacy_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/legacy-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'Legacy and modern JPEG parity failed' }
           python tests/DeepExtractionAudit.py --strict --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --root "_r5_deep_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/deep-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'Deep extraction regression failed' }
@@ -158,7 +159,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Python dependency failed' }
       - name: Build and measure 1.8.6.8 candidate
         run: |
-          ./Build_1.8.6.8.ps1 -Platform ARM64 
+          $env:JPEGSNOOP_ARTWORK_REFERENCE = (Resolve-Path _r1_source/source/EmbeddedImages.h).Path
+          ./Build_1.8.6.8.ps1 -Platform ARM64
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           python tests/EmbeddedArtworkSmoke.py _r1_source/source/EmbeddedImages.h
           if ($LASTEXITCODE -ne 0) { throw 'Exact resource comparison failed' }
@@ -191,7 +193,7 @@ jobs:
         run: |
           python tests/WindowsNativeBatchRegression.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --report _size_report/native-ARM64.json
           if ($LASTEXITCODE -ne 0) { throw 'Native recovery regression failed' }
-          python tests/LegacyBatchPixelParity.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --report _size_report/legacy-ARM64.json
+          python tests/LegacyBatchPixelParity.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --work-dir "_r5_legacy_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/legacy-ARM64.json
           if ($LASTEXITCODE -ne 0) { throw 'Legacy and modern JPEG parity failed' }
           python tests/DeepExtractionAudit.py --strict --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --root "_r5_deep_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/deep-ARM64.json
           if ($LASTEXITCODE -ne 0) { throw 'Deep extraction regression failed' }
