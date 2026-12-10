@@ -82,7 +82,8 @@ public:
     explicit NativeAboutDialog(const CString& path):capture_(path){}
 protected:
     BOOL OnInitDialog() override {
-        CAboutDlg::OnInitDialog();
+        const BOOL defaultFocus=CAboutDlg::OnInitDialog();
+#ifdef IDC_ABOUT_LICENSE
         CString version, license;
         GetDlgItemText(IDC_VER_NUM,version);
         GetDlgItemText(IDC_ABOUT_LICENSE,license);
@@ -97,7 +98,12 @@ protected:
             license.Find(_T("GNU GENERAL PUBLIC LICENSE"))>=0 && license.GetLength()>17000 &&
             begin==0 && end==0 && ::GetFocus()==GetDlgItem(IDOK)->GetSafeHwnd() &&
             (edit->GetStyle() & ES_READONLY)!=0 && CaptureVideoDialog(*this,capture_);
-        PostMessage(WM_COMMAND,IDOK);return FALSE;
+        // Only the current source has the new license control. The frozen
+        // reference must remain buildable without changing its resources.
+#else
+        verified=CaptureVideoDialog(*this,capture_);
+#endif
+        PostMessage(WM_COMMAND,IDOK);return defaultFocus;
     }
 };
 int VideoDialogSmoke(const CString& folder) {

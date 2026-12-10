@@ -86,7 +86,7 @@ jobs:
           $base = 'JPEGsnoop-1.8.6.7-ARM64'
           New-Item -ItemType Directory -Force _arm64_test/package, _arm64_test/assets | Out-Null
           Copy-Item "ARM64/Release/$base.exe" _arm64_test/package/
-          Copy-Item LICENSE.txt, CHANGES_1.8.6.7_RU.md, tools/Assemble-VideoParts.ps1 _arm64_test/package/
+          Copy-Item LICENSE.txt, README.md, README-FILES.txt, tools/Assemble-VideoParts.ps1 _arm64_test/package/
           Copy-Item third_party/libwebp/COPYING _arm64_test/package/libwebp-COPYING.txt
           Copy-Item third_party/libwebp/PATENTS _arm64_test/package/libwebp-PATENTS.txt
           git -c core.autocrlf=false archive --format=zip "--output=_arm64_test/package/$base-source.zip" HEAD
