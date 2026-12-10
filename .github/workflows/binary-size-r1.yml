@@ -1,4 +1,4 @@
-name: 1.8.6.8 R5.2 stable pixel-mode parity and sustained regression
+name: 1.8.6.8 R5.3 AMD64 two-worker timing and cross-architecture gate
 on:
   push:
     branches: ['research/1.8.6.8-final-regression']
@@ -65,165 +65,52 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'MSBuild not available in workflow environment' }
           & python.exe -c "from PIL import Image; print(Image.__version__)"
           if ($LASTEXITCODE -ne 0) { throw 'Python not available in workflow environment' }
-      - name: Build and measure 1.8.6.8 candidate
-        run: |
-          $env:JPEGSNOOP_ARTWORK_REFERENCE = (Resolve-Path _r1_source/source/EmbeddedImages.h).Path
-          ./Build_1.8.6.8.ps1 -Platform x64
-          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-          python tests/EmbeddedArtworkSmoke.py _r1_source/source/EmbeddedImages.h
-          if ($LASTEXITCODE -ne 0) { throw 'Exact resource comparison failed' }
-          python tests/BuildVersionSmoke.py
-          if ($LASTEXITCODE -ne 0) { throw 'Version test failed' }
-          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _size_harness --platform x64
-          if ($LASTEXITCODE -ne 0) { throw 'Harness generation failed' }
-          msbuild _size_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Harness build failed' }
-          New-Item -ItemType Directory -Force _size_report | Out-Null
-          python tests/WindowsVideoBatchRegression.py --exe _size_harness/out/NativeBatchHarness.exe --work-dir "_size_video_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/video-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Video and About validation failed' }
-          python tests/BinarySizeAudit.py --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --reference "_size_reference/JPEGsnoop-1.8.6.7-x64.exe" --report _size_report/sections-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
-          python tests/NativeIconParity.py --reference "_size_reference/JPEGsnoop-1.8.6.7-x64.exe" --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/icons-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Native icon equivalence failed' }
-          ./_r1_source/Restore_WebP.ps1 -Platform x64
-          python tests/Generate_Windows_Native_Batch.py --source-root _r1_source --build-dir _dicom_reference_harness --platform x64
-          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
-          msbuild _dicom_reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
-          python tests/DicomTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/dicom-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'DICOM table parity or timing failed' }
-          python tests/SignatureTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/signature-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Signature parity or timing failed' }
-          python tests/StaticLinkCensus.py --map "x64/Release/JPEGsnoop-1.8.6.8.map" --exe "x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/static-link-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Static link census failed' }
-          Copy-Item "x64/Release/JPEGsnoop-1.8.6.8.map" _size_report/
-      - name: Full native recovery regression against published 1.8.6.7
-        run: |
-          python tests/WindowsNativeBatchRegression.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --report _size_report/native-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Native recovery regression failed' }
-          python tests/LegacyBatchPixelParity.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --work-dir "_r5_legacy_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/legacy-x64.json --reference-pixels-off
-          if ($LASTEXITCODE -ne 0) { throw 'Legacy and modern JPEG parity failed' }
-          python tests/DeepExtractionAudit.py --strict --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --root "_r5_deep_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/deep-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Deep extraction regression failed' }
-          $deep = Get-Content _size_report/deep-x64.json -Raw | ConvertFrom-Json
-          if ($deep.status -ne 'PASS') { throw 'Deep extraction audit requires review' }
-      - name: Sustained balanced extraction performance
-        run: |
-          python tests/StablePerformanceComparison.py --arch x64 --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --reference-product "_size_reference/JPEGsnoop-1.8.6.7-x64.exe" --candidate-product "x64/Release/JPEGsnoop-1.8.6.8.exe" --root "_r5_perf_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/performance-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Extraction performance or parity requires review' }
-      - name: Save qualified production executable
-        run: |
-          New-Item -ItemType Directory -Force _r5_product | Out-Null
-          Copy-Item "x64/Release/JPEGsnoop-1.8.6.8.exe" "_r5_product/JPEGsnoop-1.8.6.8-x64.exe"
-          Get-FileHash -Algorithm SHA256 "_r5_product/JPEGsnoop-1.8.6.8-x64.exe"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: r5-product-x64
-          path: _r5_product/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: binary-size-x64
-          path: _size_report/
-          if-no-files-found: warn
-  arm64:
-    runs-on: windows-11-arm
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: f5a9e2e2865e85ceb165f030fea8d543be4ed613
-          path: _r1_source
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: clean-release-ARM64
-          path: _size_reference
-          run-id: 48547050387
+          name: binary-size-x64
+          path: _size_report
+          run-id: 48599621098
           github-token: ${{ github.token }}
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-          architecture: arm64
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: arm64
-      - name: Prepare native ARM64
+      - name: Verify unchanged candidate and build native harnesses
         run: |
-          if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'Native ARM64 required' }
-          python -m pip install --disable-pip-version-check Pillow==11.3.0
-          if ($LASTEXITCODE -ne 0) { throw 'Python dependency failed' }
-      - name: Build and measure 1.8.6.8 candidate
-        run: |
-          $env:JPEGSNOOP_ARTWORK_REFERENCE = (Resolve-Path _r1_source/source/EmbeddedImages.h).Path
-          ./Build_1.8.6.8.ps1 -Platform ARM64
-          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-          python tests/EmbeddedArtworkSmoke.py _r1_source/source/EmbeddedImages.h
-          if ($LASTEXITCODE -ne 0) { throw 'Exact resource comparison failed' }
-          python tests/BuildVersionSmoke.py
-          if ($LASTEXITCODE -ne 0) { throw 'Version test failed' }
-          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _size_harness --platform ARM64
-          if ($LASTEXITCODE -ne 0) { throw 'Harness generation failed' }
-          msbuild _size_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Harness build failed' }
-          New-Item -ItemType Directory -Force _size_report | Out-Null
-          python tests/WindowsVideoBatchRegression.py --exe _size_harness/out/NativeBatchHarness.exe --work-dir "_size_video_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/video-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Video and About validation failed' }
-          python tests/BinarySizeAudit.py --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --reference "_size_reference/JPEGsnoop-1.8.6.7-ARM64.exe" --report _size_report/sections-ARM64.json
+          git diff --exit-code 43293e9683694ba63d287997e1760c8ec8b351c1 HEAD -- source res JPEGsnoop.sln JPEGsnoop.vcxproj JPEGsnoop.vcxproj.filters third_party Restore_WebP.ps1 Build_1.8.6.8.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Production or dependency change invalidates prior qualification' }
+          ./Build_1.8.6.8.ps1 -Platform x64 -SkipTests
+          python tests/BinarySizeAudit.py --candidate x64/Release/JPEGsnoop-1.8.6.8.exe --reference _size_reference/JPEGsnoop-1.8.6.7-x64.exe --report _size_report/sections-r53-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
-          python tests/NativeIconParity.py --reference "_size_reference/JPEGsnoop-1.8.6.7-ARM64.exe" --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/icons-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Native icon equivalence failed' }
-          ./_r1_source/Restore_WebP.ps1 -Platform ARM64
-          python tests/Generate_Windows_Native_Batch.py --source-root _r1_source --build-dir _dicom_reference_harness --platform ARM64
-          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
-          msbuild _dicom_reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
-          python tests/DicomTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/dicom-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'DICOM table parity or timing failed' }
-          python tests/SignatureTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/signature-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Signature parity or timing failed' }
-          python tests/StaticLinkCensus.py --map "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" --exe "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/static-link-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Static link census failed' }
-          Copy-Item "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" _size_report/
-      - name: Full native recovery regression against published 1.8.6.7
+          python tests/NativeIconParity.py --reference _size_reference/JPEGsnoop-1.8.6.7-x64.exe --candidate x64/Release/JPEGsnoop-1.8.6.8.exe --report _size_report/icons-r53-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Native icon parity failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _size_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate generation failed' }
+          msbuild _size_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+          ./_r1_source/Restore_WebP.ps1 -Platform x64
+          python tests/Generate_Windows_Native_Batch.py --source-root _r1_source --build-dir _dicom_reference_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Reference generation failed' }
+          msbuild _dicom_reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness build failed' }
+      - name: Sustained two-worker A/A control and A/B timing
         run: |
-          python tests/WindowsNativeBatchRegression.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --report _size_report/native-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Native recovery regression failed' }
-          python tests/LegacyBatchPixelParity.py --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --work-dir "_r5_legacy_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/legacy-ARM64.json --reference-pixels-off
-          if ($LASTEXITCODE -ne 0) { throw 'Legacy and modern JPEG parity failed' }
-          python tests/DeepExtractionAudit.py --strict --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --root "_r5_deep_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/deep-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Deep extraction regression failed' }
-          $deep = Get-Content _size_report/deep-ARM64.json -Raw | ConvertFrom-Json
-          if ($deep.status -ne 'PASS') { throw 'Deep extraction audit requires review' }
-      - name: Sustained balanced extraction performance
-        run: |
-          python tests/StablePerformanceComparison.py --arch ARM64 --reference-exe _dicom_reference_harness/out/NativeBatchHarness.exe --candidate-exe _size_harness/out/NativeBatchHarness.exe --reference-product "_size_reference/JPEGsnoop-1.8.6.7-ARM64.exe" --candidate-product "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --root "_r5_perf_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/performance-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Extraction performance or parity requires review' }
-          python tests/WindowsArm64BinarySmoke.py "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --harness _size_harness/out/NativeBatchHarness.exe --run
-          if ($LASTEXITCODE -ne 0) { throw 'ARM64 native GUI smoke failed' }
-      - name: Save qualified production executable
+          python tests/R53ParallelTiming.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --root "_r53_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/parallel-r53-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'AMD64 sustained timing requires review' }
+      - name: Save qualified AMD64 executable
         run: |
           New-Item -ItemType Directory -Force _r5_product | Out-Null
-          Copy-Item "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" "_r5_product/JPEGsnoop-1.8.6.8-ARM64.exe"
-          Get-FileHash -Algorithm SHA256 "_r5_product/JPEGsnoop-1.8.6.8-ARM64.exe"
+          Copy-Item x64/Release/JPEGsnoop-1.8.6.8.exe _r5_product/JPEGsnoop-1.8.6.8-x64.exe
+          Get-FileHash -Algorithm SHA256 _r5_product/JPEGsnoop-1.8.6.8-x64.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: r5-product-ARM64
+          name: r53-product-x64
           path: _r5_product/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: binary-size-ARM64
+          name: r53-report-x64
           path: _size_report/
-          if-no-files-found: warn
-
+          if-no-files-found: error
   cross-architecture:
-    needs: [amd64, arm64]
+    needs: [amd64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -231,11 +118,13 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: binary-size-x64
+          name: r53-report-x64
           path: _r5_x64
       - uses: actions/download-artifact@v4
         with:
           name: binary-size-ARM64
           path: _r5_arm64
-      - name: Compare exact native extraction and database manifests
-        run: python3 tests/R5CrossArchitecture.py _r5_x64 _r5_arm64
+          run-id: 48599621098
+          github-token: ${{ github.token }}
+      - name: Check prior full regression and current targeted timing
+        run: python3 tests/R5CrossArchitecture.py _r5_x64 _r5_arm64 --r53
