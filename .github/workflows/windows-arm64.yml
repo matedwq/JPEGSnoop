@@ -107,6 +107,19 @@ jobs:
           name: stable-performance-ARM64
           path: _test_bin/stable_performance_ARM64.json
           if-no-files-found: warn
+      - name: Integrated deep extraction regression against exact stable source
+        run: |
+          python tests/DeepExtractionAudit.py --reference-exe _previous_harness/out/NativeBatchHarness.exe --candidate-exe _arm64_test/native/out/NativeBatchHarness.exe --root "_integrated_r3_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _test_bin/integrated_r3_ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Integrated extraction comparison failed' }
+          $audit = Get-Content _test_bin/integrated_r3_ARM64.json -Raw | ConvertFrom-Json
+          if ($audit.status -ne 'PASS') { throw 'Integrated extraction audit requires review' }
+      - name: Retain integrated extraction evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integrated-extraction-ARM64
+          path: _test_bin/integrated_r3_ARM64.json
+          if-no-files-found: warn
       - name: Package ARM64 EXE and matching source
         shell: pwsh
         run: |
