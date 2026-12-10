@@ -1,0 +1,133 @@
+name: 1.8.6.8 R1 compressed license and PE size audit
+on:
+  push:
+    branches: ['research/1.8.6.8-binary-size']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  amd64:
+    runs-on: [self-hosted, Windows, X64, jpegsnoop]
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: clean-release-x64
+          path: _size_reference
+          run-id: 48547050387
+          github-token: ${{ github.token }}
+      - name: Verify preinstalled Python 3.12 and Pillow 11.3.0
+        run: |
+          $python = 'C:\Python312\python.exe'
+          if (-not (Test-Path -LiteralPath $python)) { throw 'Python 3.12 missing at C:\Python312' }
+          & $python -c "import sys; from PIL import Image; assert sys.version_info[:2] == (3, 12), sys.version; assert Image.__version__ == '11.3.0', Image.__version__; print(sys.version); print('Pillow:', Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 / Pillow 11.3.0 validation failed' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312'
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312\Scripts'
+      - name: Initialize MSVC 2022 from C:\BuildTools2022
+        run: |
+          $vs = 'C:\BuildTools2022\Common7\Tools\VsDevCmd.bat'
+          if (-not (Test-Path -LiteralPath $vs)) { throw "Missing VS developer tools: $vs" }
+          $cmd = Join-Path $env:RUNNER_TEMP 'export-msvc-environment.cmd'
+          Set-Content -LiteralPath $cmd -Encoding ASCII -Value @('@echo off', 'call "C:\BuildTools2022\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul', 'if errorlevel 1 exit /b 1', 'set')
+          $dump = & $cmd
+          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd failed: $LASTEXITCODE" }
+          $vars = @{}
+          foreach ($line in $dump) {
+            if ($line -match '^([^=]+)=(.*)$') { $vars[$matches[1]] = $matches[2] }
+          }
+          if (-not $vars.ContainsKey('VCToolsVersion') -or -not $vars.ContainsKey('PATH')) { throw 'Incomplete MSVC environment' }
+          $keys = @('PATH','INCLUDE','LIB','LIBPATH','VSINSTALLDIR','VCINSTALLDIR','VCToolsInstallDir','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion','VisualStudioVersion','VSCMD_ARG_TGT_ARCH','VSCMD_ARG_HOST_ARCH','VSCMD_VER','FrameworkDir','FrameworkVersion','FrameworkDIR64','FrameworkVersion64','WindowsLibPath','ExtensionSdkDir','Platform','PreferredToolArchitecture','NETFXSDKDir')
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          foreach ($key in $keys) {
+            if ($vars.ContainsKey($key)) {
+              [IO.File]::AppendAllText($env:GITHUB_ENV, "${key}=$($vars[$key])`n", $utf8)
+            }
+          }
+          Write-Host "MSVC x64 environment ready: $($vars['VCToolsVersion'])"
+      - name: Verify MSVC, MSBuild and Python PATH
+        run: |
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          Write-Host "MSVC compiler: $($compiler.Source)"
+          & msbuild.exe -version -nologo
+          if ($LASTEXITCODE -ne 0) { throw 'MSBuild not available in workflow environment' }
+          & python.exe -c "from PIL import Image; print(Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python not available in workflow environment' }
+      - name: Build and measure 1.8.6.8 candidate
+        run: |
+          ./Build_1.8.6.8.ps1 -Platform x64 -SkipTests
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          python tests/EmbeddedArtworkSmoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Exact resource comparison failed' }
+          python tests/BuildVersionSmoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Version test failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _size_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Harness generation failed' }
+          msbuild _size_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Harness build failed' }
+          New-Item -ItemType Directory -Force _size_report | Out-Null
+          python tests/WindowsVideoBatchRegression.py --exe _size_harness/out/NativeBatchHarness.exe --work-dir "_size_video_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/video-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Video and About validation failed' }
+          python tests/BinarySizeAudit.py --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --reference "_size_reference/JPEGsnoop-1.8.6.7-x64.exe" --report _size_report/sections-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: binary-size-x64
+          path: _size_report/
+          if-no-files-found: warn
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: clean-release-ARM64
+          path: _size_reference
+          run-id: 48547050387
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Prepare native ARM64
+        run: |
+          if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'Native ARM64 required' }
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependency failed' }
+      - name: Build and measure 1.8.6.8 candidate
+        run: |
+          ./Build_1.8.6.8.ps1 -Platform ARM64 -SkipTests
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          python tests/EmbeddedArtworkSmoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Exact resource comparison failed' }
+          python tests/BuildVersionSmoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Version test failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _size_harness --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Harness generation failed' }
+          msbuild _size_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Harness build failed' }
+          New-Item -ItemType Directory -Force _size_report | Out-Null
+          python tests/WindowsVideoBatchRegression.py --exe _size_harness/out/NativeBatchHarness.exe --work-dir "_size_video_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/video-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Video and About validation failed' }
+          python tests/BinarySizeAudit.py --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --reference "_size_reference/JPEGsnoop-1.8.6.7-ARM64.exe" --report _size_report/sections-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: binary-size-ARM64
+          path: _size_report/
+          if-no-files-found: warn

@@ -50,7 +50,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     binary = inspect(args.exe)
     info = ('JPEGsnoop Modern ARM64', 'Author (modern version): matedwq',
-            'JPEGsnoop-1.8.6.7-ARM64.exe', '1.8.6.7')
+            'JPEGsnoop-1.8.6.8-ARM64.exe', '1.8.6.8')
     assert all(s.encode('utf-16le') in binary for s in info), 'ARM64 resource metadata mismatch'
     assert 'GPL-2.0-or-later'.encode('utf-16le') in binary
     if args.harness:

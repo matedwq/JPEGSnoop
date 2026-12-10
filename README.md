@@ -1,4 +1,4 @@
-# JPEGsnoop Modern 1.8.6.7
+# JPEGsnoop Modern 1.8.6.8
 
 JPEGsnoop Modern is a native Windows C++ application for JPEG forensic analysis, image and video carving, and recovery from damaged or embedded media data. Modern version by **matedwq**, based on JPEGsnoop by Calvin Hass.
 
@@ -27,7 +27,7 @@ Recovery depends on the surviving file structure. Format recognition does not gu
 
 ## Build
 
-Visual Studio 2022 or newer with C++ MFC/ATL, the Windows SDK and the selected target architecture. ARM64 WebP builds additionally require CMake and Ninja. Run `./Build_1.8.6.7.ps1 -Platform x64 -SkipTests` or `./Build_1.8.6.7.ps1 -Platform ARM64 -SkipTests` from the corresponding Developer PowerShell. See [codec setup](third_party/libheif/README.md).
+Visual Studio 2022 or newer with C++ MFC/ATL, the Windows SDK and the selected target architecture. ARM64 WebP builds additionally require CMake and Ninja. Run `./Build_1.8.6.8.ps1 -Platform x64 -SkipTests` or `./Build_1.8.6.8.ps1 -Platform ARM64 -SkipTests` from the corresponding Developer PowerShell. See [codec setup](third_party/libheif/README.md).
 
 ## License
 

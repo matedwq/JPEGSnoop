@@ -37,7 +37,37 @@ for name, size, packed in entries:
     assert hashlib.sha1(f'blob {size}\0'.encode() + out).hexdigest() == expected[name]
     assert not (root / 'res' / name).exists()
     print(f'PASS: {name} {size} -> {len(src)} bytes; exact original')
-license = (root / 'LICENSE.txt').read_text()
+license = (root / 'LICENSE.txt').read_bytes()
 literal = (root / 'source/AboutLicense.h').read_text()
-assert ''.join(re.findall(r'LR"GPL\(([\s\S]*?)\)GPL"', literal)) == license
-print('PASS: complete verbatim GPL license')
+size = int(re.search(r'kAboutLicenseBytes = (\d+)', literal)[1])
+packed = bytes(int(v, 16) for v in re.findall(r'0x([0-9a-f]{2})', literal))
+p = 0
+out = bytearray()
+def length(n):
+    global p
+    if n == 15:
+        while True:
+            part = packed[p]
+            p += 1
+            n += part
+            if part != 255:
+                break
+    return n
+while p < len(packed):
+    token = packed[p]
+    p += 1
+    n = length(token >> 4)
+    assert p + n <= len(packed)
+    out.extend(packed[p:p+n])
+    p += n
+    if p == len(packed):
+        break
+    offset = int.from_bytes(packed[p:p+2], 'little')
+    p += 2
+    n = length(token & 15) + 4
+    assert 0 < offset <= len(out) and len(out) + n <= size
+    for _ in range(n):
+        out.append(out[-offset])
+assert len(out) == size and out == license
+assert len(packed) < len(license)
+print(f'PASS: complete GPL license {size} -> {len(packed)} bytes; byte exact')

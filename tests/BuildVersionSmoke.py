@@ -14,9 +14,9 @@ match = re.search(r'#define VERSION_STR _T\("([^"\r\n]+)"\)', header)
 assert match, 'Program version must be declared in snoop.h'
 version = match.group(1)
 assert re.fullmatch(r'\d+(?:\.\d+){3,4}(?:[a-z]\d*)?', version), version
-assert version == '1.8.6.7', version
-assert re.search(r'FILEVERSION\s+1,8,6,7\b', resource), 'Windows numeric file version must be 1.8.6.7'
-assert re.search(r'PRODUCTVERSION\s+1,8,6,7\b', resource), 'Windows numeric product version must be 1.8.6.7'
+assert version == '1.8.6.8', version
+assert re.search(r'FILEVERSION\s+1,8,6,8\b', resource), 'Windows numeric file version must be 1.8.6.8'
+assert re.search(r'PRODUCTVERSION\s+1,8,6,8\b', resource), 'Windows numeric product version must be 1.8.6.8'
 assert f'VALUE "FileVersion", "{version}"' in resource
 assert f'VALUE "ProductVersion", "{version}"' in resource
 assert f'JPEGsnoop Modern {version}' in readme

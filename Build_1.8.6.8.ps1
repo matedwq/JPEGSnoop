@@ -25,11 +25,11 @@ if (-not $SkipTests) {
 }
 & msbuild JPEGsnoop.sln /m /p:Configuration=Release "/p:Platform=$Platform" /verbosity:minimal
 if ($LASTEXITCODE -ne 0) { throw 'Windows Release build failed.' }
-$exeName = if ($Platform -eq 'ARM64') { 'JPEGsnoop-1.8.6.7-ARM64.exe' } else { 'JPEGsnoop-1.8.6.7.exe' }
+$exeName = if ($Platform -eq 'ARM64') { 'JPEGsnoop-1.8.6.8-ARM64.exe' } else { 'JPEGsnoop-1.8.6.8.exe' }
 $exe = Join-Path $PSScriptRoot "$Platform/Release/$exeName"
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Expected versioned executable was not created.' }
-if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne '1.8.6.7') {
-    throw 'Executable FileVersion does not match the 1.8.6.7 source.'
+if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne '1.8.6.8') {
+    throw 'Executable FileVersion does not match the 1.8.6.8 source.'
 }
 Get-FileHash -Algorithm SHA256 -LiteralPath $exe
 Write-Host "Built: $exe"
