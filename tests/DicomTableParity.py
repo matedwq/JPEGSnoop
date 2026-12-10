@@ -33,7 +33,7 @@ def main():
     execute(a.candidate,'--dicom-tables',candidate)
     old,oldu=parse(original.read_bytes());new,newu=parse(candidate.read_bytes())
     assert oldu==newu
-    special={(0x0018,0x1153):'Exposure in µAs',(0x0018,0x8150):'Exposure Time in µS',(0x0018,0x8151):'X-Ray Tube Current in µA'}
+    special={(0x0018,0x1153):'Exposure in \u00b5As',(0x0018,0x8150):'Exposure Time in \u00b5S',(0x0018,0x8151):'X-Ray Tube Current in \u00b5A'}
     changes=[]
     for x,y in zip(old,new):
         assert x[:3]==y[:3] and x[4]==y[4]
@@ -41,7 +41,7 @@ def main():
             expected=special[(y[0],y[1])]
             assert y[3]==expected
             # UTF-8 interpreted as a Windows ANSI codepage is the known alternative.
-            assert x[3] in (expected,expected.replace('µ','Âµ')),(x,y)
+            assert x[3] in (expected,expected.replace('\u00b5','\u00c2\u00b5'),expected.replace('\u00b5','\u0412\u00b5')),(repr(x),repr(y))
             if x!=y:changes.append({'group':y[0],'element':y[1],'old':x[3],'new':y[3]})
         else:
             assert x==y,(x,y)

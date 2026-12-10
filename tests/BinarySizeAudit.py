@@ -36,7 +36,8 @@ def main():
     sections={k:{f:new['sections'].get(k,{}).get(f,0)-old['sections'].get(k,{}).get(f,0) for f in ('raw','virtual')} for k in sorted(set(old['sections'])|set(new['sections']))}
     r1={0x8664:5788672,0xaa64:6440960}[old['machine']]
     r2={0x8664:5780480,0xaa64:6432768}[old['machine']]
-    result={'r1_bytes':r1,'delta_vs_r1':new['bytes']-r1,'delta_vs_r2':new['bytes']-r2,'status':'PASS' if new['bytes']<r2 and sections['.rsrc']['raw']<0 else 'REVIEW','reference':old,'candidate':new,'delta_bytes':new['bytes']-old['bytes'],'section_deltas':sections}
+    r32={0x8664:5110272,0xaa64:5633024}[old['machine']]
+    result={'delta_vs_r32':new['bytes']-r32,'r1_bytes':r1,'delta_vs_r1':new['bytes']-r1,'delta_vs_r2':new['bytes']-r2,'status':'PASS' if new['bytes']<r32 and sections['.rsrc']['raw']<0 else 'REVIEW','reference':old,'candidate':new,'delta_bytes':new['bytes']-old['bytes'],'section_deltas':sections}
     a.report.parent.mkdir(parents=True,exist_ok=True)
     a.report.write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2))

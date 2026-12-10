@@ -1,7 +1,7 @@
-name: 1.8.6.8 R3.2b explicit UTF-16 code units and cross-architecture parity
+name: 1.8.6.8 R3.4 integrated optimization and R4.1 static link census
 on:
   push:
-    branches: ['research/1.8.6.8-dicom-constants']
+    branches: ['research/1.8.6.8-integrated-optimization']
   workflow_dispatch:
 permissions:
   contents: read
@@ -91,6 +91,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
           python tests/DicomTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/dicom-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'DICOM table parity or timing failed' }
+          python tests/SignatureTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/signature-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Signature parity or timing failed' }
+          python tests/StaticLinkCensus.py --map "x64/Release/JPEGsnoop-1.8.6.8.map" --exe "x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/static-link-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Static link census failed' }
+          Copy-Item "x64/Release/JPEGsnoop-1.8.6.8.map" _size_report/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -153,6 +158,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
           python tests/DicomTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/dicom-ARM64.json
           if ($LASTEXITCODE -ne 0) { throw 'DICOM table parity or timing failed' }
+          python tests/SignatureTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/signature-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Signature parity or timing failed' }
+          python tests/StaticLinkCensus.py --map "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" --exe "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/static-link-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Static link census failed' }
+          Copy-Item "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" _size_report/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
