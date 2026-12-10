@@ -119,13 +119,13 @@
     <OutDir>$(SolutionDir)x64\Release\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <LinkIncremental>false</LinkIncremental>
-    <TargetName>JPEGsnoop-1.8.6.6</TargetName>
+    <TargetName>JPEGsnoop-1.8.6.7</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
     <OutDir>$(SolutionDir)ARM64\Release\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <LinkIncremental>false</LinkIncremental>
-    <TargetName>JPEGsnoop-1.8.6.6-ARM64</TargetName>
+    <TargetName>JPEGsnoop-1.8.6.7-ARM64</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
@@ -367,6 +367,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="source\AboutDlg.h" />
+    <ClInclude Include="source\AboutLicense.h" />
+    <ClInclude Include="source\EmbeddedImages.h" />
     <ClInclude Include="source\BatchActiveStages.h" />
     <ClInclude Include="source\BatchNotifications.h" />
     <ClInclude Include="source\BatchDlg.h" />
@@ -438,12 +440,9 @@
     <None Include="res\JPEGsnoop.rc2" />
   </ItemGroup>
   <ItemGroup>
-    <Image Include="res\jpegsnoop-prog-icon1-novista.ico" />
-    <Image Include="res\JPEGsnoopDoc.ico" />
-    <Image Include="res\Toolbar.bmp" />
-  </ItemGroup>
-  <ItemGroup>
-    <ResourceCompile Include="source\JPEGsnoop.rc" />
+    <ResourceCompile Include="source\JPEGsnoop.rc">
+      <AdditionalIncludeDirectories>$(IntDir)embedded-images;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
   </ItemGroup>
   <ItemGroup>
     <Manifest Include="res\JPEGsnoop.manifest" />
@@ -480,4 +479,44 @@
       <UserProperties RESOURCE_FILE="JPEGsnoop.rc" />
     </VisualStudio>
   </ProjectExtensions>
+  <UsingTask TaskName="ExpandEmbeddedImages" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <ResourceFile ParameterType="System.String" Required="true" />
+      <OutputDirectory ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var header = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(ResourceFile), "EmbeddedImages.h");
+        var text = System.IO.File.ReadAllText(header);
+        var entries = System.Text.RegularExpressions.Regex.Matches(text, @"\{""([A-Za-z0-9.-]+)"", (\d+), ""([A-Za-z0-9+/=]+)""\}");
+        if (entries.Count != 3) throw new System.IO.InvalidDataException("Expected three embedded images");
+        System.IO.Directory.CreateDirectory(OutputDirectory);
+        foreach (System.Text.RegularExpressions.Match entry in entries) {
+          var input = System.Convert.FromBase64String(entry.Groups[3].Value);
+          var output = new byte[int.Parse(entry.Groups[2].Value)];
+          int p = 0, q = 0;
+          while (q < output.Length) {
+            int flags = input[p++];
+            for (int bit = 0; bit < 8 && q < output.Length; ++bit) {
+              if ((flags & (1 << bit)) == 0) output[q++] = input[p++];
+              else {
+                int lo = input[p++], hi = input[p++];
+                int distance = lo | ((hi >> 4) << 8), length = (hi & 15) + 3;
+                if (distance == 0 || distance > q || length > output.Length - q)
+                  throw new System.IO.InvalidDataException("Invalid image back-reference");
+                for (int j = 0; j < length; ++j) { output[q] = output[q - distance]; ++q; }
+              }
+            }
+          }
+          if (p != input.Length) throw new System.IO.InvalidDataException("Trailing image data");
+          var path = System.IO.Path.Combine(OutputDirectory, entry.Groups[1].Value);
+          if (!System.IO.File.Exists(path) || !System.Linq.Enumerable.SequenceEqual(System.IO.File.ReadAllBytes(path), output))
+            System.IO.File.WriteAllBytes(path, output);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="PrepareEmbeddedImages" BeforeTargets="ResourceCompile">
+    <ExpandEmbeddedImages ResourceFile="@(ResourceCompile->'%(FullPath)')" OutputDirectory="$(IntDir)embedded-images" />
+  </Target>
 </Project>

@@ -64,15 +64,15 @@ END
 
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
-IDR_MAINFRAME           ICON                    "res\\jpegsnoop-prog-icon1-novista.ico"
-IDR_JPEGsnoopTYPE       ICON                    "res\\JPEGsnoopDoc.ico"
+IDR_MAINFRAME           ICON                    "jpegsnoop-prog-icon1-novista.ico"
+IDR_JPEGsnoopTYPE       ICON                    "JPEGsnoopDoc.ico"
 
 /////////////////////////////////////////////////////////////////////////////
 //
 // Bitmap
 //
 
-IDR_MAINFRAME           BITMAP                  "res\\Toolbar.bmp"
+IDR_MAINFRAME           BITMAP                  "Toolbar.bmp"
 
 /////////////////////////////////////////////////////////////////////////////
 //

@@ -184,6 +184,8 @@
     <ClInclude Include="source\AboutDlg.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="source\AboutLicense.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="source\EmbeddedImages.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="source\BatchDlg.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -371,15 +373,6 @@
     </None>
   </ItemGroup>
   <ItemGroup>
-    <Image Include="res\jpegsnoop-prog-icon1-novista.ico">
-      <Filter>Resource Files</Filter>
-    </Image>
-    <Image Include="res\JPEGsnoopDoc.ico">
-      <Filter>Resource Files</Filter>
-    </Image>
-    <Image Include="res\Toolbar.bmp">
-      <Filter>Resource Files</Filter>
-    </Image>
   </ItemGroup>
   <ItemGroup>
     <Manifest Include="res\JPEGsnoop.manifest" />

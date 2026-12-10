@@ -28,9 +28,9 @@ jobs:
         if: github.event_name == 'push'
         run: |
           New-Item -ItemType Directory -Force -Path _history_backup | Out-Null
-          git bundle create _history_backup/JPEGSnoop-before-1.8.6.6.bundle --all
+          git bundle create _history_backup/JPEGSnoop-before-1.8.6.7.bundle --all
           if ($LASTEXITCODE -ne 0) { throw 'History backup failed' }
-          git bundle verify _history_backup/JPEGSnoop-before-1.8.6.6.bundle
+          git bundle verify _history_backup/JPEGSnoop-before-1.8.6.7.bundle
           if ($LASTEXITCODE -ne 0) { throw 'History backup verification failed' }
       - name: Snapshot branch, tag, release and artifact inventory
         if: github.event_name == 'push'
@@ -48,7 +48,7 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGSnoop-before-1.8.6.6-history
+          name: JPEGSnoop-before-1.8.6.7-history
           retention-days: 90
           if-no-files-found: error
           path: _history_backup/
@@ -99,20 +99,20 @@ jobs:
         run: |
           ./Restore_WebP.ps1
           ./_baseline_b13_source/Restore_WebP.ps1
-      - name: Build JPEGsnoop 1.8.6.6 Release x64
+      - name: Build JPEGsnoop 1.8.6.7 Release x64
         id: build_mfc
         run: |
-          ./Build_1.8.6.6.ps1 -SkipTests
+          ./Build_1.8.6.7.ps1 -SkipTests
           if ($LASTEXITCODE -ne 0) { throw 'MFC build failed' }
-          $version = (Get-Item x64/Release/JPEGsnoop-1.8.6.6.exe).VersionInfo
-          if ($version.FileVersion -ne '1.8.6.6' -or $version.ProductVersion -ne '1.8.6.6' -or $version.IsPreRelease) { throw 'Stable version metadata mismatch' }
+          $version = (Get-Item x64/Release/JPEGsnoop-1.8.6.7.exe).VersionInfo
+          if ($version.FileVersion -ne '1.8.6.7' -or $version.ProductVersion -ne '1.8.6.7' -or $version.IsPreRelease) { throw 'Stable version metadata mismatch' }
       - name: Retain matching debug symbols
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.6-symbols-x64
+          name: JPEGsnoop-1.8.6.7-symbols-x64
           retention-days: 90
           if-no-files-found: error
-          path: x64/Release/JPEGsnoop-1.8.6.6.pdb
+          path: x64/Release/JPEGsnoop-1.8.6.7.pdb
       - name: Test portable carvers against frozen b13
         run: ./tests/Run_Windows_Regression.ps1 -BaselineSourceRoot ./_baseline_b13_source
       - name: Verify duplicate-preserving output comparator
@@ -131,7 +131,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoop-1.8.6.6-windows-test-results
+          name: JPEGsnoop-1.8.6.7-windows-test-results
           retention-days: 30
           path: |
             _test_bin/*.json
@@ -144,19 +144,19 @@ jobs:
       - name: Package matching stable executable and source
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          Copy-Item x64/Release/JPEGsnoop-1.8.6.6.exe package/
+          Copy-Item x64/Release/JPEGsnoop-1.8.6.7.exe package/
           Copy-Item tools/Capture-JPEGsnoopThreadDump.ps1 package/
           Copy-Item tools/Assemble-VideoParts.ps1 package/
-          Copy-Item CHANGES_1.8.6.6_RU.md package/
+          Copy-Item CHANGES_1.8.6.7_RU.md package/
           Copy-Item LICENSE.txt package/
-          git -c core.autocrlf=false archive --format=zip --output=package/JPEGsnoop-1.8.6.6-source.zip HEAD
+          git -c core.autocrlf=false archive --format=zip --output=package/JPEGsnoop-1.8.6.7-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Exact source archive failed' }
-          @('JPEGsnoop 1.8.6.6 - Release x64',"Commit: $env:GITHUB_SHA","MSVC: $env:VCToolsVersion","Validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID") | Set-Content -Encoding ascii package/BUILD_INFO.txt
+          @('JPEGsnoop 1.8.6.7 - Release x64',"Commit: $env:GITHUB_SHA","MSVC: $env:VCToolsVersion","Validation: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID") | Set-Content -Encoding ascii package/BUILD_INFO.txt
           Get-ChildItem package -File | Where-Object Name -ne SHA256SUMS.txt | ForEach-Object { "$((Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content -Encoding ascii package/SHA256SUMS.txt
       - name: Retain tested stable package
         uses: actions/upload-artifact@v4
         with:
-          name: JPEGsnoopModern-1.8.6.6-x64
+          name: JPEGsnoopModern-1.8.6.7-x64
           retention-days: 90
           if-no-files-found: error
           path: package/
