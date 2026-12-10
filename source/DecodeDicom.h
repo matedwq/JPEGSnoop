@@ -55,6 +55,7 @@ struct tsDicomTagSpec {
 
 extern const tsDicomTag asDicomTags[];
 extern const unsigned kDicomTagCount;
+extern const unsigned short kDicomTagOrder[];
 extern const tsDicomTagSpec asTagSpecial[];
 extern const unsigned kDicomSpecialCount;
 

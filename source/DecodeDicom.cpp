@@ -689,15 +689,22 @@ void CDecodeDicom::ReportFldStrEnc(unsigned nIndent,CString strField,CString str
 //
 bool CDecodeDicom::FindTag(unsigned nTagGroup,unsigned nTagElement,unsigned &nFldInd)
 {
-    for (unsigned i = 0; i < kDicomTagCount; ++i) {
-        const auto& tag = asDicomTags[i];
-        if (tag.eTagType == DICOM_T_END) break;
-        if (tag.nTagGroup == nTagGroup && tag.nTagElement == nTagElement) {
-            nFldInd = i;
-            return true;
-        }
+    if (nTagGroup > 0xffffu || nTagElement > 0xffffu) return false;
+    const unsigned key = (nTagGroup << 16) | nTagElement;
+    unsigned lo = 0, hi = kDicomTagCount;
+    while (lo < hi) {
+        const unsigned mid = lo + (hi-lo)/2;
+        const auto& tag = asDicomTags[kDicomTagOrder[mid]];
+        const unsigned found = (static_cast<unsigned>(tag.nTagGroup)<<16) | tag.nTagElement;
+        if (found < key) lo = mid+1;
+        else hi = mid;
     }
-    return false;
+    if (lo == kDicomTagCount) return false;
+    const unsigned idx = kDicomTagOrder[lo];
+    const auto& tag = asDicomTags[idx];
+    if (tag.nTagGroup != nTagGroup || tag.nTagElement != nTagElement) return false;
+    nFldInd = idx;
+    return true;
 }
 
 

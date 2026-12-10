@@ -1,35 +1,65 @@
-"""Exact DICOM record and lookup parity; candidate-only bounded missing-tag test."""
-import argparse, hashlib, json, statistics, subprocess, time
+"""Check all rows, explicitly diagnose Unicode literals, and time native lookups."""
+import argparse, hashlib, json, statistics, struct, subprocess
 from pathlib import Path
+
+def parse(data):
+    p=0
+    def number():
+        nonlocal p
+        v=struct.unpack_from('<I',data,p)[0];p+=4
+        return v
+    def string():
+        nonlocal p
+        n=number()*2
+        value=data[p:p+n].decode('utf-16-le');p+=n
+        return value
+    tags=[(number(),number(),number(),string(),number()) for _ in range(number())]
+    uids=[(number(),number(),string(),string(),string()) for _ in range(number())]
+    assert p==len(data) and len(tags)==3730 and len(uids)==38
+    return tags,uids
+
+def execute(exe, mode, dest):
+    cp=subprocess.run([str(exe.resolve()),mode,str(dest)],capture_output=True,timeout=180)
+    assert cp.returncode==0,(mode,cp.returncode,cp.stderr)
 
 def main():
     p=argparse.ArgumentParser()
     for k in ('reference','candidate','report'):p.add_argument('--'+k,type=Path,required=True)
     a=p.parse_args()
-    a.report=a.report.resolve()
-    a.report.parent.mkdir(parents=True,exist_ok=True)
-    samples={k:[] for k in ('reference','candidate')}
-    baseline=None
+    a.report=a.report.resolve();a.report.parent.mkdir(parents=True,exist_ok=True)
+    original=a.report.parent/'dicom-reference.bin'
+    candidate=a.report.parent/'dicom-candidate.bin'
+    execute(a.reference,'--dicom-tables',original)
+    execute(a.candidate,'--dicom-tables',candidate)
+    old,oldu=parse(original.read_bytes());new,newu=parse(candidate.read_bytes())
+    assert oldu==newu
+    special={(0x0018,0x1153):'Exposure in µAs',(0x0018,0x8150):'Exposure Time in µS',(0x0018,0x8151):'X-Ray Tube Current in µA'}
+    changes=[]
+    for x,y in zip(old,new):
+        assert x[:3]==y[:3] and x[4]==y[4]
+        if (y[0],y[1]) in special:
+            expected=special[(y[0],y[1])]
+            assert y[3]==expected
+            # UTF-8 interpreted as a Windows ANSI codepage is the known alternative.
+            assert x[3] in (expected,expected.replace('µ','Âµ')),(x,y)
+            if x!=y:changes.append({'group':y[0],'element':y[1],'old':x[3],'new':y[3]})
+        else:
+            assert x==y,(x,y)
+    execute(a.candidate,'--dicom-missing','unused')
+    samples={'reference':[],'candidate':[]}
     for block in range(7):
-        for k in ('reference','candidate') if block%2==0 else ('candidate','reference'):
-            exe=getattr(a,k).resolve()
-            dest=a.report.parent/f'dicom-{k}-{block}.bin'
-            start=time.perf_counter()
-            cp=subprocess.run([str(exe),'--dicom-tables',str(dest)],capture_output=True,timeout=60)
-            elapsed=time.perf_counter()-start
-            assert cp.returncode==0,(k,cp.returncode,cp.stderr)
-            payload=dest.read_bytes()
-            if baseline is None:baseline=payload
-            assert payload==baseline,(k,block)
+        for name in ('reference','candidate') if block%2==0 else ('candidate','reference'):
+            dest=a.report.parent/f'time-{name}-{block}.txt'
+            execute(getattr(a,name),'--dicom-time',dest)
+            elapsed,checksum=dest.read_text().split()
+            assert int(checksum)==100*3730*3729//2
+            if block:samples[name].append(float(elapsed))
             dest.unlink()
-            if block:samples[k].append(elapsed)
-    cp=subprocess.run([str(a.candidate.resolve()),'--dicom-missing','unused'],capture_output=True,timeout=30)
-    assert cp.returncode==0,('bounded miss',cp.returncode,cp.stderr)
     med={k:statistics.median(v) for k,v in samples.items()}
     ratio=med['candidate']/med['reference']
-    result={'status':'PASS' if ratio<=1.05 else 'REVIEW','tags':3730,'uid_rows_including_sentinel':38,'sha256':hashlib.sha256(baseline).hexdigest(),'bounded_missing':True,'samples':samples,'median_seconds':med,'candidate_over_reference':ratio}
-    a.report.write_text(json.dumps(result,indent=2))
-    print(json.dumps(result,indent=2))
-    if result['status']!='PASS':raise SystemExit('DICOM timing requires review')
+    report={'status':'PASS' if ratio<=1.05 else 'REVIEW','tags':3730,'uid_rows_including_sentinel':38,'old_sha256':hashlib.sha256(original.read_bytes()).hexdigest(),'candidate_sha256':hashlib.sha256(candidate.read_bytes()).hexdigest(),'explicit_unicode_corrections':changes,'bounded_missing':True,'lookups_per_sample':373000,'native_seconds':samples,'medians':med,'candidate_over_reference':ratio}
+    a.report.write_text(json.dumps(report,indent=2,ensure_ascii=True))
+    print(json.dumps(report,indent=2,ensure_ascii=True))
+    if report['status']!='PASS':raise SystemExit('DICOM timing requires review')
 
 if __name__=='__main__':main()

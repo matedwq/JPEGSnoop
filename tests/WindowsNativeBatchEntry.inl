@@ -20,6 +20,8 @@ static int DumpDicomTables(const wchar_t* path, bool missing)
             unsigned idx=0xdeadbeef;
             if(decoder.FindTag(group,0x10000u,idx) || idx!=0xdeadbeef) return 142;
         }
+        unsigned absent = 0xdeadbeef;
+        if(decoder.FindTag(0xffffu,0xffffu,absent) || absent!=0xdeadbeef) return 145;
         CString description(_T("unchanged"));
         if(decoder.LookupEnum(2,0x10,_T("unknown.uid"),description) ||
             description!=_T("unchanged")) return 143;
@@ -52,6 +54,29 @@ static int DumpDicomTables(const wchar_t* path, bool missing)
     return ok?0:141;
 }
 
+static int TimeDicomLookup(const wchar_t* path)
+{
+    CDecodeDicom decoder(nullptr,nullptr);
+    constexpr unsigned sweeps=100;
+    LARGE_INTEGER frequency{},begin{},end{};
+    if(!QueryPerformanceFrequency(&frequency))return 146;
+    unsigned long long checksum=0;
+    QueryPerformanceCounter(&begin);
+    for(unsigned repeat=0;repeat<sweeps;++repeat) {
+        for(unsigned i=0;i<3730;++i) {
+            const auto& tag=asDicomTags[i];
+            unsigned idx=0xffffffff;
+            if(!decoder.FindTag(tag.nTagGroup,tag.nTagElement,idx) || idx!=i)return 147;
+            checksum+=idx;
+        }
+    }
+    QueryPerformanceCounter(&end);
+    FILE* f=nullptr;
+    if(_wfopen_s(&f,path,L"wb") || !f)return 148;
+    const bool ok=fprintf(f,"%.12f %llu\n",double(end.QuadPart-begin.QuadPart)/double(frequency.QuadPart),checksum)>0;
+    return fclose(f)==0 && ok?0:149;
+}
+
 int RunNativeBatchHarness(int argc, wchar_t** argv);
 
 BOOL CJPEGsnoopApp::InitInstance()
@@ -67,7 +92,8 @@ BOOL CJPEGsnoopApp::InitInstance()
     wchar_t** argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
     int result = argv ? (argc==3 && wcscmp(argv[1],L"--dicom-tables")==0 ?
         DumpDicomTables(argv[2],false) : argc==3 && wcscmp(argv[1],L"--dicom-missing")==0 ?
-        DumpDicomTables(argv[2],true) : RunNativeBatchHarness(argc, argv)) : 91;
+        DumpDicomTables(argv[2],true) : argc==3 && wcscmp(argv[1],L"--dicom-time")==0 ?
+        TimeDicomLookup(argv[2]) : RunNativeBatchHarness(argc, argv)) : 91;
     if (argv) ::LocalFree(argv);
     // The normal destructor persists preferences. A test process must not
     // read or write the runner's/user's application registry settings.
