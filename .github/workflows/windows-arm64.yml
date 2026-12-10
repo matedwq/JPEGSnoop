@@ -89,8 +89,11 @@ jobs:
       - name: Same-host stable-to-candidate performance and EXE size comparison
         shell: pwsh
         run: |
-          ./_previous_stable/Build_1.8.6.6.ps1 -Platform ARM64 -SkipTests
-          if ($LASTEXITCODE -ne 0) { throw 'Previous stable build failed' }
+          $candidateRoot = (Get-Location).Path
+          try {
+            ./_previous_stable/Build_1.8.6.6.ps1 -Platform ARM64 -SkipTests
+            if ($LASTEXITCODE -ne 0) { throw 'Previous stable build failed' }
+          } finally { Set-Location -LiteralPath $candidateRoot }
           python tests/Generate_Windows_Native_Batch.py --source-root _previous_stable --build-dir _previous_harness --platform ARM64
           if ($LASTEXITCODE -ne 0) { throw 'Previous stable harness generation failed' }
           msbuild _previous_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
