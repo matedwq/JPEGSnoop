@@ -8,8 +8,41 @@ if($env:VSCMD_ARG_TGT_ARCH -notin @($targetArch, 'amd64') -or ($Platform -eq 'AR
 $work=Join-Path $root '_webp_decoder_experiment'
 New-Item -ItemType Directory -Force $work | Out-Null
 $archive=Join-Path $work 'libwebp-1.6.0.tar.gz'
-if(!(Test-Path $archive)){Invoke-WebRequest -Uri 'https://storage.googleapis.com/downloads/webmproject.org/releases/webp/libwebp-1.6.0.tar.gz' -OutFile $archive}
-if((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564'){throw 'Unexpected WebP source hash'}
+$expected='e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564'
+# Reuse a verified reference archive where available; otherwise try the
+# canonical upstream URL, then the byte-identical Debian orig.tar.gz.
+function Test-PinnedArchive([string]$path){
+    return (Test-Path -LiteralPath $path) -and ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $expected)
+}
+if(!(Test-PinnedArchive $archive)){
+    $referenceArchive=Join-Path $root '_r1_source/_webp_arm64/libwebp-1.6.0.tar.gz'
+    if(Test-PinnedArchive $referenceArchive){
+        Copy-Item -LiteralPath $referenceArchive -Destination $archive -Force
+        Write-Host 'Reused SHA-256 verified reference source archive.'
+    }else{
+        $urls=@(
+            'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz',
+            'https://downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz',
+            'https://deb.debian.org/debian/pool/main/libw/libwebp/libwebp_1.6.0.orig.tar.gz'
+        )
+        foreach($url in $urls){
+            $temp=$archive+'.partial'
+            Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+            try{
+                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $temp -TimeoutSec 120
+                if(!(Test-PinnedArchive $temp)){throw 'Archive SHA-256 mismatch'}
+                Move-Item -LiteralPath $temp -Destination $archive -Force
+                Write-Host "Verified pinned WebP source: $url"
+                break
+            }catch{
+                Write-Warning ("Source retrieval failed: "+$url+" : "+$_.Exception.Message)
+            }finally{
+                Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+if(!(Test-PinnedArchive $archive)){throw 'Pinned libwebp source unavailable; no unverified fallback allowed'}
 & tar -xf $archive -C $work
 if($LASTEXITCODE -ne 0){throw 'WebP extraction failed'}
 $source=Join-Path $work 'libwebp-1.6.0'
@@ -34,7 +67,12 @@ $lib=Join-Path $root 'third_party/libwebp/lib'
 if($Platform -eq 'ARM64'){$lib=Join-Path $lib 'ARM64'}
 # Preserve reference sharpyuv archive on ARM64, although the decoder does
 # not need it. Existing project/test link inputs remain unchanged.
-& (Join-Path $root 'Restore_WebP.ps1') -Platform $Platform
+New-Item -ItemType Directory -Force $lib | Out-Null
+if($Platform -eq 'ARM64'){
+    $referenceSharp=Join-Path $root '_r1_source/third_party/libwebp/lib/ARM64/libsharpyuv.lib'
+    if(!(Test-Path -LiteralPath $referenceSharp)){throw 'Reference sharpyuv archive missing'}
+    Copy-Item -LiteralPath $referenceSharp -Destination (Join-Path $lib 'libsharpyuv.lib') -Force
+}
 Copy-Item $decoder[0].FullName (Join-Path $lib 'libwebp.lib') -Force
 Copy-Item $demux (Join-Path $lib 'libwebpdemux.lib') -Force
 Get-FileHash (Join-Path $lib 'libwebp.lib'),(Join-Path $lib 'libwebpdemux.lib') -Algorithm SHA256

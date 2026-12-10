@@ -1,5 +1,5 @@
 """Pinned-source decoder-only A/B test: exact decoded pixels, timing and recovery."""
-import argparse,hashlib,json,random,statistics,subprocess,time
+import argparse,hashlib,json,random,shutil,statistics,subprocess,time
 from pathlib import Path
 from PIL import Image
 from BinarySizeAudit import inspect
@@ -53,6 +53,9 @@ def main():
             if expected is None:expected=rows
             assert rows==expected,(name,block)
             if block:samples[name].append(elapsed)
+            # Verified output manifests are retained in memory; avoid accumulating
+            # 14 full recovered copies of the same high-resolution corpus.
+            shutil.rmtree(root/f'batch-{name}-{block}')
     med={k:statistics.median(v) for k,v in samples.items()}
     old,new=inspect(a.reference_product),inspect(a.candidate_product)
     ratio=med['candidate']/med['reference']

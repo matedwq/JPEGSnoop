@@ -1,4 +1,4 @@
-name: 1.8.6.8 R4.2 decoder-only WebP qualification
+name: 1.8.6.8 R4.2a pinned WebP source retrieval and decoder parity
 on:
   push:
     branches: ['research/1.8.6.8-webp-decoder']
