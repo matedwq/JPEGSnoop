@@ -39,7 +39,7 @@ for name, size, packed in entries:
                 p += 1
     assert p == len(src) and len(out) == size and len(src) < size
     if name != 'jpegsnoop-prog-icon1-novista.ico':
-        assert hashlib.sha1(f'blob {size}\\0'.encode() + out).hexdigest() == expected[name]
+        assert hashlib.sha1(f'blob {size}\0'.encode() + out).hexdigest() == expected[name]
     else:
         reference_header = Path(sys.argv[1]).read_text()
         item = next(m for m in re.finditer(r'\{"([^"]+)", (\d+), "([^"]+)"\}', reference_header) if m[1] == name)
