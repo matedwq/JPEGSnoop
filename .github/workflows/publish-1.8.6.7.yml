@@ -1,0 +1,92 @@
+name: Publish qualified JPEGsnoop 1.8.6.7
+on:
+  push:
+    branches: ['archive/1.8.6.7-development']
+    paths: ['.github/workflows/publish-1.8.6.7.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: jpegsnoop-stable-1.8.6.7-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CLEAN_SHA: 'f5a9e2e2865e85ceb165f030fea8d543be4ed613'
+      TAG: v1.8.6.7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify qualification run and source branch
+        run: |
+          set -euo pipefail
+          test "$(gh run view 48547050387 --json conclusion --jq .conclusion)" = success
+          test "$(gh run view 48543960242 --json conclusion --jq .conclusion)" = success
+          test "$(gh run view 48543960244 --json conclusion --jq .conclusion)" = success
+          test "$(git rev-parse refs/remotes/origin/main)" = "$CLEAN_SHA"
+          git cat-file -e "$CLEAN_SHA^{commit}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "Tag already exists; refusing to overwrite"
+            exit 1
+          fi
+      - name: Download previously qualified artifacts
+        run: |
+          gh run download 48547050387 --name clean-release-x64 --name clean-release-ARM64 --dir downloads
+      - name: Validate exact binaries and source tree and assemble portable ZIPs
+        run: python .github/scripts/package-qualified-1.8.6.7.py
+      - name: Retain final release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: JPEGsnoop-1.8.6.7-final-release
+          path: dist/
+          if-no-files-found: error
+      - name: Create tag and draft, upload and verify release assets
+        run: |
+          set -euo pipefail
+          git tag "$TAG" "$CLEAN_SHA"
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" --verify-tag --draft --title "JPEGsnoop Modern 1.8.6.7" --notes-file .github/release-1.8.6.7.md
+          gh release upload "$TAG" dist/*
+          mkdir verified
+          gh release download "$TAG" --dir verified --pattern '*'
+          (cd verified && sha256sum --check SHA256SUMS.txt)
+          diff -r dist verified
+      - name: Publish as latest stable release
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$CLEAN_SHA"
+          gh release edit "$TAG" --draft=false --prerelease=false --latest
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)')" = false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Remove only superseded branches with preserved history
+        run: |
+          set -euo pipefail
+          git fetch origin --prune
+          test "$(git rev-parse refs/remotes/origin/main)" = "$CLEAN_SHA"
+          for entry in \
+            'port/windows-arm64 49943ad2e939e07ef3d8dee9a01ab5e3c2bc9c79' \
+            'release/1.8.6.7 c148908070d19085b0c1146eab12ea1e39767319' \
+            'research/1.8.6.7-boundary-and-performance 92b137daf7edebef27f45eccea6fa4ed44167c72' \
+            'research/1.8.6.7-clean-qualification 79b616f07da53648857bf1b7262e53e5dc3172f3' \
+            'research/1.8.6.7-extraction-regression 4052bec587126e0b418a8d9384709f5839c28ba7' \
+            'research/1.8.6.7-real-world-regression a5c218ea69e987481627a8ed42ce559f4f683044' \
+            'staging/1.8.6.7-clean-source f5a9e2e2865e85ceb165f030fea8d543be4ed613'; do
+            read -r branch expected <<< "$entry"
+            actual=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+            if [[ "$actual" != "$expected" ]]; then
+              echo "Preserving changed or absent branch: $branch"
+              continue
+            fi
+            git merge-base --is-ancestor "$expected" HEAD
+            git push --force-with-lease="refs/heads/$branch:$expected" origin ":refs/heads/$branch"
+          done
+          git ls-remote --heads origin
