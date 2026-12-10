@@ -1,4 +1,4 @@
-name: 1.8.6.8 R4.2a pinned WebP source retrieval and decoder parity
+name: 1.8.6.8 R4.2b AMD64 sustained WebP performance qualification
 on:
   push:
     branches: ['research/1.8.6.8-webp-decoder']
@@ -90,7 +90,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Reference census failed' }
           python tests/StaticLinkCensus.py --map "x64/Release/JPEGsnoop-1.8.6.8.map" --exe "x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/candidate-link-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'Candidate census failed' }
-          python tests/WebpDecoderParity.py --reference _size_report/reference-probe.exe --candidate _size_report/candidate-probe.exe --reference-product "_r1_source/x64/Release/JPEGsnoop-1.8.6.8.exe" --candidate-product "x64/Release/JPEGsnoop-1.8.6.8.exe" --reference-harness _reference_harness/out/NativeBatchHarness.exe --candidate-harness _size_harness/out/NativeBatchHarness.exe --root "_webp_ab_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/webp-x64.json
+          python tests/WebpDecoderParity.py --reference _size_report/reference-probe.exe --candidate _size_report/candidate-probe.exe --reference-product "_r1_source/x64/Release/JPEGsnoop-1.8.6.8.exe" --candidate-product "x64/Release/JPEGsnoop-1.8.6.8.exe" --reference-harness _reference_harness/out/NativeBatchHarness.exe --candidate-harness _size_harness/out/NativeBatchHarness.exe --root "_webp_ab_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/webp-x64.json --copies 8 --blocks 12 --native-decode-timing
           $result=$LASTEXITCODE
           Remove-Item _size_report/*.obj,_size_report/*.exe -ErrorAction SilentlyContinue
           if ($result -ne 0) { throw 'WebP qualification requires review' }
@@ -100,68 +100,6 @@ jobs:
           name: binary-size-x64
           path: _size_report/
           if-no-files-found: warn
-  arm64:
-    runs-on: windows-11-arm
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 7ea3af6388e697ccea299b0c2039ad044d394e6b
-          path: _r1_source
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: clean-release-ARM64
-          path: _size_reference
-          run-id: 48547050387
-          github-token: ${{ github.token }}
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-          architecture: arm64
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: arm64
-      - name: Prepare native ARM64
-        run: |
-          if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'Native ARM64 required' }
-          python -m pip install --disable-pip-version-check Pillow==11.3.0
-          if ($LASTEXITCODE -ne 0) { throw 'Python dependency failed' }
-      - name: Build and measure 1.8.6.8 candidate
-        run: |
-          # Build the unchanged baseline before replacing the candidate archives.
-          Push-Location _r1_source
-          try { ./Build_1.8.6.8.ps1 -Platform ARM64 -SkipTests } finally { Pop-Location }
-          python tests/Generate_Windows_Native_Batch.py --source-root _r1_source --build-dir _reference_harness --platform ARM64
-          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
-          msbuild _reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Reference harness build failed' }
-          ./tests/BuildWebpDecoderExperiment.ps1 -Platform ARM64
-          ./Build_1.8.6.8.ps1 -Platform ARM64 -SkipTests
-          if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed' }
-          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _size_harness --platform ARM64
-          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
-          msbuild _size_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
-          New-Item -ItemType Directory -Force _size_report | Out-Null
-          cl /nologo /O2 /MT /EHsc /std:c++14 tests/WebpDecoderProbe.cpp /Fo_size_report/reference-probe.obj /Fe_size_report/reference-probe.exe "_r1_source/third_party/libwebp/lib/ARM64/libwebpdemux.lib" "_r1_source/third_party/libwebp/lib/ARM64/libwebp.lib" "_r1_source/third_party/libwebp/lib/ARM64/libsharpyuv.lib"
-          if ($LASTEXITCODE -ne 0) { throw 'Reference probe build failed' }
-          cl /nologo /O2 /MT /EHsc /std:c++14 tests/WebpDecoderProbe.cpp /Fo_size_report/candidate-probe.obj /Fe_size_report/candidate-probe.exe "third_party/libwebp/lib/ARM64/libwebpdemux.lib" "third_party/libwebp/lib/ARM64/libwebp.lib" "third_party/libwebp/lib/ARM64/libsharpyuv.lib"
-          if ($LASTEXITCODE -ne 0) { throw 'Candidate probe build failed' }
-          python tests/StaticLinkCensus.py --map "_r1_source/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" --exe "_r1_source/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/reference-link-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Reference census failed' }
-          python tests/StaticLinkCensus.py --map "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" --exe "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/candidate-link-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Candidate census failed' }
-          python tests/WebpDecoderParity.py --reference _size_report/reference-probe.exe --candidate _size_report/candidate-probe.exe --reference-product "_r1_source/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --candidate-product "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --reference-harness _reference_harness/out/NativeBatchHarness.exe --candidate-harness _size_harness/out/NativeBatchHarness.exe --root "_webp_ab_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/webp-ARM64.json
-          $result=$LASTEXITCODE
-          Remove-Item _size_report/*.obj,_size_report/*.exe -ErrorAction SilentlyContinue
-          if ($result -ne 0) { throw 'WebP qualification requires review' }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: binary-size-ARM64
-          path: _size_report/
-          if-no-files-found: warn
+# ARM64 R4.2a is already qualified (run 48589049275).
+# Retain its prior result; this is an AMD64-only sustained test.
+# name: binary-size-ARM64
