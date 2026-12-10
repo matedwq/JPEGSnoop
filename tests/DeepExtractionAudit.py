@@ -87,7 +87,9 @@ def make_corpus(root):
 
 def extract(exe, source, dest, repair, workers):
     output, logs, status = native.invoke(exe,source,dest,formats='*',workers=workers,auto_repair=repair,timeout=300)
-    inputs={p.name:p for p in source.rglob('*') if p.is_file()}
+    paths=[p for p in source.rglob('*') if p.is_file()]
+    inputs={p.name:p for p in paths}
+    assert len(inputs)==len(paths), 'Audit source names must be unique'
     records=[]
     repaired=[]
     for file in native.originals(output):
@@ -96,10 +98,11 @@ def extract(exe, source, dest, repair, workers):
         if rel.parts[0].upper()=='VIDEO':
             continue
         payload=file.read_bytes()
-        if 'RECOVERED' in (part.upper() for part in rel.parts):
+        if any(part.upper()=='RECOVERED' or part.upper().endswith('_RECOVERED') for part in rel.parts[:-1]):
             repaired.append((rel.as_posix(),len(payload),sha(payload)))
             continue
-        matches=[name for name in inputs if name.casefold() in file.name.casefold()]
+        stem=re.sub(r'^\d{8}_','',file.name,count=1).casefold()
+        matches=[name for name in inputs if stem.startswith(name.casefold()+'.')]
         assert len(matches)==1, (str(rel),matches)
         name=matches[0]
         data=inputs[name].read_bytes()
@@ -186,7 +189,8 @@ def main():
             lost,extra=before-after,after-before
             lost_rep,extra_rep=before_rep-after_rep,after_rep-before_rep
             new_truth=truth_check(after,truth) if name=='clean' else []
-            new_misses=[v for v in new_truth if v not in old_truth]
+            old_missing={(v['source'],v['engine'],v['bytes'],v['sha256'],v['offset']):v['required']-v['found'] for v in old_truth}
+            new_misses=[v for v in new_truth if v['required']-v['found']>old_missing.get((v['source'],v['engine'],v['bytes'],v['sha256'],v['offset']),0)]
             case={'workers':workers,'reference_count':sum(before.values()),'candidate_count':sum(after.values()),
                   'reference_repaired':sum(before_rep.values()),'candidate_repaired':sum(after_rep.values()),
                   'reference_truth_misses':old_truth,'candidate_truth_misses':new_truth,
