@@ -763,7 +763,7 @@ bool CDbSigs::SearchSignatureExactInternal(CString strMake, CString strModel, CS
 
 			if ( (kSignatureStrings[m_sSigList[nInd].fields[0]]  == strMake) &&
 				(kSignatureStrings[m_sSigList[nInd].fields[1]] == strModel) &&
-				((kSignatureStrings[m_sSigList[nInd].fields[3]]  == strSig) || (kSignatureStrings[m_sSigList[nInd].fields[3]]Rot == strSig)) )
+				((kSignatureStrings[m_sSigList[nInd].fields[3]]  == strSig) || (kSignatureStrings[m_sSigList[nInd].fields[4]] == strSig)) )
 			{
 				bFoundExact = true;
 				bDone = true;
@@ -826,7 +826,7 @@ bool CDbSigs::GetDBEntry(unsigned nInd,CompSig* pEntry)
 		pEntry->strXModel   = kSignatureStrings[m_sSigList[nInd].fields[1]];
 		pEntry->strUmQual   = kSignatureStrings[m_sSigList[nInd].fields[2]];
 		pEntry->strCSig     = kSignatureStrings[m_sSigList[nInd].fields[3]];
-		pEntry->strCSigRot  = kSignatureStrings[m_sSigList[nInd].fields[3]]Rot;
+		pEntry->strCSigRot  = kSignatureStrings[m_sSigList[nInd].fields[4]];
 		pEntry->strXSubsamp = kSignatureStrings[m_sSigList[nInd].fields[5]];
 		pEntry->strMSwTrim  = kSignatureStrings[m_sSigList[nInd].fields[6]];
 		pEntry->strMSwDisp  = kSignatureStrings[m_sSigList[nInd].fields[7]];
