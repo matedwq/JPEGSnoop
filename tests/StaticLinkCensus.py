@@ -13,7 +13,7 @@ def family(module):
     if ':' not in m:return 'application_objects'
     lib=m.split(':',1)[0]
     if any(x in lib for x in ('webp','sharpyuv')):return 'webp'
-    if any(x in lib for x in ('mfc','nafx','atls')):return 'mfc_atl'
+    if any(x in lib for x in ('mfc','nafx','uafxcw','afxcw','atls')):return 'mfc_atl'
     if any(x in lib for x in ('libcmt','libcpmt','vcruntime','ucrt','msvcrt','msvcprt')):return 'c_cpp_runtime'
     return 'other_library'
 

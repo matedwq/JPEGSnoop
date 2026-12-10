@@ -1,7 +1,7 @@
-name: 1.8.6.8 R3.4 integrated optimization and R4.1 static link census
+name: 1.8.6.8 R4.2 decoder-only WebP qualification
 on:
   push:
-    branches: ['research/1.8.6.8-integrated-optimization']
+    branches: ['research/1.8.6.8-webp-decoder']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 67975e14367c68f07110b9819e2317024cc5e03c
+          ref: 7ea3af6388e697ccea299b0c2039ad044d394e6b
           path: _r1_source
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -67,35 +67,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Python not available in workflow environment' }
       - name: Build and measure 1.8.6.8 candidate
         run: |
-          ./Build_1.8.6.8.ps1 -Platform x64 -SkipTests
-          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-          python tests/EmbeddedArtworkSmoke.py _r1_source/source/EmbeddedImages.h
-          if ($LASTEXITCODE -ne 0) { throw 'Exact resource comparison failed' }
-          python tests/BuildVersionSmoke.py
-          if ($LASTEXITCODE -ne 0) { throw 'Version test failed' }
-          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _size_harness --platform x64
-          if ($LASTEXITCODE -ne 0) { throw 'Harness generation failed' }
-          msbuild _size_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Harness build failed' }
-          New-Item -ItemType Directory -Force _size_report | Out-Null
-          python tests/WindowsVideoBatchRegression.py --exe _size_harness/out/NativeBatchHarness.exe --work-dir "_size_video_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/video-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Video and About validation failed' }
-          python tests/BinarySizeAudit.py --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --reference "_size_reference/JPEGsnoop-1.8.6.7-x64.exe" --report _size_report/sections-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
-          python tests/NativeIconParity.py --reference "_size_reference/JPEGsnoop-1.8.6.7-x64.exe" --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/icons-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Native icon equivalence failed' }
-          ./_r1_source/Restore_WebP.ps1 -Platform x64
-          python tests/Generate_Windows_Native_Batch.py --source-root _r1_source --build-dir _dicom_reference_harness --platform x64
+          # Build the unchanged baseline before replacing the candidate archives.
+          Push-Location _r1_source
+          try { ./Build_1.8.6.8.ps1 -Platform x64 -SkipTests } finally { Pop-Location }
+          python tests/Generate_Windows_Native_Batch.py --source-root _r1_source --build-dir _reference_harness --platform x64
           if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
-          msbuild _dicom_reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
-          python tests/DicomTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/dicom-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'DICOM table parity or timing failed' }
-          python tests/SignatureTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/signature-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Signature parity or timing failed' }
-          python tests/StaticLinkCensus.py --map "x64/Release/JPEGsnoop-1.8.6.8.map" --exe "x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/static-link-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Static link census failed' }
-          Copy-Item "x64/Release/JPEGsnoop-1.8.6.8.map" _size_report/
+          msbuild _reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness build failed' }
+          ./tests/BuildWebpDecoderExperiment.ps1 -Platform x64
+          ./Build_1.8.6.8.ps1 -Platform x64 -SkipTests
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _size_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
+          msbuild _size_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+          New-Item -ItemType Directory -Force _size_report | Out-Null
+          cl /nologo /O2 /MT /EHsc /std:c++14 tests/WebpDecoderProbe.cpp /Fo_size_report/reference-probe.obj /Fe_size_report/reference-probe.exe "_r1_source/third_party/libwebp/lib/libwebpdemux.lib" "_r1_source/third_party/libwebp/lib/libwebp.lib" 
+          if ($LASTEXITCODE -ne 0) { throw 'Reference probe build failed' }
+          cl /nologo /O2 /MT /EHsc /std:c++14 tests/WebpDecoderProbe.cpp /Fo_size_report/candidate-probe.obj /Fe_size_report/candidate-probe.exe "third_party/libwebp/lib/libwebpdemux.lib" "third_party/libwebp/lib/libwebp.lib" 
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate probe build failed' }
+          python tests/StaticLinkCensus.py --map "_r1_source/x64/Release/JPEGsnoop-1.8.6.8.map" --exe "_r1_source/x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/reference-link-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Reference census failed' }
+          python tests/StaticLinkCensus.py --map "x64/Release/JPEGsnoop-1.8.6.8.map" --exe "x64/Release/JPEGsnoop-1.8.6.8.exe" --report _size_report/candidate-link-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate census failed' }
+          python tests/WebpDecoderParity.py --reference _size_report/reference-probe.exe --candidate _size_report/candidate-probe.exe --reference-product "_r1_source/x64/Release/JPEGsnoop-1.8.6.8.exe" --candidate-product "x64/Release/JPEGsnoop-1.8.6.8.exe" --reference-harness _reference_harness/out/NativeBatchHarness.exe --candidate-harness _size_harness/out/NativeBatchHarness.exe --root "_webp_ab_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/webp-x64.json
+          $result=$LASTEXITCODE
+          Remove-Item _size_report/*.obj,_size_report/*.exe -ErrorAction SilentlyContinue
+          if ($result -ne 0) { throw 'WebP qualification requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -111,7 +109,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 67975e14367c68f07110b9819e2317024cc5e03c
+          ref: 7ea3af6388e697ccea299b0c2039ad044d394e6b
           path: _r1_source
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -134,35 +132,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Python dependency failed' }
       - name: Build and measure 1.8.6.8 candidate
         run: |
-          ./Build_1.8.6.8.ps1 -Platform ARM64 -SkipTests
-          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-          python tests/EmbeddedArtworkSmoke.py _r1_source/source/EmbeddedImages.h
-          if ($LASTEXITCODE -ne 0) { throw 'Exact resource comparison failed' }
-          python tests/BuildVersionSmoke.py
-          if ($LASTEXITCODE -ne 0) { throw 'Version test failed' }
-          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _size_harness --platform ARM64
-          if ($LASTEXITCODE -ne 0) { throw 'Harness generation failed' }
-          msbuild _size_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Harness build failed' }
-          New-Item -ItemType Directory -Force _size_report | Out-Null
-          python tests/WindowsVideoBatchRegression.py --exe _size_harness/out/NativeBatchHarness.exe --work-dir "_size_video_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/video-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Video and About validation failed' }
-          python tests/BinarySizeAudit.py --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --reference "_size_reference/JPEGsnoop-1.8.6.7-ARM64.exe" --report _size_report/sections-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
-          python tests/NativeIconParity.py --reference "_size_reference/JPEGsnoop-1.8.6.7-ARM64.exe" --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/icons-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Native icon equivalence failed' }
-          ./_r1_source/Restore_WebP.ps1 -Platform ARM64
-          python tests/Generate_Windows_Native_Batch.py --source-root _r1_source --build-dir _dicom_reference_harness --platform ARM64
+          # Build the unchanged baseline before replacing the candidate archives.
+          Push-Location _r1_source
+          try { ./Build_1.8.6.8.ps1 -Platform ARM64 -SkipTests } finally { Pop-Location }
+          python tests/Generate_Windows_Native_Batch.py --source-root _r1_source --build-dir _reference_harness --platform ARM64
           if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
-          msbuild _dicom_reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
-          python tests/DicomTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/dicom-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'DICOM table parity or timing failed' }
-          python tests/SignatureTableParity.py --reference _dicom_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/signature-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Signature parity or timing failed' }
-          python tests/StaticLinkCensus.py --map "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" --exe "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/static-link-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Static link census failed' }
-          Copy-Item "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" _size_report/
+          msbuild _reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness build failed' }
+          ./tests/BuildWebpDecoderExperiment.ps1 -Platform ARM64
+          ./Build_1.8.6.8.ps1 -Platform ARM64 -SkipTests
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _size_harness --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
+          msbuild _size_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+          New-Item -ItemType Directory -Force _size_report | Out-Null
+          cl /nologo /O2 /MT /EHsc /std:c++14 tests/WebpDecoderProbe.cpp /Fo_size_report/reference-probe.obj /Fe_size_report/reference-probe.exe "_r1_source/third_party/libwebp/lib/ARM64/libwebpdemux.lib" "_r1_source/third_party/libwebp/lib/ARM64/libwebp.lib" "_r1_source/third_party/libwebp/lib/ARM64/libsharpyuv.lib"
+          if ($LASTEXITCODE -ne 0) { throw 'Reference probe build failed' }
+          cl /nologo /O2 /MT /EHsc /std:c++14 tests/WebpDecoderProbe.cpp /Fo_size_report/candidate-probe.obj /Fe_size_report/candidate-probe.exe "third_party/libwebp/lib/ARM64/libwebpdemux.lib" "third_party/libwebp/lib/ARM64/libwebp.lib" "third_party/libwebp/lib/ARM64/libsharpyuv.lib"
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate probe build failed' }
+          python tests/StaticLinkCensus.py --map "_r1_source/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" --exe "_r1_source/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/reference-link-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Reference census failed' }
+          python tests/StaticLinkCensus.py --map "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" --exe "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report _size_report/candidate-link-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate census failed' }
+          python tests/WebpDecoderParity.py --reference _size_report/reference-probe.exe --candidate _size_report/candidate-probe.exe --reference-product "_r1_source/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --candidate-product "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --reference-harness _reference_harness/out/NativeBatchHarness.exe --candidate-harness _size_harness/out/NativeBatchHarness.exe --root "_webp_ab_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _size_report/webp-ARM64.json
+          $result=$LASTEXITCODE
+          Remove-Item _size_report/*.obj,_size_report/*.exe -ErrorAction SilentlyContinue
+          if ($result -ne 0) { throw 'WebP qualification requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
