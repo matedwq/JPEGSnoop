@@ -226,6 +226,31 @@ def main(exe, large=False, low_stack=False):
         crossing, _ = invoke(exe, boundary, root, "boundary")
         assert len(crossing) == 1 and crossing[0][0].read_bytes() == fixtures[0][1]
 
+        # R3.1: exact CR3 boundaries with printable garbage, concatenated
+        # containers, valid vendor boxes and genuinely truncated media.
+        def crbox(name, data):
+            return struct.pack(">I",len(data)+8)+name+data
+        body=cr3_raw()+crbox(b"free",b"padding"*10)
+        other=cr3_raw()
+        tail=b"TAIL"*7
+        gap=b"GAP"*11
+        unknown=crbox(b"zzzz",b"valid vendor extension")
+        cases=[
+            ("printable_tail",body+tail,[(0,body,"CONTAINER_OK")]),
+            ("adjacent",body+other,[(0,body,"CONTAINER_OK"),(len(body),other,"CONTAINER_OK")]),
+            ("gap",body+gap+other+tail,[(0,body,"CONTAINER_OK"),(len(body)+len(gap),other,"CONTAINER_OK")]),
+            ("unknown_complete_box",body+unknown+tail,[(0,body+unknown,"CONTAINER_OK")]),
+            ("truncated_mdat",other[:-31],[(0,other[:-31],"PARTIAL_RAW")]),
+            ("truncated_known_tail",body+struct.pack(">I",100)+b"uuid"+b"\x97"*12,
+                [(0,body+struct.pack(">I",100)+b"uuid"+b"\x97"*12,"PARTIAL_RAW")]),
+        ]
+        for name,data,expected in cases:
+            path=root/("cr3_"+name+".bin")
+            path.write_bytes(data)
+            actual,_=invoke(exe,path,root,"cr3_"+name,["CR3"])
+            assert [(at,p.read_bytes(),verdict) for p,kind,verdict,at in actual]==expected,(name,actual)
+        print("CR3 exact boundaries: 6 targeted cases passed")
+
         if low_stack and sys.platform != "win32":
             small, _ = invoke(exe, raw, root, "small_stack", low_stack=True)
             assert [p.read_bytes() for p, _, _, _ in small] == [d for _, d in fixtures]

@@ -1,7 +1,7 @@
-name: Deep extraction regression audit
+name: R3.1 CR3 boundary correction and R2.1 ARM64 timing
 on:
   push:
-    branches: ['research/1.8.6.7-extraction-regression']
+    branches: ['research/1.8.6.7-boundary-and-performance']
   workflow_dispatch:
 permissions:
   contents: read
@@ -71,6 +71,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
           msbuild _audit_new/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+      - name: Full portable regression including six CR3 boundary tests
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        run: ./tests/Run_Windows_Regression.ps1 -Platform x64
       - name: Ground truth and stable extraction comparison
         shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
         run: |
@@ -122,6 +125,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
           msbuild _audit_new/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+      - name: Full portable regression including six CR3 boundary tests
+        shell: pwsh
+        run: ./tests/Run_Windows_Regression.ps1 -Platform ARM64
       - name: Ground truth and stable extraction comparison
         shell: pwsh
         run: |
@@ -134,3 +140,26 @@ jobs:
           path: _audit_report/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Build candidate harness with previous compiler flags
+        shell: pwsh
+        run: |
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _audit_oldflags --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Old flags project generation failed' }
+          $project = '_audit_oldflags/NativeBatchHarness.vcxproj'
+          $xml = Get-Content -LiteralPath $project -Raw
+          $xml = $xml.Replace('<FunctionLevelLinking>true</FunctionLevelLinking>','').Replace('<AdditionalOptions>/Gw %(AdditionalOptions)</AdditionalOptions>','')
+          Set-Content -LiteralPath $project -Value $xml -Encoding utf8
+          msbuild $project /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Old flags build failed' }
+      - name: Repeat ARM64 repair timing with balanced blocks
+        shell: pwsh
+        run: |
+          python tests/Arm64RepairTimingR21.py --stable _audit_old/out/NativeBatchHarness.exe --candidate _audit_new/out/NativeBatchHarness.exe --old-flags _audit_oldflags/out/NativeBatchHarness.exe --root "_repair_r21_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _timing_report/arm64-repair.json
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64 timing or output parity failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm64-repair-timing-r21
+          path: _timing_report/
+          if-no-files-found: warn

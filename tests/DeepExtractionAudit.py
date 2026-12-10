@@ -198,6 +198,21 @@ def main():
                   'lost_repairs':rows(lost_rep),'added_repairs':rows(extra_rep),
                   'reference_manifest':rows(before),'candidate_manifest':rows(after),
                   'reference_repair_manifest':rows(before_rep),'candidate_repair_manifest':rows(after_rep)}
+            # Intentional R3.1 correction: only three previously identified CR3
+            # clean sources, exact old observed spans and exact expected new spans.
+            corrected=[]
+            if name=='clean':
+                for source_name in ('raw_start_input.bin','raw_sector_input.dat','raw_block_input.raw'):
+                    expected=Counter((v['source'],'CR3',tuple(sorted(t['offset'] for t in truth if t['source']==source_name)),v['bytes'],v['sha256']) for v in truth if v['source']==source_name)
+                    old=Counter({k:n for k,n in before.items() if k[0]==source_name and k[1]=='CR3'})
+                    new=Counter({k:n for k,n in after.items() if k[0]==source_name and k[1]=='CR3'})
+                    expected_old_sizes={'raw_start_input.bin':[4180],'raw_sector_input.dat':[4180,8365],'raw_block_input.raw':[4180,8365]}[source_name]
+                    if sorted(k[3] for k in old.elements())==expected_old_sizes and new==expected:
+                        lost-=old; extra-=new
+                        corrected.append(source_name)
+            case['intentional_cr3_boundary_corrections']=corrected
+            case['unexplained_lost_originals']=rows(lost)
+            case['unexplained_added_originals']=rows(extra)
             fail=bool(lost or lost_rep or extra or extra_rep or new_misses)
             needs_review=bool(new_truth or (name=='negative' and (before or after)))
             case['status']='FAIL' if fail else 'REVIEW' if needs_review else 'PASS'

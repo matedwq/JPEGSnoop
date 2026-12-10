@@ -857,6 +857,11 @@ Inspection ParseCr3(FILE* file, std::uint64_t at, std::uint64_t length,
         }
         unsigned char b[16] = {};
         if (!reader.Get(end, b, 8) || !BoxName(b + 4)) break;
+        // A second file-type box after a complete CR3 is a new container,
+        // not a continuation of the first file. Do not inspect inside mdat.
+        if (!legacyBounds && moov && mdat && std::memcmp(b + 4, "ftyp", 4) == 0)
+            break;
+        const bool completeBeforeBox = moov && mdat;
         std::uint64_t size = Big32(b);
         unsigned header = 8;
         if (size == 1) {
@@ -882,6 +887,16 @@ Inspection ParseCr3(FILE* file, std::uint64_t at, std::uint64_t length,
         if (std::memcmp(b + 4, "moov", 4) == 0) moov = true;
         if (std::memcmp(b + 4, "mdat", 4) == 0) mdat = true;
         if (size > reader.limit - end) {
+            // A printable FourCC alone is not evidence of a truncated box.
+            // After complete media, an implausible unknown trailing box may
+            // be arbitrary disk bytes. Preserve known incomplete boxes and
+            // all fully bounded boxes, including vendor-specific types.
+            if (!legacyBounds && completeBeforeBox &&
+                std::memcmp(b + 4, "mdat", 4) && std::memcmp(b + 4, "moov", 4) &&
+                std::memcmp(b + 4, "uuid", 4) && std::memcmp(b + 4, "free", 4) &&
+                std::memcmp(b + 4, "skip", 4) && std::memcmp(b + 4, "wide", 4) &&
+                std::memcmp(b + 4, "meta", 4) && std::memcmp(b + 4, "mfra", 4) &&
+                std::memcmp(b + 4, "moof", 4)) break;
             r.damaged = true;
             if (mdat || moov) end = reader.limit;
             break;
