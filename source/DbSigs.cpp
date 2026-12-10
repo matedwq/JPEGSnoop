@@ -58,15 +58,7 @@ CDbSigs::CDbSigs()
 
 	m_bFirstRun = false;
 
-	bDone = false;
-	m_nSigListNum = 0;
-	while (!bDone)
-	{
-		if (!_tcscmp(m_sSigList[m_nSigListNum].strXMake,_T("*")))
-			bDone = true;
-		else
-			m_nSigListNum++;
-	}
+	m_nSigListNum = static_cast<unsigned>(_countof(m_sSigList) - 1);
 
 	// Count number of exceptions in Signatures.inl
 	bDone = false;
@@ -769,9 +761,9 @@ bool CDbSigs::SearchSignatureExactInternal(CString strMake, CString strModel, CS
 			bDone = true;
 		} else {
 
-			if ( (m_sSigList[nInd].strXMake  == strMake) &&
-				(m_sSigList[nInd].strXModel == strModel) &&
-				((m_sSigList[nInd].strCSig  == strSig) || (m_sSigList[nInd].strCSigRot == strSig)) )
+			if ( (kSignatureStrings[m_sSigList[nInd].fields[0]]  == strMake) &&
+				(kSignatureStrings[m_sSigList[nInd].fields[1]] == strModel) &&
+				((kSignatureStrings[m_sSigList[nInd].fields[3]]  == strSig) || (kSignatureStrings[m_sSigList[nInd].fields[3]]Rot == strSig)) )
 			{
 				bFoundExact = true;
 				bDone = true;
@@ -830,14 +822,14 @@ bool CDbSigs::GetDBEntry(unsigned nInd,CompSig* pEntry)
 	ASSERT(nInd<nIndMax);
 	if (nInd < m_nSigListNum) {
 		pEntry->eEditor  = m_sSigList[nInd].eEditor;
-		pEntry->strXMake    = m_sSigList[nInd].strXMake;
-		pEntry->strXModel   = m_sSigList[nInd].strXModel;
-		pEntry->strUmQual   = m_sSigList[nInd].strUmQual;
-		pEntry->strCSig     = m_sSigList[nInd].strCSig;
-		pEntry->strCSigRot  = m_sSigList[nInd].strCSigRot;
-		pEntry->strXSubsamp = m_sSigList[nInd].strXSubsamp;
-		pEntry->strMSwTrim  = m_sSigList[nInd].strMSwTrim;
-		pEntry->strMSwDisp  = m_sSigList[nInd].strMSwDisp;
+		pEntry->strXMake    = kSignatureStrings[m_sSigList[nInd].fields[0]];
+		pEntry->strXModel   = kSignatureStrings[m_sSigList[nInd].fields[1]];
+		pEntry->strUmQual   = kSignatureStrings[m_sSigList[nInd].fields[2]];
+		pEntry->strCSig     = kSignatureStrings[m_sSigList[nInd].fields[3]];
+		pEntry->strCSigRot  = kSignatureStrings[m_sSigList[nInd].fields[3]]Rot;
+		pEntry->strXSubsamp = kSignatureStrings[m_sSigList[nInd].fields[5]];
+		pEntry->strMSwTrim  = kSignatureStrings[m_sSigList[nInd].fields[6]];
+		pEntry->strMSwDisp  = kSignatureStrings[m_sSigList[nInd].fields[7]];
 		return true;
 	} else {
 		nIndOffset = nInd-m_nSigListNum;

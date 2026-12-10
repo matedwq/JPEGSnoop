@@ -34,7 +34,8 @@ def main():
     assert license.encode('utf-16-le') in a.reference.read_bytes()
     assert license.encode('utf-16-le') not in a.candidate.read_bytes()
     sections={k:{f:new['sections'].get(k,{}).get(f,0)-old['sections'].get(k,{}).get(f,0) for f in ('raw','virtual')} for k in sorted(set(old['sections'])|set(new['sections']))}
-    result={'status':'PASS' if new['bytes']<old['bytes'] else 'REVIEW','reference':old,'candidate':new,'delta_bytes':new['bytes']-old['bytes'],'section_deltas':sections}
+    r1={0x8664:5788672,0xaa64:6440960}[old['machine']]
+    result={'r1_bytes':r1,'delta_vs_r1':new['bytes']-r1,'status':'PASS' if new['bytes']<r1 else 'REVIEW','reference':old,'candidate':new,'delta_bytes':new['bytes']-old['bytes'],'section_deltas':sections}
     a.report.parent.mkdir(parents=True,exist_ok=True)
     a.report.write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2))

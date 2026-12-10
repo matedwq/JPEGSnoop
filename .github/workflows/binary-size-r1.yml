@@ -1,7 +1,7 @@
-name: 1.8.6.8 R1 compressed license and PE size audit
+name: 1.8.6.8 R3.1 compact signature table qualification
 on:
   push:
-    branches: ['research/1.8.6.8-binary-size']
+    branches: ['research/1.8.6.8-signature-table']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 67975e14367c68f07110b9819e2317024cc5e03c
+          path: _sig_reference
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -77,6 +82,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Video and About validation failed' }
           python tests/BinarySizeAudit.py --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --reference "_size_reference/JPEGsnoop-1.8.6.7-x64.exe" --report _size_report/sections-x64.json
           if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
+          ./_sig_reference/Restore_WebP.ps1 -Platform x64
+          python tests/Generate_Windows_Native_Batch.py --source-root _sig_reference --build-dir _sig_reference_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
+          msbuild _sig_reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness failed' }
+          python tests/SignatureTableParity.py --reference _sig_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/signature-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Signature content or performance requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -89,6 +101,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 67975e14367c68f07110b9819e2317024cc5e03c
+          path: _sig_reference
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -125,6 +142,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Video and About validation failed' }
           python tests/BinarySizeAudit.py --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --reference "_size_reference/JPEGsnoop-1.8.6.7-ARM64.exe" --report _size_report/sections-ARM64.json
           if ($LASTEXITCODE -ne 0) { throw 'PE audit failed' }
+          ./_sig_reference/Restore_WebP.ps1 -Platform ARM64
+          python tests/Generate_Windows_Native_Batch.py --source-root _sig_reference --build-dir _sig_reference_harness --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
+          msbuild _sig_reference_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness failed' }
+          python tests/SignatureTableParity.py --reference _sig_reference_harness/out/NativeBatchHarness.exe --candidate _size_harness/out/NativeBatchHarness.exe --report _size_report/signature-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Signature content or performance requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

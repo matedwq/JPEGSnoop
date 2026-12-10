@@ -39,17 +39,11 @@ struct CompExcMm {
 
 
 // Signature structure for hardcoded table
-struct CompSigConst {
-	teEditor	eEditor;			// Digicam vs software/editor
-	LPTSTR		strXMake;			// Blank for editors (set to strMSwDisp)
-	LPTSTR		strXModel;			// Blank for editors
-	LPTSTR		strUmQual;
-	LPTSTR		strCSig;			// Signature
-	LPTSTR		strCSigRot;			// Signature of rotated DQTs
-	LPTSTR		strXSubsamp;		// Blank for editors
-	LPTSTR		strMSwTrim;			// Blank for digicam
-	LPTSTR		strMSwDisp;			// Blank for digicam
+struct CompSigIndex {
+    teEditor eEditor;
+    unsigned short fields[8];
 };
+static_assert(sizeof(CompSigIndex) == 20, "Compact signature row layout");
 
 
 // Signature structure for runtime table (can use CStrings)
@@ -116,7 +110,7 @@ private:
 	unsigned					m_nSigListExtraNum;
 
 	unsigned					m_nSigListNum;
-	static const CompSigConst	m_sSigList[];			// Built-in entries
+	static const CompSigIndex	m_sSigList[];			// Built-in entries
 
 	unsigned					m_nExcMmNoMkrListNum;
 	static const CompExcMm		m_sExcMmNoMkrList[];
