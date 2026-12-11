@@ -1,5 +1,5 @@
 """P1.2.2b1: exercise the actual published GUI on disposable hosted Windows only."""
-import argparse, ctypes as C, hashlib, json, os, re, struct, subprocess, time, winreg
+import argparse, ctypes as C, difflib, hashlib, json, os, re, struct, subprocess, time, winreg
 from ctypes import wintypes as W
 from pathlib import Path
 from PIL import Image
@@ -460,6 +460,31 @@ def output_inventory(out):
             rows.append({'path':p.relative_to(out).as_posix(),'bytes':p.stat().st_size})
     return rows
 
+def write_analysis_evidence(path,text):
+    # Preserve the exact RichEdit text. Path.write_text on Windows translates
+    # existing CRLF into CRCRLF; read_text then interprets these as two lines.
+    raw=text.encode('utf-8')
+    path.write_bytes(raw)
+    assert path.read_bytes()==raw
+    return hashlib.sha256(raw).hexdigest()
+
+def verify_analysis_equal(actual,expected,out,name,normalize=False):
+    def canonical(s):
+        return s.replace('\r\n','\n').replace('\r','\n') if normalize else s
+    a,b=canonical(actual),canonical(expected)
+    if a!=b:
+        write_analysis_evidence(out/(name+'-actual.txt'),actual)
+        write_analysis_evidence(out/(name+'-expected.txt'),expected)
+        diff=''.join(difflib.unified_diff(b.splitlines(keepends=True),a.splitlines(keepends=True),
+                                         fromfile='expected',tofile='actual',n=3))
+        write_analysis_evidence(out/(name+'-diff.txt'),diff)
+        print('Analysis mismatch '+json.dumps({'name':name,'actual_chars':len(a),'expected_chars':len(b),
+              'actual_sha256':hashlib.sha256(a.encode('utf-8')).hexdigest(),
+              'expected_sha256':hashlib.sha256(b.encode('utf-8')).hexdigest(),
+              'diff_excerpt':diff[:4000]},ensure_ascii=True),flush=True)
+        raise AssertionError(name+' analysis differs')
+    return True
+
 def file_actions(h,proc,work,out,report,mode):
     # Both input and output belong to this disposable test. No real user files.
     source=work/'p122-fixture.jpg'
@@ -526,18 +551,28 @@ def file_actions(h,proc,work,out,report,mode):
         message(h,0)
         route['status']='COMPLETED'
     choose('Open Image / Video file',0x4F,source,'file-open-dialog',lookup(report['states']['initial']['menu'],'&Open Image...\tCtrl+O'))
-    expected_title=source.stem+' - JPEGsnoop'
-    wait(lambda:txt(title,h)==expected_title,'opened JPEG title')
+    # Both exact forms are observed on hosted Windows with the frozen EXE.
+    # Record the variation rather than claiming the titles are pixel-identical.
+    expected_titles=(source.stem+' - JPEGsnoop',source.name+' - JPEGsnoop')
+    wait(lambda:txt(title,h) in expected_titles,'opened JPEG title')
     report['opened_document_title']=txt(title,h)
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced') as key:
+            report['host_hide_file_ext']=winreg.QueryValueEx(key,'HideFileExt')[0]
+    except OSError:
+        report['host_hide_file_ext']=None
+    print('Document title '+json.dumps({'actual':report['opened_document_title'],
+          'host_hide_file_ext':report['host_hide_file_ext']},ensure_ascii=True),flush=True)
     report['states']['opened-jpeg']=snapshot(h,out,'opened-jpeg')
     analysis=full_analysis_text(h)
-    (out/'p122-analysis-view.txt').write_text(analysis,encoding='utf-8')
+    analysis_digest=write_analysis_evidence(out/'p122-analysis-view.txt',analysis)
+    assert 'Filename: ['+str(source)+']' in analysis,'exact analyzed source path missing'
     missing=[s for s in expected if s not in analysis]
     assert not missing,('missing on-screen JPEG evidence',missing)
     assert hashlib.sha256(source.read_bytes()).hexdigest()==original,'source changed during open'
     report['file_fixture']['analysis_view_evidence']=list(expected)
     report['file_fixture']['sha256_after_open']=original
-    report['file_fixture']['analysis_text_sha256']=hashlib.sha256(analysis.encode('utf-8')).hexdigest()
+    report['file_fixture']['analysis_text_sha256']=analysis_digest
     print('Verified on-screen analysis '+json.dumps({'input_sha256':original,'characters':len(analysis),'evidence':list(expected)}),flush=True)
     report['actions'].append({'command':'Ctrl+O open generated JPEG' if mode=='keyboard' else 'WM_COMMAND open generated JPEG','status':'PASS'})
     report['save_files_before']=output_inventory(out)
@@ -744,9 +779,11 @@ def analysis_option_actions(h,work,out,report,mode):
     original=full_analysis_text(h)
     expanded_marker='Expanded Form of Codes:'
     assert expanded_marker not in original
-    baseline=(out/'p122-analysis-view.txt').read_text(encoding='utf-8')
-    normalize=lambda s:s.replace('\r\n','\n').replace('\r','\n')
-    assert normalize(original)==normalize(baseline),'view changed before reprocess'
+    baseline_raw=(out/'p122-analysis-view.txt').read_bytes()
+    assert hashlib.sha256(baseline_raw).hexdigest()==report['file_fixture']['analysis_text_sha256'],'analysis artifact hash mismatch'
+    baseline=baseline_raw.decode('utf-8')
+    verify_analysis_equal(original,baseline,out,'analysis-before-reprocess')
+    print('Exact pre-reprocess analysis baseline PASS',flush=True)
     def reprocess(want,name):
         row=expect(('&File',),'Reprocess File\tCtrl+R',active=True)
         if mode=='keyboard':
@@ -761,7 +798,7 @@ def analysis_option_actions(h,work,out,report,mode):
         text=wait(read_expected,'reprocess '+name,30)
         message(h,0)
         assert all(s in text for s in ('Marker: SOI','Marker: SOF0','Marker: EOI','Image Size = 64 x 48'))
-        (out/(name+'.txt')).write_text(text,encoding='utf-8')
+        write_analysis_evidence(out/(name+'.txt'),text)
         report['states'][name]=snapshot(h,out,name)
         return text
     cid=invoke(op,'DHT Expand');expect(op,'DHT Expand',True,True)
@@ -772,7 +809,7 @@ def analysis_option_actions(h,work,out,report,mode):
            route='Ctrl+R' if mode=='keyboard' else 'WM_COMMAND')
     invoke(op,'DHT Expand');expect(op,'DHT Expand',False,True)
     restored=reprocess(False,'analysis-dht-restored')
-    assert normalize(restored)==normalize(original),'restored analysis differs from baseline'
+    verify_analysis_equal(restored,original,out,'analysis-restored-baseline',normalize=True)
     record('DHT restore and exact normalized analysis',characters=len(restored))
     final=state()
     assert final==before,('analysis option restore',before,final)
