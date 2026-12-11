@@ -661,6 +661,138 @@ def preview_actions(h,work,out,report):
     report['actions'].append({'command':'Preview restore and source immutability','status':'PASS'})
     print('Preview restore PASS '+json.dumps(final,ensure_ascii=True),flush=True)
 
+OPTION_REGISTRY_DEFAULTS={
+    'ReprocessAuto':0,'DumpDHTExpand':0,'ExifHideUnk':1,'DecMaker':0,
+    'SigSearch':1,'RelaxedParsing':0,'DecScanImg':1,'DecScanImgAc':0,
+    'DumpScan':0,'DecScanHisto':0,'DumpHistoY':0
+}
+
+def analysis_option_actions(h,work,out,report,mode):
+    # Frozen SnoopConfig.cpp and JPEGsnoop.cpp: no registry edits.
+    options={'DHT Expand':False,'Hide Unknown EXIF Tags':True,
+             'Maker Notes':False,'Signature Search':True,'Relaxed Parsing':False}
+    scan={'Decode Image':True,'Full IDCT (AC+DC - slow)':False,
+          'No IDCT (DC only - fast)':True,'Histogram RGB':False,
+          'Histogram Y':False,'Dump':False}
+    def popup(*labels):
+        m=menu(h)
+        for label in labels:
+            indices=[i for i,r in enumerate(menurows(m)) if r['text']==label and 'children' in r]
+            assert len(indices)==1,(label,indices)
+            i=indices[0];m=submenu(m,i);assert m
+            message(h,0x117,m,i)
+        return menurows(m)
+    def entry(path,label):
+        matches=[r for r in popup(*path) if r['text']==label and r['id'] is not None]
+        assert len(matches)==1,(path,label,matches)
+        row=matches[0]
+        return {'id':row['id'],'checked':bool(row['state']&8),'enabled':not bool(row['state']&3)}
+    op=('&Options',);sc=('&Options','Scan Segment')
+    def expect(path,label,checked=None,active=None):
+        actual=entry(path,label)
+        if checked is not None:assert actual['checked']==checked,(label,'check',actual,checked)
+        if active is not None:assert actual['enabled']==active,(label,'enabled',actual,active)
+        return actual
+    def invoke(path,label):
+        row=expect(path,label,active=True)
+        assert enabled(h)
+        message(h,0x111,row['id']);message(h,0)
+        return row['id']
+    def record(label,**evidence):
+        report['actions'].append({'command':label,'status':'PASS',**evidence})
+        print('Analysis option '+json.dumps({'command':label,**evidence},ensure_ascii=True),flush=True)
+    def state():
+        return {**{label:entry(op,label) for label in options},
+                **{label:entry(sc,label) for label in scan}}
+    before=state()
+    for label,want in options.items():expect(op,label,want,True)
+    for label,want in scan.items():expect(sc,label,want,label!='Histogram Y')
+    report['analysis_options_initial']=before
+    record('Analysis option defaults')
+    for label,want in options.items():
+        if label=='DHT Expand':continue
+        cid=invoke(op,label);expect(op,label,not want,True)
+        invoke(op,label);expect(op,label,want,True)
+        record(label+' toggle and restore',id=cid)
+    cid=invoke(sc,'Dump');expect(sc,'Dump',True,True)
+    invoke(sc,'Dump');expect(sc,'Dump',False,True)
+    record('Scan Dump toggle and restore',id=cid)
+    cid=invoke(sc,'Full IDCT (AC+DC - slow)')
+    expect(sc,'Full IDCT (AC+DC - slow)',True,True)
+    expect(sc,'No IDCT (DC only - fast)',False,True)
+    invoke(sc,'No IDCT (DC only - fast)')
+    expect(sc,'Full IDCT (AC+DC - slow)',False,True)
+    expect(sc,'No IDCT (DC only - fast)',True,True)
+    record('Full IDCT and No IDCT toggle and restore',id=cid)
+    cid=invoke(sc,'Histogram RGB')
+    expect(sc,'Histogram RGB',True,True);expect(sc,'Histogram Y',False,True)
+    invoke(sc,'Histogram Y');expect(sc,'Histogram Y',True,True)
+    report['states']['analysis-histograms-enabled']=snapshot(h,out,'analysis-histograms-enabled')
+    invoke(sc,'Histogram Y');expect(sc,'Histogram Y',False,True)
+    invoke(sc,'Histogram RGB');expect(sc,'Histogram RGB',False,True)
+    expect(sc,'Histogram Y',False,False)
+    record('Histogram RGB/Y dependency and restore',id=cid)
+    cid=invoke(sc,'Decode Image');expect(sc,'Decode Image',False,True)
+    for label in ('Full IDCT (AC+DC - slow)','No IDCT (DC only - fast)','Histogram RGB','Histogram Y'):
+        expect(sc,label,active=False)
+    report['states']['analysis-decode-disabled']=snapshot(h,out,'analysis-decode-disabled')
+    invoke(sc,'Decode Image');expect(sc,'Decode Image',True,True)
+    for label in ('Full IDCT (AC+DC - slow)','No IDCT (DC only - fast)','Histogram RGB'):
+        expect(sc,label,active=True)
+    expect(sc,'Histogram Y',active=False)
+    record('Decode Image dependencies and restore',id=cid)
+    original=full_analysis_text(h)
+    expanded_marker='Expanded Form of Codes:'
+    assert expanded_marker not in original
+    baseline=(out/'p122-analysis-view.txt').read_text(encoding='utf-8')
+    normalize=lambda s:s.replace('\r\n','\n').replace('\r','\n')
+    assert normalize(original)==normalize(baseline),'view changed before reprocess'
+    def reprocess(want,name):
+        row=expect(('&File',),'Reprocess File\tCtrl+R',active=True)
+        if mode=='keyboard':
+            activate(h,report);chord(h,0x11,0x52)
+        else:
+            message(h,0x111,row['id'])
+        def read_expected():
+            if not enabled(h):return None
+            message(h,0)
+            text=full_analysis_text(h)
+            return text if (expanded_marker in text)==want and 'Marker: EOI' in text else None
+        text=wait(read_expected,'reprocess '+name,30)
+        message(h,0)
+        assert all(s in text for s in ('Marker: SOI','Marker: SOF0','Marker: EOI','Image Size = 64 x 48'))
+        (out/(name+'.txt')).write_text(text,encoding='utf-8')
+        report['states'][name]=snapshot(h,out,name)
+        return text
+    cid=invoke(op,'DHT Expand');expect(op,'DHT Expand',True,True)
+    assert full_analysis_text(h)==original,'unexpected automatic reprocess'
+    expanded=reprocess(True,'analysis-dht-expanded')
+    assert len(expanded)>len(original),(len(expanded),len(original))
+    record('DHT Expand and explicit reprocess',id=cid,characters=len(expanded),
+           route='Ctrl+R' if mode=='keyboard' else 'WM_COMMAND')
+    invoke(op,'DHT Expand');expect(op,'DHT Expand',False,True)
+    restored=reprocess(False,'analysis-dht-restored')
+    assert normalize(restored)==normalize(original),'restored analysis differs from baseline'
+    record('DHT restore and exact normalized analysis',characters=len(restored))
+    final=state()
+    assert final==before,('analysis option restore',before,final)
+    report['analysis_options_final']=final
+    digest=hashlib.sha256((work/'p122-fixture.jpg').read_bytes()).hexdigest()
+    assert digest==report['file_fixture']['sha256_before'],'source changed during analysis option tests'
+    report['file_fixture']['sha256_after_analysis_options']=digest
+    record('Analysis options restore and source immutability')
+
+def verify_analysis_option_registry(report):
+    actual={}
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
+        for name,want in OPTION_REGISTRY_DEFAULTS.items():
+            value,kind=winreg.QueryValueEx(key,name)
+            actual[name]=value
+            assert (value,kind)==(want,winreg.REG_DWORD),(name,value,kind,want)
+    report['analysis_options_persisted']=actual
+    report['actions'].append({'command':'Analysis option defaults persisted','status':'PASS'})
+    print('Analysis options persisted '+json.dumps(actual),flush=True)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--exe',type=Path,required=True);p.add_argument('--source',type=Path,required=True)
@@ -744,6 +876,7 @@ def main():
         batch_actions(h,proc,roots,a.source,a.out,report)
         file_actions(h,proc,work,a.out,report,a.mode)
         preview_actions(h,work,a.out,report)
+        analysis_option_actions(h,work,a.out,report,a.mode)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
@@ -754,6 +887,7 @@ def main():
         report['decode_coach']['persisted_decode_idct']=value
         report['actions'].append({'command':'Default coach suppression persisted','status':'PASS'})
         print('Default coach suppression registry persistence PASS',flush=True)
+        verify_analysis_option_registry(report)
         report['status']='PASS'
     except Exception as exc:
         report['error']=repr(exc)

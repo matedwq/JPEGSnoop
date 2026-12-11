@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.2.2b6 loaded document preview commands
+name: 1.8.6.9 P1.2.2b7 analysis options and reprocess
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -32,10 +32,11 @@ jobs:
           labels = {n.value for n in ast.walk(batch) if isinstance(n,ast.Constant) and isinstance(n.value,str)}
           assert {'Batch Process default controls','Recovery Formats open/cancel','Video Export Range open/cancel','Standalone repair toggle/restore','Batch cancel/reopen/cancel (no scan)'} <= labels
           assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='batch_actions' for n in ast.walk(funcs['main']))
-          assert {'file_actions','keyboard','caption_click','activate','common_dialog_snapshot','filename_edit','accept_default_decode_note','full_analysis_text','enter_save_filename','output_inventory','preview_actions'} <= funcs.keys()
+          assert {'file_actions','keyboard','caption_click','activate','common_dialog_snapshot','filename_edit','accept_default_decode_note','full_analysis_text','enter_save_filename','output_inventory','preview_actions','analysis_option_actions','verify_analysis_option_registry'} <= funcs.keys()
           assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='file_actions' for n in ast.walk(funcs['main']))
           assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='preview_actions' for n in ast.walk(funcs['main']))
-          print('Runtime test syntax and required Batch/file/preview action structure PASS')
+          assert all(any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id==name for n in ast.walk(funcs['main'])) for name in ('analysis_option_actions','verify_analysis_option_registry'))
+          print('Runtime test syntax and required Batch/file/preview/options action structure PASS')
           PY
   native_gui:
     needs: preflight
@@ -104,7 +105,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p122b6-${{ matrix.mode }}-${{ matrix.arch }}
+          name: p122b7-${{ matrix.mode }}-${{ matrix.arch }}
           path: |
             _runtime_report/*.json
             _runtime_report/*.png
