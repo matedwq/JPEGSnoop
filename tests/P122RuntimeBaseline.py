@@ -396,9 +396,12 @@ def filename_edit(w):
     if len(result)==1:return next(iter(result))
     return None
 
-def full_analysis_text(h):
+def full_analysis_text(h,allow_missing=False):
     views=[e for e in collect(enumchild,h) if iswindow(e) and visible(e)
            and txt(klass,e).upper()=='RICHEDIT50W' and controlid(e)==59648]
+    # Only an explicit polling caller may wait for zero visible views.
+    # Multiple views, invalid text length, and message errors remain fatal.
+    if not views and allow_missing:return None
     assert len(views)==1,('analysis view count',len(views))
     e=views[0]
     # WM_GETTEXTLENGTH and WM_GETTEXT are system-marshalled across processes.
@@ -1847,7 +1850,7 @@ def dialog_repeatability_actions(h,proc,source,out,report):
                 details=report['states'][label+'-'+tag]['temporal_diagnostics']
                 details.update(target_seconds=target,elapsed_seconds=round(capture_start-started,6),
                                capture_finished_seconds=round(time.monotonic()-started,6))
-                if name in ('formats','batch-repair'):
+                if name in ('about','formats','batch-repair'):
                     state['temporal_samples'][label+'-'+tag]={
                         **details,'pixel_sha256':report['states'][label+'-'+tag]['capture']['pixel_sha256']}
                 samples[(cycle,name,tag)]=(label+'-'+tag,result)
@@ -1856,7 +1859,7 @@ def dialog_repeatability_actions(h,proc,source,out,report):
             time.sleep(.25)
             timed('b',None)
             # Predetermined samples, not retries until matching.
-            if name in ('formats','batch-repair'):
+            if name in ('about','formats','batch-repair'):
                 for tag,target in [('t075',.75),('t125',1.25),('t200',2.0),('t300',3.0)]:
                     time.sleep(max(0,target-(time.monotonic()-started)))
                     timed(tag,target)
@@ -1921,12 +1924,12 @@ def dialog_repeatability_actions(h,proc,source,out,report):
             compare(f'{name}-within-{cycle}',(cycle,name,'a'),(cycle,name,'b'))
         for cycle in (2,3):
             compare(f'{name}-reopen-{cycle}',(1,name,'a'),(cycle,name,'a'))
-    for name in ('formats','batch-repair'):
+    for name in ('about','formats','batch-repair'):
         for cycle in (1,2,3):
             for tag in ('t075','t125','t200','t300'):
                 compare(f'{name}-temporal-{cycle}-{tag}',(1,name,'a'),(cycle,name,tag),'temporal_comparisons')
-    assert len(state['comparisons'])==25 and len(state['temporal_comparisons'])==24
-    assert len(state['temporal_samples'])==36
+    assert len(state['comparisons'])==25 and len(state['temporal_comparisons'])==36
+    assert len(state['temporal_samples'])==54
     state['temporal_status']='PASS' if all(r['status']=='EXACT' for r in state['temporal_comparisons'].values()) else 'FAIL'
     print('Dialog temporal summary '+json.dumps({'status':state['temporal_status'],
           'exact':sum(r['status']=='EXACT' for r in state['temporal_comparisons'].values()),
@@ -2537,15 +2540,41 @@ def actual_dqt_search_actions(h,proc,work,out,report):
             assert ok and visible(ok) and enabled(ok) and txt(klass,ok).lower()=='button'
             assert post(w,0x111,1,ok)
             wait(lambda:not modal(),'DQT filename accepted',45)
+            poll={'attempts':0,'disabled':0,'missing_view':0,
+                  'no_marker':0,'wrong_path':0,'incomplete':0,'elapsed_seconds':None}
+            row['analysis_poll']=poll
+            started=time.monotonic()
             def finished():
-                assert proc.poll() is None
-                if not enabled(h):return None
-                current=full_analysis_text(h)
+                poll['attempts']+=1
+                assert proc.poll() is None and iswindow(h)
+                if not enabled(h):
+                    poll['disabled']+=1;return None
+                # Barrier on the actual main window, then enumerate. A zero
+                # view count alone is a bounded transient, never a success.
+                message(h,0)
+                if not enabled(h):
+                    poll['disabled']+=1;return None
+                current=full_analysis_text(h,allow_missing=True)
+                if current is None:
+                    poll['missing_view']+=1
+                    if poll['missing_view']==1:
+                        print('DQT analysis view temporarily absent '+json.dumps({'case':name,
+                              'elapsed_seconds':round(time.monotonic()-started,6)}),flush=True)
+                    return None
                 marker='*** Searching Executable for DQT ***'
-                if marker not in current:return None
+                if marker not in current:
+                    poll['no_marker']+=1;return None
                 section=current.rsplit(marker,1)[1]
-                return section if 'Done Search' in section else None
-            section=wait(finished,'actual DQT search complete',60)
+                if 'Filename: ['+str(path)+']' not in section:
+                    poll['wrong_path']+=1;return None
+                if 'Done Search' not in section:
+                    poll['incomplete']+=1;return None
+                return section
+            try:
+                section=wait(finished,'actual DQT search complete with current path and visible analysis view',60)
+            finally:
+                poll['elapsed_seconds']=round(time.monotonic()-started,6)
+                print('DQT analysis readiness '+json.dumps({'case':name,**poll}),flush=True)
             write_analysis_evidence(out/('dqt-'+name+'-analysis.txt'),section)
             assert 'Filename: ['+str(path)+']' in section
             assert 'Size:     ['+str(len(data))+']' in section
@@ -2596,15 +2625,18 @@ def actual_dqt_search_actions(h,proc,work,out,report):
         assert source.read_bytes()==before_source and db.read_bytes()==before_db
 
 def verify_dialog_repeatability(report):
-    # Enforce exactness after the entire previously qualified functional
-    # suite and normal shutdown. DPI coverage remains an independent gate.
     state=report['dialog_repeatability']
-    assert state['status']=='PASS','same-desktop dialog A/A not exact'
-    report['actions'].append({'command':'Same-desktop dialog A/A exact pixels and metadata','status':'PASS'})
-    assert report['cross_run_dialog_reference']['status']=='PASS','cross-run reference differs; review host environment and screenshots'
-    report['actions'].append({'command':'Cross-run frozen 96 DPI dialog pixel hashes','status':'PASS'})
-    assert state['temporal_status']=='PASS','fixed-schedule dialog temporal comparison differs'
-    report['actions'].append({'command':'Dialog temporal samples exact pixels and metadata','status':'PASS'})
+    checks=(
+        ('same_desktop',state['status']=='PASS','Same-desktop dialog A/A exact pixels and metadata'),
+        ('cross_run',report['cross_run_dialog_reference']['status']=='PASS','Cross-run frozen 96 DPI dialog pixel hashes'),
+        ('temporal',state['temporal_status']=='PASS','Dialog temporal samples exact pixels and metadata'))
+    results={}
+    for key,ok,label in checks:
+        results[key]='PASS' if ok else 'FAIL'
+        if ok:report['actions'].append({'command':label,'status':'PASS'})
+    report['visual_gate_results']=results
+    print('Independent visual gates '+json.dumps(results),flush=True)
+    assert all(v=='PASS' for v in results.values()),results
 
 def verify_batch_registry(report,work):
     base=work/'batch-auto-on'
