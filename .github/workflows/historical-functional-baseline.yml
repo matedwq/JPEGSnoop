@@ -1,8 +1,8 @@
-name: 1.8.6.9 P1.2a5a exact video reuse qualification
+name: 1.8.6.9 P1.2a6 archive provenance and 128 workers
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
-    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py', 'tests/P12HistoricalExtended.py', 'tests/P12HistoricalMedia.py', 'tests/P12HistoricalVideoPerformance.py']
+    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py', 'tests/P12HistoricalExtended.py', 'tests/P12HistoricalMedia.py', 'tests/P12HistoricalVideoPerformance.py', 'tests/P12HistoricalScaleProvenance.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -72,6 +72,9 @@ jobs:
           from P12HistoricalVideoPerformance import preflight
           with tempfile.TemporaryDirectory() as tmp:
               preflight(Path(tmp).resolve())
+          from P12HistoricalScaleProvenance import preflight as scale_preflight
+          with tempfile.TemporaryDirectory() as tmp:
+              scale_preflight(Path(tmp).resolve())
           PY
   historical:
     needs: preflight
@@ -196,10 +199,20 @@ jobs:
         run: |
           python tests/P12HistoricalVideoPerformance.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --reference-source _historical --root _historical_video_perf --report _historical_report/video-performance.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Historical video or performance qualification requires review' }
+      - name: Verify source archive equivalence and 128-worker ceiling
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.8.6.8 --repo $env:GITHUB_REPOSITORY --pattern JPEGsnoop-1.8.6.8-source.zip --dir _historical_assets
+          if ($LASTEXITCODE -ne 0) { throw 'Current source archive retrieval failed' }
+          python tests/P12HistoricalScaleProvenance.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --reference-source _historical --clean-source _clean --assets _historical_assets --root _historical_scale --report _historical_report/scale-provenance.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive or worker ceiling qualification requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a5a-historical-${{ matrix.arch }}
+          name: p12a6-historical-${{ matrix.arch }}
           path: _historical_report/
           if-no-files-found: warn
   cross_arch:
@@ -216,20 +229,22 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p12a5a-historical-x64
+          name: p12a6-historical-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p12a5a-historical-ARM64
+          name: p12a6-historical-ARM64
           path: _cross/ARM64
       - run: python tests/P12HistoricalExtended.py --cross-arch _cross _cross_report/comparison.json
       - if: ${{ !cancelled() }}
         run: python tests/P12HistoricalMedia.py --cross-arch _cross _cross_report/media-comparison.json
       - if: ${{ !cancelled() }}
         run: python tests/P12HistoricalVideoPerformance.py --cross-arch _cross _cross_report/video-performance-comparison.json
+      - if: ${{ !cancelled() }}
+        run: python tests/P12HistoricalScaleProvenance.py --cross-arch _cross _cross_report/scale-provenance-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a5a-cross-architecture
+          name: p12a6-cross-architecture
           path: _cross_report/
           if-no-files-found: warn
