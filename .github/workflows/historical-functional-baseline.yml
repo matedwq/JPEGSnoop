@@ -1,8 +1,8 @@
-name: 1.8.6.9 P1.2a1 historical functional originals
+name: 1.8.6.9 P1.2a2 historical JPEG repair
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
-    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py']
+    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,6 +42,15 @@ jobs:
               assert compare_rows(rows,rows[:-1])['status']=='REVIEW_DIFFERENCES'
               assert compare_rows(rows,[dict(rows[0],export_path='different')]+rows[1:])['status']=='REVIEW_DIFFERENCES'
           print('Historical corpus and strict comparator fixtures PASS')
+          from P12HistoricalRepair import fixture,difference
+          with tempfile.TemporaryDirectory() as tmp:
+              cases,pixels=fixture(Path(tmp)/'repair')
+              assert len(cases)==4 and len(pixels)==93*71*3
+              assert cases['missing_eoi.jpg']==cases['valid.jpg'][:-2]
+              assert cases['missing_both.jpg']==cases['missing_dht.jpg'][:-2]
+              assert difference({'a':1},{'a':1})['status']=='PASS'
+              assert difference({'a':1},{'a':2})['status']=='REVIEW_DIFFERENCES'
+          print('Historical JPEG repair fixtures PASS')
           PY
   historical:
     needs: preflight
@@ -142,9 +151,15 @@ jobs:
         run: |
           python tests/P12HistoricalBaseline.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --root _historical_work --report _historical_report/historical.json --provenance _historical_report/provenance.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Historical differences require review' }
+      - name: Compare actual automatic and standalone JPEG repair
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python tests/P12HistoricalRepair.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --root _historical_repair --report _historical_report/repair.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Historical repair differences require review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a1-historical-${{ matrix.arch }}
+          name: p12a2-historical-${{ matrix.arch }}
           path: _historical_report/
           if-no-files-found: warn
