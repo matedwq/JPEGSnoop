@@ -98,6 +98,44 @@ def correlate(source,symbols,trace):
     return out
 
 
+def parse_trace(trace):
+    """MSVC 14.44/14.52 emit Selected/Replaced blocks, not 'Folded'.
+    Remove only the MSBuild diagnostic task suffix, keep original evidence.
+    """
+    refs=[];groups=[];savings=[];searches=[]
+    group=None;phase=None
+    for index,original in enumerate(trace.splitlines(),1):
+        line=re.sub(r'\s+\(TaskId:\d+\)\s*$','',original.strip())
+        row={'line':index,'text':line}
+        if re.match(r'^Searching (?:libraries|.+\.lib:)$',line,re.I):
+            searches.append(row)
+        if re.match(r'^Discarded .+ from .+$',line):
+            refs.append(row)
+        if line=='Selected symbol:':
+            if group is not None:groups.append(group)
+            group={'selected_header':index,'selected':[],'replaced':[]}
+            phase='selected'
+        elif line=='Replaced symbol(s):' and group is not None:
+            group['replaced_header']=index
+            phase='replaced'
+        elif group is not None and phase and re.search(r' from \S.*$',line):
+            group[phase].append(row)
+        elif line.startswith('ICF total savings:'):
+            if group is not None:groups.append(group)
+            group=None;phase=None
+            m=re.fullmatch(r'ICF total savings:\s*([\d,]+)\s+bytes',line)
+            if m:savings.append(int(m[1].replace(',','')))
+        elif line and group is not None:
+            # End a group on the first unrelated nonblank line, retaining
+            # incomplete groups explicitly rather than accepting them.
+            groups.append(group);group=None;phase=None
+    if group is not None:groups.append(group)
+    complete=[g for g in groups if len(g['selected'])==1 and g['replaced'] and 'replaced_header' in g]
+    incomplete=[g for g in groups if not (len(g['selected'])==1 and g['replaced'] and 'replaced_header' in g)]
+    return {'library_searches':searches,'ref_rows':refs,'icf_groups':complete,
+            'incomplete_icf_groups':incomplete,'icf_savings_bytes':savings}
+
+
 def preflight():
     sample=''' 0001:00000000 00000100H .text CODE
  0001:00000020 ?Encode@CUrlString@@QEAA 0000000140001020 f UrlString.obj
@@ -124,7 +162,29 @@ def preflight():
     assert result['update']['classification']=='NEEDS_MANUAL_REACHABILITY_PROOF'
     assert result['update']['link_trace_mentions']
     assert all(not r['deletion_authorized'] for r in result.values())
-    print('P1.3a map parsing, ICF alias and no-deletion oracle PASS')
+    trace='''Searching libraries (TaskId:42)
+Searching C:\lib\foo.lib: (TaskId:42)
+Discarded "unused" (?Unused@@YAXXZ) from foo.obj (TaskId:42)
+Selected symbol: (TaskId:42)
+    "kept" (?Kept@@YAXXZ) from foo.obj (TaskId:42)
+Replaced symbol(s): (TaskId:42)
+    "alias" (?Alias@@YAXXZ) from bar.obj (TaskId:42)
+
+Selected symbol:
+    "other" (?Other@@YAXXZ) from baz.obj
+Replaced symbol(s):
+    "copy" (?Copy@@YAXXZ) from qux.obj
+ICF total savings: 1,024 bytes
+'''
+    parsed=parse_trace(trace)
+    assert len(parsed['library_searches'])==2 and len(parsed['ref_rows'])==1
+    assert len(parsed['icf_groups'])==2 and not parsed['incomplete_icf_groups']
+    assert parsed['icf_savings_bytes']==[1024]
+    assert parsed['icf_groups'][0]['selected'][0]['text'].endswith('from foo.obj')
+    bad=parse_trace('link.exe /VERBOSE:LIB /VERBOSE:REF /VERBOSE:ICF\nSelected symbol:\n')
+    assert not bad['ref_rows'] and not bad['icf_groups'] and not bad['icf_savings_bytes']
+    assert len(bad['incomplete_icf_groups'])==1
+    print('P1.3a2 map and actual MSVC selected/replaced/REF trace fixtures PASS')
 
 
 def main():
@@ -140,30 +200,40 @@ def main():
     trace=read(a.trace)
     # Keep full trace as artifact; require actual linker library-search and
     # discard/fold output, not simply switches in an echoed command.
-    assert re.search(r'Searching libraries|Searching\s+.*\.lib|Found\s+.*\n\s*Referenced in',trace,re.I),'No library-search trace'
-    ref_lines=[l.strip() for l in trace.splitlines() if re.search(r'\b(?:discarded|removed|unreferenced)\b',l,re.I)]
-    icf_lines=[l.strip() for l in trace.splitlines() if re.search(r'\b(?:folded|folding)\b',l,re.I)]
-    assert ref_lines and icf_lines,'Missing reference/ICF trace evidence'
+    evidence=parse_trace(trace)
+    ref_lines=evidence['ref_rows']
+    groups=evidence['icf_groups']
+    errors=[]
+    if not evidence['library_searches']:errors.append('missing library search rows')
+    if not ref_lines:errors.append('missing Discarded rows')
+    if not groups:errors.append('missing complete Selected/Replaced groups')
+    if evidence['incomplete_icf_groups']:errors.append('incomplete Selected/Replaced groups')
+    if not evidence['icf_savings_bytes'] or sum(evidence['icf_savings_bytes'])<=0:errors.append('missing positive ICF savings summary')
     pe=inspect(a.exe)
     assert pe['machine']=={'x64':0x8664,'ARM64':0xaa64}[a.arch]
     assert pe['sections']['.text']['virtual']>0
     aliases=collections.defaultdict(list)
     for r in code:aliases[(r['segment'],r['offset'])].append(r)
-    result={'status':'PASS','architecture':a.arch,'scope':'inventory only; no proof of dead code',
+    result={'status':'REVIEW' if errors else 'PASS','errors':errors,'architecture':a.arch,'scope':'inventory only; no proof of dead code',
             'pe':pe,'map_sha256':digest(a.map),'trace_sha256':digest(a.trace),'source':source,
             'map_rows':symbols,'code_segments':seg,'unique_code_addresses':len(aliases),
             'alias_groups':[v for v in aliases.values() if len(v)>1],
             'linked_families':dict(collections.Counter(r['family'] for r in code)),
-            'ref_trace_lines':ref_lines,'icf_trace_lines':icf_lines,
+            'trace_evidence':evidence,
             'candidates':correlate(source,symbols,trace),'deletion_authorized':False}
     a.report.parent.mkdir(parents=True,exist_ok=True)
     a.report.write_text(json.dumps(result,indent=2,ensure_ascii=True),encoding='utf-8')
-    print('Reachability census '+json.dumps({'arch':a.arch,'status':'PASS','source_files':len(source['source_manifest']),
+    print('Reachability census '+json.dumps({'arch':a.arch,'status':result['status'],'errors':errors,'source_files':len(source['source_manifest']),
         'project_items':len(source['project_items']),'dispatch_roots':len(source['roots']),
         'map_rows':len(symbols),'code_addresses':len(aliases),'alias_groups':len(result['alias_groups']),
-        'ref_lines':len(ref_lines),'icf_lines':len(icf_lines),
+        'ref_lines':len(ref_lines),'icf_groups':len(groups),
+        'icf_incomplete_groups':len(evidence['incomplete_icf_groups']),
+        'icf_savings_bytes':evidence['icf_savings_bytes'],
         'candidates':{k:{'source':len(v['source_mentions']),'map_code':v['code_rows'],
         'trace':len(v['link_trace_mentions']),'classification':v['classification']} for k,v in result['candidates'].items()}},ensure_ascii=True),flush=True)
+
+
+    assert not errors,errors
 
 
 def cross(root,report):

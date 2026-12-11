@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.3a1 map parser qualification
+name: 1.8.6.9 P1.3a2 actual MSVC REF ICF trace qualification
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -74,13 +74,14 @@ jobs:
           dumpbin /nologo /headers /imports /dependents /loadconfig "$base.exe" | Out-File -Encoding utf8 _p13_report/pe.txt
           if ($LASTEXITCODE -ne 0) { throw 'PE inventory failed' }
           python tests/P13ReachabilityCensus.py --source _clean --map _p13_report/product.map --exe "$base.exe" --trace _p13_report/link-trace.txt --arch ${{ matrix.arch }} --report _p13_report/reachability.json
-          if ($LASTEXITCODE -ne 0) { throw 'Reachability evidence incomplete' }
+          $censusExit = $LASTEXITCODE
           python tests/P11DependencyBaseline.py --verify-source-only --source _clean
           if ($LASTEXITCODE -ne 0) { throw 'Production source changed' }
+          if ($censusExit -ne 0) { throw 'Reachability evidence incomplete' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13a1-reachability-${{ matrix.arch }}
+          name: p13a2-reachability-${{ matrix.arch }}
           path: _p13_report/
           if-no-files-found: warn
   cross_arch:
@@ -96,16 +97,16 @@ jobs:
           python-version: '3.13'
       - uses: actions/download-artifact@v4
         with:
-          name: p13a1-reachability-x64
+          name: p13a2-reachability-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p13a1-reachability-ARM64
+          name: p13a2-reachability-ARM64
           path: _cross/ARM64
       - run: python tests/P13ReachabilityCensus.py --cross-arch _cross _cross_report/reachability-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13a1-reachability-cross
+          name: p13a2-reachability-cross
           path: _cross_report/
           if-no-files-found: warn
