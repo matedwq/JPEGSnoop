@@ -2641,6 +2641,15 @@ def overlay_modal_ready(find_modal, inventory, report_ready, previous):
     return candidate
 
 
+def verify_overlay_analysis_text(current,minor):
+    """Require the frozen decoder's actual full EOI header and JFIF version."""
+    marker=f'  version    = [1.{minor}]'
+    assert current.count(marker)==1,('overlay JFIF version count',minor,current.count(marker))
+    assert '  version    = [1.1]' not in current or minor==1,('stale original JFIF version',minor)
+    assert 'Image Size = 64 x 48' in current,('overlay image size',minor)
+    assert '*** Marker: EOI (End of Image) (xFFD9) ***' in current,('overlay exact EOI header',minor)
+
+
 def actual_file_overlay_actions(h,proc,work,out,report,source_root):
     """Qualify reversible in-memory overlay of the JFIF minor-version byte."""
     source=work/'p122-fixture.jpg'
@@ -2653,7 +2662,8 @@ def actual_file_overlay_actions(h,proc,work,out,report,source_root):
     assert raw[:13]==b'\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01'
     offset=12
     initial=full_analysis_text(h)
-    assert initial.count('  version    = [1.1]')==1
+    write_analysis_evidence(out/'overlay-initial-analysis.txt',initial)
+    verify_overlay_analysis_text(initial,1)
     initial_title=txt(title,h)
     header=(source_root/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
     ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',header,re.M)}
@@ -2739,12 +2749,11 @@ def actual_file_overlay_actions(h,proc,work,out,report,source_root):
             return current if f'  version    = [1.{minor}]' in current else None
         current=wait(ready,'overlay updated JFIF report '+label,30)
         digest=write_analysis_evidence(out/('overlay-'+label+'-analysis.txt'),current)
-        assert current.count(f'  version    = [1.{minor}]')==1
-        assert '  version    = [1.1]' not in current or minor==1
-        assert 'Image Size = 64 x 48' in current
-        assert '*** Marker: EOI (xFFD9) ***' in current
-        state['observations'][label]={'minor':minor,'sha256':digest,'length':len(current)}
+        observation={'minor':minor,'sha256':digest,'length':len(current),'status':'CAPTURED'}
+        state['observations'][label]=observation
+        verify_overlay_analysis_text(current,minor)
         unchanged()
+        observation['status']='PASS'
         return current
     def disable(w,label):
         assert check(w)==1
