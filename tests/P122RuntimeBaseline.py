@@ -983,14 +983,23 @@ def verify_document_dialog_registry(report):
     report['actions'].append({'command':'Restored configuration persisted after exit','status':'PASS'})
     print('Restored configuration persisted after exit PASS',flush=True)
 
-def real_batch_actions(h,proc,work,out,report,source_root):
-    """First real GUI batch scan: two complete JPEGs plus an empty input."""
+def real_batch_actions(h,proc,work,out,report,source_root,workers=1,fixture_count=2,previous_workers=1):
+    """Real GUI batch with independent output roots and explicit worker count."""
+    assert workers in (1,4,128) and fixture_count in (2,8)
+    baseline=(fixture_count==2)
+    assert not baseline or workers==1
+    key='real_batch' if baseline else 'parallel_batch_'+str(workers)
+    prefix='batch-real' if baseline else 'batch-parallel-'+str(workers)
+    root_name='batch-test' if baseline else 'batch-parallel-'+str(workers)
     import random
-    root=work/'batch-test'
+    root=work/root_name
     inp=root/'input';logs=root/'logs';exports=root/'recovered'
     for p in (inp/'nested',logs,exports):p.mkdir(parents=True)
     fixtures={}
-    for rel,seed in [('root.jpg',12209),('nested/child.jpg',12210)]:
+    specs=[('root.jpg',12209),('nested/child.jpg',12210)]
+    if not baseline:
+        specs.extend((('nested/' if i%2 else '')+'extra-'+str(i)+'.jpg',12211+i) for i in range(6))
+    for rel,seed in specs:
         rng=random.Random(seed)
         image=Image.frombytes('RGB',(128,96),rng.randbytes(128*96*3))
         p=inp/rel
@@ -1001,7 +1010,7 @@ def real_batch_actions(h,proc,work,out,report,source_root):
         fixtures[rel]={'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
     (inp/'empty.jpg').write_bytes(b'')
     fixtures['empty.jpg']={'bytes':0,'sha256':hashlib.sha256(b'').hexdigest()}
-    report['real_batch']={'inputs':fixtures,'status':'RUNNING'}
+    report[key]={'inputs':fixtures,'status':'RUNNING','requested_workers':workers,'expected_started_workers':min(workers,fixture_count),'root':root_name}
     def manifest(folder):
         return {p.relative_to(folder).as_posix():{'bytes':p.stat().st_size,
                 'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
@@ -1024,6 +1033,7 @@ def real_batch_actions(h,proc,work,out,report,source_root):
         assert message(e,0x000C,0,C.addressof(buf)),name
         assert child_text(e)==str(path),(name,child_text(e),str(path))
     def record(label,**extra):
+        label=label if baseline else f'Parallel {workers}: '+label
         report['actions'].append({'command':label,'status':'PASS',**extra})
         print('Real batch '+json.dumps({'command':label,**extra},ensure_ascii=True),flush=True)
     def batch():
@@ -1033,7 +1043,7 @@ def real_batch_actions(h,proc,work,out,report,source_root):
         message(w,0);assert not enabled(h)
         return w
     w=batch()
-    for name,value in [('IDC_EDIT_WORKERS','1'),('IDC_EDIT_FORMATS','*'),
+    for name,value in [('IDC_EDIT_WORKERS',str(previous_workers)),('IDC_EDIT_FORMATS','*'),
                        ('IDC_EDIT_MIN_EXPORT_VALUE','2048'),('IDC_EDIT_EXPORT_LIMIT_MB','200')]:
         assert child_text(control(w,name,'Edit'))==value,(name,value)
     for name,value in [('IDC_CHECK_SUBDIRS',1),('IDC_CHECK_JPEG_AUTO_REPAIR',0),
@@ -1043,7 +1053,8 @@ def real_batch_actions(h,proc,work,out,report,source_root):
         assert message(control(w,name,'ComboBox'),0x0147)==value,(name,value)
     bindings=(('IDC_EDIT_DIR_SRC',inp),('IDC_EDIT_DIR_DST',logs),('IDC_EDIT_DIR_EXTRACT',exports))
     for name,path in bindings:set_path(w,name,path)
-    report['states']['batch-real-configured']=snapshot(w,out,'batch-real-configured')
+    set_path(w,'IDC_EDIT_WORKERS',workers)
+    report['states'][prefix+'-configured']=snapshot(w,out,prefix+'-configured')
     record('Real batch isolated paths and default controls')
     previous_title=txt(title,h)
     ok=control(w,1,'Button');assert enabled(ok)
@@ -1063,30 +1074,33 @@ def real_batch_actions(h,proc,work,out,report,source_root):
         return None
     try:
         done=wait(completed,'real Batch completion notice',120)
-        report['states']['batch-real-complete']=snapshot(done,out,'batch-real-complete')
+        report['states'][prefix+'-complete']=snapshot(done,out,prefix+'-complete')
         assert not enabled(h),'completion notice must be modal'
         text=full_analysis_text(h)
-        write_analysis_evidence(out/'batch-real-analysis.txt',text)
+        write_analysis_evidence(out/(prefix+'-analysis.txt'),text)
         assert 'Batch processing started...' in text and 'Batch processing complete' in text
         assert 'Batch processing failed:' not in text and 'Batch processing stopped:' not in text
-        assert 'Batch workers: requested 1, started 1, input files 2' in text
-        assert 'files 2, modern JPEG 2, legacy JPEG 2, repaired 0' in text
+        worker_line=f'Batch workers: requested {workers}, started {min(workers,fixture_count)}, input files {fixture_count}'
+        assert worker_line in text,worker_line
+        report[key]['worker_line']=worker_line
+        assert f'files {fixture_count}, modern JPEG {fixture_count}, legacy JPEG {fixture_count}, repaired 0' in text
+        print('Verified worker counts '+worker_line,flush=True)
         assert 'empty.jpg' not in text
         button=control(done,2,'Button');assert child_text(button)=='OK' and enabled(button)
-        report['real_batch']['completion_button']={'id':2,'text':'OK'}
+        report[key]['completion_button']={'id':2,'text':'OK'}
         # Source names and nested report paths are derived from
         # RunBatchChild (modernLog) and the independent legacy export route.
         observed_logs=manifest(logs);observed_exports=manifest(exports)
-        report['real_batch']['logs']=observed_logs
-        report['real_batch']['exports']=observed_exports
+        report[key]['logs']=observed_logs
+        report[key]['exports']=observed_exports
         print('Real batch output inventory '+json.dumps({'logs':observed_logs,'exports':observed_exports},ensure_ascii=True),flush=True)
-        expected_reports={'root.jpg_report.txt','nested/child.jpg_report.txt'}
+        expected_reports={rel+'_report.txt' for rel,_ in specs}
         assert set(observed_logs)==expected_reports,('per-input reports',observed_logs)
         assert all(row['bytes']>0 for row in observed_logs.values()),'empty report'
-        report['real_batch']['report_details']={}
+        report[key]['report_details']={}
         for i,rel in enumerate(sorted(expected_reports)):
             raw=(logs/rel).read_bytes()
-            (out/('batch-real-report-'+str(i)+'.txt')).write_bytes(raw)
+            (out/(prefix+'-report-'+str(i)+'.txt')).write_bytes(raw)
             lines=raw.decode('ascii').splitlines()
             size=fixtures[rel.removesuffix('_report.txt')]['bytes']
             assert len(lines)==5,('report lines',lines)
@@ -1095,17 +1109,22 @@ def real_batch_actions(h,proc,work,out,report,source_root):
             assert lines[2] in ('CPU scan: AVX2','CPU scan: SSE2/scalar'),lines[2]
             match=re.fullmatch(r'EOI_FOUND_NOT_PIXEL_VERIFIED start=0 end=(\d+) bytes=(\d+) size=128x96 segments=(\d+) scans=(\d+)',lines[3])
             assert match and tuple(map(int,match.groups()[:2]))==(size,size),lines[3]
-            assert int(match.group(3))>0 and int(match.group(4))==1,lines[3]
+            assert int(match.group(3))==9 and int(match.group(4))==1,lines[3]
             summary=re.fullmatch(r'Candidates=(\d+) Rejected=(\d+) Complete=1 Truncated=0',lines[4])
             assert summary and int(summary.group(1))==int(summary.group(2))+1,lines[4]
             canonical=raw.replace(lines[2].encode('ascii'),b'CPU scan: <architecture>',1)
-            report['real_batch']['report_details'][rel]={'cpu':lines[2],
+            report[key]['report_details'][rel]={'cpu':lines[2],
                 'canonical_sha256':hashlib.sha256(canonical).hexdigest(),'lines':lines}
-        print('Real batch report details '+json.dumps(report['real_batch']['report_details']),flush=True)
+        # Frozen b9a canonical SHA-256: only CPU scan label is replaced.
+        frozen={'nested/child.jpg_report.txt':'9a71340850a49013eb0a4c3734cb8c1ff2a5b5be76781e15cd23648228cdc59f',
+                'root.jpg_report.txt':'5dcdf21c081f8753be45ea92671099775d5120311fbc0c4e90b036c7a52fa5cb'}
+        for rel,want in frozen.items():
+            assert report[key]['report_details'][rel]['canonical_sha256']==want,(rel,'frozen report mismatch')
+        print('Real batch report details '+json.dumps(report[key]['report_details']),flush=True)
         record('Real batch recursive per-input reports and zero-size skip')
         jpg={k:v for k,v in observed_exports.items() if k.lower().endswith('.jpg')}
-        assert len(jpg)==4 and set(jpg)==set(observed_exports),('expected exactly four JPG outputs',observed_exports)
-        for rel in ('root.jpg','nested/child.jpg'):
+        assert len(jpg)==2*fixture_count and set(jpg)==set(observed_exports),('expected exact JPG output count',observed_exports)
+        for rel,_ in specs:
             wanted=fixtures[rel]
             matches=[name for name,row in jpg.items() if row==wanted]
             modern=[name for name in matches if '.carver.export' in name and name.startswith('JPG/')]
@@ -1113,47 +1132,70 @@ def real_batch_actions(h,proc,work,out,report,source_root):
             assert len(modern)==len(legacy)==1,('missing or duplicated decoder output',rel,matches,observed_exports)
             for name in matches:
                 with Image.open(exports/name) as im:im.load();assert im.size==(128,96)
-        assert all(row in (fixtures['root.jpg'],fixtures['nested/child.jpg']) for row in jpg.values()),('unexpected recovered JPEG bytes',jpg)
+        assert all(row in [fixtures[rel] for rel,_ in specs] for row in jpg.values()),('unexpected recovered JPEG bytes',jpg)
         record('Real batch modern and legacy byte-exact JPEG outputs')
         assert manifest(inp)==fixtures,'batch modified inputs'
         assert hashlib.sha256((work/'p122-fixture.jpg').read_bytes()).hexdigest()==report['file_fixture']['sha256_before']
         record('Real batch source integrity')
         for i,name in enumerate(sorted(jpg)):
-            (out/('batch-real-recovered-'+str(i)+'.jpg')).write_bytes((exports/name).read_bytes())
+            (out/(prefix+'-recovered-'+str(i)+'.jpg')).write_bytes((exports/name).read_bytes())
         assert post(button,0x00F5,0,0)
         wait(lambda:not iswindow(done) and enabled(h),'batch completion dismissed',30)
         message(h,0)
         assert txt(title,h)==previous_title,('batch title restore',txt(title,h),previous_title)
-        report['states']['batch-real-restored']=snapshot(h,out,'batch-real-restored')
+        report['states'][prefix+'-restored']=snapshot(h,out,prefix+'-restored')
         record('Real batch completes and restores main window')
         w=batch()
         for name,path in bindings:
             assert child_text(control(w,name,'Edit'))==str(path),(name,child_text(control(w,name,'Edit')),str(path))
         assert message(control(w,'IDC_CHECK_SUBDIRS','Button'),0x00F0)==1
+        assert child_text(control(w,'IDC_EDIT_WORKERS','Edit'))==str(workers)
         cancel=control(w,2,'Button');assert post(cancel,0x00F5,0,0)
         wait(lambda:not modal('Batch Processing') and enabled(h),'Batch reopen cancel')
         record('Real batch saved paths reopen')
-        report['real_batch']['status']='PASS'
+        report[key]['status']='PASS'
     except Exception as exc:
-        report['real_batch']['status']='FAIL'
-        report['real_batch']['error']=repr(exc)
+        report[key]['status']='FAIL'
+        report[key]['error']=repr(exc)
         raise
     finally:
-        report['real_batch']['inputs_after']=manifest(inp)
-        report['real_batch']['logs']=manifest(logs)
-        report['real_batch']['exports']=manifest(exports)
-        (out/'batch-real-inventory.json').write_text(json.dumps(report['real_batch'],indent=2),encoding='utf-8')
-        print('Real batch final evidence '+json.dumps(report['real_batch'],ensure_ascii=True),flush=True)
-        assert report['real_batch']['inputs_after']==fixtures,'batch modified inputs'
+        report[key]['inputs_after']=manifest(inp)
+        report[key]['logs']=manifest(logs)
+        report[key]['exports']=manifest(exports)
+        (out/(prefix+'-inventory.json')).write_text(json.dumps(report[key],indent=2),encoding='utf-8')
+        print('Real batch final evidence '+json.dumps(report[key],ensure_ascii=True),flush=True)
+        assert report[key]['inputs_after']==fixtures,'batch modified inputs'
+
+def parallel_batch_actions(h,proc,work,out,report,source_root):
+    for workers,previous in [(1,1),(4,1),(128,4)]:
+        real_batch_actions(h,proc,work,out,report,source_root,workers,8,previous)
+    reference=report['parallel_batch_1']
+    parity={}
+    for workers in (1,4,128):
+        actual=report['parallel_batch_'+str(workers)]
+        assert actual['status']=='PASS'
+        assert actual['inputs']==reference['inputs'],(workers,'fixture mismatch')
+        assert actual['inputs_after']==reference['inputs'],(workers,'source modified')
+        # Catalog index filenames are part of the frozen product contract.
+        assert actual['exports']==reference['exports'],(workers,'export manifest mismatch')
+        assert actual['logs']==reference['logs'],(workers,'raw report manifest mismatch')
+        assert actual['report_details']==reference['report_details'],(workers,'report detail mismatch')
+        parity[str(workers)]={'started':actual['expected_started_workers'],
+                             'inputs':8,'outputs':16,'reports':8}
+    report['parallel_parity']={'status':'PASS','modes':parity}
+    (out/'batch-parallel-parity.json').write_text(json.dumps(report['parallel_parity'],indent=2),encoding='utf-8')
+    print('Parallel batch exact parity PASS '+json.dumps(parity),flush=True)
+    report['actions'].append({'command':'Parallel batch exact 1/4/128-request parity','status':'PASS'})
 
 def verify_batch_registry(report,work):
-    base=work/'batch-test'
+    base=work/'batch-parallel-128'
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
+        assert winreg.QueryValueEx(key,'BatchWorkersV2')==(128,winreg.REG_DWORD),'worker setting not persisted'
         for name,folder in [('BatchLastInput','input'),('BatchLastOutput','logs'),('BatchExtractOutput','recovered')]:
             value,kind=winreg.QueryValueEx(key,name)
             assert kind==winreg.REG_SZ and Path(value)==base/folder,(name,value,kind)
-    report['actions'].append({'command':'Real batch paths persisted after exit','status':'PASS'})
-    print('Real batch paths persisted after exit PASS',flush=True)
+    report['actions'].append({'command':'Real batch paths and requested 128 workers persisted after exit','status':'PASS'})
+    print('Real batch paths and requested 128 workers persisted after exit PASS',flush=True)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -1241,6 +1283,7 @@ def main():
         analysis_option_actions(h,work,a.out,report,a.mode)
         document_dialog_actions(h,proc,work,a.out,report)
         real_batch_actions(h,proc,work,a.out,report,a.source)
+        parallel_batch_actions(h,proc,work,a.out,report,a.source)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
