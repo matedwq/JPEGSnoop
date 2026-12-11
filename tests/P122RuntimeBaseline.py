@@ -371,7 +371,10 @@ def type_unicode(h,value):
 
 getdlgitem=api(U,'GetDlgItem',W.HWND,W.HWND,C.c_int)
 
+parentwindow=api(U,'GetParent',W.HWND,W.HWND)
+
 def filename_edit(w):
+    # Both native common-dialog layouts are observed in the frozen EXE.
     # Standard common-dialog file name field: cmb13 (1148) or edt1 (1152).
     # Never choose the address/search Edit by text similarity.
     result=set()
@@ -381,8 +384,30 @@ def filename_edit(w):
         for e in [root]+collect(enumchild,root):
             if iswindow(e) and visible(e) and enabled(e) and txt(klass,e).lower()=='edit':
                 result.add(e)
+    # Save dialog uses an Edit 1001 under ComboBox (ID 0), unlike Open.
+    # Distinguish it from the address toolbar (also ID 1001) and from search.
+    if txt(title,w)=='Save JPEGsnoop Log File':
+        for e in collect(enumchild,w):
+            if not iswindow(e) or not visible(e) or not enabled(e):continue
+            if controlid(e)!=1001 or txt(klass,e).lower()!='edit':continue
+            p=parentwindow(e)
+            if p and txt(klass,p).lower()=='combobox' and controlid(p)==0 and getancestor(e,2)==w:
+                result.add(e)
     if len(result)==1:return next(iter(result))
     return None
+
+def full_analysis_text(h):
+    views=[e for e in collect(enumchild,h) if iswindow(e) and visible(e)
+           and txt(klass,e).upper()=='RICHEDIT50W' and controlid(e)==59648]
+    assert len(views)==1,('analysis view count',len(views))
+    e=views[0]
+    # WM_GETTEXTLENGTH and WM_GETTEXT are system-marshalled across processes.
+    length=message(e,0x000E)
+    assert 0<length<4*1024*1024,('analysis text length',length)
+    buf=C.create_unicode_buffer(length+2)
+    copied=message(e,0x000D,len(buf),C.addressof(buf))
+    assert 0<copied<=length+1,('analysis text copied',copied,length)
+    return buf.value
 
 def accept_default_decode_note(h,proc,out,report):
     # Qualify the real first-image coach dialog rather than disabling it.
@@ -423,6 +448,8 @@ def file_actions(h,proc,work,out,report,mode):
     image.putdata([((x*3)%256,(y*5)%256,((x+y)*2)%256) for y in range(48) for x in range(64)])
     image.save(source,format='JPEG',quality=90,subsampling=0,progressive=False)
     original=hashlib.sha256(source.read_bytes()).hexdigest()
+    expected=('JPEGsnoop 1.8.6.8',source.name,'Marker: SOI','Marker: SOF0','Marker: EOI','Image Size = 64 x 48')
+    report['file_fixture']={'name':source.name,'width':64,'height':48,'sha256_before':original}
     def dialog(caption):
         return next((w for w in owned(proc.pid) if visible(w) and txt(title,w)==caption),None)
     def choose(caption,key,path,capture_name,cmd):
@@ -440,6 +467,8 @@ def file_actions(h,proc,work,out,report,mode):
         if mode=='keyboard':activate(w,report)
         report['states'][capture_name]=common_dialog_snapshot(w,out,capture_name,report)
         edit=wait(lambda:filename_edit(w),caption+' filename control',10)
+        route['filename_control']={'id':controlid(edit),'class':txt(klass,edit),'initial_text':child_text(edit),'parent_class':txt(klass,parentwindow(edit))}
+        print('Filename control '+json.dumps(route['filename_control'],ensure_ascii=True),flush=True)
         if mode=='keyboard':
             activate(w,report)
             chord(w,0x12,0x4E)
@@ -471,6 +500,14 @@ def file_actions(h,proc,work,out,report,mode):
     wait(lambda:txt(title,h)==expected_title,'opened JPEG title')
     report['opened_document_title']=txt(title,h)
     report['states']['opened-jpeg']=snapshot(h,out,'opened-jpeg')
+    analysis=full_analysis_text(h)
+    (out/'p122-analysis-view.txt').write_text(analysis,encoding='utf-8')
+    missing=[s for s in expected if s not in analysis]
+    assert not missing,('missing on-screen JPEG evidence',missing)
+    assert hashlib.sha256(source.read_bytes()).hexdigest()==original,'source changed during open'
+    report['file_fixture']['analysis_view_evidence']=list(expected)
+    report['file_fixture']['sha256_after_open']=original
+    print('Verified on-screen analysis '+json.dumps({'input_sha256':original,'characters':len(analysis),'evidence':list(expected)}),flush=True)
     report['actions'].append({'command':'Ctrl+O open generated JPEG' if mode=='keyboard' else 'WM_COMMAND open generated JPEG','status':'PASS'})
     choose('Save JPEGsnoop Log File',0x53,target,'file-save-dialog',lookup(report['states']['initial']['menu'],'&Save Log...\tCtrl+S'))
     wait(lambda:target.is_file() and target.stat().st_size>0,'saved analysis log')
@@ -478,15 +515,13 @@ def file_actions(h,proc,work,out,report,mode):
     if raw.startswith((b'\xff\xfe',b'\xfe\xff')):log=raw.decode('utf-16')
     elif raw.count(b'\0')>len(raw)//4:log=raw.decode('utf-16le')
     else:log=raw.decode('utf-8-sig',errors='replace')
-    expected=('JPEGsnoop 1.8.6.8',source.name,'Marker: SOI','Marker: SOF0','Marker: EOI','Image Size = 64 x 48')
     missing=[s for s in expected if s not in log]
     assert not missing,('missing JPEG log evidence',missing)
     assert hashlib.sha256(source.read_bytes()).hexdigest()==original,'source changed'
     print('Verified file log '+json.dumps({'input_sha256':original,'log_sha256':hashlib.sha256(raw).hexdigest(),'log_bytes':len(raw),'evidence':list(expected)}),flush=True)
-    report['file_fixture']={'name':source.name,'width':64,'height':48,'sha256_before':original,
-                            'sha256_after':hashlib.sha256(source.read_bytes()).hexdigest(),
+    report['file_fixture'].update({'sha256_after':hashlib.sha256(source.read_bytes()).hexdigest(),
                             'log_bytes':len(raw),'log_sha256':hashlib.sha256(raw).hexdigest(),
-                            'required_log_evidence':list(expected)}
+                            'required_log_evidence':list(expected)})
     report['actions'].append({'command':'Ctrl+S save verified analysis log' if mode=='keyboard' else 'WM_COMMAND save verified analysis log','status':'PASS'})
 
 def main():
