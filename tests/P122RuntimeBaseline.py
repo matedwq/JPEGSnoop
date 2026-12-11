@@ -2881,6 +2881,21 @@ def parse_local_signature_db(raw):
     return rows
 
 
+def local_db_add_persistence(raw,initial_db,expected):
+    """Classify observed disk truth without treating a missing row as success."""
+    rows=parse_local_signature_db(raw)
+    if rows==[expected]:
+        return 'PASS'
+    if rows==[] and raw==initial_db:
+        return 'FAIL_MISSING_PERSISTED_ENTRY'
+    raise AssertionError(('unexpected local database contents',rows,[expected]))
+
+
+def verify_local_db_persistence(report):
+    state=report['actual_local_signature_db']
+    assert state['status']=='PASS',('local signature database qualification',state['status'])
+
+
 def actual_local_signature_db_actions(h,proc,work,out,report,source_root):
     """Actual local-only submission, search, manage cancel and delete."""
     db=work/'db'/'JPEGsnoop_db.dat'
@@ -2947,14 +2962,19 @@ def actual_local_signature_db_actions(h,proc,work,out,report,source_root):
     def record(label):
         report['actions'].append({'command':label,'status':'PASS'})
         print('Actual local DB '+label,flush=True)
-    def disk(label,want):
+    def capture_disk(label):
         raw=db.read_bytes()
         (out/('local-db-'+label+'.dat')).write_bytes(raw)
-        rows=parse_local_signature_db(raw)
-        state['observations'][label]={'rows':rows,'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw)}
-        assert rows==want,(label,rows,want)
+        observation={'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw)}
+        state['observations'][label]=observation
+        observation['rows']=parse_local_signature_db(raw)
         assert manifest()==original_files,'non-DB file changed'
         offline()
+        return raw
+    def disk(label,want):
+        raw=capture_disk(label)
+        rows=state['observations'][label]['rows']
+        assert rows==want,(label,rows,want)
         return raw
     def submit():
         w=open_command('Add Camera/SW to DB...\tAlt+S',submit_caption)
@@ -3009,11 +3029,29 @@ def actual_local_signature_db_actions(h,proc,work,out,report,source_root):
         state['submission_notice']=texts
         shot(msg,'submit-result')
         assert 'Added Compression signature to database' in texts,texts
-        click(msg,1)
+        assert txt(title,msg)=='JPEGsnoop'
+        # Capture the bytes while the success notice is still open.
+        before_ack=capture_disk('added-before-ack')
+        buttons=[e for e in collect(enumchild,msg) if iswindow(e) and visible(e)
+                 and txt(klass,e).lower()=='button']
+        assert len(buttons)==1,('success notice button count',len(buttons))
+        ok=buttons[0]
+        assert child_text(ok)=='OK' and controlid(ok)==2 and enabled(ok)
+        state['notice_ok_id']=controlid(ok)
+        assert post(ok,0x00F5,0,0)
         wait(lambda:enabled(h) and not modal(submit_caption) and not notice(),'local submission complete',30)
         message(h,0)
-        saved=disk('added',[expected])
-        record('Local signature actual offline Add and exact v03 record')
+        saved=capture_disk('added')
+        assert saved==before_ack,'DB changed after notice acknowledgement'
+        persistence=local_db_add_persistence(saved,initial_db,expected)
+        state['add_persistence']=persistence
+        if persistence=='PASS':
+            record('Local signature actual offline Add and exact v03 record')
+        else:
+            # Continue only for the specifically observed empty-file defect.
+            # Still require the real in-memory match and actual Manage actions.
+            # The separate mandatory final gate keeps this lane FAIL.
+            print('Local signature Add persistence FAIL: success notice with unchanged empty DB',flush=True)
         reprocess('search-added',1)
         w=manage()
         assert list_rows(w)==expected_list
@@ -3024,11 +3062,18 @@ def actual_local_signature_db_actions(h,proc,work,out,report,source_root):
         wait(lambda:list_rows(w)==[],'pending remove')
         shot(w,'manage-remove-pending')
         close(w,manage_caption,2)
-        assert disk('remove-cancel',[expected])==saved
+        persisted_rows=[expected] if persistence=='PASS' else []
+        assert disk('remove-cancel',persisted_rows)==saved
         w=manage()
         assert list_rows(w)==expected_list
         close(w,manage_caption,1)
-        assert disk('manage-roundtrip',[expected])==saved
+        # Manage OK explicitly revalidates remaining rows before Store/Load.
+        roundtrip=disk('manage-roundtrip',[expected])
+        if persistence=='PASS':
+            assert roundtrip==saved
+        else:
+            assert roundtrip!=saved
+            state['manage_revalidates_missing_entry']=True
         record('Local signature search and Manage Remove Cancel / OK roundtrip')
         w=manage()
         assert list_rows(w)==expected_list
@@ -3046,12 +3091,16 @@ def actual_local_signature_db_actions(h,proc,work,out,report,source_root):
         assert restored==initial,'restored local DB raw report differs'
         assert disk('final',[])==initial_db
         record('Local signature final exact report and source integrity')
-        state['status']='PASS'
+        state['status']=persistence
     except Exception as exc:
         state['status']='FAIL';state['error']=repr(exc);raise
     finally:
         state['other_files_unchanged']=manifest()==original_files
-        state['db_restored']=db.read_bytes()==initial_db
+        final_raw=db.read_bytes()
+        state['db_restored']=final_raw==initial_db
+        state['final_disk_sha256']=hashlib.sha256(final_raw).hexdigest()
+        state['final_disk_bytes']=len(final_raw)
+        (out/'local-db-final-observed.dat').write_bytes(final_raw)
         (out/'actual-local-db-inventory.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
         print('Actual local DB final evidence '+json.dumps(state),flush=True)
         assert state['other_files_unchanged']
@@ -3196,7 +3245,7 @@ def main():
         # Independent final gates: known failures must not suppress evidence
         # from another gate or convert the overall result to PASS.
         failures={}
-        for gate in (verify_dialog_repeatability,verify_export_decoder_compatibility,verify_dqt_search_accuracy):
+        for gate in (verify_dialog_repeatability,verify_export_decoder_compatibility,verify_dqt_search_accuracy,verify_local_db_persistence):
             try:gate(report)
             except AssertionError as exc:failures[gate.__name__]=repr(exc)
         report['final_gate_failures']=failures

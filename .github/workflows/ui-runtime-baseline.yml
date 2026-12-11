@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.2.3f actual local signature database
+name: 1.8.6.9 P1.2.3f1 local database disk and memory diagnostics
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -161,6 +161,22 @@ jobs:
               except (AssertionError,UnicodeError):pass
               else:raise AssertionError('invalid local database accepted')
           print('Local signature database v03 parser fixtures PASS')
+          for name in ('local_db_add_persistence','verify_local_db_persistence'):
+              exec(compile(ast.Module(body=[funcs[name]],type_ignores=[]),str(path),'exec'),ns)
+          classify=ns['local_db_add_persistence']
+          expected=parse(one)[0]
+          assert classify(one,empty,expected)=='PASS'
+          assert classify(empty,empty,expected)=='FAIL_MISSING_PERSISTED_ENTRY'
+          try:classify(one,empty,dict(expected,quality='wrong'))
+          except AssertionError:pass
+          else:raise AssertionError('incorrect record accepted')
+          gate=ns['verify_local_db_persistence']
+          gate({'actual_local_signature_db':{'status':'PASS'}})
+          try:gate({'actual_local_signature_db':{'status':'FAIL_MISSING_PERSISTED_ENTRY'}})
+          except AssertionError:pass
+          else:raise AssertionError('missing persistence waived')
+          assert 'verify_local_db_persistence' in {n.id for n in ast.walk(funcs['main']) if isinstance(n,ast.Name)}
+          print('Local signature disk truth and mandatory final gate fixtures PASS')
           print('Runtime syntax, required actions and exact text evidence fixtures PASS')
           PY
   native_gui:
@@ -230,7 +246,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p123f-${{ matrix.mode }}-${{ matrix.arch }}
+          name: p123f1-${{ matrix.mode }}-${{ matrix.arch }}
           path: |
             _runtime_report/*.json
             _runtime_report/*.png
