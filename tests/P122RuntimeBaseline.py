@@ -384,6 +384,34 @@ def filename_edit(w):
     if len(result)==1:return next(iter(result))
     return None
 
+def accept_default_decode_note(h,proc,out,report):
+    # Qualify the real first-image coach dialog rather than disabling it.
+    caption='JPEGsnoop - Note'
+    expected='Currently only decoding low-res view (DC-only). Full-resolution image decode can be enabled in [Options->Scan Segment->Full IDCT], but it is slower.'
+    def find():
+        return next((w for w in owned(proc.pid) if visible(w) and
+                     txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    note=wait(find,'first image DC-only coach note',30)
+    message(note,0)
+    assert not enabled(h),'coach must be modal'
+    msg=getdlgitem(note,1014)
+    check=getdlgitem(note,1013)
+    ok=getdlgitem(note,1)
+    assert msg and check and ok,('coach control IDs',msg,check,ok)
+    actual=child_text(msg)
+    assert actual==expected,('unexpected coach text',actual)
+    assert child_text(check)=='In the future, do not show this message'
+    assert message(check,0x00F0)==0,'coach checkbox must remain unchecked'
+    assert enabled(ok) and child_text(ok)=='OK'
+    report['states']['first-image-coach']=snapshot(note,out,'first-image-coach')
+    report['decode_coach']={'text':actual,'suppress_future':False,'status':'OBSERVED'}
+    assert post(note,0x111,1,ok),'coach OK notification'
+    wait(lambda:not find() and enabled(h),'coach dismissed and main enabled',30)
+    message(h,0)
+    report['decode_coach']['status']='PASS'
+    print('Default decode coach verified and dismissed',flush=True)
+    report['actions'].append({'command':'First image DC-only coach OK','status':'PASS'})
+
 def file_actions(h,proc,work,out,report,mode):
     # Both input and output belong to this disposable test. No real user files.
     source=work/'p122-fixture.jpg'
@@ -429,11 +457,17 @@ def file_actions(h,proc,work,out,report,mode):
         assert txt(klass,ok).lower()=='button',('unexpected IDOK class',txt(klass,ok))
         route['confirmation']='WM_COMMAND IDOK with actual button HWND'
         assert post(w,0x111,1,ok),('IDOK notification',caption)
-        wait(lambda:not dialog(caption) and enabled(h),caption+' completed',45)
+        wait(lambda:not dialog(caption),caption+' closed',45)
+        route['status']='DIALOG_CLOSED'
+        if key==0x4F:
+            accept_default_decode_note(h,proc,out,report)
+        wait(lambda:enabled(h),caption+' main enabled',45)
         message(h,0)
         route['status']='COMPLETED'
     choose('Open Image / Video file',0x4F,source,'file-open-dialog',lookup(report['states']['initial']['menu'],'&Open Image...\tCtrl+O'))
-    wait(lambda:source.name.lower() in txt(title,h).lower(),'opened JPEG title')
+    expected_title=source.stem+' - JPEGsnoop'
+    wait(lambda:txt(title,h)==expected_title,'opened JPEG title')
+    report['opened_document_title']=txt(title,h)
     report['states']['opened-jpeg']=snapshot(h,out,'opened-jpeg')
     report['actions'].append({'command':'Ctrl+O open generated JPEG' if mode=='keyboard' else 'WM_COMMAND open generated JPEG','status':'PASS'})
     choose('Save JPEGsnoop Log File',0x53,target,'file-save-dialog',lookup(report['states']['initial']['menu'],'&Save Log...\tCtrl+S'))
