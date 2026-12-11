@@ -830,6 +830,148 @@ def verify_analysis_option_registry(report):
     report['actions'].append({'command':'Analysis option defaults persisted','status':'PASS'})
     print('Analysis options persisted '+json.dumps(actual),flush=True)
 
+def document_dialog_actions(h,proc,work,out,report):
+    # Actual frozen product dialogs. Only isolated fixtures/profile are used.
+    def dialog(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and
+                     txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def open_dialog(label,caption):
+        assert enabled(h)
+        cid=lookup(menurows(menu(h)),label)
+        assert post(h,0x111,cid,0)
+        w=wait(lambda:dialog(caption),caption)
+        message(w,0)
+        assert not enabled(h),('dialog not modal',caption)
+        return w
+    def control(w,cid,kind):
+        matches=[e for e in collect(enumchild,w) if controlid(e)==cid and
+                 txt(klass,e).lower()==kind.lower() and visible(e)]
+        assert len(matches)==1,(cid,kind,len(matches))
+        return matches[0]
+    def set_edit(w,cid,value):
+        e=control(w,cid,'Edit');assert enabled(e)
+        buf=C.create_unicode_buffer(value)
+        assert message(e,0x000C,0,C.addressof(buf))
+        assert child_text(e)==value,(cid,child_text(e),value)
+    def click(w,cid):
+        e=control(w,cid,'Button');assert enabled(e)
+        assert post(e,0x00F5,0,0),('BM_CLICK',cid)
+    def close(w,caption,cid):
+        click(w,cid)
+        wait(lambda:not dialog(caption) and enabled(h),caption+' closed')
+        message(h,0)
+    def record(label,**evidence):
+        report['actions'].append({'command':label,'status':'PASS',**evidence})
+        print('Document dialog '+json.dumps({'command':label,**evidence},ensure_ascii=True),flush=True)
+    def shot(w,name):
+        report['states'][name]=snapshot(w,out,name)
+    source=work/'p122-fixture.jpg'
+    db=work/'db'/'JPEGsnoop_db.dat'
+    digest=hashlib.sha256(source.read_bytes()).hexdigest()
+    db_original=db.read_bytes()
+    assert len(db_original)==48,'unexpected initial test database'
+    before=full_analysis_text(h)
+    def check_analysis(name):
+        verify_analysis_equal(full_analysis_text(h),before,out,name)
+        assert hashlib.sha256(source.read_bytes()).hexdigest()==digest
+    # OffsetDlg.cpp initializes hexadecimal mode and formats as 0x%08X.
+    caption='Starting File Offset'
+    w=open_dialog('Offset...',caption)
+    assert child_text(control(w,1009,'Edit'))=='0x00000000'
+    assert message(control(w,1007,'Button'),0x00F0)==1
+    assert message(control(w,1008,'Button'),0x00F0)==0
+    shot(w,'offset-default')
+    record('Offset dialog defaults')
+    set_edit(w,1009,'0x00000010')
+    click(w,1008)
+    wait(lambda:child_text(control(w,1009,'Edit'))=='16','offset decimal conversion')
+    assert message(control(w,1008,'Button'),0x00F0)==1
+    assert message(control(w,1007,'Button'),0x00F0)==0
+    shot(w,'offset-decimal')
+    set_edit(w,1009,'31')
+    click(w,1007)
+    wait(lambda:child_text(control(w,1009,'Edit'))=='0x0000001F','offset hexadecimal conversion')
+    assert message(control(w,1007,'Button'),0x00F0)==1
+    assert message(control(w,1008,'Button'),0x00F0)==0
+    shot(w,'offset-hexadecimal')
+    record('Offset hexadecimal and decimal conversion')
+    close(w,caption,2)
+    check_analysis('offset-cancel-analysis')
+    w=open_dialog('Offset...',caption)
+    assert child_text(control(w,1009,'Edit'))=='0x00000000'
+    close(w,caption,2)
+    record('Offset cancel and reopen preserves zero')
+    # Configuration default comes from the isolated registry (RegistryLoad
+    # fallback differs from constructor). Verify before/after exact type.
+    def report_limit():
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\Report') as key:
+            v,t=winreg.QueryValueEx(key,'ErrMaxDecodeScan')
+        assert t==winreg.REG_DWORD
+        return v
+    def db_path():
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
+            v,t=winreg.QueryValueEx(key,'UserDbPath')
+        assert t==winreg.REG_SZ
+        return v
+    original_limit=report_limit()
+    original_db=db_path()
+    assert original_limit==999,('fresh profile Report ErrMaxDecodeScan',original_limit)
+    assert Path(original_db)==db.parent,('unexpected database directory',original_db)
+    report['configuration_initial']={'error_limit':original_limit,'db_path':original_db}
+    caption='JPEGsnoop Configuration'
+    def configuration():
+        return open_dialog('Configuration...',caption)
+    def values(w,limit):
+        assert child_text(control(w,1000,'Edit'))==original_db
+        assert child_text(control(w,1028,'Edit'))==str(limit)
+    w=configuration();values(w,original_limit)
+    shot(w,'configuration-default')
+    set_edit(w,1028,'37')
+    close(w,caption,2)
+    assert report_limit()==original_limit and db_path()==original_db
+    w=configuration();values(w,original_limit)
+    record('Configuration cancel and reopen')
+    set_edit(w,1028,'37')
+    shot(w,'configuration-modified')
+    close(w,caption,1)
+    assert report_limit()==37 and db_path()==original_db
+    w=configuration();values(w,37)
+    shot(w,'configuration-saved')
+    record('Configuration Save and registry round-trip',error_limit=37)
+    set_edit(w,1028,str(original_limit))
+    close(w,caption,1)
+    assert report_limit()==original_limit and db_path()==original_db
+    w=configuration();values(w,original_limit)
+    close(w,caption,2)
+    report['configuration_restored']={'error_limit':report_limit(),'db_path':db_path()}
+    record('Configuration restored and reopened',error_limit=original_limit)
+    # Empty seeded user DB only. No actual user signatures, no deletion.
+    caption='Manage User Database'
+    w=open_dialog('Manage Local DB...',caption)
+    assert message(control(w,1020,'ListBox'),0x018B)==0
+    shot(w,'user-database-empty')
+    close(w,caption,2)
+    assert db.read_bytes()==db_original
+    w=open_dialog('Manage Local DB...',caption)
+    assert message(control(w,1020,'ListBox'),0x018B)==0
+    close(w,caption,1)
+    assert db.read_bytes()==db_original
+    record('Empty user database cancel and OK byte-exact',bytes=len(db_original),
+           sha256=hashlib.sha256(db_original).hexdigest())
+    check_analysis('document-dialogs-analysis')
+    assert report_limit()==original_limit and db_path()==original_db
+    report['file_fixture']['sha256_after_document_dialogs']=digest
+    record('Document dialogs preserve analysis and source')
+
+def verify_document_dialog_registry(report):
+    expected=report['configuration_initial']
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\Report') as key:
+        assert winreg.QueryValueEx(key,'ErrMaxDecodeScan')==(expected['error_limit'],winreg.REG_DWORD)
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
+        assert winreg.QueryValueEx(key,'UserDbPath')==(expected['db_path'],winreg.REG_SZ)
+    report['actions'].append({'command':'Restored configuration persisted after exit','status':'PASS'})
+    print('Restored configuration persisted after exit PASS',flush=True)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--exe',type=Path,required=True);p.add_argument('--source',type=Path,required=True)
@@ -914,6 +1056,7 @@ def main():
         file_actions(h,proc,work,a.out,report,a.mode)
         preview_actions(h,work,a.out,report)
         analysis_option_actions(h,work,a.out,report,a.mode)
+        document_dialog_actions(h,proc,work,a.out,report)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
@@ -925,6 +1068,7 @@ def main():
         report['actions'].append({'command':'Default coach suppression persisted','status':'PASS'})
         print('Default coach suppression registry persistence PASS',flush=True)
         verify_analysis_option_registry(report)
+        verify_document_dialog_registry(report)
         report['status']='PASS'
     except Exception as exc:
         report['error']=repr(exc)
