@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.2.1 compiled UI resources and native dialog states
+name: 1.8.6.9 P1.2.1c independent AMD64 UI rendering qualification
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -79,6 +79,22 @@ jobs:
           if ((Get-Item $exe).Length -ne 4941312) { throw 'Wrong stable size' }
           & dumpbin.exe /nologo /headers /imports /dependents /loadconfig $exe | Out-File -Encoding utf8 _p11_report/stable-pe-x64.txt
           if ($LASTEXITCODE -ne 0) { throw 'PE inspection failed' }
+      - name: Record capture environment and session
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $p = Get-Process -Id $PID
+          $context = [ordered]@{
+            os = $os.Caption
+            version = $os.Version
+            build = $os.BuildNumber
+            architecture = $env:RUNNER_ARCH
+            session_id = $p.SessionId
+            user_interactive = [Environment]::UserInteractive
+            session_name = $env:SESSIONNAME
+            image_os = $env:ImageOS
+            image_version = $env:ImageVersion
+          }
+          $context | ConvertTo-Json | Tee-Object -FilePath _p11_report/capture-environment.json
       - name: Freeze compiled UI resource templates from exact stable EXE
         run: |
           python tests/P121UiResourceBaseline.py --exe "_p11_stable/JPEGsnoop-1.8.6.8-x64.exe" --arch x64 --source _clean --report "_p11_report/ui-resources-x64.json"
@@ -152,6 +168,22 @@ jobs:
           if ((Get-Item $exe).Length -ne 5464576) { throw 'Wrong stable size' }
           & dumpbin.exe /nologo /headers /imports /dependents /loadconfig $exe | Out-File -Encoding utf8 _p11_report/stable-pe-ARM64.txt
           if ($LASTEXITCODE -ne 0) { throw 'PE inspection failed' }
+      - name: Record capture environment and session
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $p = Get-Process -Id $PID
+          $context = [ordered]@{
+            os = $os.Caption
+            version = $os.Version
+            build = $os.BuildNumber
+            architecture = $env:RUNNER_ARCH
+            session_id = $p.SessionId
+            user_interactive = [Environment]::UserInteractive
+            session_name = $env:SESSIONNAME
+            image_os = $env:ImageOS
+            image_version = $env:ImageVersion
+          }
+          $context | ConvertTo-Json | Tee-Object -FilePath _p11_report/capture-environment.json
       - name: Freeze compiled UI resource templates from exact stable EXE
         run: |
           python tests/P121UiResourceBaseline.py --exe "_p11_stable/JPEGsnoop-1.8.6.8-ARM64.exe" --arch ARM64 --source _clean --report "_p11_report/ui-resources-ARM64.json"
@@ -179,5 +211,94 @@ jobs:
         if: always()
         with:
           name: p121-ui-baseline-ARM64
+          path: _p11_report/
+          if-no-files-found: error
+  amd64_hosted:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Prepare native AMD64
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne 'X64') { throw 'Native AMD64 required' }
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependencies failed' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: r53-product-x64
+          path: _p11_stable
+          run-id: 48603588099
+          github-token: ${{ github.token }}
+      - name: Verify frozen production code and exact distributed executable
+        run: |
+          New-Item -ItemType Directory -Force _p11_report | Out-Null
+          if ((git -C _clean rev-parse HEAD) -ne '941dc68b7c2b74b283e867c8e57e04f6bca5258a') { throw 'Incorrect frozen source' }
+          # Each checkout has its own shallow object database. Compare exact
+          # tracked blob paths, modes and IDs without sharing Git objects.
+          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline production code differs' }
+          $exe = '_p11_stable/JPEGsnoop-1.8.6.8-x64.exe'
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '819db0673a53a00e5ebc52027e46f62a6c1377e3cfeb3081359b4ded3fa3847f') { throw 'Incorrect stable executable' }
+          if ((Get-Item $exe).Length -ne 4941312) { throw 'Wrong stable size' }
+          & dumpbin.exe /nologo /headers /imports /dependents /loadconfig $exe | Out-File -Encoding utf8 _p11_report/stable-pe-x64.txt
+          if ($LASTEXITCODE -ne 0) { throw 'PE inspection failed' }
+      - name: Record capture environment and session
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $p = Get-Process -Id $PID
+          $context = [ordered]@{
+            os = $os.Caption
+            version = $os.Version
+            build = $os.BuildNumber
+            architecture = $env:RUNNER_ARCH
+            session_id = $p.SessionId
+            user_interactive = [Environment]::UserInteractive
+            session_name = $env:SESSIONNAME
+            image_os = $env:ImageOS
+            image_version = $env:ImageVersion
+          }
+          $context | ConvertTo-Json | Tee-Object -FilePath _p11_report/capture-environment.json
+      - name: Freeze compiled UI resource templates from exact stable EXE
+        run: |
+          python tests/P121UiResourceBaseline.py --exe "_p11_stable/JPEGsnoop-1.8.6.8-x64.exe" --arch x64 --source _clean --report "_p11_report/ui-resources-x64.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Compiled resource inventory failed' }
+      - name: Capture native reference dialog geometry, controls and actions
+        run: |
+          ./Restore_WebP.ps1 -Platform x64
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _p12_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
+          msbuild _p12_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Reference harness build failed' }
+          $env:JPEGSNOOP_P12_UI = '1'
+          $work = "_p12_ui_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          python tests/WindowsVideoBatchRegression.py --exe _p12_harness/out/NativeBatchHarness.exe --work-dir $work --report "_p11_report/video-x64.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Reference UI/behavior regression failed' }
+          foreach ($name in @('formats','video-range','about','batch','batch-repair')) {
+            $bmp = Join-Path "$work/dialogs" "$name.bmp"
+            if (!(Test-Path $bmp) -or (Get-Item $bmp).Length -lt 10000) { throw "Missing capture: $name" }
+            if (!(Test-Path "$bmp.controls.tsv")) { throw "Missing native control inventory: $name" }
+          }
+          Copy-Item "$work/dialogs" _p11_report/ -Recurse
+          python tests/P121UiResourceBaseline.py --verify-captures "_p11_report/dialogs" --arch x64 --report "_p11_report/ui-captures-x64.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Screenshot/control capture validation failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p121-ui-baseline-x64-hosted
           path: _p11_report/
           if-no-files-found: error
