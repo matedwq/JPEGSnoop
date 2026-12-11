@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.3a read-only linked reachability census
+name: 1.8.6.9 P1.3a1 map parser qualification
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -80,12 +80,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13a-reachability-${{ matrix.arch }}
+          name: p13a1-reachability-${{ matrix.arch }}
           path: _p13_report/
           if-no-files-found: warn
   cross_arch:
     needs: native
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.native.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -96,16 +96,16 @@ jobs:
           python-version: '3.13'
       - uses: actions/download-artifact@v4
         with:
-          name: p13a-reachability-x64
+          name: p13a1-reachability-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p13a-reachability-ARM64
+          name: p13a1-reachability-ARM64
           path: _cross/ARM64
       - run: python tests/P13ReachabilityCensus.py --cross-arch _cross _cross_report/reachability-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13a-reachability-cross
+          name: p13a1-reachability-cross
           path: _cross_report/
           if-no-files-found: warn

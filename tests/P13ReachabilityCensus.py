@@ -25,7 +25,7 @@ GROUPS={
     'dynamic':r'LoadLibrary\w*|GetProcAddress|CoCreateInstance|AfxBeginThread|PostMessage\w*|SendMessage\w*',
 }
 PATTERNS={k:re.compile(v,re.I) for k,v in GROUPS.items()}
-MAP_ROW=re.compile(r'^\s*([0-9A-Fa-f]{4}):([0-9A-Fa-f]{8})\s+(\S+)\s+([0-9A-Fa-f]{8,16})\s+([fi ]*)\s+(\S+)\s*$')
+MAP_ROW=re.compile(r'^\s*([0-9A-Fa-f]{4}):([0-9A-Fa-f]{8})\s+(\S+)\s+([0-9A-Fa-f]{8,16})(?:\s+([fi](?:[ \t]+[fi])*))?\s+(\S+)\s*$')
 SEGMENT=re.compile(r'^\s*([0-9A-Fa-f]{4}):([0-9A-Fa-f]{8})\s+([0-9A-Fa-f]+)H\s+(\S+)\s+CODE\s*$')
 ROOT=re.compile(r'\b(?:BEGIN_MESSAGE_MAP|END_MESSAGE_MAP|ON_[A-Z0-9_]+|IMPLEMENT_DYNCREATE|IMPLEMENT_DYNAMIC|DECLARE_DYNCREATE|BEGIN_DISPATCH_MAP|BEGIN_INTERFACE_MAP|BEGIN_EVENT_MAP|AFX_MSG_MAP|AFX_MSGMAP|GetProcAddress|LoadLibrary\w*|CoCreateInstance|AfxBeginThread)\b')
 
@@ -40,18 +40,19 @@ def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
 def parse_map(text):
-    segments={};symbols=[]
+    segments={};symbols=[];ranges=collections.defaultdict(list)
     for line in text.splitlines():
         s=SEGMENT.match(line)
         if s:
             seg,off,size=(int(s[i],16) for i in (1,2,3))
             segments[seg]=max(segments.get(seg,0),off+size)
+            ranges[seg].append((off,off+size))
         m=MAP_ROW.match(line)
         if m:
             symbols.append({'segment':int(m[1],16),'offset':int(m[2],16),
-                            'symbol':m[3],'address':m[4],'flags':m[5].strip(),
+                            'symbol':m[3],'address':m[4],'flags':(m[5] or '').strip(),
                             'module':m[6],'family':family(m[6])})
-    for row in symbols:row['code']=row['segment'] in segments and row['offset']<segments[row['segment']]
+    for row in symbols:row['code']=any(lo<=row['offset']<hi for lo,hi in ranges[row['segment']])
     return segments,symbols
 
 
@@ -65,7 +66,8 @@ def project_items(path):
 
 def source_evidence(root):
     items=project_items(root/'JPEGsnoop.vcxproj')
-    files=sorted(p for p in (root/'source').rglob('*') if p.is_file() and p.suffix.lower() in ('.cpp','.c','.h','.hpp','.inl','.rc','.rc2'))
+    files=sorted(p for folder in ('source','res') for p in (root/folder).rglob('*')
+                 if p.is_file() and p.suffix.lower() in ('.cpp','.c','.h','.hpp','.inl','.rc','.rc2'))
     candidates={k:[] for k in GROUPS}
     roots=[];conditional=[];manifest={}
     for path in files:
@@ -99,11 +101,23 @@ def correlate(source,symbols,trace):
 def preflight():
     sample=''' 0001:00000000 00000100H .text CODE
  0001:00000020 ?Encode@CUrlString@@QEAA 0000000140001020 f UrlString.obj
- 0001:00000020 ?Alias@@YAXXZ 0000000140001020 f Other.obj
+ 0001:00000020 ?Alias@@YAXXZ 0000000140001020 f i Other.obj
  0002:00000010 ?Data@@3HA 0000000140002010 Other.obj
+ 0001:00000200 00000010H .text$late CODE
+ 0001:00000100 ?Gap@@3HA 0000000140001100 Other.obj
+ 0001:00000200 ?Late@@YAXXZ 0000000140001200 i Other.obj
+ 0001:00000210 ?End@@3HA 0000000140001210 Other.obj
 '''
     seg,rows=parse_map(sample)
-    assert seg=={1:256} and len(rows)==3 and sum(r['code'] for r in rows)==2
+    assert seg=={1:528} and len(rows)==6 and sum(r['code'] for r in rows)==3,(seg,rows)
+    assert [r['flags'] for r in rows]==['f','f i','','','i','']
+    assert rows[0]['offset']==rows[1]['offset'] and rows[0]['segment']==rows[1]['segment']
+    assert [r['code'] for r in rows]==[True,True,False,False,True,False]
+    # No whitespace padding is required for data rows, and both CRLF
+    # and native MSVC padded columns must parse identically.
+    assert parse_map(sample.replace('\n','\r\n'))==(seg,rows)
+    padded=sample.replace('2010 Other.obj','2010       Other.obj')
+    assert parse_map(padded)==(seg,rows)
     source={'candidate_source_mentions':{k:[] for k in GROUPS},'project_items':[]}
     result=correlate(source,rows,'Discarded ?UpdateAvailDlg@@YAXXZ')
     assert result['url']['classification']=='LINKED_EVIDENCE_RETAIN'
@@ -128,7 +142,7 @@ def main():
     # discard/fold output, not simply switches in an echoed command.
     assert re.search(r'Searching libraries|Searching\s+.*\.lib|Found\s+.*\n\s*Referenced in',trace,re.I),'No library-search trace'
     ref_lines=[l.strip() for l in trace.splitlines() if re.search(r'\b(?:discarded|removed|unreferenced)\b',l,re.I)]
-    icf_lines=[l.strip() for l in trace.splitlines() if re.search(r'\b(?:folded|folding|ICF)\b',l,re.I)]
+    icf_lines=[l.strip() for l in trace.splitlines() if re.search(r'\b(?:folded|folding)\b',l,re.I)]
     assert ref_lines and icf_lines,'Missing reference/ICF trace evidence'
     pe=inspect(a.exe)
     assert pe['machine']=={'x64':0x8664,'ARM64':0xaa64}[a.arch]
