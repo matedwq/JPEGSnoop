@@ -1,0 +1,65 @@
+name: 1.8.6.9 P1.2.2b1 actual published main window baseline
+on:
+  push:
+    branches: ['P1.2.1_UI_Resource_Baseline']
+    paths: ['.github/workflows/ui-runtime-baseline.yml', 'tests/P122RuntimeBaseline.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native_gui:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            python_arch: x64
+            artifact: r53-product-x64
+            run: 48603588099
+            exe: JPEGsnoop-1.8.6.8-x64.exe
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            artifact: r5-product-ARM64
+            run: 48599621098
+            exe: JPEGsnoop-1.8.6.8-ARM64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - run: python -m pip install --disable-pip-version-check Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: _stable
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+      - name: Verify frozen code and interactive disposable runner
+        shell: pwsh
+        run: |
+          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
+          if ($LASTEXITCODE -ne 0) { throw 'Production source differs' }
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not [Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) { throw 'Interactive disposable hosted runner required' }
+      - name: Exercise actual 1.8.6.8 GUI
+        run: python tests/P122RuntimeBaseline.py --exe _stable/${{ matrix.exe }} --source _clean --arch ${{ matrix.arch }} --out _runtime_report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p122b1-runtime-${{ matrix.arch }}
+          path: |
+            _runtime_report/*.json
+            _runtime_report/*.png
+          if-no-files-found: warn
