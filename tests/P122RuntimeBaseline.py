@@ -2439,6 +2439,31 @@ def parse_dqt_search_log(text,source):
     assert complete and len(rows)==20,('incomplete search log',rows)
     return rows
 
+def dqt_legacy_bound_prediction(data,patterns,expected):
+    """Predict frozen forward BufSearchX boundary losses, not an oracle.
+    It increments before reading and tests EOF even while matching;
+    caller resumes from found+1, which is incremented again.
+    The cutoff byte is still compared in the C++ loop.
+    """
+    result={}
+    for key,pattern in patterns.items():
+        earliest=1
+        last_start=len(data)-2*len(pattern)+2
+        found=[]
+        for offset in expected[key]:
+            if earliest<=offset<=last_start:
+                found.append(offset)
+                earliest=offset+2
+        result[key]=found
+    return result
+
+def verify_dqt_search_accuracy(report):
+    state=report['dqt_search']
+    failed=[name for name,row in state['runs'].items() if row['actual']!=row['expected']]
+    print('DQT strict truth gate '+json.dumps({'status':'FAIL' if failed else 'PASS',
+          'failed_cases':failed,'total_cases':len(state['runs'])}),flush=True)
+    assert not failed,('DQT exact offsets remain unqualified',failed)
+
 def actual_dqt_search_actions(h,proc,work,out,report):
     """Run the frozen DQT command on inert synthetic byte files only."""
     root=work/'dqt-search'
@@ -2462,8 +2487,24 @@ def actual_dqt_search_actions(h,proc,work,out,report):
     positive=bytes(positive)
     negative=b'\xa5'*len(positive)
     expected=dqt_expected_offsets(positive,patterns)
+    assert hashlib.sha256(positive).hexdigest()=='0e9c279023e1ef714c0c33ac6a4f6f4321b29b31b5e1ec68469fff7083e75e65'
     assert all(len(v)==2 for v in expected.values()),expected
     assert all(not v for v in dqt_expected_offsets(negative,patterns).values())
+    target='post-zigzag|reference|4|little'
+    pattern=patterns[target]
+    assert len(pattern)==256
+    fixtures={'positive':positive,'negative':negative}
+    for name,prefix,suffix in (
+        ('offset-zero',0,512),('offset-one',1,512),
+        ('eof-exact',97,0),('eof-tail253',97,253),
+        ('eof-tail254',97,254),('eof-tail255',97,255),
+        ('window-cross',131072-128,512)):
+        data=b'\xa5'*prefix+pattern+b'\xa5'*suffix
+        truth=dqt_expected_offsets(data,patterns)
+        assert truth[target]==[prefix] and sum(map(len,truth.values()))==1,(name,truth)
+        fixtures[name]=data
+    prediction=dqt_legacy_bound_prediction(positive,patterns,expected)
+    assert prediction[target]==[4442] and sum(map(len,prediction.values()))==39
     state={'status':'RUNNING','pattern_count':20,'runs':{}}
     report['dqt_search']=state
     def record(label,**kw):
@@ -2478,7 +2519,9 @@ def actual_dqt_search_actions(h,proc,work,out,report):
         path.write_bytes(data)
         original=hashlib.sha256(data).hexdigest()
         expected=dqt_expected_offsets(data,patterns)
-        row={'status':'RUNNING','bytes':len(data),'sha256':original,'expected':expected}
+        predicted=dqt_legacy_bound_prediction(data,patterns,expected)
+        row={'status':'RUNNING','bytes':len(data),'sha256':original,'expected':expected,
+             'legacy_prediction':predicted}
         state['runs'][name]=row
         try:
             assert enabled(h)
@@ -2508,7 +2551,10 @@ def actual_dqt_search_actions(h,proc,work,out,report):
             assert 'Size:     ['+str(len(data))+']' in section
             actual=parse_dqt_search_log(section,source)
             row['actual']=actual
-            assert actual==expected,('DQT exact offsets differ',name,actual,expected)
+            row['missing']={k:sorted(set(expected[k])-set(actual[k])) for k in expected if expected[k]!=actual[k]}
+            row['unexpected']={k:sorted(set(actual[k])-set(expected[k])) for k in expected if expected[k]!=actual[k]}
+            row['legacy_prediction_exact']=actual==predicted
+            assert actual==expected or actual==predicted,('unexplained DQT result',name,actual,expected,predicted)
             assert txt(title,h)==initial_title
             assert not [w for w in owned(proc.pid) if visible(w) and txt(klass,w)=='#32770']
             assert path.read_bytes()==data
@@ -2517,22 +2563,31 @@ def actual_dqt_search_actions(h,proc,work,out,report):
             message(h,0x111,lookup(menurows(menu(h)),'Reprocess File\tCtrl+R'))
             message(h,0)
             verify_analysis_equal(full_analysis_text(h),initial,out,'dqt-'+name+'-restored',normalize=True)
-            row['status']='PASS'
-            record('Actual DQT '+name+' exact 20 search sections',
-                   matches=sum(map(len,actual.values())),sha256=original)
+            row['status']='PASS' if actual==expected else 'FAIL_KNOWN_BOUNDARY'
+            print('DQT case evidence '+json.dumps({'case':name,'status':row['status'],
+                  'expected_matches':sum(map(len,expected.values())),
+                  'actual_matches':sum(map(len,actual.values())),
+                  'missing':row['missing'],'unexpected':row['unexpected'],
+                  'legacy_prediction_exact':row['legacy_prediction_exact']}),flush=True)
+            if actual==expected:
+                record('Actual DQT '+name+' exact 20 search sections',
+                       matches=sum(map(len,actual.values())),sha256=original)
         except Exception as exc:
             row['status']='FAIL';row['error']=repr(exc);raise
         finally:
             row['sha256_after']=hashlib.sha256(path.read_bytes()).hexdigest()
             assert row['sha256_after']==original
     try:
-        run('positive',positive)
-        run('negative',negative)
+        for name,data in fixtures.items():run(name,data)
         assert source.read_bytes()==before_source and db.read_bytes()==before_db
-        assert set(p.name for p in root.iterdir())=={'positive.exe','negative.exe'}
+        assert set(p.name for p in root.iterdir())=={name+'.exe' for name in fixtures}
         assert txt(title,h)==initial_title
+        assert all(row['sha256_after']==row['sha256'] for row in state['runs'].values())
         record('DQT source, database and search fixture integrity')
-        state['status']='PASS'
+        assert all(row['actual']==row['expected'] or row['legacy_prediction_exact']
+                   for row in state['runs'].values())
+        record('DQT boundary diagnostic accounts for every observed result',cases=len(fixtures))
+        state['status']='PASS' if all(row['status']=='PASS' for row in state['runs'].values()) else 'FAIL_KNOWN_BOUNDARY'
     except Exception as exc:
         state['status']='FAIL';state['error']=repr(exc);raise
     finally:
@@ -2671,8 +2726,15 @@ def main():
         verify_analysis_option_registry(report)
         verify_document_dialog_registry(report)
         verify_batch_registry(report,work)
-        verify_dialog_repeatability(report)
-        verify_export_decoder_compatibility(report)
+        # Independent final gates: known failures must not suppress evidence
+        # from another gate or convert the overall result to PASS.
+        failures={}
+        for gate in (verify_dialog_repeatability,verify_export_decoder_compatibility,verify_dqt_search_accuracy):
+            try:gate(report)
+            except AssertionError as exc:failures[gate.__name__]=repr(exc)
+        report['final_gate_failures']=failures
+        print('Independent final gate failures '+json.dumps(failures),flush=True)
+        assert not failures,failures
         report['status']='PASS'
     except Exception as exc:
         report['error']=repr(exc)
