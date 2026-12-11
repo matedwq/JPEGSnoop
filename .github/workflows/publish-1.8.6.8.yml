@@ -1,0 +1,249 @@
+name: JPEGsnoop 1.8.6.8 R6 clean source and stable publication
+on:
+  push:
+    branches: ['archive/1.8.6.8-development']
+    paths: ['.github/workflows/publish-1.8.6.8.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: jpegsnoop-stable-1.8.6.8-publication
+  cancel-in-progress: false
+env:
+  CLEAN_SHA: '941dc68b7c2b74b283e867c8e57e04f6bca5258a'
+  QUALIFIED_SHA: 'df49d027213a75f7a952cfd6922d47a27b425b3f'
+  OLD_MAIN: '9e0f83c4f738a4a5483cd353100aa8dc12e3219e'
+  TAG: v1.8.6.8
+jobs:
+  amd64:
+    runs-on: [self-hosted, Windows, X64, jpegsnoop]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          path: _clean
+          persist-credentials: false
+      - name: Verify preinstalled Python 3.12 and Pillow 11.3.0
+        run: |
+          $python = 'C:\Python312\python.exe'
+          if (-not (Test-Path -LiteralPath $python)) { throw 'Python 3.12 missing at C:\Python312' }
+          & $python -c "import sys; from PIL import Image; assert sys.version_info[:2] == (3, 12), sys.version; assert Image.__version__ == '11.3.0', Image.__version__; print(sys.version); print('Pillow:', Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 / Pillow 11.3.0 validation failed' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312'
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Python312\Scripts'
+      - name: Initialize MSVC 2022 from C:\BuildTools2022
+        run: |
+          $vs = 'C:\BuildTools2022\Common7\Tools\VsDevCmd.bat'
+          if (-not (Test-Path -LiteralPath $vs)) { throw "Missing VS developer tools: $vs" }
+          $cmd = Join-Path $env:RUNNER_TEMP 'export-msvc-environment.cmd'
+          Set-Content -LiteralPath $cmd -Encoding ASCII -Value @('@echo off', 'call "C:\BuildTools2022\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul', 'if errorlevel 1 exit /b 1', 'set')
+          $dump = & $cmd
+          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd failed: $LASTEXITCODE" }
+          $vars = @{}
+          foreach ($line in $dump) {
+            if ($line -match '^([^=]+)=(.*)$') { $vars[$matches[1]] = $matches[2] }
+          }
+          if (-not $vars.ContainsKey('VCToolsVersion') -or -not $vars.ContainsKey('PATH')) { throw 'Incomplete MSVC environment' }
+          $keys = @('PATH','INCLUDE','LIB','LIBPATH','VSINSTALLDIR','VCINSTALLDIR','VCToolsInstallDir','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion','VisualStudioVersion','VSCMD_ARG_TGT_ARCH','VSCMD_ARG_HOST_ARCH','VSCMD_VER','FrameworkDir','FrameworkVersion','FrameworkDIR64','FrameworkVersion64','WindowsLibPath','ExtensionSdkDir','Platform','PreferredToolArchitecture','NETFXSDKDir')
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          foreach ($key in $keys) {
+            if ($vars.ContainsKey($key)) {
+              [IO.File]::AppendAllText($env:GITHUB_ENV, "${key}=$($vars[$key])`n", $utf8)
+            }
+          }
+          Write-Host "MSVC x64 environment ready: $($vars['VCToolsVersion'])"
+      - name: Verify MSVC, MSBuild and Python PATH
+        run: |
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          Write-Host "MSVC compiler: $($compiler.Source)"
+          & msbuild.exe -version -nologo
+          if ($LASTEXITCODE -ne 0) { throw 'MSBuild not available in workflow environment' }
+          & python.exe -c "from PIL import Image; print(Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python not available in workflow environment' }
+      - name: Restore pinned production dependencies outside clean source
+        run: |
+          if ((git -C _clean rev-parse HEAD) -ne $env:CLEAN_SHA) { throw 'Incorrect clean candidate' }
+          ./Restore_WebP.ps1 -Platform x64
+          New-Item -ItemType Directory -Force "_clean/third_party/libwebp/lib" | Out-Null
+          Copy-Item "third_party/libwebp/lib/*.lib" "_clean/third_party/libwebp/lib/"
+          Push-Location _clean
+          try {
+            msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+            if ($LASTEXITCODE -ne 0) { throw 'Clean source build failed' }
+          } finally { Pop-Location }
+          $exe = "_clean/x64/Release/JPEGsnoop-1.8.6.8.exe"
+          if ((Get-Item $exe).VersionInfo.FileVersion -ne '1.8.6.8') { throw 'Wrong version' }
+          if ((Get-Item $exe).Length -ne 4941312) { throw 'Unexpected clean-source product size' }
+          if (git -C _clean status --porcelain --untracked-files=no) { throw 'Tracked source changed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root _clean --build-dir _clean_harness --platform x64
+          if ($LASTEXITCODE -ne 0) { throw 'Clean harness generation failed' }
+          msbuild _clean_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Clean native harness build failed' }
+      - name: Verify clean native video extraction and complete About license
+        run: |
+          New-Item -ItemType Directory -Force _r6_report | Out-Null
+          python tests/WindowsVideoBatchRegression.py --exe _clean_harness/out/NativeBatchHarness.exe --work-dir "_r6_video_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _r6_report/video-x64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Clean native video/About validation failed' }
+          $hash = (Get-FileHash "_clean/x64/Release/JPEGsnoop-1.8.6.8.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{status='PASS';commit=$env:CLEAN_SHA;architecture='x64';bytes=4941312;sha256=$hash} | ConvertTo-Json | Set-Content -Encoding ascii _r6_report/clean-x64.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r6-clean-x64
+          path: _r6_report/
+          if-no-files-found: warn
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Prepare native ARM64
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'Native ARM64 required' }
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependencies failed' }
+      - name: Restore pinned production dependencies outside clean source
+        run: |
+          if ((git -C _clean rev-parse HEAD) -ne $env:CLEAN_SHA) { throw 'Incorrect clean candidate' }
+          ./Restore_WebP.ps1 -Platform ARM64
+          New-Item -ItemType Directory -Force "_clean/third_party/libwebp/lib/ARM64" | Out-Null
+          Copy-Item "third_party/libwebp/lib/ARM64/*.lib" "_clean/third_party/libwebp/lib/ARM64/"
+          Push-Location _clean
+          try {
+            msbuild JPEGsnoop.sln /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+            if ($LASTEXITCODE -ne 0) { throw 'Clean source build failed' }
+          } finally { Pop-Location }
+          $exe = "_clean/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe"
+          if ((Get-Item $exe).VersionInfo.FileVersion -ne '1.8.6.8') { throw 'Wrong version' }
+          if ((Get-Item $exe).Length -ne 5464576) { throw 'Unexpected clean-source product size' }
+          if (git -C _clean status --porcelain --untracked-files=no) { throw 'Tracked source changed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root _clean --build-dir _clean_harness --platform ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Clean harness generation failed' }
+          msbuild _clean_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Clean native harness build failed' }
+      - name: Verify clean native video extraction and complete About license
+        run: |
+          New-Item -ItemType Directory -Force _r6_report | Out-Null
+          python tests/WindowsVideoBatchRegression.py --exe _clean_harness/out/NativeBatchHarness.exe --work-dir "_r6_video_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --report _r6_report/video-ARM64.json
+          if ($LASTEXITCODE -ne 0) { throw 'Clean native video/About validation failed' }
+          python tests/WindowsArm64BinarySmoke.py "_clean/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --harness _clean_harness/out/NativeBatchHarness.exe --run
+          if ($LASTEXITCODE -ne 0) { throw 'Native ARM64 startup failed' }
+          $hash = (Get-FileHash "_clean/ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{status='PASS';commit=$env:CLEAN_SHA;architecture='ARM64';bytes=5464576;sha256=$hash} | ConvertTo-Json | Set-Content -Encoding ascii _r6_report/clean-ARM64.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r6-clean-ARM64
+          path: _r6_report/
+          if-no-files-found: warn
+  publish:
+    needs: [amd64, arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify exact qualification and publication preconditions
+        run: |
+          set -euo pipefail
+          test "$(gh run view 48603588099 --json conclusion --jq .conclusion)" = success
+          test "$(gh run view 48603588099 --json headSha --jq .headSha)" = "$QUALIFIED_SHA"
+          test "$(gh run view 48599621098 --json headSha --jq .headSha)" = 43293e9683694ba63d287997e1760c8ec8b351c1
+          test "$(gh run view 48599621098 --json jobs --jq '.jobs[] | select(.name=="arm64") | .conclusion')" = success
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$OLD_MAIN"
+          git merge-base --is-ancestor "$CLEAN_SHA" HEAD
+          git merge-base --is-ancestor "$QUALIFIED_SHA" HEAD
+          git diff --exit-code "$QUALIFIED_SHA" "$CLEAN_SHA" -- source res JPEGsnoop.sln JPEGsnoop.vcxproj JPEGsnoop.vcxproj.filters third_party/libwebp/include third_party/libwebp/COPYING third_party/libwebp/PATENTS LICENSE.txt README-FILES.txt
+          if gh release view "$TAG" >/dev/null 2>&1; then echo 'Release exists; refusing overwrite'; exit 1; fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then echo 'Tag exists; refusing overwrite'; exit 1; fi
+      - name: Download exact qualified products, not research tools
+        run: |
+          gh run download 48603588099 --name r53-product-x64 --dir downloads/x64
+          gh run download 48599621098 --name r5-product-ARM64 --dir downloads/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          name: r6-clean-x64
+          path: clean-reports/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: r6-clean-ARM64
+          path: clean-reports/ARM64
+      - name: Validate binaries, clean source and packages
+        run: python3 .github/scripts/package-qualified-1.8.6.8.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JPEGsnoop-1.8.6.8-final-release
+          path: dist/
+          if-no-files-found: error
+      - name: Create exact tag and verified draft release
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$OLD_MAIN"
+          git tag "$TAG" "$CLEAN_SHA"
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" --verify-tag --draft --title "JPEGsnoop Modern 1.8.6.8" --notes-file .github/release-1.8.6.8.md
+          gh release upload "$TAG" dist/*
+          mkdir verified
+          gh release download "$TAG" --dir verified --pattern '*'
+          (cd verified && sha256sum --check SHA256SUMS.txt)
+          diff -r dist verified
+      - name: Promote clean Main and publish latest stable
+        run: |
+          set -euo pipefail
+          git push --force-with-lease="refs/heads/main:$OLD_MAIN" origin "$CLEAN_SHA:refs/heads/main"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$CLEAN_SHA"
+          gh release edit "$TAG" --draft=false --prerelease=false --latest
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)')" = false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Remove superseded branches only after preserving all heads
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$CLEAN_SHA"
+          while read -r branch expected; do
+            actual=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+            if [[ "$actual" != "$expected" ]]; then
+              echo "Preserving changed or absent branch: $branch"
+              continue
+            fi
+            git merge-base --is-ancestor "$expected" HEAD
+            git push --force-with-lease="refs/heads/$branch:$expected" origin ":refs/heads/$branch"
+          done <<'BRANCHES'
+          research/1.8.6.8-binary-size 8f9c423ea66fb87d0b3b770ca403ed6344a9f462
+          research/1.8.6.8-dicom-constants 6e7cc897b17ae849ca6a50a4a53a8bfb5a0f5558
+          research/1.8.6.8-final-regression df49d027213a75f7a952cfd6922d47a27b425b3f
+          research/1.8.6.8-integrated-optimization 7ea3af6388e697ccea299b0c2039ad044d394e6b
+          research/1.8.6.8-machine-code 3acb4cb85ad9656605dea9a82cbb35c387af92d2
+          research/1.8.6.8-signature-table 8780f4e193e8740b9d2deb326f3eec4afa5b4309
+          research/1.8.6.8-webp-decoder 5033057db2c9ea01d252307b23ec6f91a06b5106
+          staging/1.8.6.8-clean-source 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          BRANCHES
+          git ls-remote --heads origin
