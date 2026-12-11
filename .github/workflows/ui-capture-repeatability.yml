@@ -1,0 +1,59 @@
+name: 1.8.6.9 P1.2.1d frozen capture repeatability evidence
+on:
+  push:
+    branches: ['P1.2.1_UI_Resource_Baseline']
+    paths: ['.github/workflows/ui-capture-repeatability.yml', 'tests/P121CaptureRepeatability.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: p121-ui-baseline-x64
+          path: _capture/x64-old
+          run-id: 48705344052
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: p121-ui-baseline-x64
+          path: _capture/x64-new
+          run-id: 48710464702
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: p121-ui-baseline-ARM64
+          path: _capture/arm-old
+          run-id: 48705344052
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: p121-ui-baseline-ARM64
+          path: _capture/arm-new
+          run-id: 48710464702
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: p121-ui-baseline-x64-hosted
+          path: _capture/hosted
+          run-id: 48710464702
+          github-token: ${{ github.token }}
+      - name: Compare unchanged reference captures without masking
+        run: python tests/P121CaptureRepeatability.py --x64-old _capture/x64-old --x64-new _capture/x64-new --arm-old _capture/arm-old --arm-new _capture/arm-new --hosted _capture/hosted --out _capture_report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p121d-repeatability-evidence
+          path: _capture_report/
+          if-no-files-found: error
