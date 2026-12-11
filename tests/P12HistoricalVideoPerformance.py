@@ -56,16 +56,31 @@ def read_video(out,source,maximum,expected):
         rows=list(reader)
     groups={}
     published=set()
+    references={}
+    saves=Counter()
     for row in rows:
         src=native.tsv_path(row['source_file']).resolve()
         target=native.tsv_path(row['output_path']).resolve()
         assert src.parent==source.resolve() and src.is_file(),src
         assert target.is_relative_to(out.resolve()) and target.is_file(),target
-        assert target not in published,('duplicate part path',target)
+        decision=row['decision']
+        assert decision in ('SAVED','EXACT_DUPLICATE_REUSED'),row
+        if decision=='SAVED':saves[target]+=1
         published.add(target)
         size=int(row['bytes'])
         assert native.MIN_BYTES<=size<=maximum and target.stat().st_size==size
+        offset=int(row['source_offset'])+int(row['part_offset'])
+        assert offset>=0 and offset+size<=src.stat().st_size
+        with src.open('rb') as f:
+            f.seek(offset)
+            assert f.read(size)==target.read_bytes(),('alias/source bytes differ',row)
+        references.setdefault(target,[]).append((src.name,int(row['source_offset']),int(row['part']),decision))
         groups.setdefault((str(src),row['group']),[]).append(row)
+    # The pool is initially empty. Journal order may differ from publication
+    # order, but there must be exactly one SAVED owner for each physical part.
+    assert set(saves)==published and all(n==1 for n in saves.values()),('invalid saved ownership',saves)
+    for target,refs in references.items():
+        assert len({r[:3] for r in refs})==len(refs),('repeated occurrence/part',target,refs)
     assert set(p.resolve() for p in out.rglob('*') if p.is_file())==published|{manifest.resolve()}
     streams={};parts_manifest={}
     actual=Counter()
@@ -90,14 +105,32 @@ def read_video(out,source,maximum,expected):
         actual[(name,source_offset,total,sha(content))]+=1
         key=f'{name}@{source_offset}'
         assert key not in streams
-        streams[key]={'source':name,'offset':source_offset,'bytes':total,'sha256':sha(content)}
+        streams[key]={'source':name,'offset':source_offset,'bytes':total,'sha256':sha(content),
+                      'format':first['format'],'codecs':first['codecs'],'structure':first['structure']}
+        assert all(all(r[k]==first[k] for k in ('format','codecs','structure')) for r in parts)
         parts_manifest[key]=records
     want=Counter((name,at,size,digest) for name,spans in expected.items() for at,size,digest in spans)
     assert actual==want,('known video span difference',list((want-actual).items()),list((actual-want).items()))
-    return streams,parts_manifest,manifest,groups,rows,fields
+    # Normalize only the physical owner's name: concurrent exact reuse
+    # may select a different input's filename. Preserve every alias class,
+    # every occurrence and part, and the raw physical map for audit.
+    physical={}
+    for target,refs in references.items():
+        rel=target.relative_to(out.resolve()).as_posix()
+        physical[rel]={'bytes':target.stat().st_size,'sha256':sha(target.read_bytes()),
+                       'references':sorted([list(r) for r in refs])}
+    canonical_parts={}
+    for key,records in parts_manifest.items():
+        normalized=[]
+        for rec in records:
+            owner=physical[rec['path']]
+            normalized.append({k:v for k,v in rec.items() if k!='path'}|{
+                'aliases':sorted(r[:3] for r in owner['references'])})
+        canonical_parts[key]=normalized
+    return streams,canonical_parts,manifest,groups,rows,fields,physical
 
 
-def video_run(exe,source,dest,expected,repair,workers,maximum,assembler):
+def video_run(exe,source,dest,expected,repair,workers,maximum,assembler,evidence):
     prior=os.environ.get('JPEGSNOOP_TEST_VIDEO_MAX')
     os.environ['JPEGSNOOP_TEST_VIDEO_MAX']=str(maximum)
     try:
@@ -105,7 +138,22 @@ def video_run(exe,source,dest,expected,repair,workers,maximum,assembler):
     finally:
         if prior is None:os.environ.pop('JPEGSNOOP_TEST_VIDEO_MAX',None)
         else:os.environ['JPEGSNOOP_TEST_VIDEO_MAX']=prior
-    streams,parts,manifest,groups,rows,fields=read_video(out,source,maximum,expected)
+    evidence.mkdir(parents=True,exist_ok=True)
+    (evidence/'status.txt').write_text(status,encoding='utf-8')
+    for path in (out/'VIDEO').glob('video_parts*.tsv'):
+        shutil.copyfile(path,evidence/path.name)
+    (evidence/'physical-inventory.json').write_text(json.dumps(input_manifest(out),indent=2),encoding='utf-8')
+    streams,parts,manifest,groups,rows,fields,physical=read_video(out,source,maximum,expected)
+    # Three known identical AVC occurrences must remain distinct in the
+    # occurrence ledger; at least two logical references reuse each part.
+    avc_keys=['avc.mp4@0','embedded_видео.bin@197',
+              'embedded_видео.bin@'+str(197+(source/'avc.mp4').stat().st_size+33)]
+    assert all(k in streams for k in avc_keys)
+    for record in parts[avc_keys[0]]:
+        alias={tuple(x) for x in record['aliases']}
+        assert all((streams[k]['source'],streams[k]['offset'],record['part']) in alias for k in avc_keys)
+    reused=sum(len(v['references'])-1 for v in physical.values())
+    assert reused>=2*len(parts[avc_keys[0]])
     src,group=next(k for k in groups if Path(k[0]).name=='mjpeg.avi')
     target=dest/'joined.avi'
     cmd=['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(assembler),
@@ -128,6 +176,7 @@ def video_run(exe,source,dest,expected,repair,workers,maximum,assembler):
         assert not (dest/'missing.avi').exists()
     assert not list(logs.rglob('*_report.txt'))
     return {'status':'PASS','streams':streams,'parts':parts,'part_count':sum(map(len,parts.values())),
+            'physical_parts':physical,'unique_parts':len(physical),'reused_parts':reused,
             'joined_sha256':sha(target.read_bytes()),'overwrite_refused':True,
             'missing_part_refused':maximum==4096}
 
@@ -190,7 +239,8 @@ def preflight(root):
         p=out/'VIDEO'/f'part{i+1}.mp4';p.write_bytes(raw[i*2500:(i+1)*2500])
         rows.append({'source_file':str(src/'movie.bin'),'output_path':str(p),
                      'bytes':2500,'group':'1','part':i+1,'parts':2,'part_offset':i*2500,
-                     'source_offset':0,'stream_bytes':5000})
+                     'source_offset':0,'stream_bytes':5000,'decision':'SAVED',
+                     'format':'MP4','codecs':'H264','structure':'STRUCTURE_COMPLETE'})
     journal=out/'VIDEO'/'video_parts.tsv'
     def write(items):
         with journal.open('w',encoding='utf-8',newline='') as f:
@@ -198,10 +248,30 @@ def preflight(root):
     want={'movie.bin':[(0,5000,sha(raw))]}
     write(rows)
     assert len(read_video(out,src,4096,want)[0])==1
-    write(rows[:-1])
-    try:read_video(out,src,4096,want)
-    except AssertionError:pass
-    else:raise AssertionError('Missing video part accepted')
+    def reject(items,truth=want):
+        write(items)
+        try:read_video(out,src,4096,truth)
+        except AssertionError:pass
+        else:raise AssertionError('Invalid video part ledger accepted')
+    reject(rows[:-1])
+    reject(rows+[rows[0]])
+    # Second source with identical bytes and valid reused decisions.
+    (src/'duplicate.bin').write_bytes(raw)
+    reused=[dict(r,source_file=str(src/'duplicate.bin'),decision='EXACT_DUPLICATE_REUSED') for r in rows]
+    both=want|{'duplicate.bin':[(0,5000,sha(raw))]}
+    write(reused+rows)  # Reuse may appear before SAVED in journal.
+    parsed=read_video(out,src,4096,both)
+    assert len(parsed[0])==2 and len(parsed[-1])==2
+    assert all(len(r['aliases'])==2 for r in parsed[1]['movie.bin@0'])
+    reject(rows+[dict(r,decision='SAVED') for r in reused],both)
+    reject(reused,both)
+    reject(rows+reused+[reused[0]],both)
+    (src/'duplicate.bin').write_bytes(b'X'+raw[1:])
+    reject(rows+reused,both)
+    (src/'duplicate.bin').write_bytes(raw)
+    reject(rows+[dict(reused[0],part_offset=1),reused[1]],both)
+    write(rows+reused)
+    assert len(read_video(out,src,4096,both)[0])==2
     assert performance_metrics({VERSIONS[0]:[1,1,1],VERSIONS[1]:[1,1,1]})['status']=='PASS'
     assert performance_metrics({VERSIONS[0]:[1,1,1],VERSIONS[1]:[1.1,1.1,1.1]})['status']=='REVIEW'
     print('Video fixture hashes, exact multipart oracle and performance ratio negatives PASS')
@@ -229,13 +299,13 @@ def main():
         for version,exe in tools.items():
             key=version+'-'+case
             try:
-                run=video_run(exe,source,root/key,expected,repair,workers,maximum,assemblers[version])
+                run=video_run(exe,source,root/key,expected,repair,workers,maximum,assemblers[version],a.report.parent/'video-evidence'/key)
                 assert input_manifest(source)==before
             except Exception as exc:
                 run={'status':'FAIL','error':repr(exc),'traceback':traceback.format_exc()}
                 failed.append(key)
             result['video'][key]=run;save()
-            print('Historical video',key,run['status'],len(run.get('streams',{})),run.get('part_count'),run.get('error',''),flush=True)
+            print('Historical video',key,run['status'],len(run.get('streams',{})),run.get('part_count'),run.get('unique_parts'),run.get('reused_parts'),run.get('error',''),flush=True)
         x,y=(result['video'][v+'-'+case] for v in VERSIONS)
         comp=difference({k:x[k] for k in ('streams','parts')},{k:y[k] for k in ('streams','parts')}) if x['status']==y['status']=='PASS' else {'status':'BLOCKED'}
         result['video_comparisons'][case]=comp
