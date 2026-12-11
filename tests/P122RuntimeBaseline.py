@@ -2126,6 +2126,74 @@ def additional_dialog_actions(h,proc,work,out,report,source_root):
     assert manifest()==before and db.read_bytes()==db_before and source.read_bytes()==raw
     record('Additional dialogs preserve input, DB and restored analysis')
 
+def diagnose_ycbcr_tiff(target,payload,out):
+    """Compare Pillow raw TIFF and libtiff backends on real and control TIFFs."""
+    import io
+    from PIL import ImageFile, TiffImagePlugin, features
+    assert not ImageFile.LOAD_TRUNCATED_IMAGES
+    assert features.check('libtiff'),'alternate libtiff backend unavailable'
+    saved=TiffImagePlugin.READ_LIBTIFF
+    def decode(data,force):
+        TiffImagePlugin.READ_LIBTIFF=force
+        row={'force_libtiff':force}
+        with Image.open(io.BytesIO(data)) as im:
+            row.update(mode=im.mode,size=list(im.size),tiles=repr(im.tile),
+                       use_libtiff=bool(im.use_load_libtiff))
+            try:
+                im.load()
+                rgb=im.convert('RGB').tobytes()
+                row.update(status='PASS',rgb_sha256=hashlib.sha256(rgb).hexdigest())
+                return row,rgb
+            except OSError as exc:
+                row.update(status='FAIL',error=str(exc))
+                return row,None
+    try:
+        # Independently generated neutral 4:4:4 YCbCr TIFF with known pixel
+        # values; not a rewritten copy of the product export.
+        TiffImagePlugin.READ_LIBTIFF=False
+        control=io.BytesIO()
+        Image.frombytes('YCbCr',(8,8),bytes((90,128,128))*64).save(
+            control,format='TIFF',compression='raw')
+        control_data=control.getvalue()
+        (out/'tiff-ycbcr-control.tif').write_bytes(control_data)
+        with Image.open(io.BytesIO(control_data)) as im:
+            assert im.tag_v2[262]==6 and tuple(im.tag_v2[530])==(1,1)
+            assert tuple(im.tag_v2[279])==(192,)
+        control_raw,_=decode(control_data,False)
+        control_alt,control_rgb=decode(control_data,True)
+        data=target.read_bytes()
+        actual_raw,raw_rgb=decode(data,False)
+        actual_alt,alt_rgb=decode(data,True)
+        result={'libtiff_version':features.version('libtiff'),
+                'control_raw':control_raw,'control_libtiff':control_alt,
+                'actual_raw':actual_raw,'actual_libtiff':actual_alt,
+                'payload_sha256':hashlib.sha256(payload).hexdigest(),
+                'raw_ycbcr_rgb_sha256':hashlib.sha256(
+                    Image.frombytes('YCbCr',(64,48),payload).convert('RGB').tobytes()).hexdigest()}
+        (out/'tiff-ycbcr-decode.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
+        print('YCbCr decoder evidence '+json.dumps(result),flush=True)
+        assert control_alt['use_libtiff'] and control_rgb==bytes((90,90,90))*64
+        assert actual_alt['use_libtiff'] and actual_alt['status']=='PASS'
+        assert actual_alt['size']==[64,48] and len(alt_rgb)==64*48*3
+        assert len(set(alt_rgb))>8,'alternate decoder blank'
+        Image.frombytes('RGB',(64,48),alt_rgb).save(out/'tiff-ycbcr-libtiff.png')
+        if actual_raw['status']=='FAIL':
+            assert actual_raw['error']=='image file is truncated (0 bytes not processed)',actual_raw
+            assert control_raw['status']=='FAIL' and control_raw['error']==actual_raw['error'],control_raw
+            assert 'RGBX' in actual_raw['tiles'] and 'RGBX' in control_raw['tiles']
+        else:
+            assert raw_rgb==alt_rgb,'default and alternate decoded pixels differ'
+        return result
+    finally:
+        TiffImagePlugin.READ_LIBTIFF=saved
+
+def verify_export_decoder_compatibility(report):
+    # Known baseline compatibility failure remains a separate mandatory
+    # gate, after all functional regression and normal shutdown evidence.
+    result=report['manual_exports']['ycbcr_decoder']
+    assert result['actual_raw']['status']=='PASS','frozen YCbCr TIFF default Pillow decoder compatibility remains open'
+    report['actions'].append({'command':'YCbCr TIFF default decoder compatibility','status':'PASS'})
+
 def actual_export_actions(h,proc,work,out,report,source_root):
     """Exercise real JPEG/TIFF export, including the frozen cancel quirks."""
     root=work/'manual-exports'
@@ -2249,14 +2317,30 @@ def actual_export_actions(h,proc,work,out,report,source_root):
             offset=offsets[0];length=sizes[0]
             assert length==64*48*3*(bits//8) and offset+length==len(data)
             payload=data[offset:offset+length]
-            # Pillow independently loads RGB and YCbCr TIFF, including
-            # 16-bit samples; preserve the original sample bytes separately.
-            im.load()
-            assert len(im.convert('RGB').tobytes())==64*48*3
+            if photometric==6:
+                assert tuple(tags[530])==(1,1) and tags[531]==1
+                assert tuple(float(v) for v in tags[529])==(.299,.587,.114)
+                assert tuple(float(v) for v in tags[532])==(0.,255.,0.,255.,0.,255.)
+                state['outputs'][target.name]['ycbcr_tags']={
+                    'subsampling':list(tags[530]),'positioning':tags[531],
+                    'coefficients':[float(v) for v in tags[529]],
+                    'reference_black_white':[float(v) for v in tags[532]]}
+            else:
+                im.load()
+                assert len(im.convert('RGB').tobytes())==64*48*3
         assert len(set(payload))>8,'constant or blank TIFF image'
         state['outputs'][target.name].update(bits=bits,photometric=photometric,
               strip_offset=offset,strip_bytes=length,strip_sha256=hashlib.sha256(payload).hexdigest())
-        record('Manual TIFF '+tag+' structure and image decode',**state['outputs'][target.name])
+        frozen={'rgb8':'7f22c9177a7918ebb6fa6a226cd3f9878af3850eab98a681767b6580f47965f3',
+                'rgb16':'a9682a1e1409f13443e226a41ed64556db34f4ec29fac08c5dd325bb6a9d6159',
+                'ycbcr8':'07af4c1afd0a7e604bb23c37e0d2f8262d2da5250a91aa0cb4995f89c325da2b',
+                'tiff-cancel-format':'7f22c9177a7918ebb6fa6a226cd3f9878af3850eab98a681767b6580f47965f3'}
+        assert state['outputs'][target.name]['sha256']==frozen[tag],('frozen TIFF bytes changed',tag)
+        if photometric==6:
+            state['ycbcr_decoder']=diagnose_ycbcr_tiff(target,payload,out)
+            record('Manual TIFF '+tag+' structure and libtiff decode',**state['outputs'][target.name])
+        else:
+            record('Manual TIFF '+tag+' structure and image decode',**state['outputs'][target.name])
         return data,payload
     try:
         jpeg(False)
@@ -2420,6 +2504,7 @@ def main():
         verify_document_dialog_registry(report)
         verify_batch_registry(report,work)
         verify_dialog_repeatability(report)
+        verify_export_decoder_compatibility(report)
         report['status']='PASS'
     except Exception as exc:
         report['error']=repr(exc)
