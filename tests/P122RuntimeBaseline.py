@@ -1692,6 +1692,8 @@ def automatic_repair_actions(h,proc,work,out,report,source_root):
         assert off['inputs']==on['inputs']
         assert off['logs']==on['logs'],'repair changed modern input reports'
         assert extraction(off)==extraction(on),'repair changed original extraction bytes or names'
+        assert off['counts']=={'modern':4,'legacy':2,'repaired':0}
+        assert on['counts']=={'modern':4,'legacy':2,'repaired':4}
         assert off['counts']['repaired']==0
         assert all(k.startswith('JPG/') for k in off['outputs'])
         for run in (off,on):
@@ -1750,6 +1752,152 @@ def automatic_repair_actions(h,proc,work,out,report,source_root):
     finally:
         (out/'batch-auto-inventory.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
         print('Automatic repair final evidence '+json.dumps(state),flush=True)
+
+def dialog_repeatability_actions(h,proc,source,out,report):
+    """A/A on the same published EXE and desktop; no DPI or theme changes."""
+    from PIL import ImageChops
+    header=(source/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',header,re.M)}
+    awareness_context=api(U,'GetWindowDpiAwarenessContext',H,W.HWND)
+    awareness=api(U,'GetAwarenessFromDpiAwarenessContext',C.c_int,H)
+    system_dpi=api(U,'GetDpiForSystem',W.UINT)
+    getlong=api(U,'GetWindowLongW',W.LONG,W.HWND,C.c_int)
+    class GUIINFO(C.Structure):
+        _fields_=[('cbSize',W.DWORD),('flags',W.DWORD),
+                  ('active',W.HWND),('focus',W.HWND),('capture',W.HWND),
+                  ('menu_owner',W.HWND),('move_size',W.HWND),('caret',W.HWND),
+                  ('caret_rect',W.RECT)]
+    guiinfo=api(U,'GetGUIThreadInfo',W.BOOL,W.DWORD,C.POINTER(GUIINFO))
+    def control(w,name):
+        cid=ids[name] if isinstance(name,str) else name
+        matches=[e for e in collect(enumchild,w) if controlid(e)==cid]
+        assert len(matches)==1,(name,len(matches))
+        return matches[0]
+    def dialog(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and
+                     txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def open_dialog(caption):
+        w=wait(lambda:dialog(caption),caption)
+        message(w,0);return w
+    def click(w,name):
+        e=control(w,name);assert enabled(e)
+        assert post(e,0x00F5,0,0)
+    def cancel(w,caption,parent):
+        click(w,2)
+        wait(lambda:not dialog(caption) and enabled(parent),caption+' cancel')
+        message(parent,0)
+    def capture_one(w,name):
+        message(w,0)
+        snap=snapshot(w,out,name)
+        x,y,_,_=snap['rect']
+        # Compare positions relative to the dialog, retaining absolute
+        # rectangles in the raw snapshot. No screenshot pixel normalization.
+        rows=[]
+        for e in collect(enumchild,w):
+            r=coords(rect,e)
+            kind=txt(klass,e)
+            row={'id':controlid(e),'class':kind,'text':child_text(e),
+                 'rect':[r[0]-x,r[1]-y,r[2]-x,r[3]-y],
+                 'visible':bool(visible(e)),'enabled':bool(enabled(e)),
+                 'style':getlong(e,-16)&0xffffffff,'exstyle':getlong(e,-20)&0xffffffff}
+            if kind=='Button':row['check']=message(e,0x00F0)
+            if kind=='ComboBox':row['selection']=message(e,0x0147)
+            if kind=='ListBox':row['count']=message(e,0x018B)
+            rows.append(row)
+        info=GUIINFO();info.cbSize=C.sizeof(info)
+        owner=W.DWORD();tid=pidof(w,C.byref(owner))
+        assert owner.value==proc.pid and guiinfo(tid,C.byref(info))
+        focus=info.focus
+        evidence={'dpi':dpi(w),'awareness':awareness(awareness_context(w)),
+                  'client':snap['client'],'dimensions':snap['capture']['dimensions'],
+                  'controls':rows,'focus':{'id':controlid(focus),'class':txt(klass,focus)}
+                     if focus and (focus==w or getancestor(focus,2)==w) else None}
+        assert evidence['dpi']>0
+        snap['repeatability_metadata']=evidence
+        report['states'][name]=snap
+        return evidence
+    state={'status':'RUNNING','main_dpi':dpi(h),'system_dpi':system_dpi(),
+           'main_awareness':awareness(awareness_context(h)),'comparisons':{}}
+    report['dialog_repeatability']=state
+    names=('about','batch','formats','video-range','batch-repair')
+    samples={}
+    for cycle in (1,2,3):
+        def sample(w,name):
+            assert visible(w)
+            label=f'aa-{cycle}-{name}'
+            # Same delays for each fresh open. Two samples without closing
+            # help distinguish temporal repaint from reopen differences.
+            time.sleep(.25)
+            first=capture_one(w,label+'-a')
+            time.sleep(.25)
+            second=capture_one(w,label+'-b')
+            samples[(cycle,name,'a')]=(label+'-a',first)
+            samples[(cycle,name,'b')]=(label+'-b',second)
+        assert post(h,0x111,lookup(menurows(menu(h)),'&About JPEGsnoop...'),0)
+        about=open_dialog('About JPEGsnoop');assert not enabled(h)
+        sample(about,'about')
+        assert post(about,0x111,1,0)
+        wait(lambda:not dialog('About JPEGsnoop') and enabled(h),'repeat About closed')
+        assert post(h,0x111,lookup(menurows(menu(h)),'Batch Process...'),0)
+        w=open_dialog('Batch Processing');assert not enabled(h)
+        assert message(control(w,'IDC_CHECK_REPAIR_EXISTING'),0x00F0)==0
+        assert message(control(w,'IDC_CHECK_JPEG_AUTO_REPAIR'),0x00F0)==0
+        sample(w,'batch')
+        click(w,'IDC_BTN_FORMATS')
+        f=open_dialog('Recovery Formats');assert not enabled(w)
+        sample(f,'formats');cancel(f,'Recovery Formats',w)
+        click(w,'IDC_BTN_VIDEO_RANGE')
+        v=open_dialog('Video Export Range');assert not enabled(w)
+        sample(v,'video-range');cancel(v,'Video Export Range',w)
+        click(w,'IDC_CHECK_REPAIR_EXISTING')
+        wait(lambda:message(control(w,'IDC_CHECK_REPAIR_EXISTING'),0x00F0)==1,'repeat repair checked')
+        assert not enabled(control(w,'IDC_CHECK_JPEG_AUTO_REPAIR'))
+        sample(w,'batch-repair')
+        cancel(w,'Batch Processing',h)
+    def compare(key,left,right):
+        an,am=samples[left];bn,bm=samples[right]
+        with Image.open(out/(an+'.png')) as im:a=im.convert('RGB')
+        with Image.open(out/(bn+'.png')) as im:b=im.convert('RGB')
+        row={'first':an,'second':bn,'dpi':[am['dpi'],bm['dpi']],
+             'metadata_exact':am==bm,'dimensions':[list(a.size),list(b.size)],
+             'pixel_sha256':[hashlib.sha256(a.tobytes()).hexdigest(),hashlib.sha256(b.tobytes()).hexdigest()]}
+        row['pixels_exact']=False
+        if a.size==b.size:
+            diff=ImageChops.difference(a,b)
+            r,g,blue=diff.split()
+            mask=ImageChops.lighter(ImageChops.lighter(r,g),blue).point(lambda x:255 if x else 0)
+            changed=mask.histogram()[255];bbox=mask.getbbox()
+            row.update(pixels_exact=changed==0,changed_pixels=changed,
+                       changed_fraction=changed/(a.width*a.height),difference_bbox=bbox)
+            if changed:
+                diff.save(out/('aa-diff-'+key+'.png'))
+                mask.save(out/('aa-mask-'+key+'.png'))
+                a.crop(bbox).save(out/('aa-first-region-'+key+'.png'))
+                b.crop(bbox).save(out/('aa-second-region-'+key+'.png'))
+        row['status']='EXACT' if row['pixels_exact'] and row['metadata_exact'] else 'DIFFERENT'
+        state['comparisons'][key]=row
+        print('Dialog A/A '+json.dumps({'comparison':key,**row}),flush=True)
+    for name in names:
+        for cycle in (1,2,3):
+            compare(f'{name}-within-{cycle}',(cycle,name,'a'),(cycle,name,'b'))
+        for cycle in (2,3):
+            compare(f'{name}-reopen-{cycle}',(1,name,'a'),(cycle,name,'a'))
+    state['actual_dialog_dpis']=sorted({meta['dpi'] for _,meta in samples.values()})
+    state['missing_requested_dpis']=sorted(set((96,120,144,192))-set(state['actual_dialog_dpis']))
+    state['status']='PASS' if all(r['status']=='EXACT' for r in state['comparisons'].values()) else 'FAIL'
+    (out/'dialog-aa.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
+    print('Dialog A/A summary '+json.dumps({'status':state['status'],'main_dpi':state['main_dpi'],
+          'system_dpi':state['system_dpi'],'actual_dialog_dpis':state['actual_dialog_dpis'],
+          'missing_requested_dpis':state['missing_requested_dpis'],
+          'exact':sum(r['status']=='EXACT' for r in state['comparisons'].values()),
+          'total':len(state['comparisons'])}),flush=True)
+
+def verify_dialog_repeatability(report):
+    # Enforce exactness after the entire previously qualified functional
+    # suite and normal shutdown. DPI coverage remains an independent gate.
+    state=report['dialog_repeatability']
+    assert state['status']=='PASS','same-desktop dialog A/A not exact'
+    report['actions'].append({'command':'Same-desktop dialog A/A exact pixels and metadata','status':'PASS'})
 
 def verify_batch_registry(report,work):
     base=work/'batch-auto-on'
@@ -1843,6 +1991,7 @@ def main():
         wait(lambda:enabled(h) and not any(visible(w) and txt(title,w)=='About JPEGsnoop' for w in owned(proc.pid)),'About dismissed')
         report['actions'].append({'command':'About','id':aboutid,'status':'PASS'})
         batch_actions(h,proc,roots,a.source,a.out,report)
+        dialog_repeatability_actions(h,proc,a.source,a.out,report)
         file_actions(h,proc,work,a.out,report,a.mode)
         preview_actions(h,work,a.out,report)
         analysis_option_actions(h,work,a.out,report,a.mode)
@@ -1866,6 +2015,7 @@ def main():
         verify_analysis_option_registry(report)
         verify_document_dialog_registry(report)
         verify_batch_registry(report,work)
+        verify_dialog_repeatability(report)
         report['status']='PASS'
     except Exception as exc:
         report['error']=repr(exc)
