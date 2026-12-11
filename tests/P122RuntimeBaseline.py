@@ -874,35 +874,45 @@ def document_dialog_actions(h,proc,work,out,report):
     def check_analysis(name):
         verify_analysis_equal(full_analysis_text(h),before,out,name)
         assert hashlib.sha256(source.read_bytes()).hexdigest()==digest
-    # OffsetDlg.cpp initializes hexadecimal mode and formats as 0x%08X.
+    # OffsetDlg.cpp initializes hex mode. Frozen RC puts Decimal before
+    # Hex, while Hex starts WS_GROUP. Preserve and report the observed
+    # nonexclusive radio behavior instead of silently fixing the product.
+    def offset_radio(w,name,want_text,selected_id):
+        actual={'hex':message(control(w,1007,'Button'),0x00F0),
+                'decimal':message(control(w,1008,'Button'),0x00F0),
+                'text':child_text(control(w,1009,'Edit'))}
+        report.setdefault('offset_radio_states',{})[name]=actual
+        shot(w,name)
+        print('Offset radio state '+json.dumps({'name':name,**actual}),flush=True)
+        assert actual['text']==want_text,(name,actual,want_text)
+        assert actual['hex'] in (0,1) and actual['decimal'] in (0,1),(name,actual)
+        assert actual['hex' if selected_id==1007 else 'decimal']==1,(name,actual)
+        return actual
     caption='Starting File Offset'
     w=open_dialog('Offset...',caption)
-    assert child_text(control(w,1009,'Edit'))=='0x00000000'
-    assert message(control(w,1007,'Button'),0x00F0)==1
-    assert message(control(w,1008,'Button'),0x00F0)==0
-    shot(w,'offset-default')
+    initial_radio=offset_radio(w,'offset-default','0x00000000',1007)
+    assert initial_radio['decimal']==0,initial_radio
     record('Offset dialog defaults')
     set_edit(w,1009,'0x00000010')
     click(w,1008)
     wait(lambda:child_text(control(w,1009,'Edit'))=='16','offset decimal conversion')
-    assert message(control(w,1008,'Button'),0x00F0)==1
-    assert message(control(w,1007,'Button'),0x00F0)==0
-    shot(w,'offset-decimal')
+    decimal_radio=offset_radio(w,'offset-decimal','16',1008)
+    assert decimal_radio['hex']==1,('frozen b8 observed nonexclusive state changed',decimal_radio)
     set_edit(w,1009,'31')
     click(w,1007)
     wait(lambda:child_text(control(w,1009,'Edit'))=='0x0000001F','offset hexadecimal conversion')
-    assert message(control(w,1007,'Button'),0x00F0)==1
-    assert message(control(w,1008,'Button'),0x00F0)==0
-    shot(w,'offset-hexadecimal')
-    record('Offset hexadecimal and decimal conversion')
+    hex_radio=offset_radio(w,'offset-hexadecimal','0x0000001F',1007)
+    report['offset_radio_qualification']='OBSERVED_NONEXCLUSIVE_BASELINE_REQUIRES_VISUAL_REVIEW'
+    record('Offset hexadecimal and decimal conversion',decimal_state=decimal_radio,hex_state=hex_radio)
     close(w,caption,2)
     check_analysis('offset-cancel-analysis')
     w=open_dialog('Offset...',caption)
-    assert child_text(control(w,1009,'Edit'))=='0x00000000'
+    reopened_radio=offset_radio(w,'offset-reopened','0x00000000',1007)
+    assert reopened_radio==initial_radio,('offset reopen state',reopened_radio,initial_radio)
     close(w,caption,2)
     record('Offset cancel and reopen preserves zero')
-    # Configuration default comes from the isolated registry (RegistryLoad
-    # fallback differs from constructor). Verify before/after exact type.
+    # RegistryLoadUint uses 999 as an absence sentinel, leaving the
+    # constructor's 20 unchanged. Verify before/after exact type.
     def report_limit():
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\Report') as key:
             v,t=winreg.QueryValueEx(key,'ErrMaxDecodeScan')
@@ -915,7 +925,7 @@ def document_dialog_actions(h,proc,work,out,report):
         return v
     original_limit=report_limit()
     original_db=db_path()
-    assert original_limit==999,('fresh profile Report ErrMaxDecodeScan',original_limit)
+    assert original_limit==20,('fresh profile Report ErrMaxDecodeScan',original_limit)
     assert Path(original_db)==db.parent,('unexpected database directory',original_db)
     report['configuration_initial']={'error_limit':original_limit,'db_path':original_db}
     caption='JPEGsnoop Configuration'
