@@ -401,10 +401,12 @@ def accept_default_decode_note(h,proc,out,report):
     actual=child_text(msg)
     assert actual==expected,('unexpected coach text',actual)
     assert child_text(check)=='In the future, do not show this message'
-    assert message(check,0x00F0)==0,'coach checkbox must remain unchecked'
+    # Frozen NoteDlg.cpp initializes bCoachOff(TRUE), not FALSE.
+    checked=message(check,0x00F0)
+    assert checked==1,('coach default suppression must be checked',checked)
     assert enabled(ok) and child_text(ok)=='OK'
     report['states']['first-image-coach']=snapshot(note,out,'first-image-coach')
-    report['decode_coach']={'text':actual,'suppress_future':False,'status':'OBSERVED'}
+    report['decode_coach']={'text':actual,'suppress_future':True,'initial_check_state':checked,'status':'OBSERVED'}
     assert post(note,0x111,1,ok),'coach OK notification'
     wait(lambda:not find() and enabled(h),'coach dismissed and main enabled',30)
     message(h,0)
@@ -572,6 +574,13 @@ def main():
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
+        # The original checked coach choice is persisted by the app destructor.
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\Coach') as key:
+            value,kind=winreg.QueryValueEx(key,'DecodeIdct')
+        assert (value,kind)==(0,winreg.REG_DWORD),('coach preference persistence',value,kind)
+        report['decode_coach']['persisted_decode_idct']=value
+        report['actions'].append({'command':'Default coach suppression persisted','status':'PASS'})
+        print('Default coach suppression registry persistence PASS',flush=True)
         report['status']='PASS'
     except Exception as exc:
         report['error']=repr(exc)
@@ -591,6 +600,7 @@ def main():
             except Exception as exc:report['profile_cleanup']=str(exc);report['status']='FAIL'
         (a.out/'main-window.json').write_text(json.dumps(report,indent=2,ensure_ascii=True),encoding='utf-8')
         print(json.dumps({'status':report['status'],'actions':report['actions'],
+                          'decode_coach':report.get('decode_coach'),
                           'profile_cleanup':report.get('profile_cleanup'),
                           'captured_states':list(report['states'])},indent=2),flush=True)
     assert report['status']=='PASS'
