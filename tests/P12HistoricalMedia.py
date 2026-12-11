@@ -8,7 +8,7 @@ import random
 import re
 import time
 import traceback
-from PIL import Image
+from PIL import Image, ImageFile
 from NoLossBaselineRegression import fixture_images
 from RawBoundedTraversalRegression import ALL_RAW,simple_raw,raf_raw,cr3_raw
 from HeifAvifRecoveryRealSmoke import box,brand,iloc_absolute
@@ -64,6 +64,22 @@ def media_truth(items):
     return expected
 
 
+def decoded_frames(data,label):
+    """Static Pillow plugins may omit n_frames; never skip their pixel decode."""
+    assert not ImageFile.LOAD_TRUNCATED_IMAGES
+    expected=2 if label in ('APNG','WEBP_ANIM','GIF') else 1
+    with Image.open(io.BytesIO(data)) as im:
+        count=getattr(im,'n_frames',1)
+        assert count==expected,(label,count,expected)
+        frames=[]
+        for i in range(count):
+            im.seek(i)
+            im.load()
+            frames.append({'size':list(im.size),'rgba_sha256':sha(im.convert('RGBA').tobytes())})
+        assert len(frames)==expected
+        return frames
+
+
 def media_rows(out,items):
     sources={k.lower()+'.bin':v for k,v in items.items()}
     expected=media_truth(items)
@@ -108,19 +124,68 @@ def media_rows(out,items):
         # Complete decoder oracle for real standard image fixtures, not
         # a claim of RAW sensor or structural HEIF pixel reconstruction.
         if label in ('PNG','APNG','WEBP','WEBP_ANIM','TIFF','DNG','BMP','GIF','JP2'):
-            with Image.open(io.BytesIO(data)) as im:
-                frames=[]
-                for i in range(im.n_frames):
-                    im.seek(i);im.load()
-                    frames.append({'size':list(im.size),'rgba_sha256':sha(im.convert('RGBA').tobytes())})
-                row['frames']=frames
-            if label in ('APNG','WEBP_ANIM','GIF'):assert len(row['frames'])==2
+            try:
+                row['frames']=decoded_frames(data,label)
+                assert row['frames']==decoded_frames(sources[name][hits[0]:hits[0]+len(data)],label)
+            except Exception as exc:
+                issues.append({'path':rel,'reason':'independent frame decode failed','error':repr(exc)})
     want=Counter((name,at,size,digest) for name,items in expected.items() for at,size,digest in items)
     if actual!=want:
         issues.append({'reason':'known object inventory mismatch',
                        'missing':[list(k)+[v] for k,v in (want-actual).items()],
                        'extra':[list(k)+[v] for k,v in (actual-want).items()]})
     return rows,journals,issues
+
+
+def preflight_media(root):
+    """Exercise actual inventory oracle with synthetic known outputs, not Batch."""
+    import csv
+    groups=samples()
+    for group,(_,items) in groups.items():
+        out=root/group
+        out.mkdir(parents=True)
+        journal_rows=[]
+        expected_frames={}
+        for label,data in items.items():
+            source=label.lower()+'.bin'
+            payloads=[(label,data,0)]
+            if label=='JP2':
+                stream=j2k(b'P')
+                payloads.append(('J2K',stream,data.index(stream)))
+            for index,(fmt,raw,at) in enumerate(payloads):
+                folder='WEBP' if fmt=='WEBP_ANIM' else fmt
+                path=out/folder/f'00000001_{source}.export.{index:04d}.{folder.lower()}'
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(raw)
+                if group in ('images','jpeg2000'):
+                    expected_frames[path.relative_to(out).as_posix()]=2 if label in ('APNG','WEBP_ANIM','GIF') else 1
+                if group=='jpeg2000':
+                    journal_rows.append({'source_file':str(root/source),'output_path':str(path.resolve()),
+                                         'source_offset':at,'bytes':len(raw),'decision':'SAVED'})
+        if journal_rows:
+            with (out/'jpeg2000_occurrences.tsv').open('w',encoding='utf-8',newline='') as f:
+                writer=csv.DictWriter(f,fieldnames=list(journal_rows[0]),delimiter='\t')
+                writer.writeheader();writer.writerows(journal_rows)
+        rows,journals,issues=media_rows(out,items)
+        assert not issues,issues
+        assert len(rows)==sum(len(v) for v in media_truth(items).values())
+        assert {k:len(v['frames']) for k,v in rows.items() if 'frames' in v}==expected_frames
+        if group=='jpeg2000':
+            assert len(journals)==1 and len(next(iter(journals.values())))==2
+        if group=='images':
+            # Missing and corrupted files must still fail independent truth.
+            bmp=next(p for p in out.rglob('*.bmp'))
+            raw=bmp.read_bytes()
+            bmp.unlink()
+            assert media_rows(out,items)[2]
+            bmp.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
+            assert media_rows(out,items)[2]
+            bmp.write_bytes(raw)
+            assert not media_rows(out,items)[2]
+            try:decoded_frames(items['BMP'],'APNG')
+            except AssertionError:pass
+            else:raise AssertionError('Static image accepted as two-frame animation')
+    print('Media inventory oracle: 22 outputs, static/animated frame counts, JP2/J2K journal, missing/corrupt negatives PASS')
 
 
 def sparse_run(exe,root):
