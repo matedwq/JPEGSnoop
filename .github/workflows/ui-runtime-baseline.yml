@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.2.2b10 parallel GUI batch parity
+name: 1.8.6.9 P1.2.2b11a 128-worker GUI launch and parity
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -32,10 +32,10 @@ jobs:
           labels = {n.value for n in ast.walk(batch) if isinstance(n,ast.Constant) and isinstance(n.value,str)}
           assert {'Batch Process default controls','Recovery Formats open/cancel','Video Export Range open/cancel','Standalone repair toggle/restore','Batch cancel/reopen/cancel (no scan)'} <= labels
           assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='batch_actions' for n in ast.walk(funcs['main']))
-          assert {'file_actions','keyboard','caption_click','activate','common_dialog_snapshot','filename_edit','accept_default_decode_note','full_analysis_text','enter_save_filename','output_inventory','preview_actions','analysis_option_actions','verify_analysis_option_registry','write_analysis_evidence','verify_analysis_equal','document_dialog_actions','verify_document_dialog_registry','real_batch_actions','verify_batch_registry','parallel_batch_actions'} <= funcs.keys()
+          assert {'file_actions','keyboard','caption_click','activate','common_dialog_snapshot','filename_edit','accept_default_decode_note','full_analysis_text','enter_save_filename','output_inventory','preview_actions','analysis_option_actions','verify_analysis_option_registry','write_analysis_evidence','verify_analysis_equal','document_dialog_actions','verify_document_dialog_registry','real_batch_actions','verify_batch_registry','parallel_batch_actions','stress_batch_actions'} <= funcs.keys()
           assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='file_actions' for n in ast.walk(funcs['main']))
           assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='preview_actions' for n in ast.walk(funcs['main']))
-          assert all(any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id==name for n in ast.walk(funcs['main'])) for name in ('analysis_option_actions','verify_analysis_option_registry','document_dialog_actions','verify_document_dialog_registry','real_batch_actions','verify_batch_registry','parallel_batch_actions'))
+          assert all(any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id==name for n in ast.walk(funcs['main'])) for name in ('analysis_option_actions','verify_analysis_option_registry','document_dialog_actions','verify_document_dialog_registry','real_batch_actions','verify_batch_registry','parallel_batch_actions','stress_batch_actions'))
           # Run the real helper without importing Windows-only ctypes/winreg.
           import hashlib, tempfile, difflib, json
           namespace = {'hashlib':hashlib,'difflib':difflib,'json':json}
@@ -92,7 +92,7 @@ jobs:
             exe: JPEGsnoop-1.8.6.8-ARM64.exe
             mode: keyboard
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -124,7 +124,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p122b10-${{ matrix.mode }}-${{ matrix.arch }}
+          name: p122b11a-${{ matrix.mode }}-${{ matrix.arch }}
           path: |
             _runtime_report/*.json
             _runtime_report/*.png

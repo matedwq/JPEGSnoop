@@ -985,12 +985,15 @@ def verify_document_dialog_registry(report):
 
 def real_batch_actions(h,proc,work,out,report,source_root,workers=1,fixture_count=2,previous_workers=1):
     """Real GUI batch with independent output roots and explicit worker count."""
-    assert workers in (1,4,128) and fixture_count in (2,8)
+    assert workers in (1,4,128) and fixture_count in (2,8,128)
     baseline=(fixture_count==2)
+    stress=(fixture_count==128)
     assert not baseline or workers==1
-    key='real_batch' if baseline else 'parallel_batch_'+str(workers)
-    prefix='batch-real' if baseline else 'batch-parallel-'+str(workers)
-    root_name='batch-test' if baseline else 'batch-parallel-'+str(workers)
+    assert not stress or workers in (1,128)
+    group='stress' if stress else 'parallel'
+    key='real_batch' if baseline else group+'_batch_'+str(workers)
+    prefix='batch-real' if baseline else 'batch-'+group+'-'+str(workers)
+    root_name='batch-test' if baseline else prefix
     import random
     root=work/root_name
     inp=root/'input';logs=root/'logs';exports=root/'recovered'
@@ -998,7 +1001,7 @@ def real_batch_actions(h,proc,work,out,report,source_root,workers=1,fixture_coun
     fixtures={}
     specs=[('root.jpg',12209),('nested/child.jpg',12210)]
     if not baseline:
-        specs.extend((('nested/' if i%2 else '')+'extra-'+str(i)+'.jpg',12211+i) for i in range(6))
+        specs.extend((('nested/' if i%2 else '')+'extra-'+str(i)+'.jpg',12211+i) for i in range(fixture_count-2))
     for rel,seed in specs:
         rng=random.Random(seed)
         image=Image.frombytes('RGB',(128,96),rng.randbytes(128*96*3))
@@ -1033,7 +1036,7 @@ def real_batch_actions(h,proc,work,out,report,source_root,workers=1,fixture_coun
         assert message(e,0x000C,0,C.addressof(buf)),name
         assert child_text(e)==str(path),(name,child_text(e),str(path))
     def record(label,**extra):
-        label=label if baseline else f'Parallel {workers}: '+label
+        label=label if baseline else f'{group.capitalize()} {workers}: '+label
         report['actions'].append({'command':label,'status':'PASS',**extra})
         print('Real batch '+json.dumps({'command':label,**extra},ensure_ascii=True),flush=True)
     def batch():
@@ -1058,6 +1061,7 @@ def real_batch_actions(h,proc,work,out,report,source_root,workers=1,fixture_coun
     record('Real batch isolated paths and default controls')
     previous_title=txt(title,h)
     ok=control(w,1,'Button');assert enabled(ok)
+    start=time.perf_counter()
     assert post(ok,0x00F5,0,0)
     # A tiny batch may finish before the first poll. Completion must be
     # proven by the actual owned message box AND the finished log.
@@ -1073,7 +1077,8 @@ def real_batch_actions(h,proc,work,out,report,source_root,workers=1,fixture_coun
                 raise AssertionError('real batch failed')
         return None
     try:
-        done=wait(completed,'real Batch completion notice',120)
+        done=wait(completed,'real Batch completion notice',180 if stress else 120)
+        report[key]['observed_completion_seconds']=round(time.perf_counter()-start,6)
         report['states'][prefix+'-complete']=snapshot(done,out,prefix+'-complete')
         assert not enabled(h),'completion notice must be modal'
         text=full_analysis_text(h)
@@ -1093,7 +1098,10 @@ def real_batch_actions(h,proc,work,out,report,source_root,workers=1,fixture_coun
         observed_logs=manifest(logs);observed_exports=manifest(exports)
         report[key]['logs']=observed_logs
         report[key]['exports']=observed_exports
-        print('Real batch output inventory '+json.dumps({'logs':observed_logs,'exports':observed_exports},ensure_ascii=True),flush=True)
+        if stress:
+            print('Stress inventory counts '+json.dumps({'logs':len(observed_logs),'exports':len(observed_exports)}),flush=True)
+        else:
+            print('Real batch output inventory '+json.dumps({'logs':observed_logs,'exports':observed_exports},ensure_ascii=True),flush=True)
         expected_reports={rel+'_report.txt' for rel,_ in specs}
         assert set(observed_logs)==expected_reports,('per-input reports',observed_logs)
         assert all(row['bytes']>0 for row in observed_logs.values()),'empty report'
@@ -1120,7 +1128,7 @@ def real_batch_actions(h,proc,work,out,report,source_root,workers=1,fixture_coun
                 'root.jpg_report.txt':'5dcdf21c081f8753be45ea92671099775d5120311fbc0c4e90b036c7a52fa5cb'}
         for rel,want in frozen.items():
             assert report[key]['report_details'][rel]['canonical_sha256']==want,(rel,'frozen report mismatch')
-        print('Real batch report details '+json.dumps(report[key]['report_details']),flush=True)
+        if not stress:print('Real batch report details '+json.dumps(report[key]['report_details']),flush=True)
         record('Real batch recursive per-input reports and zero-size skip')
         jpg={k:v for k,v in observed_exports.items() if k.lower().endswith('.jpg')}
         assert len(jpg)==2*fixture_count and set(jpg)==set(observed_exports),('expected exact JPG output count',observed_exports)
@@ -1163,7 +1171,13 @@ def real_batch_actions(h,proc,work,out,report,source_root,workers=1,fixture_coun
         report[key]['logs']=manifest(logs)
         report[key]['exports']=manifest(exports)
         (out/(prefix+'-inventory.json')).write_text(json.dumps(report[key],indent=2),encoding='utf-8')
-        print('Real batch final evidence '+json.dumps(report[key],ensure_ascii=True),flush=True)
+        if stress:
+            print('Stress final evidence '+json.dumps({'status':report[key]['status'],'requested':workers,
+                  'worker_line':report[key].get('worker_line'),'reports':len(report[key]['logs']),
+                  'exports':len(report[key]['exports']),'elapsed_seconds':report[key].get('observed_completion_seconds'),
+                  'source_unchanged':report[key]['inputs_after']==fixtures,'error':report[key].get('error')}),flush=True)
+        else:
+            print('Real batch final evidence '+json.dumps(report[key],ensure_ascii=True),flush=True)
         assert report[key]['inputs_after']==fixtures,'batch modified inputs'
 
 def parallel_batch_actions(h,proc,work,out,report,source_root):
@@ -1187,8 +1201,35 @@ def parallel_batch_actions(h,proc,work,out,report,source_root):
     print('Parallel batch exact parity PASS '+json.dumps(parity),flush=True)
     report['actions'].append({'command':'Parallel batch exact 1/4/128-request parity','status':'PASS'})
 
+def stress_batch_actions(h,proc,work,out,report,source_root):
+    # 128 nonempty distinct files: the source clamps concurrency to the
+    # catalog size, so this time it must actually start all 128 workers.
+    real_batch_actions(h,proc,work,out,report,source_root,1,128,128)
+    real_batch_actions(h,proc,work,out,report,source_root,128,128,1)
+    one=report['stress_batch_1']
+    many=report['stress_batch_128']
+    assert one['status']==many['status']=='PASS'
+    assert len(one['inputs'])==129 and len(many['inputs'])==129
+    assert len({v['sha256'] for v in one['inputs'].values()})==129,'fixtures must be distinct'
+    for field in ('inputs','inputs_after','logs','exports','report_details'):
+        assert one[field]==many[field],('128 worker parity',field)
+    assert len(many['exports'])==256 and len(many['logs'])==128
+    assert many['worker_line']=='Batch workers: requested 128, started 128, input files 128'
+    # Exact byte/hash parity across worker counts is the acceptance gate.
+    # Polling-inclusive elapsed values are evidence, not speedup targets.
+    result={'status':'PASS','requested_workers':[1,128],'started_workers':[1,128],
+            'nonempty_inputs':128,'empty_inputs':1,'outputs_per_run':256,
+            'reports_per_run':128,'elapsed_seconds':{
+                '1':one['observed_completion_seconds'],'128':many['observed_completion_seconds']},
+            'timing_scope':'GUI OK to observed completion notice, not a benchmark',
+            'parity_fields':['inputs','inputs_after','logs','exports','report_details']}
+    report['stress_parity']=result
+    (out/'batch-stress-parity.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
+    print('Stress batch exact parity PASS '+json.dumps(result),flush=True)
+    report['actions'].append({'command':'Stress batch exact 1/128-started parity','status':'PASS'})
+
 def verify_batch_registry(report,work):
-    base=work/'batch-parallel-128'
+    base=work/'batch-stress-128'
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
         assert winreg.QueryValueEx(key,'BatchWorkersV2')==(128,winreg.REG_DWORD),'worker setting not persisted'
         for name,folder in [('BatchLastInput','input'),('BatchLastOutput','logs'),('BatchExtractOutput','recovered')]:
@@ -1284,6 +1325,7 @@ def main():
         document_dialog_actions(h,proc,work,a.out,report)
         real_batch_actions(h,proc,work,a.out,report,a.source)
         parallel_batch_actions(h,proc,work,a.out,report,a.source)
+        stress_batch_actions(h,proc,work,a.out,report,a.source)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
