@@ -1892,12 +1892,198 @@ def dialog_repeatability_actions(h,proc,source,out,report):
           'exact':sum(r['status']=='EXACT' for r in state['comparisons'].values()),
           'total':len(state['comparisons'])}),flush=True)
 
+# Exact first-state RGB hashes from both independent hosted lanes of
+# P1.2.3a, run 48731409578, at measured DPI 96. OS families differ;
+# never compare across architecture/OS family as if they were identical.
+DIALOG_AA_REFERENCE={
+    'x64':{
+        'about':'9b050a72707e26041b4f00fa5038ccf64370002f6b04300adf26f8d9a7894dff',
+        'batch':'b30c437dc3fcbfc287dc09c50a929a6c869ae01d5ac5e714a253d39f40526949',
+        'formats':'90419f0cdb7368aa8aee2fc2333ddd1f2e93ba876b7c370c08463971326a576f',
+        'video-range':'5d4a307f38bbac16012e042651f9fbed811b97aaabdaf6a8042b2931064f4984',
+        'batch-repair':'9aa6c51ac9962f986bfc07bf8fe807541918a38c26c3355e58ad70ef2ae0c899'},
+    'ARM64':{
+        'about':'7f4b59c7ba81f2d6eb3ddc40c9d6fba8024f159285dccbd2fdee8ad50bbfe155',
+        'batch':'28b9437dac3b7fad5f2530f7cd53a7d348939acfef532698412b811240367d66',
+        'formats':'9c592e28d35cb89840f7e7619e649460b77a3bb20121b60c4452d6fe8c38367e',
+        'video-range':'09581291c202aac3cafe8370a6fb2638121138cd9b1b52de15d67274c4a14198',
+        'batch-repair':'146524ed89e40dfbecda66fb9f23b285b051f72b6120a62f6a4a96dfeb3ff12d'}}
+DIALOG_AA_DIMENSIONS={'about':[556,442],'batch':[466,579],'formats':[721,497],
+                      'video-range':[466,228],'batch-repair':[466,579]}
+
+def compare_dialog_reference(report,out):
+    import sys
+    state=report['dialog_repeatability']
+    v=sys.getwindowsversion()
+    rows={}
+    for name,want in DIALOG_AA_REFERENCE[report['arch']].items():
+        actual=state['comparisons'][name+'-within-1']
+        match=(actual['dpi']==[96,96] and actual['dimensions'][0]==DIALOG_AA_DIMENSIONS[name]
+               and actual['pixel_sha256'][0]==want)
+        rows[name]={'expected_sha256':want,'actual_sha256':actual['pixel_sha256'][0],
+                    'dpi':actual['dpi'][0],'dimensions':actual['dimensions'][0],
+                    'status':'EXACT' if match else 'DIFFERENT'}
+    result={'reference_run':48731409578,'arch':report['arch'],
+            'host':{'windows_build':v.build,'image_os':os.environ.get('ImageOS'),
+                    'image_version':os.environ.get('ImageVersion')},
+            'rows':rows,'status':'PASS' if all(r['status']=='EXACT' for r in rows.values()) else 'FAIL'}
+    report['cross_run_dialog_reference']=result
+    (out/'dialog-cross-run.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
+    print('Dialog cross-run reference '+json.dumps(result),flush=True)
+
+def additional_dialog_actions(h,proc,work,out,report,source_root):
+    # Actual reachable dialogs on the already analyzed, test-owned JPEG.
+    # No overlay commit, external submission, export, or executable search.
+    header=(source_root/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',header,re.M)}
+    source=work/'p122-fixture.jpg'
+    raw=source.read_bytes()
+    initial=full_analysis_text(h)
+    db=work/'db'/'JPEGsnoop_db.dat'
+    db_before=db.read_bytes()
+    def manifest():
+        return {p.relative_to(work).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(work.rglob('*')) if p.is_file()}
+    before=manifest()
+    def control(w,name,kind):
+        cid=ids[name] if isinstance(name,str) else name
+        matches=[e for e in collect(enumchild,w) if visible(e) and controlid(e)==cid
+                 and txt(klass,e).lower()==kind.lower()]
+        assert len(matches)==1,(name,kind,len(matches))
+        return matches[0]
+    def text(w,name,kind):
+        return child_text(control(w,name,kind))
+    def click(w,name):
+        e=control(w,name,'Button');assert enabled(e)
+        assert post(e,0x00F5,0,0),name
+    def check(w,name):
+        return message(control(w,name,'Button'),0x00F0)
+    def dialog(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and
+                     txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def opened(caption):
+        w=wait(lambda:dialog(caption),caption,30)
+        message(w,0);assert not enabled(h),caption
+        return w
+    def open_command(label,caption):
+        assert enabled(h)
+        cid=lookup(menurows(menu(h)),label)
+        assert post(h,0x111,cid,0)
+        return opened(caption)
+    def cancel(w,caption,frame_enabled=True):
+        click(w,2)
+        wait(lambda:not dialog(caption) and (enabled(h) if frame_enabled else True),caption+' cancel',30)
+        if frame_enabled:message(h,0)
+    def shot(w,name,common=False):
+        report['states'][name]=(common_dialog_snapshot(w,out,name,report) if common else snapshot(w,out,name))
+    def record(label,**extra):
+        report['actions'].append({'command':label,'status':'PASS',**extra})
+        print('Additional dialog '+json.dumps({'command':label,**extra}),flush=True)
+    caption='Lookup File Offset of MCU'
+    w=open_command('Lookup MCU Offset...',caption)
+    assert text(w,'IDC_X','Edit')==text(w,'IDC_Y','Edit')=='0'
+    assert text(w,'IDC_RNGX','Static')=='(0..63)'
+    assert text(w,'IDC_RNGY','Static')=='(0..47)'
+    assert text(w,'IDC_OFFSET','Static')=='Not Calculated'
+    shot(w,'lookup-mcu-default')
+    click(w,'IDC_BTN_CALC')
+    value=wait(lambda:(s if re.fullmatch(r'0x[0-9A-F]{8} : [0-7]',s:=text(w,'IDC_OFFSET','Static')) else None),
+               'MCU calculated offset')
+    assert 0<int(value[2:10],16)<len(raw),value
+    shot(w,'lookup-mcu-calculated')
+    cancel(w,caption)
+    w=open_command('Lookup MCU Offset...',caption)
+    assert text(w,'IDC_OFFSET','Static')=='Not Calculated'
+    click(w,'IDC_BTN_CALC')
+    wait(lambda:text(w,'IDC_OFFSET','Static')==value,'repeated MCU lookup')
+    cancel(w,caption)
+    record('MCU lookup bounds, calculation, repeat and cancel',offset=value)
+    caption='File Overlay Test'
+    w=open_command('File Overlay...',caption)
+    assert check(w,'IDC_OVREN')==0
+    assert text(w,'IDC_OVRPOS','Edit')=='0x00000000'
+    assert text(w,'IDC_OVRLEN','Edit')=='0'
+    expected_hex='0x '+' '.join(f'{n:02X}' for n in raw[:8])+' ...'
+    expected_bin='0b '+' '.join(f'{n:08b}' for n in raw[:8])+' ...'
+    assert text(w,'IDC_OVRCUR','Static')==expected_hex
+    assert text(w,'IDC_OVRCURBIN','Static')==expected_bin
+    shot(w,'file-overlay-default')
+    click(w,'IDC_OVR_LOAD')
+    message(w,0)
+    assert text(w,'IDC_OVRCUR','Static')==expected_hex
+    assert text(w,'IDC_OVRCURBIN','Static')==expected_bin
+    cancel(w,caption)
+    record('File Overlay Load Original and cancel',hex=expected_hex,binary=expected_bin)
+    caption='Detailed Scan Decode Options'
+    w=open_command('Detailed Decode...',caption)
+    assert check(w,'IDC_CHECK1')==0
+    defaults=[text(w,k,'Edit') for k in ('IDC_EDIT1','IDC_EDIT2','IDC_EDIT3')]
+    assert defaults==['0','0','1'],defaults
+    shot(w,'detailed-decode-default')
+    click(w,'IDC_BTN_LOAD')
+    wait(lambda:check(w,'IDC_CHECK1')==1,'detailed decode load coordinates')
+    assert [text(w,k,'Edit') for k in ('IDC_EDIT1','IDC_EDIT2','IDC_EDIT3')]==['0','0','0']
+    shot(w,'detailed-decode-load')
+    cancel(w,caption)
+    w=open_command('Detailed Decode...',caption)
+    assert check(w,'IDC_CHECK1')==0
+    assert [text(w,k,'Edit') for k in ('IDC_EDIT1','IDC_EDIT2','IDC_EDIT3')]==defaults
+    cancel(w,caption)
+    record('Detailed Decode Load Coords and cancel restores defaults')
+    caption='Submit Compression Signature to Database'
+    w=open_command('Add Camera/SW to DB...\tAlt+S',caption)
+    signature=text(w,'IDC_SIG','Edit')
+    assert signature and signature!='NONE'
+    shot(w,'signature-submit-cancel-only')
+    cancel(w,caption)
+    assert db.read_bytes()==db_before
+    record('Signature dialog opens and cancels without submission',signature=signature)
+    verify_analysis_equal(full_analysis_text(h),initial,out,'additional-dialogs-before-export')
+    caption='Export JPEG Settings'
+    w=open_command('Export JPEG...',caption)
+    for name in ('IDC_OVERLAY','IDC_DHTAVI','IDC_FORCE_EOI','IDC_IGNORE_EOI','IDC_FORCE_SOI','IDC_EXT_ALL'):
+        assert check(w,name)==0,name
+    shot(w,'export-jpeg-settings')
+    # Frozen DoGuiExtractEmbeddedJPEG opens a filename dialog even after
+    # Settings Cancel. Never accept that second modal: bAllOk is not used
+    # as an export guard. Record this existing behavior rather than fix it.
+    cancel(w,caption,False)
+    caption='Save Exported JPEG file as'
+    w=opened(caption)
+    shot(w,'export-jpeg-cancel-followup',True)
+    cancel(w,caption)
+    assert manifest()==before
+    record('Export JPEG settings cancel and required filename cancel')
+    # TIFF format dialog is deliberately deferred: source does not check
+    # its DoModal result before writing. Cancel the safe earlier filename.
+    caption='Output TIFF Filename'
+    w=open_command('Export TIFF...',caption)
+    shot(w,'export-tiff-filename-cancel',True)
+    cancel(w,caption)
+    assert manifest()==before
+    record('Export TIFF filename cancel without output')
+    caption='Open Executable file for Search'
+    w=open_command('Search Executable for DQT...',caption)
+    shot(w,'dqt-search-filename-cancel',True)
+    cancel(w,caption)
+    assert manifest()==before
+    record('DQT executable selection cancel without search')
+    # Restore the exact original report after the observed JPEG-cancel log.
+    message(h,0x111,lookup(menurows(menu(h)),'Reprocess File\tCtrl+R'))
+    message(h,0)
+    current=full_analysis_text(h)
+    verify_analysis_equal(current,initial,out,'additional-dialogs-restored-analysis',normalize=True)
+    assert manifest()==before and db.read_bytes()==db_before and source.read_bytes()==raw
+    record('Additional dialogs preserve input, DB and restored analysis')
+
 def verify_dialog_repeatability(report):
     # Enforce exactness after the entire previously qualified functional
     # suite and normal shutdown. DPI coverage remains an independent gate.
     state=report['dialog_repeatability']
     assert state['status']=='PASS','same-desktop dialog A/A not exact'
     report['actions'].append({'command':'Same-desktop dialog A/A exact pixels and metadata','status':'PASS'})
+    assert report['cross_run_dialog_reference']['status']=='PASS','cross-run reference differs; review host environment and screenshots'
+    report['actions'].append({'command':'Cross-run frozen 96 DPI dialog pixel hashes','status':'PASS'})
 
 def verify_batch_registry(report,work):
     base=work/'batch-auto-on'
@@ -1992,10 +2178,12 @@ def main():
         report['actions'].append({'command':'About','id':aboutid,'status':'PASS'})
         batch_actions(h,proc,roots,a.source,a.out,report)
         dialog_repeatability_actions(h,proc,a.source,a.out,report)
+        compare_dialog_reference(report,a.out)
         file_actions(h,proc,work,a.out,report,a.mode)
         preview_actions(h,work,a.out,report)
         analysis_option_actions(h,work,a.out,report,a.mode)
         document_dialog_actions(h,proc,work,a.out,report)
+        additional_dialog_actions(h,proc,work,a.out,report,a.source)
         real_batch_actions(h,proc,work,a.out,report,a.source)
         parallel_batch_actions(h,proc,work,a.out,report,a.source)
         stress_batch_actions(h,proc,work,a.out,report,a.source)
