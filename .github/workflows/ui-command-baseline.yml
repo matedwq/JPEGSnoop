@@ -1,0 +1,49 @@
+name: 1.8.6.9 P1.2.2a compiled command surface baseline
+on:
+  push:
+    branches: ['P1.2.1_UI_Resource_Baseline']
+    paths: ['.github/workflows/ui-command-baseline.yml', 'tests/P122CommandBaseline.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  command_baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: r53-product-x64
+          path: _stable/x64
+          run-id: 48603588099
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: r5-product-ARM64
+          path: _stable/arm64
+          run-id: 48599621098
+          github-token: ${{ github.token }}
+      - name: Verify frozen source and inventory actual published command resources
+        run: |
+          test "$(git -C _clean rev-parse HEAD)" = 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
+          python tests/P122CommandBaseline.py --x64 _stable/x64/JPEGsnoop-1.8.6.8-x64.exe --arm64 _stable/arm64/JPEGsnoop-1.8.6.8-ARM64.exe --source _clean --report _command_report/command-baseline.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p122a-command-baseline
+          path: _command_report/
+          if-no-files-found: warn
