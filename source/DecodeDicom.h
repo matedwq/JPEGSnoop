@@ -39,19 +39,25 @@ enum teDicomType { DICOM_T_UNK,
 	DICOM_T_END };
 // Definition of Group & Element in Part 10, Section 5
 struct tsDicomTag {
-	unsigned	nTagGroup;
-	unsigned	nTagElement;
-	teDicomType	eTagType;
-	CString		strTagName;
+    unsigned short nTagGroup;
+    unsigned short nTagElement;
+    teDicomType eTagType;
+    LPCTSTR strTagName;
 };
 
 // Definition of Transfer Syntaxes and other UIDs
 struct tsDicomTagSpec {
-	unsigned	nTagGroup;
-	unsigned	nTagElement;
-	CString		strVal;
-	CString		strDefinition;
+    unsigned short nTagGroup;
+    unsigned short nTagElement;
+    LPCTSTR strVal;
+    LPCTSTR strDefinition;
 };
+
+extern const tsDicomTag asDicomTags[];
+extern const unsigned kDicomTagCount;
+extern const unsigned short kDicomTagOrder[];
+extern const tsDicomTagSpec asTagSpecial[];
+extern const unsigned kDicomSpecialCount;
 
 struct tsTagDetail {
 	unsigned		nTagGroup;

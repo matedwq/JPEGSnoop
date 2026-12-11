@@ -31,8 +31,7 @@
 
 
 // Forward declarations
-struct tsDicomTag	asDicomTags[];
-struct tsDicomTagSpec	asTagSpecial[];
+// Immutable table declarations are in DecodeDicom.h.
 
 CDecodeDicom::CDecodeDicom(CwindowBuf* pWBuf,CDocLog* pLog)
 {
@@ -690,29 +689,22 @@ void CDecodeDicom::ReportFldStrEnc(unsigned nIndent,CString strField,CString str
 //
 bool CDecodeDicom::FindTag(unsigned nTagGroup,unsigned nTagElement,unsigned &nFldInd)
 {
-	unsigned	nInd=0;
-	bool		bDone=false;
-	bool		bFound=false;
-	while (!bDone) {
-		if (asDicomTags[nInd].eTagType == DICOM_T_END) {
-			bDone = true;
-		} else {
-			unsigned nFoundTagH = asDicomTags[nInd].nTagGroup;
-			unsigned nFoundTagL = asDicomTags[nInd].nTagElement;
-			if ((nTagGroup == nFoundTagH) && (nTagElement == nFoundTagL)) {
-				// Matched
-				bDone = true;
-				bFound = true;
-			} else {
-				nInd++;
-			}
-
-		}
-	}
-	if (bFound) {
-		nFldInd = nInd;
-	}
-	return bFound;
+    if (nTagGroup > 0xffffu || nTagElement > 0xffffu) return false;
+    const unsigned key = (nTagGroup << 16) | nTagElement;
+    unsigned lo = 0, hi = kDicomTagCount;
+    while (lo < hi) {
+        const unsigned mid = lo + (hi-lo)/2;
+        const auto& tag = asDicomTags[kDicomTagOrder[mid]];
+        const unsigned found = (static_cast<unsigned>(tag.nTagGroup)<<16) | tag.nTagElement;
+        if (found < key) lo = mid+1;
+        else hi = mid;
+    }
+    if (lo == kDicomTagCount) return false;
+    const unsigned idx = kDicomTagOrder[lo];
+    const auto& tag = asDicomTags[idx];
+    if (tag.nTagGroup != nTagGroup || tag.nTagElement != nTagElement) return false;
+    nFldInd = idx;
+    return true;
 }
 
 
@@ -848,26 +840,15 @@ void CDecodeDicom::ReportFldEnum(unsigned nIndent,CString strField,unsigned nTag
 // - Returns "" if the field wasn't found
 bool CDecodeDicom::LookupEnum(unsigned nTagGroup,unsigned nTagElement,CString strVal,CString &strDesc)
 {
-	// Find the enum value
-	bool		bFound = false;
-	bool		bDone = false;
-	unsigned	nEnumInd=0;
-	while (!bDone) {
-		if ( (asTagSpecial[nEnumInd].nTagGroup == nTagGroup) && (asTagSpecial[nEnumInd].nTagElement == nTagElement) ) {
-			if (asTagSpecial[nEnumInd].strVal == strVal) {
-				bDone = true;
-				bFound = true;
-				strDesc = asTagSpecial[nEnumInd].strDefinition;
-			}
-		}
-		if (asTagSpecial[nEnumInd].strVal == _T("")) {
-			bDone = true;
-		}
-		if (!bDone) {
-			nEnumInd++;
-		}
-	}
-	return bFound;
+    for (unsigned i = 0; i < kDicomSpecialCount; ++i) {
+        const auto& tag = asTagSpecial[i];
+        if (tag.nTagGroup == nTagGroup && tag.nTagElement == nTagElement && strVal == tag.strVal) {
+            strDesc = tag.strDefinition;
+            return true;
+        }
+        if (!tag.strVal[0]) break;
+    }
+    return false;
 }
 
 // ===============================================================================

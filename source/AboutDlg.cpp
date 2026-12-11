@@ -20,6 +20,57 @@
 #include "JPEGsnoop.h"
 #include "AboutDlg.h"
 #include "AboutLicense.h"
+#include <cstring>
+
+namespace {
+bool DecodeAboutLicense(CString& result)
+{
+    const unsigned char* p = kAboutLicensePacked;
+    const unsigned char* const end = p + sizeof(kAboutLicensePacked);
+    char plain[kAboutLicenseBytes + 1];
+    unsigned used = 0;
+    const auto length = [&](unsigned n, unsigned& value) {
+        value = n;
+        if (n == 15) {
+            unsigned part;
+            do {
+                if (p == end) return false;
+                part = *p++;
+                if (value > kAboutLicenseBytes - part) return false;
+                value += part;
+            } while (part == 255);
+        }
+        return true;
+    };
+    while (p != end) {
+        const unsigned token = *p++;
+        unsigned count;
+        if (!length(token >> 4, count) || count > kAboutLicenseBytes - used ||
+            count > static_cast<unsigned>(end - p)) return false;
+        std::memcpy(plain + used, p, count);
+        p += count;
+        used += count;
+        if (p == end) break;
+        if (end - p < 2) return false;
+        const unsigned offset = p[0] | (static_cast<unsigned>(p[1]) << 8);
+        p += 2;
+        if (!offset || offset > used || !length(token & 15, count) ||
+            kAboutLicenseBytes - used < 4 || count > kAboutLicenseBytes - used - 4) return false;
+        count += 4;
+        while (count--) {
+            plain[used] = plain[used - offset];
+            ++used;
+        }
+    }
+    if (used != kAboutLicenseBytes) return false;
+    plain[used] = 0;
+    auto* wide = result.GetBuffer(static_cast<int>(used));
+    for (unsigned i = 0; i < used; ++i)
+        wide[i] = static_cast<TCHAR>(static_cast<unsigned char>(plain[i]));
+    result.ReleaseBuffer(static_cast<int>(used));
+    return true;
+}
+}
 
 CAboutDlg::CAboutDlg() : CDialog(IDD_ABOUTBOX) {}
 
@@ -36,7 +87,8 @@ BOOL CAboutDlg::OnInitDialog()
     CString version;
     version.Format(_T("Version %s (%s)"), VERSION_STR, architecture);
     SetDlgItemText(IDC_VER_NUM, version);
-    CString license(kAboutLicense);
+    CString license;
+    if (!DecodeAboutLicense(license)) license = _T("License text unavailable. See LICENSE.txt.");
     license.Replace(_T("\n"), _T("\r\n"));
     auto* edit = static_cast<CEdit*>(GetDlgItem(IDC_ABOUT_LICENSE));
     edit->SetWindowText(license);
