@@ -3106,6 +3106,155 @@ def actual_local_signature_db_actions(h,proc,work,out,report,source_root):
         assert state['other_files_unchanged']
 
 
+def local_db_restart_actions(exe,work,out,report,source_root):
+    """Replay actual captured disk bytes in fresh processes after main exit."""
+    db=work/'db'/'JPEGsnoop_db.dat'
+    source=work/'p122-fixture.jpg'
+    empty=db.read_bytes()
+    initial_add=(out/'local-db-added.dat').read_bytes()
+    managed=(out/'local-db-manage-roundtrip.dat').read_bytes()
+    prior=report['actual_local_signature_db']
+    expected=prior['expected']
+    assert parse_local_signature_db(empty)==[]
+    assert hashlib.sha256(empty).hexdigest()=='473a63a798a476691dba4bb64f2c72b3b1f772c150c4e65b9cb5452c6d6c938c'
+    assert hashlib.sha256(managed).hexdigest()=='7f88b8889b6118957921fb0585c3df1cb2a32cb79db8c00435a459aae8e67e84'
+    assert parse_local_signature_db(managed)==[expected]
+    assert local_db_add_persistence(initial_add,empty,expected)==prior['add_persistence']
+    for label,raw in (('added',initial_add),('manage-roundtrip',managed)):
+        assert hashlib.sha256(raw).hexdigest()==prior['observations'][label]['sha256']
+    def manifest():
+        return {p.relative_to(work).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(work.rglob('*')) if p.is_file() and p!=db}
+    initial_files=manifest()
+    assert initial_files[source.name]=='19bcaa9c56b61f56caff21f19bb216e3bb0bf09db2459e8449968353f917461b'
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',
+         (source_root/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace'),re.M)}
+    state={'status':'RUNNING','observations':{},'mode':'replay captured actual DAT after original process exit'}
+    report['local_db_restart']=state
+    proc=None
+    def offline():
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
+            assert winreg.QueryValueEx(key,'DbSubmitNet')==(0,winreg.REG_DWORD)
+            path,kind=winreg.QueryValueEx(key,'UserDbPath')
+            assert kind==winreg.REG_SZ and Path(path)==db.parent
+    def record(label):
+        report['actions'].append({'command':label,'status':'PASS'})
+        print('Local DB restart '+label,flush=True)
+    def close_process(h):
+        assert post(h,0x10,0,0)
+        proc.wait(timeout=25)
+        assert proc.returncode==0,proc.returncode
+    def start_and_check(label,raw,remove=False):
+        nonlocal proc
+        assert proc is None or proc.poll()==0
+        offline()
+        assert db.read_bytes()==raw
+        count=len(parse_local_signature_db(raw))
+        proc=subprocess.Popen([str(exe),str(source)],cwd=work)
+        obs={'pid':proc.pid,'expected_user_count':count,
+             'input_db_sha256':hashlib.sha256(raw).hexdigest(),'input_db_bytes':len(raw)}
+        state['observations'][label]=obs
+        def ready():
+            assert proc.poll() is None,('restart exited',proc.returncode)
+            h=next((w for w in owned(proc.pid) if visible(w) and enabled(w) and menu(w)
+                    and txt(title,w) in (source.stem+' - JPEGsnoop',source.name+' - JPEGsnoop')),None)
+            if h is None:return None
+            message(h,0)
+            current=full_analysis_text(h,allow_missing=True)
+            if current is None:return None
+            if 'Filename: ['+str(source)+']' not in current or '*** Marker: EOI (End of Image) (xFFD9) ***' not in current:return None
+            return h,current
+        h,current=wait(ready,'fresh process analysis '+label,60)
+        obs['analysis_sha256']=write_analysis_evidence(out/('local-db-restart-'+label+'-analysis.txt'),current)
+        assert '  Signature:           '+expected['signature'] in current
+        assert f'Searching Compression Signatures: (3347 built-in, {count} user(*) )' in current
+        matches=[line for line in current.splitlines() if '*SW :' in line and
+                 expected['software_display'] in line and expected['quality'] in line]
+        assert len(matches)==count,(label,matches)
+        obs['matching_rows']=matches
+        # Observe the actual list loaded from disk; never inject an in-memory row.
+        caption='Manage User Database'
+        assert post(h,0x111,lookup(menurows(menu(h)),'Manage Local DB...'),0)
+        def modal():
+            return next((w for w in owned(proc.pid) if visible(w) and txt(klass,w)=='#32770'
+                         and txt(title,w)==caption),None)
+        w=wait(modal,'restart Manage '+label,30)
+        message(w,0);assert not enabled(h)
+        def control(name,kind):
+            cid=ids[name] if isinstance(name,str) else name
+            rows=[e for e in collect(enumchild,w) if iswindow(e) and visible(e)
+                  and controlid(e)==cid and txt(klass,e).lower()==kind.lower()]
+            assert len(rows)==1,(name,kind,len(rows))
+            return rows[0]
+        def click(name):
+            e=control(name,'Button');assert enabled(e)
+            assert post(e,0x00F5,0,0)
+        box=control('IDC_LIST','ListBox')
+        assert message(box,0x018B)==count
+        rows=[]
+        for i in range(count):
+            n=message(box,0x018A,i)
+            assert 0<n<4096
+            buf=C.create_unicode_buffer(n+1)
+            assert message(box,0x0189,i,C.addressof(buf))==n
+            rows.append(buf.value)
+        want=[f"Make: [{expected['software_display']}]\tModel: []\tQual: [{expected['quality']}]"] if count else []
+        assert rows==want
+        obs['manage_rows']=rows
+        report['states']['local-db-restart-'+label]=snapshot(w,out,'local-db-restart-'+label)
+        if remove:
+            assert count==1
+            assert message(box,0x0186,0)==0
+            click('IDC_REMOVE')
+            wait(lambda:message(box,0x018B)==0,'restart single Remove')
+            click(1)
+        else:click(2)
+        wait(lambda:not modal() and enabled(h),'restart Manage closed',30)
+        message(h,0)
+        after=empty if remove else raw
+        assert db.read_bytes()==after
+        close_process(h)
+        assert db.read_bytes()==after
+        obs['exit_code']=proc.returncode
+        obs['final_db_sha256']=hashlib.sha256(after).hexdigest()
+        (out/('local-db-restart-'+label+'.dat')).write_bytes(after)
+        assert manifest()==initial_files
+        offline()
+        obs['status']='PASS'
+    try:
+        # Explicit replay, not a claim of direct restart of the original
+        # Add process: the original complete GUI suite already exited.
+        assert db.read_bytes()==empty
+        db.write_bytes(initial_add)
+        start_and_check('immediate-add',initial_add)
+        record('Fresh process loads exact captured immediate Add disk contents')
+        db.write_bytes(managed)
+        start_and_check('managed',managed,remove=True)
+        record('Fresh process loads persisted signature and commits single Remove')
+        start_and_check('removed',empty)
+        record('Fresh process after committed Remove loads exact empty database')
+        state['status']='PASS'
+    except Exception as exc:
+        state['status']='FAIL';state['error']=repr(exc)
+        if proc is not None and proc.poll() is None:
+            try:
+                state['failure_windows']=startup_windows(proc.pid)
+                print('Local DB restart failure windows '+json.dumps(state['failure_windows'],ensure_ascii=True)[:12000],flush=True)
+            except Exception as diagnostic_error:state['diagnostic_error']=repr(diagnostic_error)
+        raise
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill();proc.wait(timeout=10)
+        observed=db.read_bytes()
+        state['final_db_sha256']=hashlib.sha256(observed).hexdigest()
+        state['db_restored']=observed==empty
+        state['other_files_unchanged']=manifest()==initial_files
+        (out/'local-db-restart-final-observed.dat').write_bytes(observed)
+        (out/'local-db-restart-inventory.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
+        print('Local DB restart final evidence '+json.dumps({k:v for k,v in state.items() if k!='failure_windows'}),flush=True)
+        assert state['other_files_unchanged']
+
+
 def verify_dialog_repeatability(report):
     state=report['dialog_repeatability']
     checks=(
@@ -3242,6 +3391,7 @@ def main():
         verify_analysis_option_registry(report)
         verify_document_dialog_registry(report)
         verify_batch_registry(report,work)
+        local_db_restart_actions(exe,work,a.out,report,a.source)
         # Independent final gates: known failures must not suppress evidence
         # from another gate or convert the overall result to PASS.
         failures={}
