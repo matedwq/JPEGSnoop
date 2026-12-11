@@ -59,12 +59,18 @@ def main():
     first=Image.new('RGB',(4,3));second=first.copy();second.putpixel((1,2),(0,0,1))
     _,mask=difference(first,second)
     assert mask.histogram()[255]==1 and mask.getbbox()==(1,2,2,3)
+    # Windows PowerShell 5.1 Tee-Object emits UTF-16 LE with BOM;
+    # PowerShell 7 typically emits UTF-8. json.loads(bytes) detects both.
+    sample={'os':'Windows 10 IoT Корпоративная LTSC','session_id':0,'user_interactive':False}
+    for encoding in ('utf-8','utf-8-sig','utf-16','utf-16-le','utf-16-be','utf-32'):
+        assert json.loads(json.dumps(sample,ensure_ascii=False).encode(encoding))==sample,encoding
+    print('JSON encoding fixtures PASS: UTF-8, UTF-8 BOM, UTF-16 LE/BE, UTF-32',flush=True)
     a.out.mkdir(parents=True,exist_ok=True)
     comparisons={'self_hosted_x64':compare(a.x64_old,a.x64_new,a.out,'x64'),
                  'hosted_arm64':compare(a.arm_old,a.arm_new,a.out,'arm64')}
     env={}
     for label,folder in [('self_hosted_x64',a.x64_new),('hosted_arm64',a.arm_new),('hosted_x64',a.hosted)]:
-        env[label]=json.loads((folder/'capture-environment.json').read_text(encoding='utf-8-sig'))
+        env[label]=json.loads((folder/'capture-environment.json').read_bytes())
     report={'status':'DIAGNOSTIC_ONLY','source_runs':[48705344052,48710464702],
             'comparisons':comparisons,'environment':env,
             'qualification':{'Windows10_interactive':'BLOCKED_SESSION_0',
