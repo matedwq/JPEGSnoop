@@ -1057,7 +1057,7 @@ def real_batch_actions(h,proc,work,out,report,source_root):
             if not visible(e) or txt(klass,e)!='#32770':continue
             texts=[child_text(c) for c in collect(enumchild,e)
                    if visible(c) and txt(klass,c)=='Static']
-            if 'Batch Processing Complete!' in texts:return e
+            if 'Batch Processing Complete!' in texts and txt(title,e)=='JPEGsnoop':return e
             if 'Batch processing failed. Check the log.' in texts:
                 raise AssertionError('real batch failed')
         return None
@@ -1069,13 +1069,11 @@ def real_batch_actions(h,proc,work,out,report,source_root):
         write_analysis_evidence(out/'batch-real-analysis.txt',text)
         assert 'Batch processing started...' in text and 'Batch processing complete' in text
         assert 'Batch processing failed:' not in text and 'Batch processing stopped:' not in text
-        button=control(done,1,'Button');assert child_text(button)=='OK' and enabled(button)
-        assert post(button,0x00F5,0,0)
-        wait(lambda:not iswindow(done) and enabled(h),'batch completion dismissed',30)
-        message(h,0)
-        assert txt(title,h)==previous_title,('batch title restore',txt(title,h),previous_title)
-        report['states']['batch-real-restored']=snapshot(h,out,'batch-real-restored')
-        record('Real batch completes and restores main window')
+        assert 'Batch workers: requested 1, started 1, input files 2' in text
+        assert 'files 2, modern JPEG 2, legacy JPEG 2, repaired 0' in text
+        assert 'empty.jpg' not in text
+        button=control(done,2,'Button');assert child_text(button)=='OK' and enabled(button)
+        report['real_batch']['completion_button']={'id':2,'text':'OK'}
         # Source names and nested report paths are derived from
         # RunBatchChild (modernLog) and the independent legacy export route.
         observed_logs=manifest(logs);observed_exports=manifest(exports)
@@ -1085,17 +1083,34 @@ def real_batch_actions(h,proc,work,out,report,source_root):
         expected_reports={'root.jpg_report.txt','nested/child.jpg_report.txt'}
         assert set(observed_logs)==expected_reports,('per-input reports',observed_logs)
         assert all(row['bytes']>0 for row in observed_logs.values()),'empty report'
+        report['real_batch']['report_details']={}
         for i,rel in enumerate(sorted(expected_reports)):
-            (out/('batch-real-report-'+str(i)+'.txt')).write_bytes((logs/rel).read_bytes())
+            raw=(logs/rel).read_bytes()
+            (out/('batch-real-report-'+str(i)+'.txt')).write_bytes(raw)
+            lines=raw.decode('ascii').splitlines()
+            size=fixtures[rel.removesuffix('_report.txt')]['bytes']
+            assert len(lines)==5,('report lines',lines)
+            assert lines[0]=='JPEGsnoop Modern 64-bit JPEG recovery'
+            assert lines[1]==f'Input size: {size} bytes'
+            assert lines[2] in ('CPU scan: AVX2','CPU scan: SSE2/scalar'),lines[2]
+            match=re.fullmatch(r'EOI_FOUND_NOT_PIXEL_VERIFIED start=0 end=(\d+) bytes=(\d+) size=128x96 segments=(\d+) scans=(\d+)',lines[3])
+            assert match and tuple(map(int,match.groups()[:2]))==(size,size),lines[3]
+            assert int(match.group(3))>0 and int(match.group(4))==1,lines[3]
+            summary=re.fullmatch(r'Candidates=(\d+) Rejected=(\d+) Complete=1 Truncated=0',lines[4])
+            assert summary and int(summary.group(1))==int(summary.group(2))+1,lines[4]
+            canonical=raw.replace(lines[2].encode('ascii'),b'CPU scan: <architecture>',1)
+            report['real_batch']['report_details'][rel]={'cpu':lines[2],
+                'canonical_sha256':hashlib.sha256(canonical).hexdigest(),'lines':lines}
+        print('Real batch report details '+json.dumps(report['real_batch']['report_details']),flush=True)
         record('Real batch recursive per-input reports and zero-size skip')
         jpg={k:v for k,v in observed_exports.items() if k.lower().endswith('.jpg')}
-        assert jpg,'no recovered JPEGs'
+        assert len(jpg)==4 and set(jpg)==set(observed_exports),('expected exactly four JPG outputs',observed_exports)
         for rel in ('root.jpg','nested/child.jpg'):
             wanted=fixtures[rel]
             matches=[name for name,row in jpg.items() if row==wanted]
             modern=[name for name in matches if '.carver.export' in name and name.startswith('JPG/')]
             legacy=[name for name in matches if '.legacy.export' in name and name.startswith('JPG/')]
-            assert modern and legacy,('missing byte-exact decoder output',rel,matches,observed_exports)
+            assert len(modern)==len(legacy)==1,('missing or duplicated decoder output',rel,matches,observed_exports)
             for name in matches:
                 with Image.open(exports/name) as im:im.load();assert im.size==(128,96)
         assert all(row in (fixtures['root.jpg'],fixtures['nested/child.jpg']) for row in jpg.values()),('unexpected recovered JPEG bytes',jpg)
@@ -1103,6 +1118,14 @@ def real_batch_actions(h,proc,work,out,report,source_root):
         assert manifest(inp)==fixtures,'batch modified inputs'
         assert hashlib.sha256((work/'p122-fixture.jpg').read_bytes()).hexdigest()==report['file_fixture']['sha256_before']
         record('Real batch source integrity')
+        for i,name in enumerate(sorted(jpg)):
+            (out/('batch-real-recovered-'+str(i)+'.jpg')).write_bytes((exports/name).read_bytes())
+        assert post(button,0x00F5,0,0)
+        wait(lambda:not iswindow(done) and enabled(h),'batch completion dismissed',30)
+        message(h,0)
+        assert txt(title,h)==previous_title,('batch title restore',txt(title,h),previous_title)
+        report['states']['batch-real-restored']=snapshot(h,out,'batch-real-restored')
+        record('Real batch completes and restores main window')
         w=batch()
         for name,path in bindings:
             assert child_text(control(w,name,'Edit'))==str(path),(name,child_text(control(w,name,'Edit')),str(path))
@@ -1111,6 +1134,10 @@ def real_batch_actions(h,proc,work,out,report,source_root):
         wait(lambda:not modal('Batch Processing') and enabled(h),'Batch reopen cancel')
         record('Real batch saved paths reopen')
         report['real_batch']['status']='PASS'
+    except Exception as exc:
+        report['real_batch']['status']='FAIL'
+        report['real_batch']['error']=repr(exc)
+        raise
     finally:
         report['real_batch']['inputs_after']=manifest(inp)
         report['real_batch']['logs']=manifest(logs)
