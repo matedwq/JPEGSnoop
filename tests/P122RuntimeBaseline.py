@@ -1768,6 +1768,8 @@ def dialog_repeatability_actions(h,proc,source,out,report):
                   ('menu_owner',W.HWND),('move_size',W.HWND),('caret',W.HWND),
                   ('caret_rect',W.RECT)]
     guiinfo=api(U,'GetGUIThreadInfo',W.BOOL,W.DWORD,C.POINTER(GUIINFO))
+    cursor_pos=api(U,'GetCursorPos',W.BOOL,C.POINTER(W.POINT))
+    foreground_window=api(U,'GetForegroundWindow',W.HWND)
     def control(w,name):
         cid=ids[name] if isinstance(name,str) else name
         matches=[e for e in collect(enumchild,w) if controlid(e)==cid]
@@ -1814,10 +1816,21 @@ def dialog_repeatability_actions(h,proc,source,out,report):
                      if focus and (focus==w or getancestor(focus,2)==w) else None}
         assert evidence['dpi']>0
         snap['repeatability_metadata']=evidence
+        point=W.POINT()
+        assert cursor_pos(C.byref(point))
+        fg=foreground_window()
+        fg_owner=W.DWORD()
+        if fg:pidof(fg,C.byref(fg_owner))
+        buttons=[{'id':controlid(e),'text':child_text(e),'state':message(e,0x00F2),
+                  'enabled':bool(enabled(e))} for e in collect(enumchild,w) if txt(klass,e)=='Button']
+        snap['temporal_diagnostics']={'cursor_relative':[point.x-x,point.y-y],
+            'foreground_is_dialog':fg==w,'foreground_is_product':fg_owner.value==proc.pid,
+            'default_id_raw':message(w,0x0400),'gui_flags':info.flags,'buttons':buttons}
         report['states'][name]=snap
         return evidence
     state={'status':'RUNNING','main_dpi':dpi(h),'system_dpi':system_dpi(),
-           'main_awareness':awareness(awareness_context(h)),'comparisons':{}}
+           'main_awareness':awareness(awareness_context(h)),'comparisons':{},
+           'temporal_comparisons':{},'temporal_samples':{}}
     report['dialog_repeatability']=state
     names=('about','batch','formats','video-range','batch-repair')
     samples={}
@@ -1827,12 +1840,26 @@ def dialog_repeatability_actions(h,proc,source,out,report):
             label=f'aa-{cycle}-{name}'
             # Same delays for each fresh open. Two samples without closing
             # help distinguish temporal repaint from reopen differences.
+            started=time.monotonic()
+            def timed(tag,target):
+                capture_start=time.monotonic()
+                result=capture_one(w,label+'-'+tag)
+                details=report['states'][label+'-'+tag]['temporal_diagnostics']
+                details.update(target_seconds=target,elapsed_seconds=round(capture_start-started,6),
+                               capture_finished_seconds=round(time.monotonic()-started,6))
+                if name in ('formats','batch-repair'):
+                    state['temporal_samples'][label+'-'+tag]={
+                        **details,'pixel_sha256':report['states'][label+'-'+tag]['capture']['pixel_sha256']}
+                samples[(cycle,name,tag)]=(label+'-'+tag,result)
             time.sleep(.25)
-            first=capture_one(w,label+'-a')
+            timed('a',.25)
             time.sleep(.25)
-            second=capture_one(w,label+'-b')
-            samples[(cycle,name,'a')]=(label+'-a',first)
-            samples[(cycle,name,'b')]=(label+'-b',second)
+            timed('b',None)
+            # Predetermined samples, not retries until matching.
+            if name in ('formats','batch-repair'):
+                for tag,target in [('t075',.75),('t125',1.25),('t200',2.0),('t300',3.0)]:
+                    time.sleep(max(0,target-(time.monotonic()-started)))
+                    timed(tag,target)
         assert post(h,0x111,lookup(menurows(menu(h)),'&About JPEGsnoop...'),0)
         about=open_dialog('About JPEGsnoop');assert not enabled(h)
         sample(about,'about')
@@ -1854,7 +1881,7 @@ def dialog_repeatability_actions(h,proc,source,out,report):
         assert not enabled(control(w,'IDC_CHECK_JPEG_AUTO_REPAIR'))
         sample(w,'batch-repair')
         cancel(w,'Batch Processing',h)
-    def compare(key,left,right):
+    def compare(key,left,right,bucket='comparisons'):
         an,am=samples[left];bn,bm=samples[right]
         with Image.open(out/(an+'.png')) as im:a=im.convert('RGB')
         with Image.open(out/(bn+'.png')) as im:b=im.convert('RGB')
@@ -1870,18 +1897,40 @@ def dialog_repeatability_actions(h,proc,source,out,report):
             row.update(pixels_exact=changed==0,changed_pixels=changed,
                        changed_fraction=changed/(a.width*a.height),difference_bbox=bbox)
             if changed:
+                overlaps=[]
+                for control_row in am['controls']:
+                    l,t,rgt,bot=control_row['rect']
+                    clipped=(max(0,l),max(0,t),min(a.width,rgt),min(a.height,bot))
+                    if clipped[2]<=clipped[0] or clipped[3]<=clipped[1]:continue
+                    n=mask.crop(clipped).histogram()[255]
+                    if n:
+                        overlaps.append({'id':control_row['id'],'class':control_row['class'],
+                            'text':control_row['text'],'rect':control_row['rect'],'changed_pixels':n})
+                row['changed_control_intersections']=overlaps
+                row['first_diagnostics']=report['states'][an]['temporal_diagnostics']
+                row['second_diagnostics']=report['states'][bn]['temporal_diagnostics']
                 diff.save(out/('aa-diff-'+key+'.png'))
                 mask.save(out/('aa-mask-'+key+'.png'))
                 a.crop(bbox).save(out/('aa-first-region-'+key+'.png'))
                 b.crop(bbox).save(out/('aa-second-region-'+key+'.png'))
         row['status']='EXACT' if row['pixels_exact'] and row['metadata_exact'] else 'DIFFERENT'
-        state['comparisons'][key]=row
-        print('Dialog A/A '+json.dumps({'comparison':key,**row}),flush=True)
+        state[bucket][key]=row
+        print(('Dialog A/A ' if bucket=='comparisons' else 'Dialog temporal A/A ')+json.dumps({'comparison':key,**row}),flush=True)
     for name in names:
         for cycle in (1,2,3):
             compare(f'{name}-within-{cycle}',(cycle,name,'a'),(cycle,name,'b'))
         for cycle in (2,3):
             compare(f'{name}-reopen-{cycle}',(1,name,'a'),(cycle,name,'a'))
+    for name in ('formats','batch-repair'):
+        for cycle in (1,2,3):
+            for tag in ('t075','t125','t200','t300'):
+                compare(f'{name}-temporal-{cycle}-{tag}',(1,name,'a'),(cycle,name,tag),'temporal_comparisons')
+    assert len(state['comparisons'])==25 and len(state['temporal_comparisons'])==24
+    assert len(state['temporal_samples'])==36
+    state['temporal_status']='PASS' if all(r['status']=='EXACT' for r in state['temporal_comparisons'].values()) else 'FAIL'
+    print('Dialog temporal summary '+json.dumps({'status':state['temporal_status'],
+          'exact':sum(r['status']=='EXACT' for r in state['temporal_comparisons'].values()),
+          'total':len(state['temporal_comparisons'])}),flush=True)
     state['actual_dialog_dpis']=sorted({meta['dpi'] for _,meta in samples.values()})
     state['missing_requested_dpis']=sorted(set((96,120,144,192))-set(state['actual_dialog_dpis']))
     state['status']='PASS' if all(r['status']=='EXACT' for r in state['comparisons'].values()) else 'FAIL'
@@ -1990,6 +2039,7 @@ def additional_dialog_actions(h,proc,work,out,report,source_root):
     value=wait(lambda:(s if re.fullmatch(r'0x[0-9A-F]{8} : [0-7]',s:=text(w,'IDC_OFFSET','Static')) else None),
                'MCU calculated offset')
     assert 0<int(value[2:10],16)<len(raw),value
+    assert value=='0x0000026F : 0',('frozen MCU offset changed',value)
     shot(w,'lookup-mcu-calculated')
     cancel(w,caption)
     w=open_command('Lookup MCU Offset...',caption)
@@ -2033,7 +2083,7 @@ def additional_dialog_actions(h,proc,work,out,report,source_root):
     caption='Submit Compression Signature to Database'
     w=open_command('Add Camera/SW to DB...\tAlt+S',caption)
     signature=text(w,'IDC_SIG','Edit')
-    assert signature and signature!='NONE'
+    assert signature=='013BA18D5561625796E986FDBC09F846',('frozen signature changed',signature)
     shot(w,'signature-submit-cancel-only')
     cancel(w,caption)
     assert db.read_bytes()==db_before
@@ -2084,6 +2134,8 @@ def verify_dialog_repeatability(report):
     report['actions'].append({'command':'Same-desktop dialog A/A exact pixels and metadata','status':'PASS'})
     assert report['cross_run_dialog_reference']['status']=='PASS','cross-run reference differs; review host environment and screenshots'
     report['actions'].append({'command':'Cross-run frozen 96 DPI dialog pixel hashes','status':'PASS'})
+    assert state['temporal_status']=='PASS','fixed-schedule dialog temporal comparison differs'
+    report['actions'].append({'command':'Dialog temporal samples exact pixels and metadata','status':'PASS'})
 
 def verify_batch_registry(report,work):
     base=work/'batch-auto-on'
