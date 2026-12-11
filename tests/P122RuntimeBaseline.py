@@ -2373,6 +2373,173 @@ def actual_export_actions(h,proc,work,out,report,source_root):
         print('Manual export final evidence '+json.dumps(state),flush=True)
         assert state['source_unchanged'],'manual export changed files outside designated output'
 
+def dqt_search_patterns(reference):
+    """Independent expected patterns, natural-order tables as input."""
+    standard=(16,11,10,16,24,40,51,61,12,12,14,19,26,58,60,55,
+              14,13,16,24,40,57,69,56,14,17,22,29,51,87,80,62,
+              18,22,37,56,68,109,103,77,24,35,55,64,81,104,113,92,
+              49,64,78,87,103,121,120,101,72,92,95,98,112,100,103,99)
+    zigzag=(0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,
+            12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,
+            35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,
+            58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63)
+    assert len(reference)==64 and all(0<v<256 for v in reference)
+    patterns={}
+    # These ordering labels reflect the existing UI, not a new convention.
+    for order,indices in [('pre-zigzag',zigzag),('post-zigzag',range(64))]:
+        for kind,table in [('standard',standard),('reference',reference)]:
+            for width,endian in ((1,'big'),(2,'big'),(2,'little'),(4,'big'),(4,'little')):
+                key=f'{order}|{kind}|{width}|{endian}'
+                patterns[key]=b''.join(table[i].to_bytes(width,endian) for i in indices)
+    assert len(patterns)==20 and len(set(patterns.values()))==20
+    return patterns
+
+def dqt_expected_offsets(data,patterns):
+    result={}
+    for key,pattern in patterns.items():
+        offsets=[]
+        pos=data.find(pattern)
+        while pos>=0:
+            offsets.append(pos)
+            pos=data.find(pattern,pos+1)
+        result[key]=offsets
+    return result
+
+def parse_dqt_search_log(text,source):
+    rows={}
+    order=kind=key=None
+    complete=False
+    for line in text.splitlines():
+        line=line.strip()
+        if line.startswith('DQT Ordering: '):
+            order=line.removeprefix('DQT Ordering: ')
+            assert order in ('pre-zigzag','post-zigzag')
+            kind=key=None
+        elif line.startswith('Matching ['):
+            assert order and line.endswith(']'),line
+            match=line[len('Matching ['):-1]
+            assert match in ('JPEG Standard',str(source)),line
+            kind='standard' if match=='JPEG Standard' else 'reference'
+            key=None
+        elif line.startswith('Searching patterns with '):
+            m=re.fullmatch(r'Searching patterns with ([124])-byte DQT entries(, endian byteswap)?',line)
+            assert m and order and kind,line
+            width,swap=m.groups()
+            assert width!='1' or not swap
+            key=f'{order}|{kind}|{width}|'+('little' if swap else 'big')
+            assert key not in rows,('duplicate search section',key)
+            rows[key]=[]
+        elif line.startswith('Found @ '):
+            m=re.fullmatch(r'Found @ 0x([0-9A-Fa-f]{8})',line)
+            assert m and key and not complete,line
+            rows[key].append(int(m.group(1),16))
+        elif line=='Done Search':
+            assert not complete
+            complete=True
+    assert complete and len(rows)==20,('incomplete search log',rows)
+    return rows
+
+def actual_dqt_search_actions(h,proc,work,out,report):
+    """Run the frozen DQT command on inert synthetic byte files only."""
+    root=work/'dqt-search'
+    root.mkdir()
+    source=work/'p122-fixture.jpg'
+    db=work/'db'/'JPEGsnoop_db.dat'
+    before_source=source.read_bytes()
+    before_db=db.read_bytes()
+    initial=full_analysis_text(h)
+    initial_title=txt(title,h)
+    with Image.open(source) as im:
+        reference=tuple(im.quantization[0])
+    patterns=dqt_search_patterns(reference)
+    # No executable headers or machine code. Extension only selects the
+    # existing Open file filter; the frozen handler opens read-only.
+    positive=bytearray(b'\xa5'*97)
+    for repeat in range(2):
+        for key,pattern in patterns.items():
+            positive.extend(pattern)
+            positive.extend(b'\xa5'*(67+repeat))
+    positive=bytes(positive)
+    negative=b'\xa5'*len(positive)
+    expected=dqt_expected_offsets(positive,patterns)
+    assert all(len(v)==2 for v in expected.values()),expected
+    assert all(not v for v in dqt_expected_offsets(negative,patterns).values())
+    state={'status':'RUNNING','pattern_count':20,'runs':{}}
+    report['dqt_search']=state
+    def record(label,**kw):
+        report['actions'].append({'command':label,'status':'PASS',**kw})
+        print('DQT search '+json.dumps({'command':label,**kw}),flush=True)
+    def modal():
+        return next((w for w in owned(proc.pid) if visible(w) and
+                    txt(klass,w)=='#32770' and txt(title,w)=='Open Executable file for Search'),None)
+    def run(name,data):
+        path=root/(name+'.exe')
+        assert not path.exists() and not data.startswith(b'MZ')
+        path.write_bytes(data)
+        original=hashlib.sha256(data).hexdigest()
+        expected=dqt_expected_offsets(data,patterns)
+        row={'status':'RUNNING','bytes':len(data),'sha256':original,'expected':expected}
+        state['runs'][name]=row
+        try:
+            assert enabled(h)
+            assert post(h,0x111,lookup(menurows(menu(h)),'Search Executable for DQT...'),0)
+            w=wait(modal,'DQT search filename dialog',30)
+            message(w,0);assert not enabled(h)
+            report['states']['dqt-'+name+'-open']=common_dialog_snapshot(w,out,'dqt-'+name+'-open',report)
+            e=wait(lambda:filename_edit(w),'DQT verified Open filename field',10)
+            buf=C.create_unicode_buffer(str(path))
+            assert message(e,0x000C,0,C.addressof(buf))
+            assert child_text(e)==str(path)
+            ok=getdlgitem(w,1)
+            assert ok and visible(ok) and enabled(ok) and txt(klass,ok).lower()=='button'
+            assert post(w,0x111,1,ok)
+            wait(lambda:not modal(),'DQT filename accepted',45)
+            def finished():
+                assert proc.poll() is None
+                if not enabled(h):return None
+                current=full_analysis_text(h)
+                marker='*** Searching Executable for DQT ***'
+                if marker not in current:return None
+                section=current.rsplit(marker,1)[1]
+                return section if 'Done Search' in section else None
+            section=wait(finished,'actual DQT search complete',60)
+            write_analysis_evidence(out/('dqt-'+name+'-analysis.txt'),section)
+            assert 'Filename: ['+str(path)+']' in section
+            assert 'Size:     ['+str(len(data))+']' in section
+            actual=parse_dqt_search_log(section,source)
+            row['actual']=actual
+            assert actual==expected,('DQT exact offsets differ',name,actual,expected)
+            assert txt(title,h)==initial_title
+            assert not [w for w in owned(proc.pid) if visible(w) and txt(klass,w)=='#32770']
+            assert path.read_bytes()==data
+            # Explicit reprocess clears appended search output and restores
+            # the previously qualified image analysis, not the searched file.
+            message(h,0x111,lookup(menurows(menu(h)),'Reprocess File\tCtrl+R'))
+            message(h,0)
+            verify_analysis_equal(full_analysis_text(h),initial,out,'dqt-'+name+'-restored',normalize=True)
+            row['status']='PASS'
+            record('Actual DQT '+name+' exact 20 search sections',
+                   matches=sum(map(len,actual.values())),sha256=original)
+        except Exception as exc:
+            row['status']='FAIL';row['error']=repr(exc);raise
+        finally:
+            row['sha256_after']=hashlib.sha256(path.read_bytes()).hexdigest()
+            assert row['sha256_after']==original
+    try:
+        run('positive',positive)
+        run('negative',negative)
+        assert source.read_bytes()==before_source and db.read_bytes()==before_db
+        assert set(p.name for p in root.iterdir())=={'positive.exe','negative.exe'}
+        assert txt(title,h)==initial_title
+        record('DQT source, database and search fixture integrity')
+        state['status']='PASS'
+    except Exception as exc:
+        state['status']='FAIL';state['error']=repr(exc);raise
+    finally:
+        (out/'dqt-search-inventory.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
+        print('DQT search final evidence '+json.dumps(state),flush=True)
+        assert source.read_bytes()==before_source and db.read_bytes()==before_db
+
 def verify_dialog_repeatability(report):
     # Enforce exactness after the entire previously qualified functional
     # suite and normal shutdown. DPI coverage remains an independent gate.
@@ -2484,6 +2651,7 @@ def main():
         document_dialog_actions(h,proc,work,a.out,report)
         additional_dialog_actions(h,proc,work,a.out,report,a.source)
         actual_export_actions(h,proc,work,a.out,report,a.source)
+        actual_dqt_search_actions(h,proc,work,a.out,report)
         real_batch_actions(h,proc,work,a.out,report,a.source)
         parallel_batch_actions(h,proc,work,a.out,report,a.source)
         stress_batch_actions(h,proc,work,a.out,report,a.source)
