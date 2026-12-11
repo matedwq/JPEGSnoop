@@ -2860,6 +2860,203 @@ def actual_file_overlay_actions(h,proc,work,out,report,source_root):
         print('Actual overlay final evidence '+json.dumps(state),flush=True)
         assert state['source_unchanged'] and state['database_unchanged'] and state['manifest_unchanged']
 
+def parse_local_signature_db(raw):
+    """Strict v03 UTF-16LE/NUL strings, LE count, nine fields."""
+    pos=0
+    def string():
+        nonlocal pos
+        start=pos
+        while pos+2<=len(raw):
+            pos+=2
+            if raw[pos-2:pos]==b'\0\0':
+                return raw[start:pos-2].decode('utf-16le',errors='strict')
+        raise AssertionError('unterminated database string')
+    assert [string() for _ in range(3)]==['JPEGsnoop','03','*DB*']
+    assert pos+4<=len(raw),'missing database count'
+    count=int.from_bytes(raw[pos:pos+4],'little');pos+=4
+    assert count<=300,('database entry count',count)
+    fields=('make','model','editor','quality','signature','rotated','subsampling','software_trim','software_display')
+    rows=[dict(zip(fields,[string() for _ in fields])) for _ in range(count)]
+    assert string()=='*Z*' and pos==len(raw),'invalid database terminator or trailing bytes'
+    return rows
+
+
+def actual_local_signature_db_actions(h,proc,work,out,report,source_root):
+    """Actual local-only submission, search, manage cancel and delete."""
+    db=work/'db'/'JPEGsnoop_db.dat'
+    initial_db=db.read_bytes()
+    assert parse_local_signature_db(initial_db)==[]
+    initial=full_analysis_text(h)
+    normal=re.search(r'(?m)^  Signature: +([0-9A-F]{32})\r?$',initial)
+    rotated=re.search(r'(?m)^  Signature \(Rotated\): +([0-9A-F]{32})\r?$',initial)
+    css=re.search(r'(?m)^  Chroma subsampling: +([^\r\n]+)\r?$',initial)
+    assert normal and rotated and css,'baseline signature report missing'
+    assert normal[1]=='013BA18D5561625796E986FDBC09F846'
+    assert 'Searching Compression Signatures: (3347 built-in, 0 user(*) )' in initial
+    software='P123F Local Test'
+    quality='Q90-local'
+    first,second=sorted((normal[1],rotated[1]))
+    expected={'make':'','model':'','editor':'2','quality':quality,
+              'signature':first,'rotated':second,'subsampling':css[1],
+              'software_trim':'','software_display':software}
+    state={'status':'RUNNING','expected':expected,'observations':{}}
+    report['actual_local_signature_db']=state
+    def manifest():
+        return {p.relative_to(work).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(work.rglob('*')) if p.is_file() and p!=db}
+    original_files=manifest()
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',
+         (source_root/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace'),re.M)}
+    submit_caption='Submit Compression Signature to Database'
+    manage_caption='Manage User Database'
+    def offline():
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
+            assert winreg.QueryValueEx(key,'DbSubmitNet')==(0,winreg.REG_DWORD)
+            path,kind=winreg.QueryValueEx(key,'UserDbPath')
+            assert kind==winreg.REG_SZ and Path(path)==db.parent
+    def modal(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and
+                     txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def control(w,name,kind):
+        cid=ids[name] if isinstance(name,str) else name
+        rows=[e for e in collect(enumchild,w) if iswindow(e) and visible(e)
+              and controlid(e)==cid and txt(klass,e).lower()==kind.lower()]
+        assert len(rows)==1,(name,kind,len(rows))
+        return rows[0]
+    def click(w,name):
+        e=control(w,name,'Button');assert enabled(e)
+        assert post(e,0x00F5,0,0),name
+    def set_edit(w,name,value):
+        e=control(w,name,'Edit');assert enabled(e)
+        buf=C.create_unicode_buffer(value)
+        assert message(e,0x000C,0,C.addressof(buf))
+        assert child_text(e)==value
+    def open_command(label,caption):
+        offline()
+        assert enabled(h)
+        assert post(h,0x111,lookup(menurows(menu(h)),label),0)
+        w=wait(lambda:modal(caption),caption,30)
+        message(w,0);assert not enabled(h)
+        return w
+    def close(w,caption,button):
+        click(w,button)
+        wait(lambda:not modal(caption) and enabled(h),caption+' closed',30)
+        message(h,0)
+    def shot(w,label):
+        report['states']['local-db-'+label]=snapshot(w,out,'local-db-'+label)
+    def record(label):
+        report['actions'].append({'command':label,'status':'PASS'})
+        print('Actual local DB '+label,flush=True)
+    def disk(label,want):
+        raw=db.read_bytes()
+        (out/('local-db-'+label+'.dat')).write_bytes(raw)
+        rows=parse_local_signature_db(raw)
+        state['observations'][label]={'rows':rows,'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw)}
+        assert rows==want,(label,rows,want)
+        assert manifest()==original_files,'non-DB file changed'
+        offline()
+        return raw
+    def submit():
+        w=open_command('Add Camera/SW to DB...\tAlt+S',submit_caption)
+        assert child_text(control(w,'IDC_SIG','Edit'))==normal[1]
+        click(w,'IDC_RADIO_SW')
+        wait(lambda:message(control(w,'IDC_RADIO_SW','Button'),0x00F0)==1,'software radio')
+        set_edit(w,'IDC_USER_SOFTWARE',software)
+        set_edit(w,'IDC_QUAL',quality)
+        return w
+    def manage():
+        return open_command('Manage Local DB...',manage_caption)
+    def list_rows(w):
+        e=control(w,'IDC_LIST','ListBox')
+        n=message(e,0x018B)
+        assert 0<=n<=300,('list count',n)
+        rows=[]
+        for i in range(n):
+            length=message(e,0x018A,i)
+            assert 0<length<4096
+            buf=C.create_unicode_buffer(length+1)
+            assert message(e,0x0189,i,C.addressof(buf))==length
+            rows.append(buf.value)
+        return rows
+    expected_list=[f'Make: [{software}]\tModel: []\tQual: [{quality}]']
+    def reprocess(label,n):
+        assert enabled(h)
+        message(h,0x111,lookup(menurows(menu(h)),'Reprocess File\tCtrl+R'))
+        message(h,0)
+        text=full_analysis_text(h)
+        digest=write_analysis_evidence(out/('local-db-'+label+'-analysis.txt'),text)
+        state['observations'][label]={'sha256':digest,'length':len(text)}
+        assert f'Searching Compression Signatures: (3347 built-in, {n} user(*) )' in text
+        matches=[line for line in text.splitlines() if '*SW :' in line and software in line and quality in line]
+        assert len(matches)==n,(label,matches)
+        return text
+    try:
+        offline()
+        w=submit();shot(w,'submit-cancel')
+        close(w,submit_caption,2)
+        assert disk('cancelled',[])==initial_db
+        record('Local signature configured submission Cancel preserves empty DB')
+        w=submit();shot(w,'submit-configured')
+        offline();click(w,1)
+        def notice():
+            for candidate in owned(proc.pid):
+                if visible(candidate) and txt(klass,candidate)=='#32770' and txt(title,candidate)!=submit_caption:
+                    return candidate
+            return None
+        msg=wait(notice,'local signature result notice',30)
+        message(msg,0)
+        texts=[child_text(e) for e in collect(enumchild,msg) if visible(e)]
+        state['submission_notice']=texts
+        shot(msg,'submit-result')
+        assert 'Added Compression signature to database' in texts,texts
+        click(msg,1)
+        wait(lambda:enabled(h) and not modal(submit_caption) and not notice(),'local submission complete',30)
+        message(h,0)
+        saved=disk('added',[expected])
+        record('Local signature actual offline Add and exact v03 record')
+        reprocess('search-added',1)
+        w=manage()
+        assert list_rows(w)==expected_list
+        shot(w,'manage-one')
+        e=control(w,'IDC_LIST','ListBox')
+        assert message(e,0x0186,0)==0
+        click(w,'IDC_REMOVE')
+        wait(lambda:list_rows(w)==[],'pending remove')
+        shot(w,'manage-remove-pending')
+        close(w,manage_caption,2)
+        assert disk('remove-cancel',[expected])==saved
+        w=manage()
+        assert list_rows(w)==expected_list
+        close(w,manage_caption,1)
+        assert disk('manage-roundtrip',[expected])==saved
+        record('Local signature search and Manage Remove Cancel / OK roundtrip')
+        w=manage()
+        assert list_rows(w)==expected_list
+        click(w,'IDC_REMOVEALL')
+        wait(lambda:list_rows(w)==[],'pending remove all')
+        close(w,manage_caption,1)
+        assert disk('removed',[])==initial_db
+        w=manage()
+        assert list_rows(w)==[]
+        shot(w,'manage-empty')
+        close(w,manage_caption,2)
+        record('Local signature Remove All OK persists exact empty DB')
+        restored=reprocess('search-restored',0)
+        verify_analysis_equal(restored,initial,out,'local-db-restored-exact',normalize=True)
+        assert restored==initial,'restored local DB raw report differs'
+        assert disk('final',[])==initial_db
+        record('Local signature final exact report and source integrity')
+        state['status']='PASS'
+    except Exception as exc:
+        state['status']='FAIL';state['error']=repr(exc);raise
+    finally:
+        state['other_files_unchanged']=manifest()==original_files
+        state['db_restored']=db.read_bytes()==initial_db
+        (out/'actual-local-db-inventory.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
+        print('Actual local DB final evidence '+json.dumps(state),flush=True)
+        assert state['other_files_unchanged']
+
+
 def verify_dialog_repeatability(report):
     state=report['dialog_repeatability']
     checks=(
@@ -2976,6 +3173,7 @@ def main():
         actual_export_actions(h,proc,work,a.out,report,a.source)
         actual_dqt_search_actions(h,proc,work,a.out,report)
         actual_file_overlay_actions(h,proc,work,a.out,report,a.source)
+        actual_local_signature_db_actions(h,proc,work,a.out,report,a.source)
         real_batch_actions(h,proc,work,a.out,report,a.source)
         parallel_batch_actions(h,proc,work,a.out,report,a.source)
         stress_batch_actions(h,proc,work,a.out,report,a.source)

@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.2.3e2 overlay exact decoder report qualification
+name: 1.8.6.9 P1.2.3f actual local signature database
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -144,6 +144,23 @@ jobs:
               except AssertionError:pass
               else:raise AssertionError('invalid overlay report accepted')
           print('Overlay exact decoder report fixtures PASS')
+          assert {'parse_local_signature_db','actual_local_signature_db_actions'} <= funcs.keys()
+          assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='actual_local_signature_db_actions' for n in ast.walk(funcs['main']))
+          ns={}
+          exec(compile(ast.Module(body=[funcs['parse_local_signature_db']],type_ignores=[]),str(path),'exec'),ns)
+          parse=ns['parse_local_signature_db']
+          z=lambda s:(s+'\0').encode('utf-16le')
+          head=z('JPEGsnoop')+z('03')+z('*DB*')
+          empty=head+(0).to_bytes(4,'little')+z('*Z*')
+          assert len(empty)==48 and parse(empty)==[]
+          fields=['','','2','Q90-local','A'*32,'B'*32,'2x2','','P123F Local Test']
+          one=head+(1).to_bytes(4,'little')+b''.join(map(z,fields))+z('*Z*')
+          assert list(parse(one)[0].values())==fields
+          for bad in (empty[:-1],empty+b'\0',head+(301).to_bytes(4,'little')+z('*Z*'),one[:-8],empty.replace(z('03'),z('02'))):
+              try:parse(bad)
+              except (AssertionError,UnicodeError):pass
+              else:raise AssertionError('invalid local database accepted')
+          print('Local signature database v03 parser fixtures PASS')
           print('Runtime syntax, required actions and exact text evidence fixtures PASS')
           PY
   native_gui:
@@ -213,11 +230,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p123e2-${{ matrix.mode }}-${{ matrix.arch }}
+          name: p123f-${{ matrix.mode }}-${{ matrix.arch }}
           path: |
             _runtime_report/*.json
             _runtime_report/*.png
             _runtime_report/*.txt
             _runtime_report/*.jpg
             _runtime_report/*.tif
+            _runtime_report/*.dat
           if-no-files-found: warn
