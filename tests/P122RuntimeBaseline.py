@@ -1573,15 +1573,194 @@ def standalone_repair_actions(h,proc,work,out,report,source_root):
         print('Standalone repair final evidence '+json.dumps(state),flush=True)
         assert state['inputs_after']==before,'repair modified input'
 
+def automatic_repair_actions(h,proc,work,out,report,source_root):
+    """Compare actual extraction with automatic repair off and on."""
+    import shutil
+    previous=work/'batch-repair'
+    original=(previous/'reference.jpg').read_bytes()
+    assert hashlib.sha256(original).hexdigest()=='c9c58698d0d62dae063f7f489725cdfad4a13212dd5d63af0dc363c70d7fc8c6'
+    with Image.open(previous/'reference.jpg') as im:expected=im.convert('RGB').tobytes()
+    cases={p.name:p.read_bytes() for p in (previous/'input').glob('*.jpg')}
+    assert set(cases)=={'valid.jpg','missing_eoi.jpg','missing_dht.jpg','missing_both.jpg'}
+    repaired_dht='ef8e192979d93bcfca3b8e967a02fe2a2ff2618806598f12c73198b19d86e538'
+    fixed_hash={'missing_eoi.jpg':hashlib.sha256(original).hexdigest(),
+                'missing_dht.jpg':repaired_dht,'missing_both.jpg':repaired_dht}
+    def manifest(folder):
+        return {p.relative_to(folder).as_posix():{'bytes':p.stat().st_size,
+                'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+                for p in sorted(folder.rglob('*')) if p.is_file()}
+    state={'status':'RUNNING','runs':{}}
+    report['automatic_repair']=state
+    header=(source_root/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',header,re.M)}
+    def control(w,name,kind):
+        cid=ids[name] if isinstance(name,str) else name
+        matches=[e for e in collect(enumchild,w) if visible(e) and controlid(e)==cid
+                 and txt(klass,e).lower()==kind.lower()]
+        assert len(matches)==1,(name,kind,len(matches))
+        return matches[0]
+    def modal(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and
+                     txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def open_batch():
+        assert enabled(h)
+        assert post(h,0x111,lookup(menurows(menu(h)),'Batch Process...'),0)
+        w=wait(lambda:modal('Batch Processing'),'auto repair setup')
+        message(w,0);assert not enabled(h)
+        return w
+    def record(label,**extra):
+        report['actions'].append({'command':label,'status':'PASS',**extra})
+        print('Automatic repair '+json.dumps({'command':label,**extra}),flush=True)
+    def set_edit(w,name,value):
+        e=control(w,name,'Edit');assert enabled(e)
+        buf=C.create_unicode_buffer(str(value))
+        assert message(e,0x000C,0,C.addressof(buf))
+        assert child_text(e)==str(value),(name,child_text(e))
+    def run(on):
+        mode='on' if on else 'off'
+        prefix='batch-auto-'+mode
+        root=work/prefix
+        inp=root/'input';logs=root/'logs';exports=root/'recovered'
+        for p in (inp,logs,exports):p.mkdir(parents=True)
+        for name,raw in cases.items():(inp/name).write_bytes(raw)
+        before=manifest(inp)
+        evidence={'inputs':before,'status':'RUNNING'}
+        state['runs'][mode]=evidence
+        try:
+            w=open_batch()
+            for name,path in [('IDC_EDIT_DIR_SRC',inp),('IDC_EDIT_DIR_DST',logs),('IDC_EDIT_DIR_EXTRACT',exports)]:
+                set_edit(w,name,path)
+            assert child_text(control(w,'IDC_EDIT_WORKERS','Edit'))=='1'
+            assert child_text(control(w,'IDC_EDIT_FORMATS','Edit'))=='*'
+            assert child_text(control(w,'IDC_EDIT_MIN_EXPORT_VALUE','Edit'))=='2048'
+            assert message(control(w,'IDC_CHECK_REPAIR_EXISTING','Button'),0x00F0)==0
+            assert message(control(w,'IDC_CHECK_SUBDIRS','Button'),0x00F0)==1
+            check=control(w,'IDC_CHECK_JPEG_AUTO_REPAIR','Button')
+            assert enabled(check) and message(check,0x00F0)==0
+            if on:
+                assert post(check,0x00F5,0,0)
+                wait(lambda:message(check,0x00F0)==1,'automatic repair checked')
+            report['states'][prefix+'-configured']=snapshot(w,out,prefix+'-configured')
+            previous_title=txt(title,h)
+            assert post(control(w,1,'Button'),0x00F5,0,0)
+            wait(lambda:not modal('Batch Processing'),'automatic repair setup closed',30)
+            def finished():
+                assert proc.poll() is None
+                w=modal('JPEGsnoop')
+                if not w:return None
+                texts=[child_text(e) for e in collect(enumchild,w) if visible(e) and txt(klass,e)=='Static']
+                assert 'Batch processing failed. Check the log.' not in texts
+                return w if 'Batch Processing Complete!' in texts else None
+            done=wait(finished,'automatic repair completion',120)
+            text=full_analysis_text(h)
+            write_analysis_evidence(out/(prefix+'-analysis.txt'),text)
+            assert 'Batch workers: requested 1, started 1, input files 4' in text
+            assert 'Batch processing complete' in text
+            assert 'Batch processing failed:' not in text and 'Batch processing stopped:' not in text
+            match=re.search(r'files 4, modern JPEG (\d+), legacy JPEG (\d+), repaired (\d+)',text)
+            assert match,('missing batch summary',text[-3000:])
+            evidence['counts']=dict(zip(('modern','legacy','repaired'),map(int,match.groups())))
+            report['states'][prefix+'-complete']=snapshot(done,out,prefix+'-complete')
+            button=control(done,2,'Button');assert child_text(button)=='OK' and enabled(button)
+            assert post(button,0x00F5,0,0)
+            wait(lambda:not iswindow(done) and enabled(h),'automatic repair completion dismissed')
+            message(h,0);assert txt(title,h)==previous_title
+            evidence['outputs']=manifest(exports);evidence['logs']=manifest(logs)
+            assert set(evidence['logs'])=={name+'_report.txt' for name in cases}
+            assert all(v['bytes']>0 for v in evidence['logs'].values())
+            for i,rel in enumerate(sorted(evidence['logs'])):
+                (out/(prefix+'-report-'+str(i)+'.txt')).write_bytes((logs/rel).read_bytes())
+            for i,rel in enumerate(sorted(evidence['outputs'])):
+                assert rel.endswith('.jpg') and rel.startswith(('JPG/','JPG_RECOVERED/')),rel
+                (out/(prefix+'-output-'+str(i)+'.jpg')).write_bytes((exports/rel).read_bytes())
+            assert manifest(inp)==before
+            evidence['status']='PASS'
+            record('Automatic repair '+mode+' actual batch completes',counts=evidence['counts'])
+            return evidence
+        except Exception as exc:
+            evidence['status']='FAIL';evidence['error']=repr(exc)
+            raise
+        finally:
+            evidence['inputs_after']=manifest(inp)
+            evidence['outputs']=manifest(exports);evidence['logs']=manifest(logs)
+            print('Automatic repair run evidence '+json.dumps({'mode':mode,**evidence}),flush=True)
+            assert evidence['inputs_after']==before
+    try:
+        off=run(False);on=run(True)
+        def extraction(run):
+            return {k:v for k,v in run['outputs'].items() if k.startswith('JPG/')}
+        assert off['inputs']==on['inputs']
+        assert off['logs']==on['logs'],'repair changed modern input reports'
+        assert extraction(off)==extraction(on),'repair changed original extraction bytes or names'
+        assert off['counts']['repaired']==0
+        assert all(k.startswith('JPG/') for k in off['outputs'])
+        for run in (off,on):
+            assert len(extraction(run))==run['counts']['modern']+run['counts']['legacy']
+            assert run['counts']['modern']>=4 and run['counts']['legacy']>=1
+        record('Automatic repair leaves original extraction and reports byte exact')
+        # Identify the real outputs by source name. Do not presume legacy
+        # extraction of truncated inputs: prove every available repairable
+        # export has its own repaired copy and compare to the frozen repair.
+        parents={}
+        for rel,row in extraction(on).items():
+            name=rel.split('/')[-1]
+            matches=[src for src in cases if '_'+src+'.' in name]
+            assert len(matches)==1,(name,matches)
+            src=matches[0]
+            if row['sha256']==fixed_hash.get(src) or row['sha256']==hashlib.sha256(original).hexdigest():
+                # A decoder may already produce a valid EOI-complete stream.
+                # DHT-free candidates must still be repaired if applicable.
+                if row['sha256']==hashlib.sha256(original).hexdigest():continue
+            if src!='valid.jpg':
+                # The repair engine consumes the actual export, not the raw
+                # input. Require repair only for exact known damaged payloads.
+                if row['sha256']==hashlib.sha256(cases[src]).hexdigest():parents[name]=src
+        assert set(parents.values())==set(fixed_hash),('missing repairable damage cases',parents)
+        recovered={k:v for k,v in on['outputs'].items() if k.startswith('JPG_RECOVERED/')}
+        assert len(recovered)==on['counts']['repaired']==len(parents),(recovered,parents,on['counts'])
+        seen=set()
+        for rel,row in recovered.items():
+            assert '.unverified' not in rel
+            matches=[name for name in parents if rel.startswith('JPG_RECOVERED/'+name+'.recovered.export.')]
+            assert len(matches)==1,(rel,matches)
+            parent=matches[0];assert parent not in seen;seen.add(parent)
+            src=parents[parent]
+            assert row['sha256']==fixed_hash[src],('automatic vs standalone repair bytes',src,rel,row)
+            with Image.open(work/'batch-auto-on'/'recovered'/rel) as im:
+                assert im.size==(93,71) and im.convert('RGB').tobytes()==expected
+        assert seen==set(parents)
+        state['repairable_exports']=parents
+        record('Automatic repair verified output bytes and RGB pixels',repaired=len(recovered))
+        assert all(run['inputs']==run['inputs_after'] for run in (off,on))
+        assert manifest(previous/'input')==report['standalone_repair']['inputs']
+        record('Automatic repair source immutability and no extra report files')
+        w=open_batch()
+        for name,path in [('IDC_EDIT_DIR_SRC',work/'batch-auto-on'/'input'),
+                          ('IDC_EDIT_DIR_DST',work/'batch-auto-on'/'logs'),
+                          ('IDC_EDIT_DIR_EXTRACT',work/'batch-auto-on'/'recovered')]:
+            assert child_text(control(w,name,'Edit'))==str(path)
+        assert message(control(w,'IDC_CHECK_JPEG_AUTO_REPAIR','Button'),0x00F0)==1
+        assert message(control(w,'IDC_CHECK_REPAIR_EXISTING','Button'),0x00F0)==0
+        assert post(control(w,2,'Button'),0x00F5,0,0)
+        wait(lambda:not modal('Batch Processing') and enabled(h),'auto repair reopen cancel')
+        record('Automatic repair setting and paths reopen')
+        state['status']='PASS'
+    except Exception as exc:
+        state['status']='FAIL';state['error']=repr(exc);raise
+    finally:
+        (out/'batch-auto-inventory.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
+        print('Automatic repair final evidence '+json.dumps(state),flush=True)
+
 def verify_batch_registry(report,work):
-    base=work/'batch-repair'
+    base=work/'batch-auto-on'
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
+        assert winreg.QueryValueEx(key,'BatchAutoRepair')==(1,winreg.REG_DWORD),'automatic repair setting not persisted'
         assert winreg.QueryValueEx(key,'BatchWorkersV2')==(1,winreg.REG_DWORD),'repair worker setting not persisted'
         for name,folder in [('BatchLastInput','input'),('BatchLastOutput','logs'),('BatchExtractOutput','recovered')]:
             value,kind=winreg.QueryValueEx(key,name)
             assert kind==winreg.REG_SZ and Path(value)==base/folder,(name,value,kind)
-    report['actions'].append({'command':'Real batch paths and standalone repair worker count persisted after exit','status':'PASS'})
-    print('Real batch paths and standalone repair worker count persisted after exit PASS',flush=True)
+    report['actions'].append({'command':'Real batch paths and automatic repair setting persisted after exit','status':'PASS'})
+    print('Real batch paths and automatic repair setting persisted after exit PASS',flush=True)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -1673,6 +1852,7 @@ def main():
         stress_batch_actions(h,proc,work,a.out,report,a.source)
         active_stop_actions(h,proc,work,a.out,report,a.source)
         standalone_repair_actions(h,proc,work,a.out,report,a.source)
+        automatic_repair_actions(h,proc,work,a.out,report,a.source)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
