@@ -59,15 +59,17 @@ def pe_resources(data):
     return result
 
 def dialog(data):
-    # DLGTEMPLATEEX; all current production dialog resources use this form.
+    """Parse both Win32 layouts, including linked framework resources."""
     pos=0
     def read(fmt):
         nonlocal pos
+        n=struct.calcsize('<'+fmt)
+        if pos+n>len(data):
+            raise ValueError(('truncated dialog field',pos,n,len(data)))
         out=struct.unpack_from('<'+fmt,data,pos)
-        pos+=struct.calcsize('<'+fmt)
+        pos+=n
         return out
     def var():
-        nonlocal pos
         first=read('H')[0]
         if first==0:return ''
         if first==0xffff:return {'ordinal':read('H')[0]}
@@ -77,23 +79,92 @@ def dialog(data):
             if not ch:break
             chars.append(ch)
         return struct.pack('<'+'H'*len(chars),*chars).decode('utf-16le',errors='replace')
-    version,signature=read('HH')
-    assert (version,signature)==(1,0xffff),(version,signature)
-    helpid,exstyle,style,count,x,y,cx,cy=read('IIIHhhhh')
-    out={'help':helpid,'exstyle':exstyle,'style':style,'rect_dlu':[x,y,cx,cy],
+    if len(data)<4:raise ValueError('truncated dialog header')
+    version,signature=struct.unpack_from('<HH',data)
+    extended=signature==0xffff
+    if extended:
+        if version!=1:raise ValueError(('unknown extended dialog version',version))
+        read('HH')
+        helpid,exstyle,style,count,x,y,cx,cy=read('IIIHhhhh')
+    else:
+        style,exstyle,count,x,y,cx,cy=read('IIHhhhh')
+        helpid=None
+    out={'format':'DLGTEMPLATEEX' if extended else 'DLGTEMPLATE',
+         'help':helpid,'exstyle':exstyle,'style':style,'rect_dlu':[x,y,cx,cy],
          'menu':var(),'class':var(),'title':var(),'controls':[]}
     if style&0x40:
-        point,weight,italic,charset=read('HHBB')
+        if extended:
+            point,weight,italic,charset=read('HHBB')
+        else:
+            point=read('H')[0]
+            weight=italic=charset=None
         out['font']={'point':point,'weight':weight,'italic':italic,'charset':charset,'face':var()}
     for i in range(count):
         pos=(pos+3)&~3
-        helpid,exstyle,style,x,y,cx,cy,cid=read('IIIhhhhI')
-        row={'id':cid,'help':helpid,'style':style,'exstyle':exstyle,'rect_dlu':[x,y,cx,cy],'class':var(),'title':var()}
+        if extended:
+            helpid,exstyle,style,x,y,cx,cy,cid=read('IIIhhhhI')
+        else:
+            style,exstyle,x,y,cx,cy,cid=read('IIhhhhH')
+            helpid=None
+        row={'id':cid,'help':helpid,'style':style,'exstyle':exstyle,'rect_dlu':[x,y,cx,cy],
+             'class':var(),'title':var()}
         extra=read('H')[0]
-        assert pos+extra<=len(data)
-        row['extra_hex']=data[pos:pos+extra].hex();pos+=extra
+        # Standard size includes the size WORD; extended counts payload.
+        if not extended and extra:
+            if extra<2:raise ValueError(('invalid standard creation size',extra))
+            extra-=2
+        if pos+extra>len(data):
+            raise ValueError(('truncated creation data',pos,extra,len(data)))
+        row['extra_hex']=data[pos:pos+extra].hex()
+        pos+=extra
         out['controls'].append(row)
+    out['trailing_hex']=data[pos:].hex()
     return out
+
+def dialog_self_test():
+    def p(fmt,*values):return struct.pack('<'+fmt,*values)
+    def z(value):return (value+'\0').encode('utf-16le')
+    def align(buf):return buf+b'\0'*((-len(buf))%4)
+    for extended in (False,True):
+        if extended:
+            header=p('HHIIIHhhhh',1,0xffff,42,0x10,0x80c800c4,2,-2,3,200,100)
+            font=p('HHBB',9,400,1,1)+z('Segoe UI')
+        else:
+            # Exact leading WORDs from the failing production resource.
+            header=p('IIHhhhh',0x80c800c4,0x10,2,-2,3,200,100)
+            font=p('H',9)+z('Segoe UI')
+        data=header+p('HHH',0xffff,128,0)+z('Dialog')+font
+        for idx in range(2):
+            data=align(data)
+            cid=(0x12345678 if extended else 0xffff) if idx==0 else 7
+            if extended:
+                data+=p('IIIhhhhI',11,0x20,0x50010000,1,2,30,10,cid)
+            else:
+                data+=p('IIhhhhH',0x50010000,0x20,1,2,30,10,cid)
+            data+=p('HH',0xffff,0x80) if idx==0 else z('Custom')
+            data+=p('HH',0xffff,5) if idx==0 else z('OK')
+            data+=p('H',3 if extended else 5)+b'\x01\x02\x03' if idx==0 else p('H',0)
+        actual=dialog(data)
+        assert actual['format']==('DLGTEMPLATEEX' if extended else 'DLGTEMPLATE')
+        assert actual['rect_dlu']==[-2,3,200,100] and actual['style']==0x80c800c4
+        assert actual['menu']=={'ordinal':128} and actual['title']=='Dialog'
+        assert actual['font']['face']=='Segoe UI' and actual['font']['point']==9
+        assert actual['font']['weight']==(400 if extended else None)
+        a,b=actual['controls']
+        assert a['id']==(0x12345678 if extended else 0xffff)
+        assert a['class']=={'ordinal':0x80} and a['title']=={'ordinal':5}
+        assert a['extra_hex']=='010203' and a['exstyle']==0x20
+        assert b['id']==7 and b['class']=='Custom' and b['title']=='OK' and b['extra_hex']==''
+        assert actual['trailing_hex']==''
+        for broken in (data[:3],data[:-1]):
+            try:dialog(broken)
+            except ValueError:pass
+            else:raise AssertionError('truncated fixture accepted')
+    for data in (p('IIHhhhh',0,0,0,0,0,1,1)+p('HHH',0,0,0),
+                 p('HHIIIHhhhh',1,0xffff,0,0,0,0,0,0,1,1)+p('HHH',0,0,0)):
+        result=dialog(data)
+        assert not result['controls'] and 'font' not in result
+    print('Dialog parser self-test PASS: standard/extended, fonts, ordinals, creation data, alignment, truncation')
 
 def capture_inventory(folder,arch):
     rows={}
@@ -119,6 +190,7 @@ def main():
     p.add_argument('--arch',choices=EXPECTED,required=True)
     p.add_argument('--report',type=Path,required=True)
     a=p.parse_args()
+    dialog_self_test()
     if a.verify_captures:
         report=capture_inventory(a.verify_captures,a.arch)
     else:
@@ -127,14 +199,20 @@ def main():
         assert sha(data)==EXPECTED[a.arch]
         inventory=[]
         dialogs={}
+        dialog_formats={}
         counts={}
         for path,payload,cp in pe_resources(data):
             if path[0] not in TYPES:continue
             kind=TYPES[path[0]]
             row={'type':kind,'id':path[1],'language':path[2],'codepage':cp,'bytes':len(payload),'sha256':sha(payload)}
             if kind=='dialog':
-                row['template']=dialog(payload)
-                dialogs[str(path[1])]=row['template']
+                try:
+                    row['template']=dialog(payload)
+                except (ValueError,struct.error) as exc:
+                    raise ValueError(f'Cannot parse dialog resource {path!r}: {exc}') from exc
+                dialogs.setdefault(str(path[1]),[]).append(row['template'])
+                fmt=row['template']['format']
+                dialog_formats[fmt]=dialog_formats.get(fmt,0)+1
             inventory.append(row)
             counts[kind]=counts.get(kind,0)+1
         header=(a.source/'source/resource.h').read_bytes().decode('utf-8-sig',errors='replace')
@@ -143,9 +221,13 @@ def main():
         declared=re.findall(r'^\s*(\w+)\s+DIALOG(?:EX)?\b',rc,re.M)
         assert len(declared)==18,declared
         assert all(str(identifiers[k]) in dialogs for k in declared),('missing compiled dialog',declared,dialogs.keys())
+        for k in declared:
+            assert all(t['format']=='DLGTEMPLATEEX' for t in dialogs[str(identifiers[k])]),('application dialog format changed',k)
+        assert sum(dialog_formats.values())==counts.get('dialog',0)
         assert counts.get('menu',0)>=2 and counts.get('accelerator',0)>=2 and counts.get('toolbar',0)>=1
         report={'status':'PASS','scope':'compiled resource templates only; not action reachability',
                 'arch':a.arch,'stable_sha256':sha(data),'counts':counts,'declared_dialogs':declared,
+                'dialog_formats':dialog_formats,'parser_self_test':'PASS',
                 'resource_ids':identifiers,'resources':inventory}
     a.report.write_text(json.dumps(report,indent=2,ensure_ascii=True))
     print(json.dumps({k:v for k,v in report.items() if k not in ('resources','resource_ids')},indent=2))
