@@ -1,0 +1,111 @@
+name: 1.8.6.9 P1.3a read-only linked reachability census
+on:
+  push:
+    branches: ['P1.2.1_UI_Resource_Baseline']
+    paths: ['.github/workflows/native-reachability-p13.yml','tests/P13ReachabilityCensus.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python tests/P13ReachabilityCensus.py --preflight
+  native:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+            name: JPEGsnoop-1.8.6.8-ARM64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Verify production source and restore qualified WebP
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
+          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen production mismatch' }
+          ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
+          New-Item -ItemType Directory -Force _p13_report | Out-Null
+      - name: Actual production Release build with linker evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:LINK = '/VERBOSE:LIB /VERBOSE:REF /VERBOSE:ICF'
+          msbuild JPEGsnoop.sln /m /t:Rebuild /p:Configuration=Release /p:Platform=${{ matrix.arch }} /verbosity:normal /fl '/flp:logfile=_p13_report/link-trace.txt;verbosity=diagnostic;encoding=UTF-8'
+          if ($LASTEXITCODE -ne 0) { throw 'Production build failed' }
+          Remove-Item Env:LINK
+          $base = '${{ matrix.arch }}/Release/${{ matrix.name }}'
+          if (!(Test-Path "$base.exe") -or !(Test-Path "$base.map")) { throw 'Missing actual production link output' }
+          Copy-Item "$base.map" _p13_report/product.map
+          dumpbin /nologo /headers /imports /dependents /loadconfig "$base.exe" | Out-File -Encoding utf8 _p13_report/pe.txt
+          if ($LASTEXITCODE -ne 0) { throw 'PE inventory failed' }
+          python tests/P13ReachabilityCensus.py --source _clean --map _p13_report/product.map --exe "$base.exe" --trace _p13_report/link-trace.txt --arch ${{ matrix.arch }} --report _p13_report/reachability.json
+          if ($LASTEXITCODE -ne 0) { throw 'Reachability evidence incomplete' }
+          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
+          if ($LASTEXITCODE -ne 0) { throw 'Production source changed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p13a-reachability-${{ matrix.arch }}
+          path: _p13_report/
+          if-no-files-found: warn
+  cross_arch:
+    needs: native
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p13a-reachability-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p13a-reachability-ARM64
+          path: _cross/ARM64
+      - run: python tests/P13ReachabilityCensus.py --cross-arch _cross _cross_report/reachability-comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p13a-reachability-cross
+          path: _cross_report/
+          if-no-files-found: warn
