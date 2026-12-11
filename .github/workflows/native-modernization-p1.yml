@@ -1,8 +1,8 @@
-name: 1.8.6.9 P1.1a frozen dependency baseline checkout correction
+name: 1.8.6.9 P1.2.1 compiled UI resources and native dialog states
 on:
   push:
-    branches: ['P1.1_Dependency_Baseline']
-    paths: ['.github/workflows/native-modernization-p1.yml', 'tests/P11DependencyBaseline.py', 'tests/StaticLinkCensus.py']
+    branches: ['P1.2.1_UI_Resource_Baseline']
+    paths: ['.github/workflows/native-modernization-p1.yml', 'tests/P121UiResourceBaseline.py', 'tests/VideoDialogsNative.inl']
   workflow_dispatch:
 permissions:
   contents: read
@@ -79,37 +79,33 @@ jobs:
           if ((Get-Item $exe).Length -ne 4941312) { throw 'Wrong stable size' }
           & dumpbin.exe /nologo /headers /imports /dependents /loadconfig $exe | Out-File -Encoding utf8 _p11_report/stable-pe-x64.txt
           if ($LASTEXITCODE -ne 0) { throw 'PE inspection failed' }
-      - name: Build identical source with link trace
+      - name: Freeze compiled UI resource templates from exact stable EXE
+        run: |
+          python tests/P121UiResourceBaseline.py --exe "_p11_stable/JPEGsnoop-1.8.6.8-x64.exe" --arch x64 --source _clean --report "_p11_report/ui-resources-x64.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Compiled resource inventory failed' }
+      - name: Capture native reference dialog geometry, controls and actions
         run: |
           ./Restore_WebP.ps1 -Platform x64
-          $env:LINK = '/VERBOSE:LIB /VERBOSE:REF /VERBOSE:ICF'
-          try {
-            & msbuild JPEGsnoop.sln /t:Rebuild /m /p:Configuration=Release /p:Platform=x64 /verbosity:normal "/flp:logfile=_p11_report/link-x64.txt;verbosity=normal" /nologo
-            if ($LASTEXITCODE -ne 0) { throw 'Baseline rebuild failed' }
-          } finally { Remove-Item Env:LINK -ErrorAction SilentlyContinue }
-          $exe = 'x64/Release/JPEGsnoop-1.8.6.8.exe'
-          if ((Get-Item $exe).VersionInfo.FileVersion -ne '1.8.6.8') { throw 'Version mismatch' }
-          python tests/StaticLinkCensus.py --map "x64/Release/JPEGsnoop-1.8.6.8.map" --exe $exe --report _p11_report/link-census-x64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Link census failed' }
-          Copy-Item "x64/Release/JPEGsnoop-1.8.6.8.map" _p11_report/
-          python tests/P11DependencyBaseline.py --source _clean --stable "_p11_stable/JPEGsnoop-1.8.6.8-x64.exe" --rebuilt $exe --arch x64 --census "_p11_report/link-census-x64.json" --report "_p11_report/baseline-x64.json"
-          if ($LASTEXITCODE -ne 0) { throw 'Baseline inventory failed' }
-      - name: Capture native reference dialogs and verify actions
-        run: |
-          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _p11_harness --platform x64
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _p12_harness --platform x64
           if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
-          msbuild _p11_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
+          msbuild _p12_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=x64 /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { throw 'Reference harness build failed' }
-          $work = "_p11_ui_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          python tests/WindowsVideoBatchRegression.py --exe _p11_harness/out/NativeBatchHarness.exe --work-dir $work --report "_p11_report/video-x64.json"
+          $env:JPEGSNOOP_P12_UI = '1'
+          $work = "_p12_ui_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          python tests/WindowsVideoBatchRegression.py --exe _p12_harness/out/NativeBatchHarness.exe --work-dir $work --report "_p11_report/video-x64.json"
           if ($LASTEXITCODE -ne 0) { throw 'Reference UI/behavior regression failed' }
+          foreach ($name in @('formats','video-range','about','batch','batch-repair')) {
+            $bmp = Join-Path "$work/dialogs" "$name.bmp"
+            if (!(Test-Path $bmp) -or (Get-Item $bmp).Length -lt 10000) { throw "Missing capture: $name" }
+            if (!(Test-Path "$bmp.controls.tsv")) { throw "Missing native control inventory: $name" }
+          }
           Copy-Item "$work/dialogs" _p11_report/ -Recurse
-          python tests/NativeIconParity.py --reference "_p11_stable/JPEGsnoop-1.8.6.8-x64.exe" --candidate "x64/Release/JPEGsnoop-1.8.6.8.exe" --report "_p11_report/icons-x64.json"
-          if ($LASTEXITCODE -ne 0) { throw 'Reference icon mismatch' }
+          python tests/P121UiResourceBaseline.py --verify-captures "_p11_report/dialogs" --arch x64 --report "_p11_report/ui-captures-x64.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Screenshot/control capture validation failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p11-baseline-x64
+          name: p121-ui-baseline-x64
           path: _p11_report/
           if-no-files-found: error
   arm64:
@@ -156,36 +152,32 @@ jobs:
           if ((Get-Item $exe).Length -ne 5464576) { throw 'Wrong stable size' }
           & dumpbin.exe /nologo /headers /imports /dependents /loadconfig $exe | Out-File -Encoding utf8 _p11_report/stable-pe-ARM64.txt
           if ($LASTEXITCODE -ne 0) { throw 'PE inspection failed' }
-      - name: Build identical source with link trace
+      - name: Freeze compiled UI resource templates from exact stable EXE
+        run: |
+          python tests/P121UiResourceBaseline.py --exe "_p11_stable/JPEGsnoop-1.8.6.8-ARM64.exe" --arch ARM64 --source _clean --report "_p11_report/ui-resources-ARM64.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Compiled resource inventory failed' }
+      - name: Capture native reference dialog geometry, controls and actions
         run: |
           ./Restore_WebP.ps1 -Platform ARM64
-          $env:LINK = '/VERBOSE:LIB /VERBOSE:REF /VERBOSE:ICF'
-          try {
-            & msbuild JPEGsnoop.sln /t:Rebuild /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:normal "/flp:logfile=_p11_report/link-ARM64.txt;verbosity=normal" /nologo
-            if ($LASTEXITCODE -ne 0) { throw 'Baseline rebuild failed' }
-          } finally { Remove-Item Env:LINK -ErrorAction SilentlyContinue }
-          $exe = 'ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe'
-          if ((Get-Item $exe).VersionInfo.FileVersion -ne '1.8.6.8') { throw 'Version mismatch' }
-          python tests/StaticLinkCensus.py --map "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" --exe $exe --report _p11_report/link-census-ARM64.json
-          if ($LASTEXITCODE -ne 0) { throw 'Link census failed' }
-          Copy-Item "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.map" _p11_report/
-          python tests/P11DependencyBaseline.py --source _clean --stable "_p11_stable/JPEGsnoop-1.8.6.8-ARM64.exe" --rebuilt $exe --arch ARM64 --census "_p11_report/link-census-ARM64.json" --report "_p11_report/baseline-ARM64.json"
-          if ($LASTEXITCODE -ne 0) { throw 'Baseline inventory failed' }
-      - name: Capture native reference dialogs and verify actions
-        run: |
-          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _p11_harness --platform ARM64
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _p12_harness --platform ARM64
           if ($LASTEXITCODE -ne 0) { throw 'Reference harness generation failed' }
-          msbuild _p11_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
+          msbuild _p12_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=ARM64 /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { throw 'Reference harness build failed' }
-          $work = "_p11_ui_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          python tests/WindowsVideoBatchRegression.py --exe _p11_harness/out/NativeBatchHarness.exe --work-dir $work --report "_p11_report/video-ARM64.json"
+          $env:JPEGSNOOP_P12_UI = '1'
+          $work = "_p12_ui_$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          python tests/WindowsVideoBatchRegression.py --exe _p12_harness/out/NativeBatchHarness.exe --work-dir $work --report "_p11_report/video-ARM64.json"
           if ($LASTEXITCODE -ne 0) { throw 'Reference UI/behavior regression failed' }
+          foreach ($name in @('formats','video-range','about','batch','batch-repair')) {
+            $bmp = Join-Path "$work/dialogs" "$name.bmp"
+            if (!(Test-Path $bmp) -or (Get-Item $bmp).Length -lt 10000) { throw "Missing capture: $name" }
+            if (!(Test-Path "$bmp.controls.tsv")) { throw "Missing native control inventory: $name" }
+          }
           Copy-Item "$work/dialogs" _p11_report/ -Recurse
-          python tests/NativeIconParity.py --reference "_p11_stable/JPEGsnoop-1.8.6.8-ARM64.exe" --candidate "ARM64/Release/JPEGsnoop-1.8.6.8-ARM64.exe" --report "_p11_report/icons-ARM64.json"
-          if ($LASTEXITCODE -ne 0) { throw 'Reference icon mismatch' }
+          python tests/P121UiResourceBaseline.py --verify-captures "_p11_report/dialogs" --arch ARM64 --report "_p11_report/ui-captures-ARM64.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Screenshot/control capture validation failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p11-baseline-ARM64
+          name: p121-ui-baseline-ARM64
           path: _p11_report/
           if-no-files-found: error

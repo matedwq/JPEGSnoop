@@ -2,8 +2,52 @@
 #include "FormatSelectDlg.h"
 #include "VideoRangeDlg.h"
 #include "AboutDlg.h"
+#include "BatchDlg.h"
+#include <cstdlib>
 
 namespace {
+bool P12Enabled() {
+    wchar_t value[4]={};
+    return ::GetEnvironmentVariableW(L"JPEGSNOOP_P12_UI",value,4)==1 && value[0]==L'1';
+}
+bool CaptureControlState(CWnd& window,const CString& path) {
+    HWND parent=window.GetSafeHwnd();
+    RECT client={};::GetClientRect(parent,&client);
+    using DpiFn=UINT(WINAPI*)(HWND);
+    auto dpi=reinterpret_cast<DpiFn>(::GetProcAddress(::GetModuleHandleW(L"user32.dll"),"GetDpiForWindow"));
+    HDC dc=::GetDC(parent);
+    UINT actualDpi=dpi?dpi(parent):(dc?::GetDeviceCaps(dc,LOGPIXELSX):0);
+    if(dc)::ReleaseDC(parent,dc);
+    CString all,line;
+    line.Format(L"window\t%ld\t%ld\t%u\t%d\r\n",client.right,client.bottom,actualDpi,
+        ::GetDlgCtrlID(::GetFocus()));
+    all+=line;
+    for(HWND h=::GetWindow(parent,GW_CHILD);h;h=::GetWindow(h,GW_HWNDNEXT)) {
+        RECT rect={};::GetWindowRect(h,&rect);
+        ::MapWindowPoints(HWND_DESKTOP,parent,reinterpret_cast<POINT*>(&rect),2);
+        wchar_t klass[256]={};::GetClassNameW(h,klass,256);
+        CString text;
+        int n=::GetWindowTextLengthW(h);
+        if(n>0)::GetWindowTextW(h,text.GetBuffer(n+1),n+1),text.ReleaseBuffer();
+        text.Replace(L"\\",L"\\\\");text.Replace(L"\r",L"\\r");text.Replace(L"\n",L"\\n");text.Replace(L"\t",L"\\t");
+        LOGFONTW font={};
+        HFONT hf=reinterpret_cast<HFONT>(::SendMessageW(h,WM_GETFONT,0,0));
+        if(hf)::GetObjectW(hf,sizeof(font),&font);
+        const LRESULT state=(_wcsicmp(klass,L"Button")==0)?::SendMessageW(h,BM_GETCHECK,0,0):
+            ((_wcsicmp(klass,L"ComboBox")==0)?::SendMessageW(h,CB_GETCURSEL,0,0):-1);
+        line.Format(L"%d\t%s\t%ld\t%ld\t%ld\t%ld\t%08lX\t%08lX\t%d\t%d\t%lld\t%ld\t%ld\t%s\t%s\r\n",
+            ::GetDlgCtrlID(h),klass,rect.left,rect.top,rect.right,rect.bottom,
+            static_cast<unsigned long>(::GetWindowLongPtrW(h,GWL_STYLE)),
+            static_cast<unsigned long>(::GetWindowLongPtrW(h,GWL_EXSTYLE)),
+            ::IsWindowEnabled(h)!=FALSE,::IsWindowVisible(h)!=FALSE,static_cast<long long>(state),
+            font.lfHeight,font.lfWeight,font.lfFaceName,text.GetString());
+        all+=line;
+    }
+    CFile file;
+    if(!file.Open(path+L".controls.tsv",CFile::modeCreate|CFile::modeWrite|CFile::typeBinary))return false;
+    file.Write(all.GetString(),static_cast<UINT>(all.GetLength()*sizeof(wchar_t)));file.Close();
+    return actualDpi!=0;
+}
 bool CaptureVideoDialog(CWnd& window,const CString& path) {
     window.ShowWindow(SW_SHOW);window.UpdateWindow();
     CRect rect;window.GetWindowRect(&rect);
@@ -32,7 +76,7 @@ bool CaptureVideoDialog(CWnd& window,const CString& path) {
             std::fwrite(pixels.data(),1,pixels.size(),file)==pixels.size();
         if(std::fclose(file))okay=false;
     } else okay=false;
-    return okay;
+    return okay && (!P12Enabled() || CaptureControlState(window,path));
 }
 class NativeFormatDialog : public CFormatSelectDlg {
     CString capture_;
@@ -111,7 +155,44 @@ protected:
         PostMessage(WM_COMMAND,IDOK);return defaultFocus;
     }
 };
+class P12BatchDialog : public CBatchDlg {
+    CString folder_;
+public:
+    bool verified=false;
+    explicit P12BatchDialog(const CString& folder):folder_(folder){}
+protected:
+    BOOL OnInitDialog() override {
+        BOOL focus=CBatchDlg::OnInitDialog();
+        // Defaults before any actual batch or registry writes.
+        verified=IsDlgButtonChecked(IDC_CHECK_SUBDIRS)==BST_CHECKED &&
+            IsDlgButtonChecked(IDC_CHECK_JPEG_AUTO_REPAIR)==BST_UNCHECKED &&
+            IsDlgButtonChecked(IDC_CHECK_REPAIR_EXISTING)==BST_UNCHECKED &&
+            GetDlgItemInt(IDC_EDIT_WORKERS)==1 &&
+            GetDlgItemInt(IDC_EDIT_MIN_EXPORT_VALUE)==2048 &&
+            GetDlgItemInt(IDC_EDIT_EXPORT_LIMIT_MB)==200 &&
+            SendDlgItemMessage(IDC_COMBO_MIN_EXPORT_UNIT,CB_GETCURSEL)==0 &&
+            SendDlgItemMessage(IDC_COMBO_MAX_EXPORT_UNIT,CB_GETCURSEL)==2;
+        const int controlled[]={IDC_BTN_FORMATS,IDC_BTN_VIDEO_RANGE,IDC_CHECK_JPEG_AUTO_REPAIR,
+            IDC_EDIT_FORMATS,IDC_EDIT_EXPORT_LIMIT_MB,IDC_EDIT_MIN_EXPORT_VALUE,
+            IDC_COMBO_MIN_EXPORT_UNIT,IDC_COMBO_MAX_EXPORT_UNIT};
+        for(int id:controlled)verified=verified && GetDlgItem(id)->IsWindowEnabled();
+        verified=verified && CaptureVideoDialog(*this,folder_+L"\\batch.bmp");
+        SendDlgItemMessage(IDC_CHECK_REPAIR_EXISTING,BM_CLICK);
+        verified=verified && IsDlgButtonChecked(IDC_CHECK_REPAIR_EXISTING)==BST_CHECKED;
+        for(int id:controlled)verified=verified && !GetDlgItem(id)->IsWindowEnabled();
+        verified=verified && CaptureVideoDialog(*this,folder_+L"\\batch-repair.bmp");
+        SendDlgItemMessage(IDC_CHECK_REPAIR_EXISTING,BM_CLICK);
+        verified=verified && IsDlgButtonChecked(IDC_CHECK_REPAIR_EXISTING)==BST_UNCHECKED;
+        for(int id:controlled)verified=verified && GetDlgItem(id)->IsWindowEnabled();
+        PostMessage(WM_COMMAND,IDCANCEL);
+        return focus;
+    }
+};
 int VideoDialogSmoke(const CString& folder) {
+    if(P12Enabled()) {
+        P12BatchDialog batch(folder);
+        if(batch.DoModal()!=IDCANCEL || !batch.verified)return 116;
+    }
     NativeFormatDialog formats(folder+_T("\\formats.bmp"));
     if(formats.DoModal()!=IDOK || !formats.verified || formats.m_selection!=_T("JPG,DNG,H264"))return 111;
     const auto& config=*theApp.m_pAppConfig;
