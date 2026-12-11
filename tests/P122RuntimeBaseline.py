@@ -173,7 +173,85 @@ def erase(path):
 
 def batch_actions(h,proc,roots,source,out,report):
     header=(source/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
-    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',header,re.M)}
+    def control(parent,name):
+        cid=ids[name] if isinstance(name,str) else name
+        matches=[w for w in collect(enumchild,parent) if controlid(w)==cid]
+        assert len(matches)==1,(name,len(matches))
+        return matches[0]
+    def dialog(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def open_dialog(caption):
+        w=wait(lambda:dialog(caption),caption)
+        message(w,0)
+        return w
+    def click(parent,name):
+        w=control(parent,name)
+        assert enabled(w),(name,'disabled')
+        assert post(w,0x00F5,0,0),('BM_CLICK',name)
+    def cancel(parent,caption,owner):
+        click(parent,2)
+        wait(lambda:not dialog(caption) and enabled(owner),caption+' cancel')
+    def state(parent,name,m):
+        return message(control(parent,name),m)
+    def defaults(batch):
+        assert state(batch,'IDC_CHECK_SUBDIRS',0x00F0)==1
+        for name in ('IDC_CHECK_JPEG_AUTO_REPAIR','IDC_CHECK_REPAIR_EXISTING'):
+            assert state(batch,name,0x00F0)==0,name
+        for name,value in [('IDC_EDIT_WORKERS','1'),('IDC_EDIT_MIN_EXPORT_VALUE','2048'),('IDC_EDIT_EXPORT_LIMIT_MB','200'),('IDC_EDIT_FORMATS','*')]:
+            actual=child_text(control(batch,name))
+            assert actual==value,(name,actual,value)
+        assert state(batch,'IDC_COMBO_MIN_EXPORT_UNIT',0x0147)==0
+        assert state(batch,'IDC_COMBO_MAX_EXPORT_UNIT',0x0147)==2
+    cid=lookup(roots,'Batch Process...')
+    assert post(h,0x111,cid,0)
+    batch=open_dialog('Batch Processing')
+    assert not enabled(h)
+    defaults(batch)
+    report['states']['batch-default']=snapshot(batch,out,'batch-default')
+    report['actions'].append({'command':'Batch Process default controls','id':cid,'status':'PASS'})
+    click(batch,'IDC_BTN_FORMATS')
+    formats=open_dialog('Recovery Formats')
+    assert not enabled(batch)
+    assert state(formats,'IDC_FORMAT_ALL',0x00F0)==1
+    for name in ('IDC_LIST_FORMATS','IDC_LIST_RAW_FORMATS','IDC_LIST_VIDEO_FORMATS'):
+        assert state(formats,name,0x018B)>0,name
+    report['states']['batch-formats']=snapshot(formats,out,'batch-formats')
+    cancel(formats,'Recovery Formats',batch)
+    defaults(batch)
+    report['actions'].append({'command':'Recovery Formats open/cancel','status':'PASS'})
+    click(batch,'IDC_BTN_VIDEO_RANGE')
+    video=open_dialog('Video Export Range')
+    assert not enabled(batch)
+    for name,value in [('IDC_VIDEO_MIN_VALUE','2048'),('IDC_VIDEO_MAX_VALUE','20')]:
+        actual=child_text(control(video,name))
+        assert actual==value,(name,actual,value)
+    assert state(video,'IDC_VIDEO_MIN_UNIT',0x0147)==0
+    assert state(video,'IDC_VIDEO_MAX_UNIT',0x0147)==3
+    report['states']['batch-video-range']=snapshot(video,out,'batch-video-range')
+    cancel(video,'Video Export Range',batch)
+    report['actions'].append({'command':'Video Export Range open/cancel','status':'PASS'})
+    controlled=('IDC_BTN_FORMATS','IDC_BTN_VIDEO_RANGE','IDC_CHECK_JPEG_AUTO_REPAIR',
+                'IDC_EDIT_FORMATS','IDC_EDIT_EXPORT_LIMIT_MB','IDC_EDIT_MIN_EXPORT_VALUE',
+                'IDC_COMBO_MIN_EXPORT_UNIT','IDC_COMBO_MAX_EXPORT_UNIT')
+    assert all(enabled(control(batch,name)) for name in controlled)
+    click(batch,'IDC_CHECK_REPAIR_EXISTING')
+    wait(lambda:state(batch,'IDC_CHECK_REPAIR_EXISTING',0x00F0)==1,'repair checked')
+    wait(lambda:all(not enabled(control(batch,name)) for name in controlled),'repair disabled controls')
+    report['states']['batch-repair']=snapshot(batch,out,'batch-repair')
+    click(batch,'IDC_CHECK_REPAIR_EXISTING')
+    wait(lambda:state(batch,'IDC_CHECK_REPAIR_EXISTING',0x00F0)==0,'repair unchecked')
+    wait(lambda:all(enabled(control(batch,name)) for name in controlled),'repair restored controls')
+    defaults(batch)
+    report['actions'].append({'command':'Standalone repair toggle/restore','status':'PASS'})
+    cancel(batch,'Batch Processing',h)
+    assert post(h,0x111,cid,0)
+    batch=open_dialog('Batch Processing')
+    defaults(batch)
+    cancel(batch,'Batch Processing',h)
+    report['actions'].append({'command':'Batch cancel/reopen/cancel (no scan)','status':'PASS'})
+
+def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--exe',type=Path,required=True);p.add_argument('--source',type=Path,required=True)
     p.add_argument('--arch',choices=EXPECTED,required=True);p.add_argument('--out',type=Path,required=True)

@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.2.2b3 actual batch dialog command routing
+name: 1.8.6.9 P1.2.2b3a runtime test source integrity
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -8,7 +8,34 @@ permissions:
   contents: read
   actions: read
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Compile and verify runtime test structure before Windows jobs
+        run: |
+          python -m py_compile tests/P122RuntimeBaseline.py tests/P122CommandBaseline.py tests/P121UiResourceBaseline.py
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          path = Path('tests/P122RuntimeBaseline.py')
+          tree = ast.parse(path.read_text(encoding='utf-8'))
+          funcs = {n.name:n for n in tree.body if isinstance(n,ast.FunctionDef)}
+          assert {'main','batch_actions','seed_database','child_text','capture'} <= funcs.keys()
+          batch = funcs['batch_actions']
+          labels = {n.value for n in ast.walk(batch) if isinstance(n,ast.Constant) and isinstance(n.value,str)}
+          assert {'Batch Process default controls','Recovery Formats open/cancel','Video Export Range open/cancel','Standalone repair toggle/restore','Batch cancel/reopen/cancel (no scan)'} <= labels
+          assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='batch_actions' for n in ast.walk(funcs['main']))
+          print('Runtime test syntax and required Batch action structure PASS')
+          PY
   native_gui:
+    needs: preflight
     strategy:
       fail-fast: false
       matrix:
@@ -58,7 +85,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p122b3-runtime-${{ matrix.arch }}
+          name: p122b3a-runtime-${{ matrix.arch }}
           path: |
             _runtime_report/*.json
             _runtime_report/*.png
