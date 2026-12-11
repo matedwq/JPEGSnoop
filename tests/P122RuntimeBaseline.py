@@ -469,6 +469,7 @@ def file_actions(h,proc,work,out,report,mode):
     image.putdata([((x*3)%256,(y*5)%256,((x+y)*2)%256) for y in range(48) for x in range(64)])
     image.save(source,format='JPEG',quality=90,subsampling=0,progressive=False)
     original=hashlib.sha256(source.read_bytes()).hexdigest()
+    assert original=='19bcaa9c56b61f56caff21f19bb216e3bb0bf09db2459e8449968353f917461b','frozen JPEG fixture mismatch'
     expected=('JPEGsnoop 1.8.6.8',source.name,'Marker: SOI','Marker: SOF0','Marker: EOI','Image Size = 64 x 48')
     report['file_fixture']={'name':source.name,'width':64,'height':48,'sha256_before':original}
     def dialog(caption):
@@ -558,11 +559,107 @@ def file_actions(h,proc,work,out,report,mode):
     assert not missing,('missing JPEG log evidence',missing)
     assert hashlib.sha256(source.read_bytes()).hexdigest()==original,'source changed'
     report['file_fixture']['saved_text_matches_view_normalized']=(log.replace('\r\n','\n')==analysis.replace('\r\n','\n'))
+    # b5d produced identical raw TXT on three independent lanes.
+    if str(source).lower()==r'd:\a\jpegsnoop\jpegsnoop\_runtime_report\isolated\p122-fixture.jpg':
+        # Exact path spelling is part of the report bytes; only assert for the
+        # exact reference path, not a different checkout root/case.
+        if str(source)==r'D:\a\JPEGSnoop\JPEGSnoop\_runtime_report\isolated\p122-fixture.jpg':
+            assert len(raw)==16638 and hashlib.sha256(raw).hexdigest()=='616a69020138ebea5b037561cdc08631c8966b5ed592336a2cbb63b4eeb3bb76','frozen file log mismatch'
+            report['file_fixture']['frozen_log_hash']='PASS'
+        else:report['file_fixture']['frozen_log_hash']='NOT_COMPARABLE_PATH'
+    else:report['file_fixture']['frozen_log_hash']='NOT_COMPARABLE_PATH'
     print('Verified file log '+json.dumps({'input_sha256':original,'log_sha256':hashlib.sha256(raw).hexdigest(),'log_bytes':len(raw),'evidence':list(expected)}),flush=True)
     report['file_fixture'].update({'sha256_after':hashlib.sha256(source.read_bytes()).hexdigest(),
                             'log_bytes':len(raw),'log_sha256':hashlib.sha256(raw).hexdigest(),
                             'required_log_evidence':list(expected)})
     report['actions'].append({'command':'Ctrl+S save verified analysis log' if mode=='keyboard' else 'WM_COMMAND save verified analysis log','status':'PASS'})
+
+def preview_actions(h,work,out,report):
+    """Qualify loaded-document View commands using real MFC menu update routing."""
+    channels=('RGB\tAlt+1','YCC\tAlt+2','R\tAlt+3','G\tAlt+4','B\tAlt+5',
+              'Y (grayscale)\tAlt+6','Cb\tAlt+7','Cr\tAlt+8')
+    zooms=('12.5 %','25 %','50 %','100 %','150 %','200 %','300 %','400 %','800 %')
+    grid='MCU Grid\tCtrl+G'
+    def popup(*labels):
+        m=menu(h)
+        for label in labels:
+            rows=menurows(m)
+            indices=[i for i,r in enumerate(rows) if r['text']==label and 'children' in r]
+            assert len(indices)==1,(label,indices)
+            i=indices[0]
+            m=submenu(m,i)
+            assert m,(label,'submenu unavailable')
+            message(h,0x117,m,i) # WM_INITMENUPOPUP, not a synthetic checkmark
+        return menurows(m)
+    def entries(group,labels):
+        rows=popup('&View',group)
+        result=[]
+        for label in labels:
+            matches=[r for r in rows if r['text']==label and r['id'] is not None]
+            assert len(matches)==1,(group,label,matches)
+            row=matches[0]
+            assert not row['state']&3,(group,label,'disabled')
+            result.append(row)
+        return result
+    def selected(group,labels):
+        rows=entries(group,labels)
+        checked=[r['text'] for r in rows if r['state']&8]
+        assert len(checked)==1,(group,'expected exactly one checked item',checked)
+        return checked[0]
+    def invoke(group,label):
+        row=entries(group,(label,))[0]
+        assert enabled(h)
+        message(h,0x111,row['id'])
+        message(h,0)
+        return row['id']
+    def capture_state(name):
+        report['states'][name]=snapshot(h,out,name)
+    def select(group,labels,label,name):
+        cid=invoke(group,label)
+        actual=selected(group,labels)
+        assert actual==label,(group,label,actual)
+        capture_state(name)
+        report['actions'].append({'command':group+' '+label,'id':cid,'status':'PASS'})
+        print('Preview selection '+json.dumps({'group':group,'selected':actual,'id':cid},ensure_ascii=True),flush=True)
+    # Source: CimgDecode initializes RGB, 12.5%, grid off. Record current
+    # post-open zoom separately because loading may select another zoom.
+    initial_channel=selected('Image Chan',channels)
+    initial_zoom=selected('Image Zoom',zooms)
+    initial_grid=bool(entries('Overlays',(grid,))[0]['state']&8)
+    assert initial_channel==channels[0],('initial channel',initial_channel)
+    assert not initial_grid,('initial MCU grid',initial_grid)
+    report['preview_initial']={'channel':initial_channel,'zoom':initial_zoom,'grid':initial_grid}
+    # Use 100% while exercising all channel commands, so the image is visible.
+    select('Image Zoom',zooms,'100 %','preview-zoom-100-setup')
+    for i,label in enumerate(channels):
+        select('Image Chan',channels,label,'preview-channel-'+str(i+1))
+    select('Image Chan',channels,initial_channel,'preview-channel-restored')
+    for i,label in enumerate(zooms):
+        select('Image Zoom',zooms,label,'preview-zoom-'+str(i+1))
+    select('Image Zoom',zooms,'100 %','preview-zoom-relative-setup')
+    for label,want,name in [('Zoom In\tCtrl++','150 %','preview-zoom-in'),
+                            ('Zoom Out\tCtrl+-','100 %','preview-zoom-out')]:
+        cid=invoke('Image Zoom',label)
+        assert selected('Image Zoom',zooms)==want,(label,want)
+        capture_state(name)
+        report['actions'].append({'command':label,'id':cid,'status':'PASS'})
+    for want,name in [(True,'preview-grid-on'),(False,'preview-grid-off')]:
+        cid=invoke('Overlays',grid)
+        actual=bool(entries('Overlays',(grid,))[0]['state']&8)
+        assert actual==want,('MCU Grid',actual,want)
+        capture_state(name)
+        report['actions'].append({'command':'MCU Grid '+('on' if want else 'off'),'id':cid,'status':'PASS'})
+    select('Image Zoom',zooms,initial_zoom,'preview-zoom-restored')
+    final={'channel':selected('Image Chan',channels),'zoom':selected('Image Zoom',zooms),
+           'grid':bool(entries('Overlays',(grid,))[0]['state']&8)}
+    assert final==report['preview_initial'],('preview restore',final,report['preview_initial'])
+    source=work/'p122-fixture.jpg'
+    digest=hashlib.sha256(source.read_bytes()).hexdigest()
+    assert digest==report['file_fixture']['sha256_before'],'source changed during preview'
+    report['preview_final']=final
+    report['file_fixture']['sha256_after_preview']=digest
+    report['actions'].append({'command':'Preview restore and source immutability','status':'PASS'})
+    print('Preview restore PASS '+json.dumps(final,ensure_ascii=True),flush=True)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -646,6 +743,7 @@ def main():
         report['actions'].append({'command':'About','id':aboutid,'status':'PASS'})
         batch_actions(h,proc,roots,a.source,a.out,report)
         file_actions(h,proc,work,a.out,report,a.mode)
+        preview_actions(h,work,a.out,report)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
