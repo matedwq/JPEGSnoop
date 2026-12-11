@@ -1,4 +1,4 @@
-"""P1.2a7a: paired repair timing with same-binary controls, longer non-sparse workload."""
+"""P1.2a7b: balanced performance gates for every historical JPEG mode."""
 import argparse
 import json
 import math
@@ -16,6 +16,9 @@ import WindowsNativeBatchRegression as native
 VERSIONS=('1.8.6.6','1.8.6.8')
 BLOCKS=8
 LIMIT=768*1024*1024
+MODES=((False,1),(False,4),(False,16),(True,4))
+CASES=tuple((f'repair{int(repair)}-w{workers}-{size}-input',repair,workers,size)
+            for repair,workers in MODES for size in (24,96))
 
 
 def plan(index):
@@ -71,7 +74,8 @@ def preflight():
     assert analyze(make(1,1.02,True))['status']=='REVIEW_CONTROL_BIAS'
     r=analyze(make(1,1.1,True))
     assert not r['control_gate_pass'] and not r['slowdown_gate_pass']
-    print('Balanced timing control oracle PASS (slowdown and noisy-control negatives)')
+    assert len(CASES)==8 and len({x[0] for x in CASES})==8
+    print('Balanced timing control oracle PASS (all modes, slowdown and noisy-control negatives)')
 
 
 def fixture(root):
@@ -100,10 +104,11 @@ def main():
     result={'status':'RUNNING','architecture':a.arch,'host':platform.platform(),
             'harnesses':{v:sha(exe.read_bytes()) for v,exe in tools.items()},'cases':{}}
     def save():a.report.write_text(json.dumps(result,indent=2),encoding='utf-8')
-    for label,source,expected in (('24-input',short,se),('96-input',long,le)):
+    for label,repair,workers,size in CASES:
+        source,expected=(short,se) if size==24 else (long,le)
         before=input_manifest(source)
         case={'inputs':before,'input_bytes':sum(r['bytes'] for r in before.values()),
-              'status':'RUNNING','blocks':[],'warmup':[]}
+              'repair':repair,'workers':workers,'status':'RUNNING','blocks':[],'warmup':[]}
         result['cases'][label]=case;save()
         for block in range(-1,BLOCKS):
             rows=[]
@@ -112,9 +117,9 @@ def main():
                 metrics={}
                 start=time.perf_counter()
                 out,logs,status=native.invoke(tools[version],source,dest,formats='JPG',
-                    workers=4,auto_repair=True,timeout=300,memory_metrics=metrics,private_limit=LIMIT)
+                    workers=workers,auto_repair=repair,timeout=300,memory_metrics=metrics,private_limit=LIMIT)
                 seconds=time.perf_counter()-start
-                assert f'Batch workers: requested 4, started 4, input files {len(expected)}' in status
+                assert f'Batch workers: requested {workers}, started {workers}, input files {len(expected)}' in status
                 files=photo_outputs(out,expected)
                 if 'files' not in case:case['files']=files
                 assert case['files']==files and input_manifest(source)==before
@@ -131,6 +136,7 @@ def main():
         case.update(analyze(case['blocks']))
         save()
         print('Historical timing control summary '+json.dumps({'case':label,**{k:v for k,v in case.items() if k not in ('inputs','files','blocks','warmup')}},ensure_ascii=True),flush=True)
+    assert set(result['cases'])=={label for label,_,_,_ in CASES}
     result['status']='PASS' if all(x['status']=='PASS' for x in result['cases'].values()) else 'REVIEW'
     save()
     assert result['status']=='PASS',[(k,v['status']) for k,v in result['cases'].items()]
@@ -140,7 +146,7 @@ def cross(root,report):
     a,b=(json.loads((root/arch/'timing-control.json').read_text(encoding='utf-8-sig')) for arch in ('x64','ARM64'))
     assert (a['architecture'],b['architecture'])==('x64','ARM64')
     checks={}
-    for label in ('24-input','96-input'):
+    for label,_,_,_ in CASES:
         for field in ('inputs','files'):
             x,y=a['cases'].get(label,{}),b['cases'].get(label,{})
             checks[label+'-'+field]=difference(x[field],y[field]) if field in x and field in y else {'status':'BLOCKED'}

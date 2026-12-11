@@ -352,11 +352,16 @@ def main():
                     print('Historical perf',case,version,repeat,round(elapsed,4),metrics['peak_private_bytes'],flush=True)
                     shutil.rmtree(dest)
             run.update(performance_metrics(run['samples']))
-            if run['status']!='PASS':failed.append(case)
+            # Short samples remain explicit diagnostic REVIEWs. The full
+            # balanced same-binary controlled matrix is the timing gate.
+            # Functional exceptions and video failures remain hard failures.
+            if run['status'] not in ('PASS','REVIEW'):failed.append(case)
         except Exception as exc:
             run['status']='FAIL';run['error']=repr(exc);run['traceback']=traceback.format_exc();failed.append(case)
         save()
         print('Historical perf summary',case,run['status'],json.dumps({k:run.get(k) for k in ('median_seconds','candidate_over_reference','median_paired_ratio','error')}),flush=True)
+    result['short_timing_reviews']=[k for k,r in result['performance'].items() if r['status']=='REVIEW']
+    result['short_timing_scope']='diagnostic only; mandatory balanced timing gate in P12HistoricalTimingControl.py'
     result['status']='FAIL' if failed else 'PASS';result['failures']=failed
     save()
     print('Historical video/performance summary '+json.dumps({'status':result['status'],'failures':failed,
