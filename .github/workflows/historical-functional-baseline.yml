@@ -1,8 +1,8 @@
-name: 1.8.6.9 P1.2a3 extended JPEG corpus and cross architecture
+name: 1.8.6.9 P1.2a4 extended media and sparse 64-bit JPEG
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
-    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py', 'tests/P12HistoricalExtended.py']
+    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py', 'tests/P12HistoricalExtended.py', 'tests/P12HistoricalMedia.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -62,6 +62,11 @@ jobs:
               assert decode_rgb(full)['status']=='DECODED'
               assert decode_rgb(b'not JPEG')['status']=='NOT_FULLY_DECODED'
           print('Extended JPEG corpus and exact offset fixtures PASS')
+          from P12HistoricalMedia import samples,media_truth
+          groups=samples()
+          assert sum(len(items) for _,items in groups.values())==21
+          assert sum(len(rows) for _,items in groups.values() for rows in media_truth(items).values())==22
+          print('Historical media fixtures PASS')
           PY
   historical:
     needs: preflight
@@ -174,10 +179,16 @@ jobs:
         run: |
           python tests/P12HistoricalExtended.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --root _historical_extended --report _historical_report/extended.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Extended historical JPEG differences require review' }
+      - name: Compare extended media and large sparse JPEG
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python tests/P12HistoricalMedia.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --root _historical_media --report _historical_report/media.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Historical media differences require review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a3-historical-${{ matrix.arch }}
+          name: p12a4-historical-${{ matrix.arch }}
           path: _historical_report/
           if-no-files-found: warn
   cross_arch:
@@ -194,16 +205,18 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p12a3-historical-x64
+          name: p12a4-historical-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p12a3-historical-ARM64
+          name: p12a4-historical-ARM64
           path: _cross/ARM64
       - run: python tests/P12HistoricalExtended.py --cross-arch _cross _cross_report/comparison.json
+      - if: ${{ !cancelled() }}
+        run: python tests/P12HistoricalMedia.py --cross-arch _cross _cross_report/media-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a3-cross-architecture
+          name: p12a4-cross-architecture
           path: _cross_report/
           if-no-files-found: warn
