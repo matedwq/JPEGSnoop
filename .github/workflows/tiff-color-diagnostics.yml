@@ -1,0 +1,47 @@
+name: 1.8.6.9 P1.2.3c2 archived TIFF color diagnostics
+on:
+  push:
+    branches: ['P1.2.1_UI_Resource_Baseline']
+    paths: ['.github/workflows/tiff-color-diagnostics.yml', 'tests/P123TiffColorDiagnostics.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  archived_color:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --disable-pip-version-check Pillow==11.3.0
+      - run: python -m py_compile tests/P123TiffColorDiagnostics.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: p123c1-command-x64
+          path: _archived/command-x64
+          run-id: 48736426877
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: p123c1-keyboard-x64
+          path: _archived/keyboard-x64
+          run-id: 48736426877
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: p123c1-command-ARM64
+          path: _archived/command-ARM64
+          run-id: 48736426877
+          github-token: ${{ github.token }}
+      - run: python tests/P123TiffColorDiagnostics.py --inputs _archived --out _tiff_color
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p123c2-tiff-color-diagnostics
+          path: _tiff_color/
+          if-no-files-found: warn
