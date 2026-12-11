@@ -2624,6 +2624,23 @@ def actual_dqt_search_actions(h,proc,work,out,report):
         print('DQT search final evidence '+json.dumps(state),flush=True)
         assert source.read_bytes()==before_source and db.read_bytes()==before_db
 
+def overlay_modal_ready(find_modal, inventory, report_ready, previous):
+    """Read the new report first, then acquire a stable, complete modal."""
+    if not report_ready():
+        return None
+    candidate=find_modal()
+    if not candidate:
+        return None
+    token=inventory(candidate)
+    if token is None or token==previous:
+        return None
+    # The report read can pump the GUI message loop. Never retain an HWND
+    # obtained before that read, or accept a half-created/destroyed dialog.
+    if find_modal()!=candidate or inventory(candidate)!=token:
+        return None
+    return candidate
+
+
 def actual_file_overlay_actions(h,proc,work,out,report,source_root):
     """Qualify reversible in-memory overlay of the JFIF minor-version byte."""
     source=work/'p122-fixture.jpg'
@@ -2748,17 +2765,52 @@ def actual_file_overlay_actions(h,proc,work,out,report,source_root):
         w=open_dialog()
         configure(w,2)
         shot(w,'apply-configured')
+        # The old dialog is destroyed by OnOK and a new one is created
+        # after Reprocess. Identify the complete visible control set, not
+        # just the dialog HWND; no field values are waived by readiness.
+        required=(('IDC_OVREN','Button'),('IDC_OVRPOS','Edit'),
+                  ('IDC_OVRLEN','Edit'),('IDC_OVRNEW','Edit'),
+                  ('IDC_OVR_LOAD','Button'),('IDC_OVRCUR','Static'),
+                  ('IDC_OVRCURBIN','Static'),('IDC_APPLY','Button'),
+                  (1,'Button'),(2,'Button'))
+        transition={'attempts':0,'missing_controls':0,'report_not_ready':0,
+                    'previous':None,'reopened':None}
+        state['apply_transition']=transition
+        def inventory(candidate):
+            if not iswindow(candidate) or not visible(candidate):
+                return None
+            children=[e for e in collect(enumchild,candidate)
+                      if iswindow(e) and visible(e)]
+            token=[candidate]
+            for name,kind in required:
+                cid=ids[name] if isinstance(name,str) else name
+                rows=[e for e in children if controlid(e)==cid and
+                      txt(klass,e).lower()==kind.lower()]
+                assert len(rows)<=1,('duplicate overlay control',name,kind,len(rows))
+                if not rows:
+                    transition['missing_controls']+=1
+                    return None
+                token.append(rows[0])
+            return tuple(token)
+        previous=inventory(w)
+        assert previous is not None
+        transition['previous']=previous
         click(w,'IDC_APPLY')
-        # Apply closes and reopens the modal in the original handler.
-        # Check the newly created state AND changed report, not HWND
-        # inequality alone (Windows can recycle a handle).
-        def applied():
-            assert proc.poll() is None
-            candidate=modal()
-            if not candidate:return None
-            message(candidate,0)
+        def report_ready():
+            assert proc.poll() is None and iswindow(h)
+            message(h,0)
             current=full_analysis_text(h,allow_missing=True)
-            return candidate if current and '  version    = [1.2]' in current else None
+            ready=bool(current and '  version    = [1.2]' in current)
+            if not ready:transition['report_not_ready']+=1
+            return ready
+        def applied():
+            transition['attempts']+=1
+            candidate=overlay_modal_ready(modal,inventory,report_ready,previous)
+            if candidate:
+                transition['reopened']=inventory(candidate)
+                if transition['reopened'] is None:
+                    return None
+            return candidate
         w=wait(applied,'overlay Apply reopens after reprocess',30)
         assert not enabled(h)
         original_hex=verify_current(w,2)

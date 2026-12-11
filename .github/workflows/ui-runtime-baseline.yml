@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.2.3e actual reversible file overlay
+name: 1.8.6.9 P1.2.3e1 overlay modal transition readiness
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -99,6 +99,31 @@ jobs:
           children[:]=[1]
           assert mock['full_analysis_text'](1,allow_missing=True)=='exact report'
           print('Analysis readiness policy fixtures PASS')
+          # Mock the actual Apply acquisition helper; this is not GUI proof.
+          ns={}
+          exec(compile(ast.Module(body=[funcs['overlay_modal_ready']],type_ignores=[]),str(path),'exec'),ns)
+          acquire=ns['overlay_modal_ready']
+          old=(10,11,12)
+          new=(20,21,22)
+          assert acquire(lambda:20,lambda w:new,lambda:False,old) is None
+          assert acquire(lambda:10,lambda w:old,lambda:True,old) is None
+          assert acquire(lambda:20,lambda w:None,lambda:True,old) is None
+          changing=iter((20,30))
+          assert acquire(lambda:next(changing),lambda w:new,lambda:True,old) is None
+          changing=iter((new,None))
+          assert acquire(lambda:20,lambda w:next(changing),lambda:True,old) is None
+          assert acquire(lambda:20,lambda w:new,lambda:True,old)==20
+          # Recycled top-level HWND is allowed with new verified children.
+          assert acquire(lambda:10,lambda w:(10,21,22),lambda:True,old)==10
+          sequence=[]
+          def report_first():
+              sequence.append('report')
+              return True
+          def find_after_report():
+              assert sequence and sequence[0]=='report'
+              return 20
+          assert acquire(find_after_report,lambda w:new,report_first,old)==20
+          print('Overlay modal transition readiness fixtures PASS')
           print('Runtime syntax, required actions and exact text evidence fixtures PASS')
           PY
   native_gui:
@@ -168,7 +193,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p123e-${{ matrix.mode }}-${{ matrix.arch }}
+          name: p123e1-${{ matrix.mode }}-${{ matrix.arch }}
           path: |
             _runtime_report/*.json
             _runtime_report/*.png
