@@ -1425,15 +1425,163 @@ def active_stop_actions(h,proc,work,out,report,source_root):
               if k not in ('input_manifest','input_manifest_after','logs','exports','completed_names')}),flush=True)
         assert state['input_manifest_after']==original,'stop test input modified'
 
+def standalone_repair_actions(h,proc,work,out,report,source_root):
+    # Same real baseline JPEG damage cases as JpegRepairRealSmoke.py.
+    from JpegRepairRealSmoke import remove_dht
+    root=work/'batch-repair'
+    inp=root/'input';logs=root/'logs';exports=root/'recovered'
+    for p in (inp,logs,exports):p.mkdir(parents=True)
+    reference=root/'reference.jpg'
+    photo=Image.new('RGB',(93,71))
+    pixels=photo.load()
+    for y in range(71):
+        for x in range(93):
+            pixels[x,y]=((x*3+y*2)%256,(x*11+y*5)%256,(x+19*y)%256)
+    photo.save(reference,'JPEG',quality=91,subsampling=0,progressive=False)
+    original=reference.read_bytes()
+    assert original.endswith(b'\xff\xd9')
+    with Image.open(reference) as im:expected=im.convert('RGB').tobytes()
+    cases={'valid.jpg':original,'missing_eoi.jpg':original[:-2],
+           'missing_dht.jpg':remove_dht(original),'missing_both.jpg':remove_dht(original)[:-2]}
+    for name,raw in cases.items():(inp/name).write_bytes(raw)
+    def manifest(folder):
+        return {p.relative_to(folder).as_posix():{'bytes':p.stat().st_size,
+                'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+                for p in sorted(folder.rglob('*')) if p.is_file()}
+    before=manifest(inp)
+    state={'status':'RUNNING','inputs':before,'reference_sha256':hashlib.sha256(original).hexdigest(),
+           'reference_pixel_sha256':hashlib.sha256(expected).hexdigest(),'runs':[]}
+    report['standalone_repair']=state
+    header=(source_root/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',header,re.M)}
+    def control(w,name,kind):
+        cid=ids[name] if isinstance(name,str) else name
+        matches=[e for e in collect(enumchild,w) if visible(e) and controlid(e)==cid
+                 and txt(klass,e).lower()==kind.lower()]
+        assert len(matches)==1,(name,kind,len(matches))
+        return matches[0]
+    def modal(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and
+                     txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def record(label,**extra):
+        report['actions'].append({'command':label,'status':'PASS',**extra})
+        print('Standalone repair '+json.dumps({'command':label,**extra}),flush=True)
+    def open_batch():
+        assert enabled(h)
+        assert post(h,0x111,lookup(menurows(menu(h)),'Batch Process...'),0)
+        w=wait(lambda:modal('Batch Processing'),'repair Batch dialog')
+        message(w,0);assert not enabled(h)
+        return w
+    def set_edit(w,name,value):
+        e=control(w,name,'Edit');assert enabled(e)
+        buf=C.create_unicode_buffer(str(value))
+        assert message(e,0x000C,0,C.addressof(buf))
+        assert child_text(e)==str(value)
+    def run(number):
+        w=open_batch()
+        assert message(control(w,'IDC_CHECK_REPAIR_EXISTING','Button'),0x00F0)==0
+        assert message(control(w,'IDC_CHECK_JPEG_AUTO_REPAIR','Button'),0x00F0)==0
+        assert child_text(control(w,'IDC_EDIT_WORKERS','Edit'))=='1'
+        for name,path in [('IDC_EDIT_DIR_SRC',inp),('IDC_EDIT_DIR_DST',logs),('IDC_EDIT_DIR_EXTRACT',exports)]:
+            set_edit(w,name,path)
+        check=control(w,'IDC_CHECK_REPAIR_EXISTING','Button')
+        assert post(check,0x00F5,0,0)
+        wait(lambda:message(check,0x00F0)==1,'standalone repair checked')
+        assert not enabled(control(w,'IDC_CHECK_JPEG_AUTO_REPAIR','Button'))
+        assert not enabled(control(w,'IDC_EDIT_FORMATS','Edit'))
+        assert not enabled(control(w,'IDC_EDIT_MIN_EXPORT_VALUE','Edit'))
+        prefix='batch-repair-'+str(number)
+        report['states'][prefix+'-configured']=snapshot(w,out,prefix+'-configured')
+        previous_title=txt(title,h)
+        assert post(control(w,1,'Button'),0x00F5,0,0)
+        wait(lambda:not modal('Batch Processing'),'repair setup closed',30)
+        def finished():
+            assert proc.poll() is None
+            w=modal('JPEGsnoop')
+            if not w:return None
+            texts=[child_text(e) for e in collect(enumchild,w) if visible(e) and txt(klass,e)=='Static']
+            assert 'Batch processing failed. Check the log.' not in texts
+            return w if 'Batch Processing Complete!' in texts else None
+        done=wait(finished,'standalone repair completion',120)
+        text=full_analysis_text(h)
+        write_analysis_evidence(out/(prefix+'-analysis.txt'),text)
+        assert 'Batch workers: requested 1, started 1, input files 4' in text
+        assert 'files 4, modern JPEG 0, legacy JPEG 0, repaired 3' in text
+        assert 'Batch processing complete' in text
+        assert 'Batch processing failed:' not in text and 'Batch processing stopped:' not in text
+        report['states'][prefix+'-complete']=snapshot(done,out,prefix+'-complete')
+        button=control(done,2,'Button')
+        assert child_text(button)=='OK' and enabled(button)
+        assert post(button,0x00F5,0,0)
+        wait(lambda:not iswindow(done) and enabled(h),'repair completion dismissed')
+        assert txt(title,h)==previous_title
+        message(h,0)
+        state['runs'].append({'number':number,'outputs':manifest(exports),'logs':manifest(logs)})
+        return state['runs'][-1]['outputs']
+    def verify_new(rows,number):
+        assert len(rows)==3,('expected three repaired copies',rows)
+        found={}
+        suffixes={'missing_eoi.jpg':'eoi','missing_dht.jpg':'dht','missing_both.jpg':'dht_eoi'}
+        for name,row in rows.items():
+            assert name.startswith('JPG_RECOVERED/') and name.endswith('.jpg')
+            assert '.unverified' not in name
+            matches=[src for src in suffixes if '_'+src+'.recovered.export.'+suffixes[src] in name]
+            assert len(matches)==1,(name,matches)
+            src=matches[0];assert src not in found
+            raw=(exports/name).read_bytes()
+            assert raw.startswith(b'\xff\xd8') and raw.endswith(b'\xff\xd9')
+            if src=='missing_eoi.jpg':assert raw==original,'EOI-only repair must restore exact bytes'
+            with Image.open(exports/name) as im:
+                assert im.size==(93,71)
+                assert im.convert('RGB').tobytes()==expected,('repaired pixels differ',src)
+            (out/('batch-repair-'+str(number)+'-'+src)).write_bytes(raw)
+            found[src]=row
+        assert set(found)==set(suffixes)
+        return found
+    try:
+        first=run(1)
+        record('Standalone repair completes with three verified repairs')
+        first_payloads=verify_new(first,1)
+        record('Standalone repair EOI DHT and combined pixel equality')
+        assert manifest(logs)=={},'standalone repair must not create decoder logs'
+        assert manifest(inp)==before
+        record('Standalone repair valid JPEG unchanged and no extra reports')
+        second=run(2)
+        assert len(second)==6 and all(second.get(k)==v for k,v in first.items())
+        new={k:v for k,v in second.items() if k not in first}
+        assert verify_new(new,2)==first_payloads
+        record('Standalone repair second run preserves prior outputs')
+        assert manifest(logs)=={} and manifest(inp)==before
+        assert reference.read_bytes()==original
+        assert hashlib.sha256((work/'p122-fixture.jpg').read_bytes()).hexdigest()==report['file_fixture']['sha256_before']
+        record('Standalone repair source integrity')
+        w=open_batch()
+        for name,path in [('IDC_EDIT_DIR_SRC',inp),('IDC_EDIT_DIR_DST',logs),('IDC_EDIT_DIR_EXTRACT',exports)]:
+            assert child_text(control(w,name,'Edit'))==str(path)
+        assert message(control(w,'IDC_CHECK_REPAIR_EXISTING','Button'),0x00F0)==0
+        assert post(control(w,2,'Button'),0x00F5,0,0)
+        wait(lambda:not modal('Batch Processing') and enabled(h),'repair reopen cancel')
+        record('Standalone repair paths reopen and mode resets')
+        state['status']='PASS'
+    except Exception as exc:
+        state['status']='FAIL';state['error']=repr(exc)
+        raise
+    finally:
+        state['inputs_after']=manifest(inp)
+        state['outputs']=manifest(exports);state['logs']=manifest(logs)
+        (out/'batch-repair-inventory.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
+        print('Standalone repair final evidence '+json.dumps(state),flush=True)
+        assert state['inputs_after']==before,'repair modified input'
+
 def verify_batch_registry(report,work):
-    base=work/'batch-stop'
+    base=work/'batch-repair'
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
-        assert winreg.QueryValueEx(key,'BatchWorkersV2')==(1,winreg.REG_DWORD),'stop worker setting not persisted'
+        assert winreg.QueryValueEx(key,'BatchWorkersV2')==(1,winreg.REG_DWORD),'repair worker setting not persisted'
         for name,folder in [('BatchLastInput','input'),('BatchLastOutput','logs'),('BatchExtractOutput','recovered')]:
             value,kind=winreg.QueryValueEx(key,name)
             assert kind==winreg.REG_SZ and Path(value)==base/folder,(name,value,kind)
-    report['actions'].append({'command':'Real batch paths and stopped-run worker count persisted after exit','status':'PASS'})
-    print('Real batch paths and stopped-run worker count persisted after exit PASS',flush=True)
+    report['actions'].append({'command':'Real batch paths and standalone repair worker count persisted after exit','status':'PASS'})
+    print('Real batch paths and standalone repair worker count persisted after exit PASS',flush=True)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -1524,6 +1672,7 @@ def main():
         parallel_batch_actions(h,proc,work,a.out,report,a.source)
         stress_batch_actions(h,proc,work,a.out,report,a.source)
         active_stop_actions(h,proc,work,a.out,report,a.source)
+        standalone_repair_actions(h,proc,work,a.out,report,a.source)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
