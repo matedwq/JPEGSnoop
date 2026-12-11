@@ -1,8 +1,8 @@
-name: 1.8.6.9 P1.2a4a media frame oracle qualification
+name: 1.8.6.9 P1.2a5 historical video and performance baseline
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
-    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py', 'tests/P12HistoricalExtended.py', 'tests/P12HistoricalMedia.py']
+    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py', 'tests/P12HistoricalExtended.py', 'tests/P12HistoricalMedia.py', 'tests/P12HistoricalVideoPerformance.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -69,6 +69,9 @@ jobs:
           print('Historical media fixtures PASS')
           with tempfile.TemporaryDirectory() as tmp:
               preflight_media(Path(tmp).resolve())
+          from P12HistoricalVideoPerformance import preflight
+          with tempfile.TemporaryDirectory() as tmp:
+              preflight(Path(tmp).resolve())
           PY
   historical:
     needs: preflight
@@ -187,10 +190,16 @@ jobs:
         run: |
           python tests/P12HistoricalMedia.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --root _historical_media --report _historical_report/media.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Historical media differences require review' }
+      - name: Compare video extraction and paired JPEG performance
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python tests/P12HistoricalVideoPerformance.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --reference-source _historical --root _historical_video_perf --report _historical_report/video-performance.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Historical video or performance qualification requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a4a-historical-${{ matrix.arch }}
+          name: p12a5-historical-${{ matrix.arch }}
           path: _historical_report/
           if-no-files-found: warn
   cross_arch:
@@ -207,18 +216,20 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p12a4a-historical-x64
+          name: p12a5-historical-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p12a4a-historical-ARM64
+          name: p12a5-historical-ARM64
           path: _cross/ARM64
       - run: python tests/P12HistoricalExtended.py --cross-arch _cross _cross_report/comparison.json
       - if: ${{ !cancelled() }}
         run: python tests/P12HistoricalMedia.py --cross-arch _cross _cross_report/media-comparison.json
+      - if: ${{ !cancelled() }}
+        run: python tests/P12HistoricalVideoPerformance.py --cross-arch _cross _cross_report/video-performance-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a4a-cross-architecture
+          name: p12a5-cross-architecture
           path: _cross_report/
           if-no-files-found: warn
