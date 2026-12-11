@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.3a2 actual MSVC REF ICF trace qualification
+name: 1.8.6.9 P1.3a2b restored MSVC REF ICF trace qualification
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
