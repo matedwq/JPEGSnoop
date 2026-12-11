@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.1 frozen dependency and native UI baseline
+name: 1.8.6.9 P1.1a frozen dependency baseline checkout correction
 on:
   push:
     branches: ['P1.1_Dependency_Baseline']
@@ -70,7 +70,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force _p11_report | Out-Null
           if ((git -C _clean rev-parse HEAD) -ne '941dc68b7c2b74b283e867c8e57e04f6bca5258a') { throw 'Incorrect frozen source' }
-          git diff --exit-code 941dc68b7c2b74b283e867c8e57e04f6bca5258a HEAD -- source res JPEGsnoop.sln JPEGsnoop.vcxproj JPEGsnoop.vcxproj.filters third_party/libwebp/include third_party/libwebp/COPYING third_party/libwebp/PATENTS LICENSE.txt
+          # Each checkout has its own shallow object database. Compare exact
+          # tracked blob paths, modes and IDs without sharing Git objects.
+          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
           if ($LASTEXITCODE -ne 0) { throw 'Baseline production code differs' }
           $exe = '_p11_stable/JPEGsnoop-1.8.6.8-x64.exe'
           if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '819db0673a53a00e5ebc52027e46f62a6c1377e3cfeb3081359b4ded3fa3847f') { throw 'Incorrect stable executable' }
@@ -145,7 +147,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force _p11_report | Out-Null
           if ((git -C _clean rev-parse HEAD) -ne '941dc68b7c2b74b283e867c8e57e04f6bca5258a') { throw 'Incorrect frozen source' }
-          git diff --exit-code 941dc68b7c2b74b283e867c8e57e04f6bca5258a HEAD -- source res JPEGsnoop.sln JPEGsnoop.vcxproj JPEGsnoop.vcxproj.filters third_party/libwebp/include third_party/libwebp/COPYING third_party/libwebp/PATENTS LICENSE.txt
+          # Each checkout has its own shallow object database. Compare exact
+          # tracked blob paths, modes and IDs without sharing Git objects.
+          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
           if ($LASTEXITCODE -ne 0) { throw 'Baseline production code differs' }
           $exe = '_p11_stable/JPEGsnoop-1.8.6.8-ARM64.exe'
           if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '11d3dded6417b17682a2b70fa400a07269d2fb611026b61a9ec4666cbbbb98bd') { throw 'Incorrect stable executable' }

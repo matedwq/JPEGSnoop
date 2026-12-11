@@ -5,11 +5,37 @@ from BinarySizeAudit import inspect
 
 def digest(p): return hashlib.sha256(p.read_bytes()).hexdigest()
 
+FROZEN='941dc68b7c2b74b283e867c8e57e04f6bca5258a'
+PRODUCTION_PATHS=('source','res','JPEGsnoop.sln','JPEGsnoop.vcxproj','JPEGsnoop.vcxproj.filters',
+                  'third_party/libwebp/include','third_party/libwebp/COPYING',
+                  'third_party/libwebp/PATENTS','LICENSE.txt','README-FILES.txt')
+
+def verify_source(source):
+    root=Path(__file__).resolve().parents[1]
+    revision=subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()
+    assert revision==FROZEN,revision
+    def tree(folder):
+        rows=subprocess.check_output(['git','-C',str(folder),'ls-tree','-r','-z','HEAD','--',*PRODUCTION_PATHS])
+        return sorted(row for row in rows.split(b'\0') if row)
+    baseline,working=tree(source),tree(root)
+    assert baseline and baseline==working,('production blob mismatch',set(baseline)-set(working),set(working)-set(baseline))
+    for folder in (source,root):
+        status=subprocess.check_output(['git','-C',str(folder),'status','--porcelain','--untracked-files=no','--',*PRODUCTION_PATHS])
+        assert not status,('modified production files',folder,status)
+    print(f'PASS: {len(baseline)} exact production blobs/modes/paths in independent shallow checkouts')
+    return len(baseline)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for k in ('source','stable','rebuilt','census','report'):p.add_argument('--'+k,type=Path,required=True)
-    p.add_argument('--arch',choices=['x64','ARM64'],required=True)
+    p.add_argument('--verify-source-only',action='store_true')
+    p.add_argument('--source',type=Path,required=True)
+    for k in ('stable','rebuilt','census','report'):p.add_argument('--'+k,type=Path)
+    p.add_argument('--arch',choices=['x64','ARM64'])
     a=p.parse_args()
+    verified=verify_source(a.source)
+    if a.verify_source_only:return
+    if not all(getattr(a,k) is not None for k in ('stable','rebuilt','census','report','arch')):
+        p.error('full inventory requires --stable --rebuilt --census --report --arch')
     expected={'x64':(0x8664,4941312,'819db0673a53a00e5ebc52027e46f62a6c1377e3cfeb3081359b4ded3fa3847f'),'ARM64':(0xaa64,5464576,'11d3dded6417b17682a2b70fa400a07269d2fb611026b61a9ec4666cbbbb98bd')}
     machine,size,sha=expected[a.arch]
     old,new=inspect(a.stable),inspect(a.rebuilt)
@@ -49,7 +75,7 @@ def main():
     assert len(tracked)==143
     report={'status':'PASS','scope':'inventory only; no proof of reachability or dead code','arch':a.arch,
             'source_commit':subprocess.check_output(['git','-C',str(a.source),'rev-parse','HEAD'],text=True).strip(),
-            'stable':old,'rebuilt':new,'source_files':len(files),'tracked_files':len(tracked),
+            'stable':old,'rebuilt':new,'source_files':len(files),'tracked_files':len(tracked),'verified_production_blobs':verified,
             'compiled_translation_units':compiled,'project_settings':declarations,
             'include_and_pragma_lines':dependencies,'dependency_indicators':dict(indicators),
             'source_file_sha256':{n:digest(a.source/n) for n in tracked},

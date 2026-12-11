@@ -72,3 +72,7 @@ Frozen functional and visual reference: [v1.8.6.8](https://github.com/matedwq/JP
 
 ## Current state
 P1.1 — TESTING. Branch P1.1_Dependency_Baseline. The initial workflow uses the frozen 1.8.6.8 products and unchanged production source, inventories static/dynamic dependencies, obtains link evidence and native dialog screenshots. No component has been replaced yet. P1.2 next after analysis of both architecture reports.
+
+
+## P1.1a — independent checkout correction (2026-12-11)
+Run 48697913896, AMD64 job 149689781807 and ARM64 job 149689781462: runner setup and qualified binary artifact retrieval PASS. Both stopped at git diff with fatal bad object 941dc68b7c2b74b283e867c8e57e04f6bca5258a: the stable source is in a separate shallow checkout, not the primary checkout's object database. No compilation, PE/link census or UI tests ran; no report artifacts produced. This is a test infrastructure failure, not a production difference. P1.1a checks each independent HEAD via git ls-tree -r -z and compares exact mode, type, blob SHA and path for every production input, including legal notices. Also requires clean tracked production paths. This avoids additional clone/fetch and preserves exact source identity gate. Full inventory repeats the same check after compilation. Production, release version and Main unchanged. Repeat P1.1 on both architectures before P1.2. Current status: P1.1a TESTING.
