@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.2.2b4a foreground and common dialog stability
+name: 1.8.6.9 P1.2.2b5 independent command and keyboard file qualification
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -32,7 +32,7 @@ jobs:
           labels = {n.value for n in ast.walk(batch) if isinstance(n,ast.Constant) and isinstance(n.value,str)}
           assert {'Batch Process default controls','Recovery Formats open/cancel','Video Export Range open/cancel','Standalone repair toggle/restore','Batch cancel/reopen/cancel (no scan)'} <= labels
           assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='batch_actions' for n in ast.walk(funcs['main']))
-          assert {'file_actions','keyboard','caption_click','activate','common_dialog_snapshot'} <= funcs.keys()
+          assert {'file_actions','keyboard','caption_click','activate','common_dialog_snapshot','filename_edit'} <= funcs.keys()
           assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='file_actions' for n in ast.walk(funcs['main']))
           print('Runtime test syntax and required Batch/file action structure PASS')
           PY
@@ -48,12 +48,28 @@ jobs:
             artifact: r53-product-x64
             run: 48603588099
             exe: JPEGsnoop-1.8.6.8-x64.exe
+            mode: command
+          - os: windows-2022
+            arch: x64
+            python_arch: x64
+            artifact: r53-product-x64
+            run: 48603588099
+            exe: JPEGsnoop-1.8.6.8-x64.exe
+            mode: keyboard
           - os: windows-11-arm
             arch: ARM64
             python_arch: arm64
             artifact: r5-product-ARM64
             run: 48599621098
             exe: JPEGsnoop-1.8.6.8-ARM64.exe
+            mode: command
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            artifact: r5-product-ARM64
+            run: 48599621098
+            exe: JPEGsnoop-1.8.6.8-ARM64.exe
+            mode: keyboard
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -83,11 +99,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Production source differs' }
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not [Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) { throw 'Interactive disposable hosted runner required' }
       - name: Exercise actual 1.8.6.8 GUI
-        run: python tests/P122RuntimeBaseline.py --exe _stable/${{ matrix.exe }} --source _clean --arch ${{ matrix.arch }} --out _runtime_report
+        run: python tests/P122RuntimeBaseline.py --exe _stable/${{ matrix.exe }} --source _clean --arch ${{ matrix.arch }} --out _runtime_report --mode ${{ matrix.mode }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p122b4a-runtime-${{ matrix.arch }}
+          name: p122b5-${{ matrix.mode }}-${{ matrix.arch }}
           path: |
             _runtime_report/*.json
             _runtime_report/*.png

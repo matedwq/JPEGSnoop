@@ -369,7 +369,22 @@ def type_unicode(h,value):
     units=struct.unpack('<'+'H'*(len(value.encode('utf-16le'))//2),value.encode('utf-16le'))
     keyboard(h,[(0,u,f) for u in units for f in (4,6)])
 
-def file_actions(h,proc,work,out,report):
+getdlgitem=api(U,'GetDlgItem',W.HWND,W.HWND,C.c_int)
+
+def filename_edit(w):
+    # Standard common-dialog file name field: cmb13 (1148) or edt1 (1152).
+    # Never choose the address/search Edit by text similarity.
+    result=set()
+    for cid in (1148,1152):
+        root=getdlgitem(w,cid)
+        if not root:continue
+        for e in [root]+collect(enumchild,root):
+            if iswindow(e) and visible(e) and enabled(e) and txt(klass,e).lower()=='edit':
+                result.add(e)
+    if len(result)==1:return next(iter(result))
+    return None
+
+def file_actions(h,proc,work,out,report,mode):
     # Both input and output belong to this disposable test. No real user files.
     source=work/'p122-fixture.jpg'
     target=out/'p122-saved-log.txt'
@@ -380,32 +395,48 @@ def file_actions(h,proc,work,out,report):
     original=hashlib.sha256(source.read_bytes()).hexdigest()
     def dialog(caption):
         return next((w for w in owned(proc.pid) if visible(w) and txt(title,w)==caption),None)
-    def choose(caption,key,path,capture_name):
-        activate(h,report)
-        chord(h,0x11,key)
+    def choose(caption,key,path,capture_name,cmd):
+        if mode=='keyboard':
+            activate(h,report)
+            chord(h,0x11,key)
+        else:
+            assert enabled(h) and post(h,0x111,cmd,0),('WM_COMMAND',cmd)
         w=wait(lambda:dialog(caption),caption)
         message(w,0)
         assert not enabled(h),('file dialog not modal',caption)
-        report.setdefault('keyboard_dialog_routes',[]).append({'key':key,'caption':caption,'status':'OPENED'})
-        activate(w,report)
+        route={'mode':mode,'key':key if mode=='keyboard' else None,
+               'command_id':cmd,'caption':caption,'status':'OPENED'}
+        report.setdefault('file_dialog_routes',[]).append(route)
+        if mode=='keyboard':activate(w,report)
         report['states'][capture_name]=common_dialog_snapshot(w,out,capture_name,report)
-        activate(w,report)
-        chord(w,0x12,0x4E) # File name mnemonic Alt+N in English common dialog.
-        time.sleep(.15)
-        chord(w,0x11,0x41)
-        type_unicode(w,str(path))
-        # Wait for the keyboard queue to drain and verify the path reached
-        # the expected file-name Edit before committing with Enter.
-        wait(lambda:any(txt(klass,c).lower()=='edit' and child_text(c)==str(path)
-                        for c in collect(enumchild,w) if iswindow(c)),caption+' typed path',5)
-        chord(w,0x0D)
+        edit=wait(lambda:filename_edit(w),caption+' filename control',10)
+        if mode=='keyboard':
+            activate(w,report)
+            chord(w,0x12,0x4E)
+            time.sleep(.15)
+            chord(w,0x11,0x41)
+            type_unicode(w,str(path))
+        else:
+            buf=C.create_unicode_buffer(str(path))
+            assert message(edit,0x000C,0,C.addressof(buf)),('WM_SETTEXT',caption)
+        wait(lambda:filename_edit(w) and child_text(filename_edit(w))==str(path),
+             caption+' exact filename text',10)
+        route['path_verified']=True
+        # Enter may be consumed by the Explorer autocomplete popup. Invoke
+        # the actual common-dialog IDOK command with its own button handle.
+        ok=getdlgitem(w,1)
+        assert ok and iswindow(ok) and visible(ok) and enabled(ok),('IDOK not ready',caption)
+        assert txt(klass,ok).lower()=='button',('unexpected IDOK class',txt(klass,ok))
+        route['confirmation']='WM_COMMAND IDOK with actual button HWND'
+        assert post(w,0x111,1,ok),('IDOK notification',caption)
         wait(lambda:not dialog(caption) and enabled(h),caption+' completed',45)
         message(h,0)
-    choose('Open Image / Video file',0x4F,source,'keyboard-open-dialog')
+        route['status']='COMPLETED'
+    choose('Open Image / Video file',0x4F,source,'file-open-dialog',lookup(report['states']['initial']['menu'],'&Open Image...\tCtrl+O'))
     wait(lambda:source.name.lower() in txt(title,h).lower(),'opened JPEG title')
     report['states']['opened-jpeg']=snapshot(h,out,'opened-jpeg')
-    report['actions'].append({'command':'Ctrl+O open generated JPEG','status':'PASS'})
-    choose('Save JPEGsnoop Log File',0x53,target,'keyboard-save-dialog')
+    report['actions'].append({'command':'Ctrl+O open generated JPEG' if mode=='keyboard' else 'WM_COMMAND open generated JPEG','status':'PASS'})
+    choose('Save JPEGsnoop Log File',0x53,target,'file-save-dialog',lookup(report['states']['initial']['menu'],'&Save Log...\tCtrl+S'))
     wait(lambda:target.is_file() and target.stat().st_size>0,'saved analysis log')
     raw=target.read_bytes()
     if raw.startswith((b'\xff\xfe',b'\xfe\xff')):log=raw.decode('utf-16')
@@ -420,12 +451,13 @@ def file_actions(h,proc,work,out,report):
                             'sha256_after':hashlib.sha256(source.read_bytes()).hexdigest(),
                             'log_bytes':len(raw),'log_sha256':hashlib.sha256(raw).hexdigest(),
                             'required_log_evidence':list(expected)}
-    report['actions'].append({'command':'Ctrl+S save verified analysis log','status':'PASS'})
+    report['actions'].append({'command':'Ctrl+S save verified analysis log' if mode=='keyboard' else 'WM_COMMAND save verified analysis log','status':'PASS'})
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--exe',type=Path,required=True);p.add_argument('--source',type=Path,required=True)
     p.add_argument('--arch',choices=EXPECTED,required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--mode',choices=('command','keyboard'),required=True)
     a=p.parse_args()
     assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','disposable hosted runner required'
     assert os.environ.get('RUNNER_ARCH')==('X64' if a.arch=='x64' else 'ARM64')
@@ -439,7 +471,7 @@ def main():
     work=a.out/'isolated';work.mkdir()
     db=work/'db';db.mkdir()
     report={'status':'FAIL','arch':a.arch,'stable_sha256':frozen['stable_sha256'],
-            'scope':'real published GUI, hosted profile, direct WM_COMMAND and foreground keyboard file operations',
+            'scope':'real published GUI, hosted profile, explicit separate file route', 'file_mode':a.mode,
             'states':{},'actions':[]}
     proc=None;created=False
     try:
@@ -502,7 +534,7 @@ def main():
         wait(lambda:enabled(h) and not any(visible(w) and txt(title,w)=='About JPEGsnoop' for w in owned(proc.pid)),'About dismissed')
         report['actions'].append({'command':'About','id':aboutid,'status':'PASS'})
         batch_actions(h,proc,roots,a.source,a.out,report)
-        file_actions(h,proc,work,a.out,report)
+        file_actions(h,proc,work,a.out,report,a.mode)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
@@ -510,7 +542,11 @@ def main():
     except Exception as exc:
         report['error']=repr(exc)
         if proc is not None and proc.poll() is None:
-            try:report['failure_windows']=startup_windows(proc.pid)
+            try:
+                report['failure_windows']=startup_windows(proc.pid)
+                brief=[{'title':w['title'],'class':w['class'],'visible':w['visible'],
+                        'children':[c for c in w['children'] if c['text']][:40]} for w in report['failure_windows'] if w['visible']]
+                print('Failure windows '+json.dumps(brief,ensure_ascii=True),flush=True)
             except Exception as diagnostic_error:report['diagnostic_error']=repr(diagnostic_error)
         raise
     finally:
