@@ -251,6 +251,90 @@ def batch_actions(h,proc,roots,source,out,report):
     cancel(batch,'Batch Processing',h)
     report['actions'].append({'command':'Batch cancel/reopen/cancel (no scan)','status':'PASS'})
 
+class KEYBDINPUT(C.Structure):
+    _fields_=[('vk',W.WORD),('scan',W.WORD),('flags',W.DWORD),('time',W.DWORD),('extra',P)]
+class MOUSEINPUT(C.Structure):
+    _fields_=[('dx',W.LONG),('dy',W.LONG),('data',W.DWORD),('flags',W.DWORD),('time',W.DWORD),('extra',P)]
+class HARDWAREINPUT(C.Structure):
+    _fields_=[('msg',W.DWORD),('low',W.WORD),('high',W.WORD)]
+class INPUTUNION(C.Union):
+    _fields_=[('keyboard',KEYBDINPUT),('mouse',MOUSEINPUT),('hardware',HARDWAREINPUT)]
+class INPUT(C.Structure):
+    _fields_=[('type',W.DWORD),('payload',INPUTUNION)]
+sendinput=api(U,'SendInput',W.UINT,W.UINT,C.POINTER(INPUT),C.c_int)
+foreground=api(U,'GetForegroundWindow',W.HWND)
+setforeground=api(U,'SetForegroundWindow',W.BOOL,W.HWND)
+getancestor=api(U,'GetAncestor',W.HWND,W.HWND,W.UINT)
+
+def activate(h):
+    assert visible(h) and enabled(h)
+    if foreground()!=h:setforeground(h)
+    wait(lambda:foreground()==h,'foreground target',5)
+
+def keyboard(h,events):
+    # No synthetic WM_COMMAND or direct dialog field assignment.
+    assert foreground()==h,('wrong foreground window',foreground(),h)
+    assert C.sizeof(INPUT)==40,('unexpected native INPUT layout',C.sizeof(INPUT))
+    inputs=(INPUT*len(events))()
+    for i,(vk,scan,flags) in enumerate(events):
+        inputs[i].type=1
+        inputs[i].payload.keyboard=KEYBDINPUT(vk,scan,flags,0,0)
+    sent=sendinput(len(inputs),inputs,C.sizeof(INPUT))
+    assert sent==len(inputs),('SendInput',sent,len(inputs),C.get_last_error())
+
+def chord(h,*keys):
+    keyboard(h,[(k,0,0) for k in keys]+[(k,0,2) for k in reversed(keys)])
+
+def type_unicode(h,value):
+    units=struct.unpack('<'+'H'*(len(value.encode('utf-16le'))//2),value.encode('utf-16le'))
+    keyboard(h,[(0,u,f) for u in units for f in (4,6)])
+
+def file_actions(h,proc,work,out,report):
+    # Both input and output belong to this disposable test. No real user files.
+    source=work/'p122-fixture.jpg'
+    target=out/'p122-saved-log.txt'
+    assert not source.exists() and not target.exists()
+    image=Image.new('RGB',(64,48))
+    image.putdata([((x*3)%256,(y*5)%256,((x+y)*2)%256) for y in range(48) for x in range(64)])
+    image.save(source,format='JPEG',quality=90,subsampling=0,progressive=False)
+    original=hashlib.sha256(source.read_bytes()).hexdigest()
+    def dialog(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and txt(title,w)==caption),None)
+    def choose(caption,key,path,capture_name):
+        activate(h)
+        chord(h,0x11,key)
+        w=wait(lambda:dialog(caption),caption)
+        message(w,0)
+        assert not enabled(h),('file dialog not modal',caption)
+        report['states'][capture_name]=snapshot(w,out,capture_name)
+        activate(w)
+        chord(w,0x12,0x4E) # File name mnemonic Alt+N in English common dialog.
+        time.sleep(.15)
+        chord(w,0x11,0x41)
+        type_unicode(w,str(path))
+        chord(w,0x0D)
+        wait(lambda:not dialog(caption) and enabled(h),caption+' completed',45)
+        message(h,0)
+    choose('Open Image / Video file',0x4F,source,'keyboard-open-dialog')
+    wait(lambda:source.name.lower() in txt(title,h).lower(),'opened JPEG title')
+    report['states']['opened-jpeg']=snapshot(h,out,'opened-jpeg')
+    report['actions'].append({'command':'Ctrl+O open generated JPEG','status':'PASS'})
+    choose('Save JPEGsnoop Log File',0x53,target,'keyboard-save-dialog')
+    wait(lambda:target.is_file() and target.stat().st_size>0,'saved analysis log')
+    raw=target.read_bytes()
+    if raw.startswith((b'\xff\xfe',b'\xfe\xff')):log=raw.decode('utf-16')
+    elif raw.count(b'\0')>len(raw)//4:log=raw.decode('utf-16le')
+    else:log=raw.decode('utf-8-sig',errors='replace')
+    expected=('JPEGsnoop 1.8.6.8',source.name,'Marker: SOI','Marker: SOF0','Marker: EOI','Image Size = 64 x 48')
+    missing=[s for s in expected if s not in log]
+    assert not missing,('missing JPEG log evidence',missing)
+    assert hashlib.sha256(source.read_bytes()).hexdigest()==original,'source changed'
+    report['file_fixture']={'name':source.name,'width':64,'height':48,'sha256_before':original,
+                            'sha256_after':hashlib.sha256(source.read_bytes()).hexdigest(),
+                            'log_bytes':len(raw),'log_sha256':hashlib.sha256(raw).hexdigest(),
+                            'required_log_evidence':list(expected)}
+    report['actions'].append({'command':'Ctrl+S save verified analysis log','status':'PASS'})
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--exe',type=Path,required=True);p.add_argument('--source',type=Path,required=True)
@@ -268,7 +352,7 @@ def main():
     work=a.out/'isolated';work.mkdir()
     db=work/'db';db.mkdir()
     report={'status':'FAIL','arch':a.arch,'stable_sha256':frozen['stable_sha256'],
-            'scope':'real published GUI, empty document, direct WM_COMMAND only, hosted profile',
+            'scope':'real published GUI, hosted profile, direct WM_COMMAND and foreground keyboard file operations',
             'states':{},'actions':[]}
     proc=None;created=False
     try:
@@ -331,6 +415,7 @@ def main():
         wait(lambda:enabled(h) and not any(visible(w) and txt(title,w)=='About JPEGsnoop' for w in owned(proc.pid)),'About dismissed')
         report['actions'].append({'command':'About','id':aboutid,'status':'PASS'})
         batch_actions(h,proc,roots,a.source,a.out,report)
+        file_actions(h,proc,work,a.out,report)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
