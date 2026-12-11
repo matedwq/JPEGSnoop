@@ -1,5 +1,5 @@
 """P1.2.2b1: exercise the actual published GUI on disposable hosted Windows only."""
-import argparse, ctypes as C, hashlib, json, os, subprocess, time, winreg
+import argparse, ctypes as C, hashlib, json, os, re, struct, subprocess, time, winreg
 from ctypes import wintypes as W
 from pathlib import Path
 from PIL import Image
@@ -95,6 +95,42 @@ def lookup(rows,label):
     matches=[r for r in flatten(rows) if r['text']==label and r['id'] is not None]
     assert len(matches)==1,(label,matches)
     return matches[0]['id']
+def child_text(h):
+    # WM_GETTEXT is a system-marshalled cross-process message; bounded wait.
+    buf=C.create_unicode_buffer(2048);result=P()
+    ok=send(h,0x000D,len(buf),C.addressof(buf),2,1000,C.byref(result))
+    return buf.value if ok else txt(title,h)
+
+def startup_windows(pid):
+    result=[]
+    for h in owned(pid):
+        row={'hwnd':h,'title':txt(title,h),'class':txt(klass,h),
+             'visible':bool(visible(h)),'enabled':bool(enabled(h)),
+             'rect':coords(rect,h),'menu':menurows(menu(h)) if menu(h) else [],
+             'children':[]}
+        for c in collect(enumchild,h):
+            # Read actual diagnostic dialog text, not only window captions.
+            row['children'].append({'id':controlid(c),'class':txt(klass,c),
+                                    'text':child_text(c),'visible':bool(visible(c))})
+        result.append(row)
+    return result
+
+def seed_database(source,db):
+    # Match DatabaseExtraStore() for zero extra signatures, no BOM.
+    header=(source/'source/DbSigs.h').read_text(encoding='utf-8-sig',errors='replace')
+    snoop=(source/'source/snoop.h').read_text(encoding='utf-8-sig',errors='replace')
+    version=re.search(r'#define\s+DB_VER_STR\s+"([^"]+)"',header).group(1)
+    name=re.search(r'#define\s+DAT_FILE\s+_T\("([^"]+)"\)',snoop).group(1)
+    assert (version,name)==('03','JPEGsnoop_db.dat'),(version,name)
+    z=lambda s:(s+'\0').encode('utf-16le')
+    payload=z('JPEGsnoop')+z(version)+z('*DB*')+struct.pack('<I',0)+z('*Z*')
+    assert len(payload)==48,len(payload)
+    target=db/name
+    target.write_bytes(payload)
+    assert target.read_bytes()==payload
+    return {'name':name,'version':version,'entries':0,'bytes':len(payload),
+            'sha256':hashlib.sha256(payload).hexdigest()}
+
 def children(h):
     return [{'id':controlid(c),'class':txt(klass,c),'text':txt(title,c),
              'rect':coords(rect,c),'visible':bool(visible(c)),'enabled':bool(enabled(c))}
@@ -156,6 +192,8 @@ def main():
             'states':{},'actions':[]}
     proc=None;created=False
     try:
+        report['database_fixture']=seed_database(a.source,db)
+        print('Empty local signature database fixture:',json.dumps(report['database_fixture']),flush=True)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,REG) as key:created=True
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
             for name,v in [('EulaAccepted',1),('UpdateAuto',0),('DbSubmitNet',0)]:
@@ -166,7 +204,19 @@ def main():
             assert proc.poll() is None,('unexpected exit',proc.returncode)
             return next((h for h in owned(proc.pid) if visible(h) and menu(h) and
                          [r['text'] for r in menurows(menu(h))]==ROOTS),None)
-        h=wait(frame,'main frame',45)
+        try:
+            h=wait(frame,'main frame',45)
+        except Exception:
+            report['startup_windows']=startup_windows(proc.pid)
+            report['startup_process_exit_code']=proc.poll()
+            print('STARTUP WINDOW DIAGNOSTICS '+json.dumps(report['startup_windows'],ensure_ascii=True),flush=True)
+            # Preserve screenshots of visible owned windows if available.
+            for i,w in enumerate(owned(proc.pid)):
+                if visible(w):
+                    try:capture(w,a.out,f'startup-window-{i}')
+                    except Exception as exc:print('Startup capture unavailable:',repr(exc),flush=True)
+            raise
+        report['startup_windows']=startup_windows(proc.pid)
         assert move(h,None,40,40,900,700,0x0004|0x0010)
         time.sleep(.4)
         report['states']['initial']=snapshot(h,a.out,'main-initial')
@@ -204,6 +254,12 @@ def main():
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
         report['status']='PASS'
+    except Exception as exc:
+        report['error']=repr(exc)
+        if proc is not None and proc.poll() is None and 'startup_windows' not in report:
+            try:report['startup_windows']=startup_windows(proc.pid)
+            except Exception as diagnostic_error:report['diagnostic_error']=repr(diagnostic_error)
+        raise
     finally:
         if proc is not None and proc.poll() is None:
             proc.kill();proc.wait(timeout=10)
