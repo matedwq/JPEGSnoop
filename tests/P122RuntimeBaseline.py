@@ -265,11 +265,91 @@ sendinput=api(U,'SendInput',W.UINT,W.UINT,C.POINTER(INPUT),C.c_int)
 foreground=api(U,'GetForegroundWindow',W.HWND)
 setforeground=api(U,'SetForegroundWindow',W.BOOL,W.HWND)
 getancestor=api(U,'GetAncestor',W.HWND,W.HWND,W.UINT)
+window_at=api(U,'WindowFromPoint',W.HWND,W.POINT)
+setcursor=api(U,'SetCursorPos',W.BOOL,C.c_int,C.c_int)
+getcursor=api(U,'GetCursorPos',W.BOOL,C.POINTER(W.POINT))
+iswindow=api(U,'IsWindow',W.BOOL,W.HWND)
 
-def activate(h):
+def foreground_info():
+    w=foreground()
+    if not w:return {'hwnd':None}
+    p=W.DWORD();pidof(w,C.byref(p))
+    return {'hwnd':w,'pid':p.value,'class':txt(klass,w),'title':txt(title,w)}
+
+def caption_click(h):
+    # Only a verified HTCAPTION point belonging to the intended top-level
+    # window may be clicked. Never send input to an unrelated application.
+    assert C.sizeof(INPUT)==40
+    x,y,r,b=coords(rect,h)
+    scale=dpi(h) or 96
+    for dy in (12,18,24,30):
+        for dx in ((r-x)//3,(r-x)//2,(r-x)//4):
+            px,py=x+dx,y+round(dy*scale/96)
+            if not (x<px<r and y<py<b):continue
+            hit=window_at(W.POINT(px,py))
+            if not hit or getancestor(hit,2)!=h:continue
+            packed=(px&0xffff)|((py&0xffff)<<16)
+            if message(h,0x0084,0,packed)!=2:continue
+            old=W.POINT()
+            assert getcursor(C.byref(old))
+            try:
+                assert setcursor(px,py)
+                hit=window_at(W.POINT(px,py))
+                assert hit and getancestor(hit,2)==h,'caption covered before input'
+                events=(INPUT*2)()
+                for i,flag in enumerate((2,4)):
+                    events[i].type=0
+                    events[i].payload.mouse=MOUSEINPUT(0,0,0,flag,0,0)
+                sent=sendinput(2,events,C.sizeof(INPUT))
+                assert sent==2,('caption SendInput',sent,C.get_last_error())
+                return [px,py]
+            finally:
+                setcursor(old.x,old.y)
+    raise AssertionError('no verified exposed caption point')
+
+def activate(h,report):
     assert visible(h) and enabled(h)
-    if foreground()!=h:setforeground(h)
-    wait(lambda:foreground()==h,'foreground target',5)
+    record={'target':h,'target_title':txt(title,h),'before':foreground_info()}
+    report.setdefault('activation_attempts',[]).append(record)
+    try:
+        if foreground()!=h:
+            record['setforeground_result']=bool(setforeground(h))
+            end=time.monotonic()+1
+            while foreground()!=h and time.monotonic()<end:time.sleep(.05)
+        if foreground()!=h:
+            # Disposable hosted desktop only. Temporarily expose target;
+            # do not change system foreground-lock settings or other processes.
+            assert move(h,C.c_void_p(-1),0,0,0,0,0x0001|0x0002|0x0010)
+            try:
+                record['caption_click']=caption_click(h)
+                wait(lambda:foreground()==h,'caption activation',5)
+            finally:
+                assert move(h,C.c_void_p(-2),0,0,0,0,0x0001|0x0002|0x0010)
+        wait(lambda:foreground()==h,'foreground target',5)
+        record['status']='PASS'
+    finally:
+        record['after']=foreground_info()
+        print('Foreground activation '+json.dumps(record,ensure_ascii=True),flush=True)
+
+def common_dialog_snapshot(h,out,name,report):
+    # Explorer-backed controls can be destroyed/recreated during enumeration.
+    # Retry a complete strict snapshot, not a partial inventory or a weaker
+    # image predicate. Other errors remain fatal, as do repeated churn/timeouts.
+    attempts=[]
+    report.setdefault('common_dialog_capture_attempts',{})[name]=attempts
+    for i in range(8):
+        assert iswindow(h) and visible(h),('dialog disappeared',name)
+        message(h,0)
+        try:
+            result=snapshot(h,out,name)
+        except AssertionError as exc:
+            if exc.args!=(1400,):raise
+            attempts.append({'attempt':i+1,'status':'RETRY_INVALID_HWND'})
+            time.sleep(.35)
+        else:
+            attempts.append({'attempt':i+1,'status':'PASS'})
+            return result
+    raise AssertionError(('common dialog inventory did not stabilize',name,attempts))
 
 def keyboard(h,events):
     # No synthetic WM_COMMAND or direct dialog field assignment.
@@ -301,17 +381,23 @@ def file_actions(h,proc,work,out,report):
     def dialog(caption):
         return next((w for w in owned(proc.pid) if visible(w) and txt(title,w)==caption),None)
     def choose(caption,key,path,capture_name):
-        activate(h)
+        activate(h,report)
         chord(h,0x11,key)
         w=wait(lambda:dialog(caption),caption)
         message(w,0)
         assert not enabled(h),('file dialog not modal',caption)
-        report['states'][capture_name]=snapshot(w,out,capture_name)
-        activate(w)
+        report.setdefault('keyboard_dialog_routes',[]).append({'key':key,'caption':caption,'status':'OPENED'})
+        activate(w,report)
+        report['states'][capture_name]=common_dialog_snapshot(w,out,capture_name,report)
+        activate(w,report)
         chord(w,0x12,0x4E) # File name mnemonic Alt+N in English common dialog.
         time.sleep(.15)
         chord(w,0x11,0x41)
         type_unicode(w,str(path))
+        # Wait for the keyboard queue to drain and verify the path reached
+        # the expected file-name Edit before committing with Enter.
+        wait(lambda:any(txt(klass,c).lower()=='edit' and child_text(c)==str(path)
+                        for c in collect(enumchild,w) if iswindow(c)),caption+' typed path',5)
         chord(w,0x0D)
         wait(lambda:not dialog(caption) and enabled(h),caption+' completed',45)
         message(h,0)
@@ -329,6 +415,7 @@ def file_actions(h,proc,work,out,report):
     missing=[s for s in expected if s not in log]
     assert not missing,('missing JPEG log evidence',missing)
     assert hashlib.sha256(source.read_bytes()).hexdigest()==original,'source changed'
+    print('Verified file log '+json.dumps({'input_sha256':original,'log_sha256':hashlib.sha256(raw).hexdigest(),'log_bytes':len(raw),'evidence':list(expected)}),flush=True)
     report['file_fixture']={'name':source.name,'width':64,'height':48,'sha256_before':original,
                             'sha256_after':hashlib.sha256(source.read_bytes()).hexdigest(),
                             'log_bytes':len(raw),'log_sha256':hashlib.sha256(raw).hexdigest(),

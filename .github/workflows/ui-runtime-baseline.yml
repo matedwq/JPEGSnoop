@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.2.2b4 keyboard open and save log
+name: 1.8.6.9 P1.2.2b4a foreground and common dialog stability
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -32,7 +32,7 @@ jobs:
           labels = {n.value for n in ast.walk(batch) if isinstance(n,ast.Constant) and isinstance(n.value,str)}
           assert {'Batch Process default controls','Recovery Formats open/cancel','Video Export Range open/cancel','Standalone repair toggle/restore','Batch cancel/reopen/cancel (no scan)'} <= labels
           assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='batch_actions' for n in ast.walk(funcs['main']))
-          assert 'file_actions' in funcs and 'keyboard' in funcs
+          assert {'file_actions','keyboard','caption_click','activate','common_dialog_snapshot'} <= funcs.keys()
           assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='file_actions' for n in ast.walk(funcs['main']))
           print('Runtime test syntax and required Batch/file action structure PASS')
           PY
@@ -87,7 +87,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p122b4-runtime-${{ matrix.arch }}
+          name: p122b4a-runtime-${{ matrix.arch }}
           path: |
             _runtime_report/*.json
             _runtime_report/*.png
