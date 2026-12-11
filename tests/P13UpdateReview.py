@@ -1,7 +1,9 @@
-"""P1.3b1: pinned evidence replay and focused legacy update audit; no deletion."""
+"""P1.3b1a: exact native-checkout evidence replay and legacy update audit; no deletion."""
 import argparse
 import json
 import re
+import sys
+import traceback
 from pathlib import Path
 from P13ReachabilityCensus import read, digest, parse_map, parse_trace, source_evidence, correlate
 
@@ -11,14 +13,66 @@ EXCLUSIVE = re.compile(r'CheckUpdates(?:Www)?|OnOptionsCheckforupdates|UpdateAva
 def matches(text):
     return [{'line':i,'text':line.strip()} for i,line in enumerate(text.splitlines(),1) if TARGET.search(line)]
 
-def verify_lane(root, arch, source):
+def source_differences(expected, actual):
+    """Diagnose differences without normalizing or accepting any of them."""
+    result = {}
+    for key in sorted(set(expected) | set(actual)):
+        old, new = expected.get(key), actual.get(key)
+        if key in expected and key in actual and old == new:
+            continue
+        if key == 'source_manifest' and isinstance(old, dict) and isinstance(new, dict):
+            result[key] = {
+                'missing': sorted(old.keys() - new.keys()),
+                'extra': sorted(new.keys() - old.keys()),
+                'changed': {p: {'prior': old[p], 'replay': new[p]}
+                            for p in sorted(old.keys() & new.keys()) if old[p] != new[p]}}
+        elif isinstance(old, list) and isinstance(new, list):
+            first = next((i for i, (x, y) in enumerate(zip(old, new)) if x != y),
+                         min(len(old), len(new)))
+            result[key] = {'prior_count': len(old), 'replay_count': len(new),
+                           'first_difference_index': first,
+                           'prior_row': old[first] if first < len(old) else None,
+                           'replay_row': new[first] if first < len(new) else None}
+        else:
+            result[key] = {'prior': old, 'replay': new}
+    return result
+
+
+def require_source(expected, actual, diagnostic):
+    diagnostic['source_differences'] = source_differences(expected, actual)
+    assert expected == actual, 'Exact source evidence mismatch; see source_differences'
+
+
+def preflight():
+    old = {'source_manifest': {'a': '1', 'b': '2'}, 'roots': [{'path': 'a'}, {'path': 'b'}]}
+    same = json.loads(json.dumps(old))
+    diag = {}
+    require_source(old, same, diag)
+    assert diag['source_differences'] == {}
+    changed = {'source_manifest': {'a': '3', 'c': '4'}, 'roots': list(reversed(old['roots']))}
+    diff = source_differences(old, changed)
+    assert diff['source_manifest'] == {'missing': ['b'], 'extra': ['c'],
+                                       'changed': {'a': {'prior': '1', 'replay': '3'}}}
+    assert diff['roots']['first_difference_index'] == 0
+    for bad in (changed, {**old, 'roots': list(reversed(old['roots']))},
+                {**old, 'source_manifest': {'a': '3', 'b': '2'}}):
+        try:
+            require_source(old, bad, {})
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('Mismatch incorrectly accepted')
+    print('P1.3b1a exact source comparison and negative fixtures PASS', flush=True)
+
+
+def verify_lane(root, arch, source, diagnostic):
     p = root / arch
     report = json.loads(read(p/'reachability.json'))
     assert report['architecture']==arch and report['status']=='PASS'
     assert not report['deletion_authorized'] and not report['errors']
     assert digest(p/'product.map')==report['map_sha256']
     assert digest(p/'link-trace.txt')==report['trace_sha256']
-    assert report['source']==source
+    require_source(report['source'], source, diagnostic)
     seg, rows = parse_map(read(p/'product.map'))
     assert rows==report['map_rows']
     assert {str(k):v for k,v in seg.items()}==report['code_segments']
@@ -68,24 +122,50 @@ def main():
     p.add_argument('--report',type=Path,required=True)
     a=p.parse_args()
     source=json.loads(json.dumps(source_evidence(a.source)))
-    lanes={arch:verify_lane(a.artifacts,arch,source) for arch in ('x64','ARM64')}
-    cross=json.loads(read(a.artifacts/'cross'/'reachability-comparison.json'))
-    assert cross['status']=='PASS' and cross['source_identity'] and not cross['deletion_authorized']
-    assert all(not x['deletion_authorized'] for x in cross['candidates'].values())
-    assert cross['candidates']['update']['AMD64_code_rows']==cross['candidates']['update']['ARM64_code_rows']==0
-    inv=audit_source(a.source)
-    result={'status':'PASS','scope':'pinned evidence replay and source reference inventory only',
+    lanes = {}
+    diagnostics = {}
+    errors = {}
+    for arch in ('x64', 'ARM64'):
+        diagnostics[arch] = {}
+        try:
+            lanes[arch] = verify_lane(a.artifacts, arch, source, diagnostics[arch])
+        except Exception:
+            errors[arch] = traceback.format_exc()
+    cross_path = a.artifacts/'cross'/'reachability-comparison.json'
+    cross_digest = None
+    try:
+        cross = json.loads(read(cross_path))
+        assert cross['status']=='PASS' and cross['source_identity'] and not cross['deletion_authorized']
+        assert all(not x['deletion_authorized'] for x in cross['candidates'].values())
+        assert cross['candidates']['update']['AMD64_code_rows']==cross['candidates']['update']['ARM64_code_rows']==0
+        cross_digest = digest(cross_path)
+    except Exception:
+        errors['cross'] = traceback.format_exc()
+    inv = {}
+    try:
+        inv = audit_source(a.source)
+    except Exception:
+        errors['source_audit'] = traceback.format_exc()
+    result={'status':'REVIEW' if errors else 'PASS','scope':'pinned evidence replay and source reference inventory only',
+            'errors':errors,'diagnostics':diagnostics,
             'prior_run':48811976203,'source_reference_inventory':inv,'lanes':lanes,
-            'cross_report_sha256':digest(a.artifacts/'cross'/'reachability-comparison.json'),
+            'cross_report_sha256':cross_digest,
             'retain':['registry update migration and persisted values','shared URL and HTTP helpers','offline DB submission','generic dynamic dispatch'],
             'review':['legacy update stubs and excluded code','UpdateAvailDlg source/project entries','update dialog and string resources','ModelessDlg shared-use check'],
             'deletion_authorized':False}
     a.report.parent.mkdir(parents=True,exist_ok=True)
     a.report.write_text(json.dumps(result,ensure_ascii=True,indent=2),encoding='utf-8')
-    print('P1.3b1 '+json.dumps({'status':'PASS','source_files_with_mentions':len(inv),
+    print('P1.3b1a '+json.dumps({'status':result['status'],'errors':errors,'diagnostics':diagnostics,'source_files_with_mentions':len(inv),
            'architectures':{k:{'linked_rows':len(v['linked_rows']),'exclusive_code_rows':len(v['exclusive_code_rows']),
            'ref_rows':len(v['ref_rows']),'icf_groups':len(v['icf_groups'])} for k,v in lanes.items()},
            'deletion_authorized':False}),flush=True)
 
+    if errors:
+        raise SystemExit(1)
+
+
 if __name__=='__main__':
-    main()
+    if sys.argv[1:] == ['--preflight']:
+        preflight()
+    else:
+        main()

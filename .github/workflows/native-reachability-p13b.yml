@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.3b1 pinned legacy update reachability review
+name: 1.8.6.9 P1.3b1a native checkout evidence replay
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   review:
-    runs-on: ubuntu-24.04
+    runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -23,12 +23,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Frozen source and existing parser and configuration gates
-        run: |
-          python -W error -m py_compile tests/P13UpdateReview.py
-          python -W error tests/P13ReachabilityCensus.py --preflight
-          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
-          python tests/ConfigurationUpdateCleanupSmoke.py
+      - name: Compile review script
+        run: python -W error -m py_compile tests/P13UpdateReview.py
+      - name: Exact source comparator positive and negative fixtures
+        run: python -W error tests/P13UpdateReview.py --preflight
+      - name: Existing map and linker parser fixtures
+        run: python -W error tests/P13ReachabilityCensus.py --preflight
+      - name: Frozen production Git tree and checkout cleanliness
+        run: python tests/P11DependencyBaseline.py --verify-source-only --source _clean
+      - name: Existing configuration gate
+        run: python tests/ConfigurationUpdateCleanupSmoke.py
       - uses: actions/download-artifact@v4
         with:
           run-id: 48811976203
@@ -52,6 +56,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13b1-update-review
+          name: p13b1a-update-review
           path: _review/
           if-no-files-found: warn
