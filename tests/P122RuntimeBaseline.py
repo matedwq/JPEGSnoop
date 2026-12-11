@@ -132,7 +132,7 @@ def seed_database(source,db):
             'sha256':hashlib.sha256(payload).hexdigest()}
 
 def children(h):
-    return [{'id':controlid(c),'class':txt(klass,c),'text':txt(title,c),
+    return [{'id':controlid(c),'class':txt(klass,c),'text':child_text(c),
              'rect':coords(rect,c),'visible':bool(visible(c)),'enabled':bool(enabled(c))}
             for c in collect(enumchild,h)]
 def bar(h,cid):
@@ -170,6 +170,183 @@ def erase(path):
             except OSError:break
             erase(path+'\\'+child)
     winreg.DeleteKey(winreg.HKEY_CURRENT_USER,path)
+
+def batch_actions(h,proc,roots,source,out,report):
+    header=(source/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--exe',type=Path,required=True);p.add_argument('--source',type=Path,required=True)
+    p.add_argument('--arch',choices=EXPECTED,required=True);p.add_argument('--out',type=Path,required=True)
+    a=p.parse_args()
+    assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','disposable hosted runner required'
+    assert os.environ.get('RUNNER_ARCH')==('X64' if a.arch=='x64' else 'ARM64')
+    a.out=a.out.resolve();a.out.mkdir(parents=True,exist_ok=True)
+    exe=a.exe.resolve()
+    frozen=inventory(exe,a.arch,a.source)
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG):pass
+    except FileNotFoundError:pass
+    else:raise AssertionError('existing profile: refuse to touch')
+    work=a.out/'isolated';work.mkdir()
+    db=work/'db';db.mkdir()
+    report={'status':'FAIL','arch':a.arch,'stable_sha256':frozen['stable_sha256'],
+            'scope':'real published GUI, empty document, direct WM_COMMAND only, hosted profile',
+            'states':{},'actions':[]}
+    proc=None;created=False
+    try:
+        report['database_fixture']=seed_database(a.source,db)
+        print('Empty local signature database fixture:',json.dumps(report['database_fixture']),flush=True)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,REG) as key:created=True
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
+            for name,v in [('EulaAccepted',1),('UpdateAuto',0),('DbSubmitNet',0)]:
+                winreg.SetValueEx(key,name,0,winreg.REG_DWORD,v)
+            winreg.SetValueEx(key,'UserDbPath',0,winreg.REG_SZ,str(db)+'\\')
+        proc=subprocess.Popen([str(exe)],cwd=work)
+        def frame():
+            assert proc.poll() is None,('unexpected exit',proc.returncode)
+            return next((h for h in owned(proc.pid) if visible(h) and menu(h) and
+                         [r['text'] for r in menurows(menu(h))]==ROOTS),None)
+        try:
+            h=wait(frame,'main frame',45)
+        except Exception:
+            report['startup_windows']=startup_windows(proc.pid)
+            report['startup_process_exit_code']=proc.poll()
+            print('STARTUP WINDOW DIAGNOSTICS '+json.dumps(report['startup_windows'],ensure_ascii=True),flush=True)
+            # Preserve screenshots of visible owned windows if available.
+            for i,w in enumerate(owned(proc.pid)):
+                if visible(w):
+                    try:capture(w,a.out,f'startup-window-{i}')
+                    except Exception as exc:print('Startup capture unavailable:',repr(exc),flush=True)
+            raise
+        report['startup_windows']=startup_windows(proc.pid)
+        assert move(h,None,40,40,900,700,0x0004|0x0010)
+        time.sleep(.4)
+        report['states']['initial']=snapshot(h,a.out,'main-initial')
+        roots=report['states']['initial']['menu']
+        # Query actual MFC menu update routing; do not invoke destructive commands.
+        for i in range(count(menu(h))):
+            sub=submenu(menu(h),i)
+            if sub:message(h,0x117,sub,i)
+        report['menu_after_init']=menurows(menu(h))
+        # MFC control-bar IDs match their View command IDs.
+        for label in ('&Toolbar','&Status Bar'):
+            cid=lookup(roots,label)
+            before=bar(h,cid)['visible']
+            assert before,(label,'not initially visible')
+            message(h,0x111,cid)
+            wait(lambda:not bar(h,cid)['visible'],label+' hidden')
+            report['states'][label.replace('&','').replace(' ','-')+'-hidden']=snapshot(h,a.out,label.replace('&','').replace(' ','-')+'-hidden')
+            message(h,0x111,cid)
+            wait(lambda:bar(h,cid)['visible'],label+' restored')
+            report['actions'].append({'command':label,'id':cid,'status':'PASS'})
+        show(h,6);wait(lambda:isiconic(h),'minimized')
+        show(h,9);wait(lambda:not isiconic(h) and visible(h),'restored')
+        message(h,0,0,0)
+        report['states']['restored']=snapshot(h,a.out,'main-restored')
+        report['actions'].append({'command':'minimize/restore','status':'PASS'})
+        aboutid=lookup(roots,'&About JPEGsnoop...')
+        assert post(h,0x111,aboutid,0)
+        about=wait(lambda:next((w for w in owned(proc.pid) if visible(w) and txt(title,w)=='About JPEGsnoop'),None),'About command')
+        report['states']['about']=snapshot(about,a.out,'about')
+        assert not enabled(h),'modal About did not disable frame'
+        assert post(about,0x111,1,0)
+        wait(lambda:enabled(h) and not any(visible(w) and txt(title,w)=='About JPEGsnoop' for w in owned(proc.pid)),'About dismissed')
+        report['actions'].append({'command':'About','id':aboutid,'status':'PASS'})
+        batch_actions(h,proc,roots,a.source,a.out,report)
+        assert post(h,0x10,0,0)
+        proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
+        report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
+        report['status']='PASS'
+    except Exception as exc:
+        report['error']=repr(exc)
+        if proc is not None and proc.poll() is None:
+            try:report['failure_windows']=startup_windows(proc.pid)
+            except Exception as diagnostic_error:report['diagnostic_error']=repr(diagnostic_error)
+        raise
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill();proc.wait(timeout=10)
+        if created:
+            try:erase(REG);report['profile_cleanup']='PASS'
+            except Exception as exc:report['profile_cleanup']=str(exc);report['status']='FAIL'
+        (a.out/'main-window.json').write_text(json.dumps(report,indent=2,ensure_ascii=True),encoding='utf-8')
+        print(json.dumps({'status':report['status'],'actions':report['actions'],
+                          'profile_cleanup':report.get('profile_cleanup'),
+                          'captured_states':list(report['states'])},indent=2),flush=True)
+    assert report['status']=='PASS'
+
+if __name__=='__main__':main()
+,header,re.M)}
+    def control(parent,name):
+        cid=ids[name] if isinstance(name,str) else name
+        matches=[w for w in collect(enumchild,parent) if controlid(w)==cid]
+        assert len(matches)==1,(name,len(matches))
+        return matches[0]
+    def dialog(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def click(parent,name):
+        w=control(parent,name);assert enabled(w),(name,'disabled')
+        assert post(w,0x00F5,0,0),('BM_CLICK',name)
+    def cancel(parent,caption,owner):
+        click(parent,2)
+        wait(lambda:not dialog(caption) and enabled(owner),caption+' cancel')
+    def state(parent,name,m):
+        return message(control(parent,name),m)
+    def defaults(batch):
+        assert state(batch,'IDC_CHECK_SUBDIRS',0x00F0)==1
+        for name in ('IDC_CHECK_JPEG_AUTO_REPAIR','IDC_CHECK_REPAIR_EXISTING'):
+            assert state(batch,name,0x00F0)==0,name
+        for name,value in [('IDC_EDIT_WORKERS','1'),('IDC_EDIT_MIN_EXPORT_VALUE','2048'),('IDC_EDIT_EXPORT_LIMIT_MB','200'),('IDC_EDIT_FORMATS','*')]:
+            actual=child_text(control(batch,name))
+            assert actual==value,(name,actual,value)
+        assert state(batch,'IDC_COMBO_MIN_EXPORT_UNIT',0x0147)==0
+        assert state(batch,'IDC_COMBO_MAX_EXPORT_UNIT',0x0147)==2
+    cid=lookup(roots,'Batch Process...')
+    assert post(h,0x111,cid,0)
+    batch=wait(lambda:dialog('Batch Processing'),'Batch Processing')
+    assert not enabled(h)
+    defaults(batch)
+    report['states']['batch-default']=snapshot(batch,out,'batch-default')
+    report['actions'].append({'command':'Batch Process default controls','id':cid,'status':'PASS'})
+    click(batch,'IDC_BTN_FORMATS')
+    formats=wait(lambda:dialog('Recovery Formats'),'Recovery Formats')
+    assert not enabled(batch)
+    assert state(formats,'IDC_FORMAT_ALL',0x00F0)==1
+    for name in ('IDC_LIST_FORMATS','IDC_LIST_RAW_FORMATS','IDC_LIST_VIDEO_FORMATS'):
+        assert state(formats,name,0x018B)>0,name
+    report['states']['batch-formats']=snapshot(formats,out,'batch-formats')
+    cancel(formats,'Recovery Formats',batch)
+    defaults(batch)
+    report['actions'].append({'command':'Recovery Formats open/cancel','status':'PASS'})
+    click(batch,'IDC_BTN_VIDEO_RANGE')
+    video=wait(lambda:dialog('Video Export Range'),'Video Export Range')
+    assert not enabled(batch)
+    for name,value in [('IDC_VIDEO_MIN_VALUE','2048'),('IDC_VIDEO_MAX_VALUE','20')]:
+        assert child_text(control(video,name))==value,name
+    assert state(video,'IDC_VIDEO_MIN_UNIT',0x0147)==0
+    assert state(video,'IDC_VIDEO_MAX_UNIT',0x0147)==3
+    report['states']['batch-video-range']=snapshot(video,out,'batch-video-range')
+    cancel(video,'Video Export Range',batch)
+    report['actions'].append({'command':'Video Export Range open/cancel','status':'PASS'})
+    controlled=('IDC_BTN_FORMATS','IDC_BTN_VIDEO_RANGE','IDC_CHECK_JPEG_AUTO_REPAIR',
+                'IDC_EDIT_FORMATS','IDC_EDIT_EXPORT_LIMIT_MB','IDC_EDIT_MIN_EXPORT_VALUE',
+                'IDC_COMBO_MIN_EXPORT_UNIT','IDC_COMBO_MAX_EXPORT_UNIT')
+    assert all(enabled(control(batch,name)) for name in controlled)
+    click(batch,'IDC_CHECK_REPAIR_EXISTING')
+    wait(lambda:state(batch,'IDC_CHECK_REPAIR_EXISTING',0x00F0)==1,'repair checked')
+    wait(lambda:all(not enabled(control(batch,name)) for name in controlled),'repair disabled controls')
+    report['states']['batch-repair']=snapshot(batch,out,'batch-repair')
+    click(batch,'IDC_CHECK_REPAIR_EXISTING')
+    wait(lambda:state(batch,'IDC_CHECK_REPAIR_EXISTING',0x00F0)==0,'repair unchecked')
+    wait(lambda:all(enabled(control(batch,name)) for name in controlled),'repair restored controls')
+    defaults(batch)
+    report['actions'].append({'command':'Standalone repair toggle/restore','status':'PASS'})
+    cancel(batch,'Batch Processing',h)
+    assert post(h,0x111,cid,0)
+    batch=wait(lambda:dialog('Batch Processing'),'Batch reopen')
+    defaults(batch)
+    cancel(batch,'Batch Processing',h)
+    report['actions'].append({'command':'Batch cancel/reopen/cancel (no scan)','status':'PASS'})
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
