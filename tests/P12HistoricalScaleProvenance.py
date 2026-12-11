@@ -22,6 +22,7 @@ COUNT=160
 LIMIT=1536*1024*1024
 NEW_SHA='67b0a955a4a457f530ca4feaec63f5502f2eed54aa223314bb83b704b5847259'
 CLEAN='941dc68b7c2b74b283e867c8e57e04f6bca5258a'
+X64_ARCHIVE_REF='1280b399c1dfad81069610c3d4f5c9e8095be073'
 OLD={'x64':('1ff444ebd59c8b6cb2e00d54da660bd05002bec5','f443d82999ff8e4630bc03ae2633c676868d7c53cd7a7ccb724844357b0e5a4a'),
      'ARM64':('49943ad2e939e07ef3d8dee9a01ab5e3c2bc9c79','e9e202bea1f515fdd3a7f58f040eb08c0c2efe4fe539d7bb4248bc2d79bf453f')}
 
@@ -68,19 +69,43 @@ def archive_inventory(path,tree,revision,require_comment=False):
             'scope':'exact paths and Git blob bytes; ZIP timestamps/permissions not compared'}
 
 
-def archive_check(assets,old,clean,arch):
+def tree_difference(build,packaged):
+    return {'missing_from_archive_tree':sorted(set(build)-set(packaged)),
+            'extra_in_archive_tree':sorted(set(packaged)-set(build)),
+            'changed':{n:{'build':build[n],'archive':packaged[n]} for n in sorted(set(build)&set(packaged)) if build[n]!=packaged[n]}}
+
+
+def archive_check(assets,old,clean,archive_source,arch):
     result={}
+    archive_ref=X64_ARCHIVE_REF if arch=='x64' else OLD[arch][0]
     for version,folder,revision,pin,name in (
-        (VERSIONS[0],old,OLD[arch][0],OLD[arch][1],f'JPEGsnoop-1.8.6.6-{arch}-source.zip'),
+        (VERSIONS[0],archive_source,archive_ref,OLD[arch][1],f'JPEGsnoop-1.8.6.6-{arch}-source.zip'),
         (VERSIONS[1],clean,CLEAN,NEW_SHA,'JPEGsnoop-1.8.6.8-source.zip')):
-        path=assets/name
-        assert sha(path.read_bytes())==pin,('asset digest differs',name)
-        result[version]=archive_inventory(path,git_tree(folder,revision),revision,version==VERSIONS[1])
-        result[version]['archive_sha256']=pin
-        r=result[version]
-        print('Historical archive',version,r['status'],r['git_files'],r['archive_files'],
-              'missing',r['missing'],'extra',r['extra'],'modified',r['modified'],
-              'comment_ok',r['comment_ok'],flush=True)
+        try:
+            path=assets/name
+            assert sha(path.read_bytes())==pin,('asset digest differs',name)
+            tree=git_tree(folder,revision)
+            r=archive_inventory(path,tree,revision,version==VERSIONS[1])
+            r['archive_sha256']=pin
+            if version==VERSIONS[0]:
+                build=git_tree(old,OLD[arch][0])
+                r['executable_build_commit']=OLD[arch][0]
+                r['build_vs_archive_tree']=tree_difference(build,tree)
+                delta=r['build_vs_archive_tree']
+                if arch=='x64':
+                    assert (len(build),len(tree))==(378,322)
+                    assert (len(delta['missing_from_archive_tree']),len(delta['extra_in_archive_tree']),len(delta['changed']))==(56,0,10)
+                    # Distinct historical identities are intentional; no claim
+                    # that the archive reproduces the already published EXE.
+                else:
+                    assert not any(delta.values()),delta
+            result[version]=r
+            # ASCII-safe logging prevents console encodings from discarding a
+            # completed inventory containing Unicode paths.
+            print('Historical archive '+json.dumps({'version':version,**{k:v for k,v in r.items() if k!='entries'}},ensure_ascii=True),flush=True)
+        except Exception as exc:
+            result[version]={'status':'FAIL','error':repr(exc),'traceback':traceback.format_exc()}
+            print('Historical archive error '+json.dumps({'version':version,'error':repr(exc)},ensure_ascii=True),flush=True)
     return result
 
 
@@ -122,6 +147,8 @@ def preflight(root):
                  correct+correct,correct+[('../bad',b'x')]):
         write(rows);assert archive_inventory(p,tree,revision,True)['status']=='REVIEW'
     write(correct,'b'*40);assert archive_inventory(p,tree,revision,True)['status']=='REVIEW'
+    delta=tree_difference(tree,{'source/a.cpp':{'blob':blob(b'int y;\n'),'mode':'100644'},'new':{'blob':blob(b'x'),'mode':'100644'}})
+    assert list(delta['changed'])==['source/a.cpp'] and delta['extra_in_archive_tree']==['new']
     expected=fixture(root/'inputs',4)
     assert len(expected)==len(input_manifest(root/'inputs'))==4
     print('Archive exact blob/path oracle negatives and nested worker fixture PASS')
@@ -129,7 +156,7 @@ def preflight(root):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for name in ('reference-exe','candidate-exe','root','report','reference-source','clean-source','assets'):
+    for name in ('reference-exe','candidate-exe','root','report','reference-source','clean-source','archive-source','assets'):
         p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--arch',choices=('x64','ARM64'),required=True)
     a=p.parse_args();root=a.root.resolve();root.mkdir(parents=True,exist_ok=False)
@@ -139,7 +166,7 @@ def main():
     def save():a.report.write_text(json.dumps(result,indent=2),encoding='utf-8')
     save()
     try:
-        result['archives']=archive_check(a.assets.resolve(),a.reference_source.resolve(),a.clean_source.resolve(),a.arch)
+        result['archives']=archive_check(a.assets.resolve(),a.reference_source.resolve(),a.clean_source.resolve(),a.archive_source.resolve(),a.arch)
         failed.extend('archive-'+k for k,v in result['archives'].items() if v['status']!='PASS')
     except Exception as exc:
         result['archive_error']=repr(exc);result['archive_traceback']=traceback.format_exc();failed.append('archive')

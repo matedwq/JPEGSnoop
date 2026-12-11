@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.2a6 archive provenance and 128 workers
+name: 1.8.6.9 P1.2a6a separate historical archive and executable provenance
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
@@ -114,6 +114,11 @@ jobs:
           ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
           path: _clean
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.arch == 'x64' && '1280b399c1dfad81069610c3d4f5c9e8095be073' || matrix.old_ref }}
+          path: _historical_archive
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -207,12 +212,12 @@ jobs:
         run: |
           gh release download v1.8.6.8 --repo $env:GITHUB_REPOSITORY --pattern JPEGsnoop-1.8.6.8-source.zip --dir _historical_assets
           if ($LASTEXITCODE -ne 0) { throw 'Current source archive retrieval failed' }
-          python tests/P12HistoricalScaleProvenance.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --reference-source _historical --clean-source _clean --assets _historical_assets --root _historical_scale --report _historical_report/scale-provenance.json --arch ${{ matrix.arch }}
+          python tests/P12HistoricalScaleProvenance.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --reference-source _historical --clean-source _clean --archive-source _historical_archive --assets _historical_assets --root _historical_scale --report _historical_report/scale-provenance.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Source archive or worker ceiling qualification requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a6-historical-${{ matrix.arch }}
+          name: p12a6a-historical-${{ matrix.arch }}
           path: _historical_report/
           if-no-files-found: warn
   cross_arch:
@@ -229,11 +234,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p12a6-historical-x64
+          name: p12a6a-historical-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p12a6-historical-ARM64
+          name: p12a6a-historical-ARM64
           path: _cross/ARM64
       - run: python tests/P12HistoricalExtended.py --cross-arch _cross _cross_report/comparison.json
       - if: ${{ !cancelled() }}
@@ -245,6 +250,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a6-cross-architecture
+          name: p12a6a-cross-architecture
           path: _cross_report/
           if-no-files-found: warn
