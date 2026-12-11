@@ -13,7 +13,7 @@ def family(module):
     if ':' not in m:return 'application_objects'
     lib=m.split(':',1)[0]
     if any(x in lib for x in ('webp','sharpyuv')):return 'webp'
-    if any(x in lib for x in ('mfc','nafx','atls')):return 'mfc_atl'
+    if any(x in lib for x in ('mfc','nafx','uafx','atls','atlthunk')):return 'mfc_atl'
     if any(x in lib for x in ('libcmt','libcpmt','vcruntime','ucrt','msvcrt','msvcprt')):return 'c_cpp_runtime'
     return 'other_library'
 
@@ -35,6 +35,7 @@ def main():
     counts=collections.Counter()
     span=collections.Counter()
     by_module=collections.Counter()
+    by_library=collections.Counter()
     aliases=0
     for seg,end in segments.items():
         offsets=sorted(o for s,o in symbols if s==seg)
@@ -47,10 +48,12 @@ def main():
             size=(offsets[i+1] if i+1<len(offsets) else end)-off
             counts[group]+=1
             span[group]+=size
-            if len(modules)==1:by_module[modules[0]]+=size
+            if len(modules)==1:
+                by_module[modules[0]]+=size
+                by_library[modules[0].split(':',1)[0].lower() if ':' in modules[0] else '(application)']+=size
     product=inspect(a.exe)
     assert product['sections']['.text']['virtual']>0
-    report={'status':'PASS','method':'public symbol range estimates, not exact object sizes','pe':product,'code_segment_ends':segments,'unique_public_code_addresses':len(symbols),'alias_count':aliases,'symbol_counts':dict(counts),'estimated_code_ranges':dict(span),'top_module_estimates':by_module.most_common(40),'webp_public_symbols':[{'symbol':name,'module':module} for names in symbols.values() for name,module in names if family(module)=='webp'][:100]}
+    report={'status':'PASS','method':'public symbol range estimates, not exact object sizes','pe':product,'code_segment_ends':segments,'unique_public_code_addresses':len(symbols),'alias_count':aliases,'symbol_counts':dict(counts),'estimated_code_ranges':dict(span),'library_estimates':by_library.most_common(),'top_module_estimates':by_module.most_common(100),'webp_public_symbols':[{'symbol':name,'module':module} for names in symbols.values() for name,module in names if family(module)=='webp'][:100]}
     a.report.write_text(json.dumps(report,indent=2))
     print(json.dumps({k:v for k,v in report.items() if k!='webp_public_symbols'},indent=2))
 if __name__=='__main__':main()
