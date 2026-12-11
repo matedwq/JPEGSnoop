@@ -2624,6 +2624,181 @@ def actual_dqt_search_actions(h,proc,work,out,report):
         print('DQT search final evidence '+json.dumps(state),flush=True)
         assert source.read_bytes()==before_source and db.read_bytes()==before_db
 
+def actual_file_overlay_actions(h,proc,work,out,report,source_root):
+    """Qualify reversible in-memory overlay of the JFIF minor-version byte."""
+    source=work/'p122-fixture.jpg'
+    db=work/'db'/'JPEGsnoop_db.dat'
+    raw=source.read_bytes()
+    db_raw=db.read_bytes()
+    assert hashlib.sha256(raw).hexdigest()=='19bcaa9c56b61f56caff21f19bb216e3bb0bf09db2459e8449968353f917461b'
+    # APP0 JFIF identifier and version at bytes 6..12. No entropy or
+    # structural length edits, and never write to the original JPEG.
+    assert raw[:13]==b'\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01'
+    offset=12
+    initial=full_analysis_text(h)
+    assert initial.count('  version    = [1.1]')==1
+    initial_title=txt(title,h)
+    header=(source_root/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',header,re.M)}
+    state={'status':'RUNNING','offset':offset,'original_byte':raw[offset],
+           'source_sha256':hashlib.sha256(raw).hexdigest(),'observations':{}}
+    report['actual_overlay']=state
+    caption='File Overlay Test'
+    def manifest():
+        return {p.relative_to(work).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(work.rglob('*')) if p.is_file()}
+    before=manifest()
+    def control(w,name,kind):
+        cid=ids[name] if isinstance(name,str) else name
+        rows=[e for e in collect(enumchild,w) if iswindow(e) and visible(e) and
+              controlid(e)==cid and txt(klass,e).lower()==kind.lower()]
+        assert len(rows)==1,(name,kind,len(rows))
+        return rows[0]
+    def text(w,name,kind='Edit'):
+        return child_text(control(w,name,kind))
+    def check(w):
+        return message(control(w,'IDC_OVREN','Button'),0x00F0)
+    def modal():
+        return next((w for w in owned(proc.pid) if visible(w) and
+                     txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def open_dialog():
+        assert enabled(h)
+        assert post(h,0x111,lookup(menurows(menu(h)),'File Overlay...'),0)
+        w=wait(modal,'actual file overlay dialog',30)
+        message(w,0);assert not enabled(h)
+        return w
+    def click(w,name):
+        e=control(w,name,'Button');assert enabled(e)
+        assert post(e,0x00F5,0,0)
+    def set_edit(w,name,value):
+        e=control(w,name,'Edit');assert enabled(e)
+        buf=C.create_unicode_buffer(str(value))
+        assert message(e,0x000C,0,C.addressof(buf))
+        assert child_text(e)==str(value)
+    def shot(w,name):
+        report['states']['overlay-'+name]=snapshot(w,out,'overlay-'+name)
+    def record(label,**extra):
+        report['actions'].append({'command':label,'status':'PASS',**extra})
+        print('Actual overlay '+json.dumps({'command':label,**extra}),flush=True)
+    def unchanged():
+        assert source.read_bytes()==raw and db.read_bytes()==db_raw and manifest()==before
+    def closed():
+        wait(lambda:not modal() and enabled(h),'overlay dialog closed',30)
+        message(h,0)
+        assert txt(title,h)==initial_title
+    def clean_original(w):
+        expected_hex='0x '+' '.join(f'{v:02X}' for v in raw[offset:offset+8])+' ...'
+        expected_bin='0b '+' '.join(f'{v:08b}' for v in raw[offset:offset+8])+' ...'
+        click(w,'IDC_OVR_LOAD')
+        message(w,0)
+        assert text(w,'IDC_OVRCUR','Static')==expected_hex
+        assert text(w,'IDC_OVRCURBIN','Static')==expected_bin
+        return expected_hex
+    def configure(w,minor):
+        assert check(w)==0
+        assert text(w,'IDC_OVRPOS')=='0x00000000'
+        assert text(w,'IDC_OVRLEN')=='0'
+        set_edit(w,'IDC_OVRPOS','0x0000000C')
+        set_edit(w,'IDC_OVRLEN','1')
+        set_edit(w,'IDC_OVRNEW',f'{minor:02X}')
+        click(w,'IDC_OVREN')
+        wait(lambda:check(w)==1,'overlay checkbox checked')
+        clean_original(w)
+        assert text(w,'IDC_OVRNEW')==f'{minor:02X}'
+    def verify_current(w,minor):
+        assert check(w)==1
+        assert text(w,'IDC_OVRPOS')=='0x0000000C'
+        assert text(w,'IDC_OVRLEN')=='1'
+        assert text(w,'IDC_OVRNEW')==f'{minor:02X}'
+        return clean_original(w)
+    def analysis(minor,label):
+        # Wait for the actual updated view, not just completion of BM_CLICK.
+        # All non-readiness failures and exact content checks remain strict.
+        def ready():
+            assert proc.poll() is None and iswindow(h)
+            message(h,0)
+            current=full_analysis_text(h,allow_missing=True)
+            if current is None:return None
+            return current if f'  version    = [1.{minor}]' in current else None
+        current=wait(ready,'overlay updated JFIF report '+label,30)
+        digest=write_analysis_evidence(out/('overlay-'+label+'-analysis.txt'),current)
+        assert current.count(f'  version    = [1.{minor}]')==1
+        assert '  version    = [1.1]' not in current or minor==1
+        assert 'Image Size = 64 x 48' in current
+        assert '*** Marker: EOI (xFFD9) ***' in current
+        state['observations'][label]={'minor':minor,'sha256':digest,'length':len(current)}
+        unchanged()
+        return current
+    def disable(w,label):
+        assert check(w)==1
+        click(w,'IDC_OVREN')
+        wait(lambda:check(w)==0,'overlay checkbox cleared')
+        click(w,1)
+        closed()
+        actual=analysis(1,label)
+        verify_analysis_equal(actual,initial,out,'overlay-'+label+'-exact',normalize=True)
+        # Exact raw text is also required; normalization is retained only
+        # for useful diff evidence if this stricter check fails.
+        assert actual==initial,'restored raw analysis differs'
+        w=open_dialog()
+        assert check(w)==0 and text(w,'IDC_OVRPOS')=='0x00000000'
+        assert text(w,'IDC_OVRLEN')=='0' and text(w,'IDC_OVRNEW')==''
+        click(w,2);closed()
+    try:
+        w=open_dialog()
+        configure(w,2)
+        shot(w,'apply-configured')
+        click(w,'IDC_APPLY')
+        # Apply closes and reopens the modal in the original handler.
+        # Check the newly created state AND changed report, not HWND
+        # inequality alone (Windows can recycle a handle).
+        def applied():
+            assert proc.poll() is None
+            candidate=modal()
+            if not candidate:return None
+            message(candidate,0)
+            current=full_analysis_text(h,allow_missing=True)
+            return candidate if current and '  version    = [1.2]' in current else None
+        w=wait(applied,'overlay Apply reopens after reprocess',30)
+        assert not enabled(h)
+        original_hex=verify_current(w,2)
+        shot(w,'apply-reopened')
+        changed=analysis(2,'applied')
+        record('File Overlay Apply changes analysis and reopens modal',original_hex=original_hex)
+        set_edit(w,'IDC_OVRNEW','03')
+        click(w,2);closed()
+        assert analysis(2,'cancel-uncommitted')==changed
+        w=open_dialog()
+        verify_current(w,2)
+        record('File Overlay Cancel discards edit and Load Original stays clean')
+        disable(w,'apply-disabled')
+        record('File Overlay disable restores exact original report')
+        w=open_dialog()
+        configure(w,3)
+        shot(w,'ok-configured')
+        click(w,1);closed()
+        changed=analysis(3,'ok-committed')
+        w=open_dialog()
+        verify_current(w,3)
+        click(w,2);closed()
+        assert analysis(3,'ok-reopen-cancel')==changed
+        record('File Overlay OK commits one-byte overlay and persists in document')
+        w=open_dialog()
+        verify_current(w,3)
+        disable(w,'ok-disabled')
+        unchanged()
+        record('File Overlay final exact report, original file and database integrity')
+        state['status']='PASS'
+    except Exception as exc:
+        state['status']='FAIL';state['error']=repr(exc);raise
+    finally:
+        state['source_unchanged']=source.read_bytes()==raw
+        state['database_unchanged']=db.read_bytes()==db_raw
+        state['manifest_unchanged']=manifest()==before
+        (out/'actual-overlay-inventory.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
+        print('Actual overlay final evidence '+json.dumps(state),flush=True)
+        assert state['source_unchanged'] and state['database_unchanged'] and state['manifest_unchanged']
+
 def verify_dialog_repeatability(report):
     state=report['dialog_repeatability']
     checks=(
@@ -2739,6 +2914,7 @@ def main():
         additional_dialog_actions(h,proc,work,a.out,report,a.source)
         actual_export_actions(h,proc,work,a.out,report,a.source)
         actual_dqt_search_actions(h,proc,work,a.out,report)
+        actual_file_overlay_actions(h,proc,work,a.out,report,a.source)
         real_batch_actions(h,proc,work,a.out,report,a.source)
         parallel_batch_actions(h,proc,work,a.out,report,a.source)
         stress_batch_actions(h,proc,work,a.out,report,a.source)
