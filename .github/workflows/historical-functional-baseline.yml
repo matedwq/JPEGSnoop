@@ -1,0 +1,150 @@
+name: 1.8.6.9 P1.2a1 historical functional originals
+on:
+  push:
+    branches: ['P1.2.1_UI_Resource_Baseline']
+    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Corpus and comparator fixtures
+        run: |
+          python -m py_compile tests/P12HistoricalBaseline.py
+          python - <<'PY'
+          import sys,tempfile
+          from pathlib import Path
+          sys.path.insert(0,'tests')
+          from P12HistoricalBaseline import corpus,compare_rows,truth_check,input_manifest
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp)/'inputs'
+              truth=corpus(root)
+              assert len(truth)==21 and len(input_manifest(root))==23
+              assert sum(len(t['offsets']) for t in truth.values())==28
+              rows=[]
+              for name,t in truth.items():
+                  for engine in ('modern-jpeg','legacy-jpeg') if t['family']=='jpeg' else (t['family'],):
+                      for i in t['offsets']:
+                          rows.append({'source_id':name,'source_offset_candidates':t['offsets'],'engine':engine,
+                                       'bytes':t['bytes'],'sha256':t['sha256'],'export_path':f'{name}/{engine}/{i}'})
+              assert not truth_check(rows,truth)
+              assert truth_check(rows[:-1],truth)
+              assert compare_rows(rows,rows)['status']=='PASS'
+              assert compare_rows(rows,rows[:-1])['status']=='REVIEW_DIFFERENCES'
+              assert compare_rows(rows,[dict(rows[0],export_path='different')]+rows[1:])['status']=='REVIEW_DIFFERENCES'
+          print('Historical corpus and strict comparator fixtures PASS')
+          PY
+  historical:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            old_ref: 1ff444ebd59c8b6cb2e00d54da660bd05002bec5
+            old_sha: f6469922247f9e7a05e7743e59417bbc68f2bb5319f90ef3cf5702639580ff50
+            old_source_sha: f443d82999ff8e4630bc03ae2633c676868d7c53cd7a7ccb724844357b0e5a4a
+            new_sha: 819db0673a53a00e5ebc52027e46f62a6c1377e3cfeb3081359b4ded3fa3847f
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+            old_ref: 49943ad2e939e07ef3d8dee9a01ab5e3c2bc9c79
+            old_sha: 6d4d0eb6d7928d7c52fb05a2e95e704eb47cf2989eca93f24046c4f04eaef9b2
+            old_source_sha: e9e202bea1f515fdd3a7f58f040eb08c0c2efe4fe539d7bb4248bc2d79bf453f
+            new_sha: 11d3dded6417b17682a2b70fa400a07269d2fb611026b61a9ec4666cbbbb98bd
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.old_ref }}
+          path: _historical
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Pin source trees and published assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong native runner architecture' }
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Pillow installation failed' }
+          if ((git -C _historical rev-parse HEAD) -ne '${{ matrix.old_ref }}') { throw 'Wrong historical source' }
+          if ((git -C _clean rev-parse HEAD) -ne '941dc68b7c2b74b283e867c8e57e04f6bca5258a') { throw 'Wrong current clean source' }
+          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
+          if ($LASTEXITCODE -ne 0) { throw 'Current frozen production source differs' }
+          New-Item -ItemType Directory -Force _historical_assets, _historical_report | Out-Null
+          $arch = '${{ matrix.arch }}'
+          $oldExe = "JPEGsnoop-1.8.6.6-$arch.exe"
+          $oldZip = "JPEGsnoop-1.8.6.6-$arch-source.zip"
+          $newExe = "JPEGsnoop-1.8.6.8-$arch.exe"
+          gh release download v1.8.6.6 --repo $env:GITHUB_REPOSITORY --pattern $oldExe --pattern $oldZip --dir _historical_assets
+          if ($LASTEXITCODE -ne 0) { throw 'Historical release asset retrieval failed' }
+          gh release download v1.8.6.8 --repo $env:GITHUB_REPOSITORY --pattern $newExe --dir _historical_assets
+          if ($LASTEXITCODE -ne 0) { throw 'Current release asset retrieval failed' }
+          $pins = @{}
+          $pins[$oldExe] = '${{ matrix.old_sha }}'
+          $pins[$oldZip] = '${{ matrix.old_source_sha }}'
+          $pins[$newExe] = '${{ matrix.new_sha }}'
+          $assets = @{}
+          foreach ($name in $pins.Keys) {
+            $path = Join-Path _historical_assets $name
+            $hash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -ne $pins[$name]) { throw "Asset hash differs: $name" }
+            $assets[$name] = @{sha256=$hash; bytes=(Get-Item $path).Length}
+          }
+          @{historical_commit='${{ matrix.old_ref }}'; current_commit='941dc68b7c2b74b283e867c8e57e04f6bca5258a'; assets=$assets; note='Published assets pinned separately; harnesses built from pinned Git trees, not claimed byte-identical to EXEs or source archives'} | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 _historical_report/provenance.json
+      - name: Build same native harness from each reference
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $arch = '${{ matrix.arch }}'
+          if ($arch -eq 'x64') { ./_historical/Restore_WebP.ps1 } else { ./_historical/Restore_WebP.ps1 -Platform ARM64 }
+          ./Restore_WebP.ps1 -Platform $arch
+          python tests/Generate_Windows_Native_Batch.py --source-root _historical --build-dir _old_harness --platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'Historical harness generation failed' }
+          msbuild _old_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Historical harness build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _new_harness --platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'Current harness generation failed' }
+          msbuild _new_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Current harness build failed' }
+      - name: Compare shared known-object originals at 1 2 4 workers
+        shell: pwsh
+        run: |
+          python tests/P12HistoricalBaseline.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --root _historical_work --report _historical_report/historical.json --provenance _historical_report/provenance.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Historical differences require review' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p12a1-historical-${{ matrix.arch }}
+          path: _historical_report/
+          if-no-files-found: warn
