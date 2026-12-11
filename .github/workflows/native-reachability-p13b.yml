@@ -1,0 +1,57 @@
+name: 1.8.6.9 P1.3b1 pinned legacy update reachability review
+on:
+  push:
+    branches: ['P1.2.1_UI_Resource_Baseline']
+    paths: ['.github/workflows/native-reachability-p13b.yml','tests/P13UpdateReview.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Frozen source and existing parser and configuration gates
+        run: |
+          python -W error -m py_compile tests/P13UpdateReview.py
+          python -W error tests/P13ReachabilityCensus.py --preflight
+          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
+          python tests/ConfigurationUpdateCleanupSmoke.py
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48811976203
+          github-token: ${{ github.token }}
+          name: p13a2-reachability-x64
+          path: _prior/x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48811976203
+          github-token: ${{ github.token }}
+          name: p13a2-reachability-ARM64
+          path: _prior/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48811976203
+          github-token: ${{ github.token }}
+          name: p13a2-reachability-cross
+          path: _prior/cross
+      - name: Independently replay raw evidence and inventory update references
+        run: python tests/P13UpdateReview.py --source _clean --artifacts _prior --report _review/update-review.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p13b1-update-review
+          path: _review/
+          if-no-files-found: warn
