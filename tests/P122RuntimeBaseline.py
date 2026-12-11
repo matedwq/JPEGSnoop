@@ -902,6 +902,7 @@ def document_dialog_actions(h,proc,work,out,report):
     click(w,1007)
     wait(lambda:child_text(control(w,1009,'Edit'))=='0x0000001F','offset hexadecimal conversion')
     hex_radio=offset_radio(w,'offset-hexadecimal','0x0000001F',1007)
+    assert hex_radio['decimal']==1,('frozen b8a observed nonexclusive state changed',hex_radio)
     report['offset_radio_qualification']='OBSERVED_NONEXCLUSIVE_BASELINE_REQUIRES_VISUAL_REVIEW'
     record('Offset hexadecimal and decimal conversion',decimal_state=decimal_radio,hex_state=hex_radio)
     close(w,caption,2)
@@ -981,6 +982,151 @@ def verify_document_dialog_registry(report):
         assert winreg.QueryValueEx(key,'UserDbPath')==(expected['db_path'],winreg.REG_SZ)
     report['actions'].append({'command':'Restored configuration persisted after exit','status':'PASS'})
     print('Restored configuration persisted after exit PASS',flush=True)
+
+def real_batch_actions(h,proc,work,out,report,source_root):
+    """First real GUI batch scan: two complete JPEGs plus an empty input."""
+    import random
+    root=work/'batch-test'
+    inp=root/'input';logs=root/'logs';exports=root/'recovered'
+    for p in (inp/'nested',logs,exports):p.mkdir(parents=True)
+    fixtures={}
+    for rel,seed in [('root.jpg',12209),('nested/child.jpg',12210)]:
+        rng=random.Random(seed)
+        image=Image.frombytes('RGB',(128,96),rng.randbytes(128*96*3))
+        p=inp/rel
+        image.save(p,format='JPEG',quality=90,subsampling=0,progressive=False)
+        raw=p.read_bytes()
+        assert len(raw)>=2048 and raw[:2]==b'\xff\xd8' and raw[-2:]==b'\xff\xd9'
+        with Image.open(p) as check:check.load();assert check.size==(128,96)
+        fixtures[rel]={'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+    (inp/'empty.jpg').write_bytes(b'')
+    fixtures['empty.jpg']={'bytes':0,'sha256':hashlib.sha256(b'').hexdigest()}
+    report['real_batch']={'inputs':fixtures,'status':'RUNNING'}
+    def manifest(folder):
+        return {p.relative_to(folder).as_posix():{'bytes':p.stat().st_size,
+                'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+                for p in sorted(folder.rglob('*')) if p.is_file()}
+    assert manifest(inp)==fixtures
+    header=(source_root/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',header,re.M)}
+    def control(w,name,kind):
+        cid=ids[name] if isinstance(name,str) else name
+        matches=[e for e in collect(enumchild,w) if visible(e) and controlid(e)==cid
+                 and txt(klass,e).lower()==kind.lower()]
+        assert len(matches)==1,(name,kind,len(matches))
+        return matches[0]
+    def modal(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and
+                     txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def set_path(w,name,path):
+        e=control(w,name,'Edit');assert enabled(e)
+        buf=C.create_unicode_buffer(str(path))
+        assert message(e,0x000C,0,C.addressof(buf)),name
+        assert child_text(e)==str(path),(name,child_text(e),str(path))
+    def record(label,**extra):
+        report['actions'].append({'command':label,'status':'PASS',**extra})
+        print('Real batch '+json.dumps({'command':label,**extra},ensure_ascii=True),flush=True)
+    def batch():
+        cid=lookup(menurows(menu(h)),'Batch Process...')
+        assert post(h,0x111,cid,0)
+        w=wait(lambda:modal('Batch Processing'),'real Batch dialog')
+        message(w,0);assert not enabled(h)
+        return w
+    w=batch()
+    for name,value in [('IDC_EDIT_WORKERS','1'),('IDC_EDIT_FORMATS','*'),
+                       ('IDC_EDIT_MIN_EXPORT_VALUE','2048'),('IDC_EDIT_EXPORT_LIMIT_MB','200')]:
+        assert child_text(control(w,name,'Edit'))==value,(name,value)
+    for name,value in [('IDC_CHECK_SUBDIRS',1),('IDC_CHECK_JPEG_AUTO_REPAIR',0),
+                       ('IDC_CHECK_REPAIR_EXISTING',0)]:
+        assert message(control(w,name,'Button'),0x00F0)==value,(name,value)
+    for name,value in [('IDC_COMBO_MIN_EXPORT_UNIT',0),('IDC_COMBO_MAX_EXPORT_UNIT',2)]:
+        assert message(control(w,name,'ComboBox'),0x0147)==value,(name,value)
+    bindings=(('IDC_EDIT_DIR_SRC',inp),('IDC_EDIT_DIR_DST',logs),('IDC_EDIT_DIR_EXTRACT',exports))
+    for name,path in bindings:set_path(w,name,path)
+    report['states']['batch-real-configured']=snapshot(w,out,'batch-real-configured')
+    record('Real batch isolated paths and default controls')
+    previous_title=txt(title,h)
+    ok=control(w,1,'Button');assert enabled(ok)
+    assert post(ok,0x00F5,0,0)
+    # A tiny batch may finish before the first poll. Completion must be
+    # proven by the actual owned message box AND the finished log.
+    wait(lambda:not modal('Batch Processing'),'real Batch setup closed',30)
+    def completed():
+        assert proc.poll() is None,('batch exited',proc.returncode)
+        for e in owned(proc.pid):
+            if not visible(e) or txt(klass,e)!='#32770':continue
+            texts=[child_text(c) for c in collect(enumchild,e)
+                   if visible(c) and txt(klass,c)=='Static']
+            if 'Batch Processing Complete!' in texts:return e
+            if 'Batch processing failed. Check the log.' in texts:
+                raise AssertionError('real batch failed')
+        return None
+    try:
+        done=wait(completed,'real Batch completion notice',120)
+        report['states']['batch-real-complete']=snapshot(done,out,'batch-real-complete')
+        assert not enabled(h),'completion notice must be modal'
+        text=full_analysis_text(h)
+        write_analysis_evidence(out/'batch-real-analysis.txt',text)
+        assert 'Batch processing started...' in text and 'Batch processing complete' in text
+        assert 'Batch processing failed:' not in text and 'Batch processing stopped:' not in text
+        button=control(done,1,'Button');assert child_text(button)=='OK' and enabled(button)
+        assert post(button,0x00F5,0,0)
+        wait(lambda:not iswindow(done) and enabled(h),'batch completion dismissed',30)
+        message(h,0)
+        assert txt(title,h)==previous_title,('batch title restore',txt(title,h),previous_title)
+        report['states']['batch-real-restored']=snapshot(h,out,'batch-real-restored')
+        record('Real batch completes and restores main window')
+        # Source names and nested report paths are derived from
+        # RunBatchChild (modernLog) and the independent legacy export route.
+        observed_logs=manifest(logs);observed_exports=manifest(exports)
+        report['real_batch']['logs']=observed_logs
+        report['real_batch']['exports']=observed_exports
+        print('Real batch output inventory '+json.dumps({'logs':observed_logs,'exports':observed_exports},ensure_ascii=True),flush=True)
+        expected_reports={'root.jpg_report.txt','nested/child.jpg_report.txt'}
+        assert set(observed_logs)==expected_reports,('per-input reports',observed_logs)
+        assert all(row['bytes']>0 for row in observed_logs.values()),'empty report'
+        for i,rel in enumerate(sorted(expected_reports)):
+            (out/('batch-real-report-'+str(i)+'.txt')).write_bytes((logs/rel).read_bytes())
+        record('Real batch recursive per-input reports and zero-size skip')
+        jpg={k:v for k,v in observed_exports.items() if k.lower().endswith('.jpg')}
+        assert jpg,'no recovered JPEGs'
+        for rel in ('root.jpg','nested/child.jpg'):
+            wanted=fixtures[rel]
+            matches=[name for name,row in jpg.items() if row==wanted]
+            modern=[name for name in matches if '.carver.export' in name and name.startswith('JPG/')]
+            legacy=[name for name in matches if '.legacy.export' in name and name.startswith('JPG/')]
+            assert modern and legacy,('missing byte-exact decoder output',rel,matches,observed_exports)
+            for name in matches:
+                with Image.open(exports/name) as im:im.load();assert im.size==(128,96)
+        assert all(row in (fixtures['root.jpg'],fixtures['nested/child.jpg']) for row in jpg.values()),('unexpected recovered JPEG bytes',jpg)
+        record('Real batch modern and legacy byte-exact JPEG outputs')
+        assert manifest(inp)==fixtures,'batch modified inputs'
+        assert hashlib.sha256((work/'p122-fixture.jpg').read_bytes()).hexdigest()==report['file_fixture']['sha256_before']
+        record('Real batch source integrity')
+        w=batch()
+        for name,path in bindings:
+            assert child_text(control(w,name,'Edit'))==str(path),(name,child_text(control(w,name,'Edit')),str(path))
+        assert message(control(w,'IDC_CHECK_SUBDIRS','Button'),0x00F0)==1
+        cancel=control(w,2,'Button');assert post(cancel,0x00F5,0,0)
+        wait(lambda:not modal('Batch Processing') and enabled(h),'Batch reopen cancel')
+        record('Real batch saved paths reopen')
+        report['real_batch']['status']='PASS'
+    finally:
+        report['real_batch']['inputs_after']=manifest(inp)
+        report['real_batch']['logs']=manifest(logs)
+        report['real_batch']['exports']=manifest(exports)
+        (out/'batch-real-inventory.json').write_text(json.dumps(report['real_batch'],indent=2),encoding='utf-8')
+        print('Real batch final evidence '+json.dumps(report['real_batch'],ensure_ascii=True),flush=True)
+        assert report['real_batch']['inputs_after']==fixtures,'batch modified inputs'
+
+def verify_batch_registry(report,work):
+    base=work/'batch-test'
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
+        for name,folder in [('BatchLastInput','input'),('BatchLastOutput','logs'),('BatchExtractOutput','recovered')]:
+            value,kind=winreg.QueryValueEx(key,name)
+            assert kind==winreg.REG_SZ and Path(value)==base/folder,(name,value,kind)
+    report['actions'].append({'command':'Real batch paths persisted after exit','status':'PASS'})
+    print('Real batch paths persisted after exit PASS',flush=True)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -1067,6 +1213,7 @@ def main():
         preview_actions(h,work,a.out,report)
         analysis_option_actions(h,work,a.out,report,a.mode)
         document_dialog_actions(h,proc,work,a.out,report)
+        real_batch_actions(h,proc,work,a.out,report,a.source)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
@@ -1079,6 +1226,7 @@ def main():
         print('Default coach suppression registry persistence PASS',flush=True)
         verify_analysis_option_registry(report)
         verify_document_dialog_registry(report)
+        verify_batch_registry(report,work)
         report['status']='PASS'
     except Exception as exc:
         report['error']=repr(exc)
