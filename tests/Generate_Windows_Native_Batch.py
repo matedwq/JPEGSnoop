@@ -53,6 +53,15 @@ def generate(source_root, build_dir, platform='x64'):
                        if path.name.casefold() == original.name.casefold()]
             if len(matches) == 1:
                 original = matches[0]
+        # Clean release trees deliberately omit VERSION.txt, a display-only
+        # Visual Studio Text item. Remove this one absent item from the
+        # generated test project, never from production. All compiler,
+        # resource, header and other project inputs remain mandatory.
+        if not original.is_file() and item.tag == f'{{{NS}}}Text' and relative == 'VERSION.txt':
+            parent = next(p for p in project.iter() if item in list(p))
+            parent.remove(item)
+            print('Clean source: omitted non-build VERSION.txt Text item in test project')
+            continue
         assert original.is_file(), f'Missing project input: {original}'
         item.attrib['Include'] = str(original)
         if relative.lower() in ('source\\jpegsnoop.cpp', 'source\\jpegsnoopdoc.cpp'):

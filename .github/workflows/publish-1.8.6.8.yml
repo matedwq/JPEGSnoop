@@ -1,4 +1,4 @@
-name: JPEGsnoop 1.8.6.8 R6 clean source and stable publication
+name: JPEGsnoop 1.8.6.8 R6.1 clean source and stable publication
 on:
   push:
     branches: ['archive/1.8.6.8-development']
