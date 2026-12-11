@@ -1,0 +1,177 @@
+name: 1.8.6.9 P1.2a7c focused OFF4 timing control
+on:
+  push:
+    branches: ['P1.2.1_UI_Resource_Baseline']
+    paths: ['.github/workflows/historical-off4-control.yml', 'tests/P12HistoricalOff4Control.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - run: python tests/P12HistoricalOff4Control.py --preflight
+  historical:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            old_ref: 1ff444ebd59c8b6cb2e00d54da660bd05002bec5
+            old_sha: f6469922247f9e7a05e7743e59417bbc68f2bb5319f90ef3cf5702639580ff50
+            old_source_sha: f443d82999ff8e4630bc03ae2633c676868d7c53cd7a7ccb724844357b0e5a4a
+            new_sha: 819db0673a53a00e5ebc52027e46f62a6c1377e3cfeb3081359b4ded3fa3847f
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+            old_ref: 49943ad2e939e07ef3d8dee9a01ab5e3c2bc9c79
+            old_sha: 6d4d0eb6d7928d7c52fb05a2e95e704eb47cf2989eca93f24046c4f04eaef9b2
+            old_source_sha: e9e202bea1f515fdd3a7f58f040eb08c0c2efe4fe539d7bb4248bc2d79bf453f
+            new_sha: 11d3dded6417b17682a2b70fa400a07269d2fb611026b61a9ec4666cbbbb98bd
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.old_ref }}
+          path: _historical
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          path: _clean
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.arch == 'x64' && '1280b399c1dfad81069610c3d4f5c9e8095be073' || matrix.old_ref }}
+          path: _historical_archive
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Pin source trees and published assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong native runner architecture' }
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Pillow installation failed' }
+          if ((git -C _historical rev-parse HEAD) -ne '${{ matrix.old_ref }}') { throw 'Wrong historical source' }
+          if ((git -C _clean rev-parse HEAD) -ne '941dc68b7c2b74b283e867c8e57e04f6bca5258a') { throw 'Wrong current clean source' }
+          python tests/P11DependencyBaseline.py --verify-source-only --source _clean
+          if ($LASTEXITCODE -ne 0) { throw 'Current frozen production source differs' }
+          New-Item -ItemType Directory -Force _historical_assets, _historical_report | Out-Null
+          $arch = '${{ matrix.arch }}'
+          $oldExe = "JPEGsnoop-1.8.6.6-$arch.exe"
+          $oldZip = "JPEGsnoop-1.8.6.6-$arch-source.zip"
+          $newExe = "JPEGsnoop-1.8.6.8-$arch.exe"
+          gh release download v1.8.6.6 --repo $env:GITHUB_REPOSITORY --pattern $oldExe --pattern $oldZip --dir _historical_assets
+          if ($LASTEXITCODE -ne 0) { throw 'Historical release asset retrieval failed' }
+          gh release download v1.8.6.8 --repo $env:GITHUB_REPOSITORY --pattern $newExe --dir _historical_assets
+          if ($LASTEXITCODE -ne 0) { throw 'Current release asset retrieval failed' }
+          $pins = @{}
+          $pins[$oldExe] = '${{ matrix.old_sha }}'
+          $pins[$oldZip] = '${{ matrix.old_source_sha }}'
+          $pins[$newExe] = '${{ matrix.new_sha }}'
+          $assets = @{}
+          foreach ($name in $pins.Keys) {
+            $path = Join-Path _historical_assets $name
+            $hash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -ne $pins[$name]) { throw "Asset hash differs: $name" }
+            $assets[$name] = @{sha256=$hash; bytes=(Get-Item $path).Length}
+          }
+          @{historical_commit='${{ matrix.old_ref }}'; current_commit='941dc68b7c2b74b283e867c8e57e04f6bca5258a'; assets=$assets; note='Published assets pinned separately; harnesses built from pinned Git trees, not claimed byte-identical to EXEs or source archives'} | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 _historical_report/provenance.json
+      - name: Build same native harness from each reference
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $arch = '${{ matrix.arch }}'
+          if ($arch -eq 'x64') { ./_historical/Restore_WebP.ps1 } else { ./_historical/Restore_WebP.ps1 -Platform ARM64 }
+          ./Restore_WebP.ps1 -Platform $arch
+          python tests/Generate_Windows_Native_Batch.py --source-root _historical --build-dir _old_harness --platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'Historical harness generation failed' }
+          msbuild _old_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Historical harness build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _new_harness --platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'Current harness generation failed' }
+          msbuild _new_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Current harness build failed' }
+      - uses: actions/checkout@v4
+        with:
+          ref: dff1caf5c90fcda98ecdcde8eb07a51699554d98
+          path: _prior_source
+          persist-credentials: false
+      - name: Verify identical harness inputs to full matrix
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $paths = @('source','res','JPEGsnoop.sln','JPEGsnoop.vcxproj','JPEGsnoop.vcxproj.filters','third_party','Restore_WebP.ps1','tests/Generate_Windows_Native_Batch.py','tests/WindowsNativeBatchEntry.inl','tests/WindowsNativeBatchDriver.inl','tests/VideoDialogsNative.inl','tests/WindowsNativeBatchRegression.py','tests/P12HistoricalBaseline.py','tests/P12HistoricalRepair.py','tests/P12HistoricalVideoPerformance.py','tests/P12HistoricalTimingControl.py')
+          $prior = @(git -C _prior_source ls-tree -r HEAD -- $paths)
+          $current = @(git ls-tree -r HEAD -- $paths)
+          if ($prior.Count -eq 0 -or $prior.Count -ne $current.Count -or (Compare-Object $prior $current)) { throw 'Prior harness or production inputs changed' }
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48783247543
+          github-token: ${{ github.token }}
+          name: p12a7b-historical-${{ matrix.arch }}
+          path: _prior_matrix
+      - name: Mandatory focused OFF4 aggregate timing
+        shell: pwsh
+        run: |
+          python tests/P12HistoricalOff4Control.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --root _off4_work --report _historical_report/off4-control.json --previous-report _prior_matrix/timing-control.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Focused OFF4 timing requires review' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p12a7c-off4-${{ matrix.arch }}
+          path: _historical_report/
+          if-no-files-found: warn
+  cross_arch:
+    needs: historical
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: p12a7c-off4-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p12a7c-off4-ARM64
+          path: _cross/ARM64
+      - run: python tests/P12HistoricalOff4Control.py --cross-arch _cross _cross_report/off4-comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p12a7c-off4-cross
+          path: _cross_report/
+          if-no-files-found: warn
