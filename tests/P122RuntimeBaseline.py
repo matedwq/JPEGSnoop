@@ -439,6 +439,27 @@ def accept_default_decode_note(h,proc,out,report):
     print('Default decode coach verified and dismissed',flush=True)
     report['actions'].append({'command':'First image DC-only coach OK','status':'PASS'})
 
+def enter_save_filename(edit,path):
+    # The Vista-style Save dialog may cache its filename separately from
+    # WM_SETTEXT. Exercise the actual Edit character handling (not SendInput)
+    # so edit/combobox change notifications are delivered by the control.
+    assert iswindow(edit) and enabled(edit) and visible(edit)
+    assert controlid(edit)==1001 and txt(klass,edit).lower()=='edit'
+    message(edit,0x00B1,0,-1) # EM_SETSEL all
+    for unit in struct.unpack('<'+'H'*(len(str(path).encode('utf-16le'))//2),
+                              str(path).encode('utf-16le')):
+        message(edit,0x0102,unit,1) # WM_CHAR, repeat count 1
+    message(edit,0)
+    assert child_text(edit)==str(path),('save edit text',child_text(edit),str(path))
+
+def output_inventory(out):
+    # Report only test-owned files under the isolated output tree.
+    rows=[]
+    for p in sorted(out.rglob('*')):
+        if p.is_file():
+            rows.append({'path':p.relative_to(out).as_posix(),'bytes':p.stat().st_size})
+    return rows
+
 def file_actions(h,proc,work,out,report,mode):
     # Both input and output belong to this disposable test. No real user files.
     source=work/'p122-fixture.jpg'
@@ -475,12 +496,20 @@ def file_actions(h,proc,work,out,report,mode):
             time.sleep(.15)
             chord(w,0x11,0x41)
             type_unicode(w,str(path))
+        elif key==0x53:
+            route['path_input']='addressed WM_CHAR to verified Save Edit'
+            enter_save_filename(edit,path)
         else:
+            route['path_input']='WM_SETTEXT to verified Open Edit'
             buf=C.create_unicode_buffer(str(path))
             assert message(edit,0x000C,0,C.addressof(buf)),('WM_SETTEXT',caption)
         wait(lambda:filename_edit(w) and child_text(filename_edit(w))==str(path),
              caption+' exact filename text',10)
         route['path_verified']=True
+        field=filename_edit(w)
+        route['final_filename_text']=child_text(field)
+        route['final_combobox_text']=child_text(parentwindow(field))
+        print('Verified dialog path '+json.dumps(route,ensure_ascii=True),flush=True)
         # Enter may be consumed by the Explorer autocomplete popup. Invoke
         # the actual common-dialog IDOK command with its own button handle.
         ok=getdlgitem(w,1)
@@ -507,10 +536,20 @@ def file_actions(h,proc,work,out,report,mode):
     assert hashlib.sha256(source.read_bytes()).hexdigest()==original,'source changed during open'
     report['file_fixture']['analysis_view_evidence']=list(expected)
     report['file_fixture']['sha256_after_open']=original
+    report['file_fixture']['analysis_text_sha256']=hashlib.sha256(analysis.encode('utf-8')).hexdigest()
     print('Verified on-screen analysis '+json.dumps({'input_sha256':original,'characters':len(analysis),'evidence':list(expected)}),flush=True)
     report['actions'].append({'command':'Ctrl+O open generated JPEG' if mode=='keyboard' else 'WM_COMMAND open generated JPEG','status':'PASS'})
-    choose('Save JPEGsnoop Log File',0x53,target,'file-save-dialog',lookup(report['states']['initial']['menu'],'&Save Log...\tCtrl+S'))
-    wait(lambda:target.is_file() and target.stat().st_size>0,'saved analysis log')
+    report['save_files_before']=output_inventory(out)
+    try:
+        choose('Save JPEGsnoop Log File',0x53,target,'file-save-dialog',lookup(report['states']['initial']['menu'],'&Save Log...\tCtrl+S'))
+        wait(lambda:target.is_file() and target.stat().st_size>0,'saved analysis log')
+    finally:
+        report['save_files_after']=output_inventory(out)
+        report['file_fixture']['sha256_after_save_attempt']=hashlib.sha256(source.read_bytes()).hexdigest() if source.is_file() else None
+        print('Save attempt evidence '+json.dumps({'files_before':report['save_files_before'],
+              'files_after':report['save_files_after'],'expected_path':str(target),
+              'input_sha256_before':original,'input_sha256_after':report['file_fixture']['sha256_after_save_attempt']},ensure_ascii=True),flush=True)
+        assert report['file_fixture']['sha256_after_save_attempt']==original,'source changed during save attempt'
     raw=target.read_bytes()
     if raw.startswith((b'\xff\xfe',b'\xfe\xff')):log=raw.decode('utf-16')
     elif raw.count(b'\0')>len(raw)//4:log=raw.decode('utf-16le')
@@ -518,6 +557,7 @@ def file_actions(h,proc,work,out,report,mode):
     missing=[s for s in expected if s not in log]
     assert not missing,('missing JPEG log evidence',missing)
     assert hashlib.sha256(source.read_bytes()).hexdigest()==original,'source changed'
+    report['file_fixture']['saved_text_matches_view_normalized']=(log.replace('\r\n','\n')==analysis.replace('\r\n','\n'))
     print('Verified file log '+json.dumps({'input_sha256':original,'log_sha256':hashlib.sha256(raw).hexdigest(),'log_bytes':len(raw),'evidence':list(expected)}),flush=True)
     report['file_fixture'].update({'sha256_after':hashlib.sha256(source.read_bytes()).hexdigest(),
                             'log_bytes':len(raw),'log_sha256':hashlib.sha256(raw).hexdigest(),
