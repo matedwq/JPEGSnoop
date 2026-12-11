@@ -386,7 +386,7 @@ def filename_edit(w):
                 result.add(e)
     # Save dialog uses an Edit 1001 under ComboBox (ID 0), unlike Open.
     # Distinguish it from the address toolbar (also ID 1001) and from search.
-    if txt(title,w)=='Save JPEGsnoop Log File':
+    if txt(title,w) in ('Save JPEGsnoop Log File','Save Exported JPEG file as','Output TIFF Filename'):
         for e in collect(enumchild,w):
             if not iswindow(e) or not visible(e) or not enabled(e):continue
             if controlid(e)!=1001 or txt(klass,e).lower()!='edit':continue
@@ -2126,6 +2126,169 @@ def additional_dialog_actions(h,proc,work,out,report,source_root):
     assert manifest()==before and db.read_bytes()==db_before and source.read_bytes()==raw
     record('Additional dialogs preserve input, DB and restored analysis')
 
+def actual_export_actions(h,proc,work,out,report,source_root):
+    """Exercise real JPEG/TIFF export, including the frozen cancel quirks."""
+    root=work/'manual-exports'
+    root.mkdir()
+    src=work/'p122-fixture.jpg'
+    raw=src.read_bytes()
+    db=work/'db'/'JPEGsnoop_db.dat'
+    db_raw=db.read_bytes()
+    initial=full_analysis_text(h)
+    state={'status':'RUNNING','outputs':{},'cancel_behavior':{}}
+    report['manual_exports']=state
+    header=(source_root/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',header,re.M)}
+    def manifest():
+        return {p.relative_to(work).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(work.rglob('*')) if p.is_file() and root not in p.parents}
+    before=manifest()
+    def control(w,name,kind):
+        cid=ids[name] if isinstance(name,str) else name
+        found=[e for e in collect(enumchild,w) if visible(e) and controlid(e)==cid
+               and txt(klass,e).lower()==kind.lower()]
+        assert len(found)==1,(name,kind,len(found))
+        return found[0]
+    def dialog(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and
+                     txt(klass,w)=='#32770' and txt(title,w)==caption),None)
+    def opened(caption):
+        w=wait(lambda:dialog(caption),caption,30)
+        message(w,0);assert not enabled(h)
+        return w
+    def command(label,caption):
+        assert enabled(h)
+        assert post(h,0x111,lookup(menurows(menu(h)),label),0)
+        return opened(caption)
+    def click(w,cid):
+        e=control(w,cid,'Button');assert enabled(e)
+        assert post(e,0x00F5,0,0)
+    def shot(w,name,common=False):
+        report['states'][name]=(common_dialog_snapshot(w,out,name,report)
+                                if common else snapshot(w,out,name))
+    def record(label,**kwargs):
+        report['actions'].append({'command':label,'status':'PASS',**kwargs})
+        print('Manual export '+json.dumps({'command':label,**kwargs}),flush=True)
+    def save(w,caption,target,label):
+        assert target.parent==root and not target.exists()
+        shot(w,label,True)
+        e=wait(lambda:filename_edit(w),caption+' verified filename edit',15)
+        # The qualified Vista Save Edit 1001 route also applies to these
+        # exact Save captions. Other layouts remain explicitly unqualified.
+        enter_save_filename(e,target)
+        assert child_text(e)==str(target)
+        assert child_text(parentwindow(e))==str(target)
+        ok=control(w,1,'Button')
+        assert enabled(ok)
+        assert post(w,0x111,1,ok)
+        wait(lambda:not dialog(caption),caption+' closed',45)
+    def completed(target):
+        wait(lambda:enabled(h) and target.is_file() and target.stat().st_size>0,
+             'manual export completed '+target.name,45)
+        message(h,0)
+        assert not [w for w in owned(proc.pid) if visible(w) and txt(klass,w)=='#32770']
+        data=target.read_bytes()
+        (out/('manual-'+target.name)).write_bytes(data)
+        state['outputs'][target.name]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
+        return data
+    def restore_analysis(label):
+        message(h,0x111,lookup(menurows(menu(h)),'Reprocess File\tCtrl+R'))
+        message(h,0)
+        verify_analysis_equal(full_analysis_text(h),initial,out,label,normalize=True)
+    def jpeg(cancel):
+        tag='jpeg-cancel-settings' if cancel else 'jpeg-ok'
+        target=root/(tag+'.jpg')
+        w=command('Export JPEG...','Export JPEG Settings')
+        for name in ('IDC_OVERLAY','IDC_DHTAVI','IDC_FORCE_EOI','IDC_IGNORE_EOI','IDC_FORCE_SOI','IDC_EXT_ALL'):
+            assert message(control(w,name,'Button'),0x00F0)==0
+        shot(w,tag+'-settings')
+        click(w,2 if cancel else 1)
+        wait(lambda:not dialog('Export JPEG Settings'),'JPEG settings closed')
+        # The frozen code opens Save even after Cancel. Deliberately accept
+        # only a new, test-owned path to establish the observed behavior.
+        caption='Save Exported JPEG file as'
+        w=opened(caption)
+        save(w,caption,target,tag+'-filename')
+        data=completed(target)
+        assert data==raw,('single JPEG output not byte exact',state['outputs'][target.name])
+        assert 'Export done: ['+str(target)+']' in full_analysis_text(h)
+        with Image.open(target) as im:
+            im.load();assert im.size==(64,48)
+        restore_analysis(tag+'-restored')
+        if cancel:state['cancel_behavior']['jpeg_settings']='CANCEL_THEN_SAVE_WRITES_EXACT_JPEG'
+        record('Manual JPEG '+('settings Cancel then Save' if cancel else 'normal export')+
+               ' byte-exact output',**state['outputs'][target.name])
+    def tiff(tag,radio,bits,photometric,cancel=False):
+        target=root/(tag+'.tif')
+        caption='Output TIFF Filename'
+        w=command('Export TIFF...',caption)
+        save(w,caption,target,tag+'-filename')
+        caption='Export as TIFF'
+        w=opened(caption)
+        assert child_text(control(w,'IDC_EDIT_FNAME','Edit'))==str(target)
+        for name,want in [('IDC_RAD_RGB8',1),('IDC_RAD_RGB16',0),('IDC_RAD_YCC8',0)]:
+            assert message(control(w,name,'Button'),0x00F0)==want
+        if radio!='IDC_RAD_RGB8':
+            click(w,radio)
+            wait(lambda:message(control(w,radio,'Button'),0x00F0)==1,'TIFF selected format')
+        shot(w,tag+'-format')
+        click(w,2 if cancel else 1)
+        wait(lambda:not dialog(caption),'TIFF format closed')
+        data=completed(target)
+        # Inspect actual uncompressed strip bytes as well as independently
+        # decoded dimensions. Do not compare DC-only preview to full JPEG.
+        assert data[:8]==b'MM\x00\x2a\x00\x00\x00\x08'
+        with Image.open(target) as im:
+            assert im.format=='TIFF' and im.size==(64,48)
+            tags=im.tag_v2
+            assert tuple(tags[258])==(bits,bits,bits)
+            assert tags[259]==1 and tags[262]==photometric
+            assert tags[277]==3 and tags[284]==1
+            offsets=tuple(tags[273]);sizes=tuple(tags[279])
+            assert len(offsets)==len(sizes)==1
+            offset=offsets[0];length=sizes[0]
+            assert length==64*48*3*(bits//8) and offset+length==len(data)
+            payload=data[offset:offset+length]
+            # Pillow independently loads RGB and YCbCr TIFF, including
+            # 16-bit samples; preserve the original sample bytes separately.
+            im.load()
+            assert len(im.convert('RGB').tobytes())==64*48*3
+        assert len(set(payload))>8,'constant or blank TIFF image'
+        state['outputs'][target.name].update(bits=bits,photometric=photometric,
+              strip_offset=offset,strip_bytes=length,strip_sha256=hashlib.sha256(payload).hexdigest())
+        record('Manual TIFF '+tag+' structure and image decode',**state['outputs'][target.name])
+        return data,payload
+    try:
+        jpeg(False)
+        jpeg(True)
+        rgb8,p8=tiff('rgb8','IDC_RAD_RGB8',8,2)
+        rgb16,p16=tiff('rgb16','IDC_RAD_RGB16',16,2)
+        assert p16[::2]==p8 and not any(p16[1::2]),'RGB16 does not equal RGB8 shifted by eight bits'
+        record('Manual TIFF RGB8/RGB16 exact sample relationship')
+        _,pycc=tiff('ycbcr8','IDC_RAD_YCC8',8,6)
+        assert pycc!=p8,'YCbCr unexpectedly identical to RGB'
+        canceled,pc=tiff('tiff-cancel-format','IDC_RAD_RGB8',8,2,cancel=True)
+        assert canceled==rgb8 and pc==p8
+        state['cancel_behavior']['tiff_format']='CANCEL_WRITES_DEFAULT_RGB8'
+        record('Frozen TIFF format Cancel writes identical default RGB8')
+        assert set(p.name for p in root.iterdir())==set(state['outputs'])
+        assert len(state['outputs'])==6
+        assert manifest()==before and src.read_bytes()==raw and db.read_bytes()==db_raw
+        verify_analysis_equal(full_analysis_text(h),initial,out,'manual-exports-analysis-unchanged',normalize=True)
+        record('Manual exports exact source and database integrity')
+        state['status']='PASS'
+    except Exception as exc:
+        state['status']='FAIL';state['error']=repr(exc)
+        raise
+    finally:
+        state['actual_files']=[{'name':p.name,'bytes':p.stat().st_size,
+                               'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+                               for p in sorted(root.iterdir()) if p.is_file()]
+        state['source_unchanged']=manifest()==before
+        (out/'manual-export-inventory.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
+        print('Manual export final evidence '+json.dumps(state),flush=True)
+        assert state['source_unchanged'],'manual export changed files outside designated output'
+
 def verify_dialog_repeatability(report):
     # Enforce exactness after the entire previously qualified functional
     # suite and normal shutdown. DPI coverage remains an independent gate.
@@ -2236,6 +2399,7 @@ def main():
         analysis_option_actions(h,work,a.out,report,a.mode)
         document_dialog_actions(h,proc,work,a.out,report)
         additional_dialog_actions(h,proc,work,a.out,report,a.source)
+        actual_export_actions(h,proc,work,a.out,report,a.source)
         real_batch_actions(h,proc,work,a.out,report,a.source)
         parallel_batch_actions(h,proc,work,a.out,report,a.source)
         stress_batch_actions(h,proc,work,a.out,report,a.source)
