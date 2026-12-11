@@ -12,7 +12,7 @@ app = (root / "source/JPEGsnoop.cpp").read_text(encoding="utf-8-sig")
 config = (root / "source/SnoopConfig.cpp").read_text(encoding="utf-8-sig")
 
 configuration = resource.split("IDD_SETTINGSDLG DIALOGEX", 1)[1].split("IDD_TERMSDLG DIALOGEX", 1)[0]
-license_dialog = resource.split("IDD_TERMSDLG DIALOGEX", 1)[1].split("IDD_UPDATEAVAILDLG DIALOGEX", 1)[0]
+license_dialog = resource.split("IDD_TERMSDLG DIALOGEX", 1)[1].split("IDD_NOTEDLG DIALOGEX", 1)[0]
 assert 'GROUPBOX        "Software Updates"' not in configuration
 assert 'Automatically check for updates' not in configuration
 assert 'IDC_UPDATE_CHK_DAYS' not in configuration

@@ -84,8 +84,6 @@
 //   parses to identify if a newer version is available.
 #define IA_HOST				_T("www.impulseadventure.com")
 #define IA_DB_SUBMIT_PAGE	_T("/photo/jpeg-snoop-submit.php")
-#define IA_UPDATES_CHK_PAGE	_T("/photo/jpeg-snoop.html")
-#define IA_UPDATES_DL_PAGE	_T("http://www.impulseadventure.com/photo/jpeg-snoop.html#download")
 
 // Registry settings
 #define REG_KEY_PATH		_T("Software\\ImpulseAdventure\\JPEGsnoop\\")

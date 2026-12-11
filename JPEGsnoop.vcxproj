@@ -358,7 +358,6 @@
     <ClCompile Include="source\LookupDlg.cpp" />
     <ClCompile Include="source\MainFrm.cpp" />
     <ClCompile Include="source\Md5.cpp" />
-    <ClCompile Include="source\ModelessDlg.cpp" />
     <ClCompile Include="source\NoteDlg.cpp" />
     <ClCompile Include="source\OffsetDlg.cpp" />
     <ClCompile Include="source\OverlayBufDlg.cpp" />
@@ -369,7 +368,6 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="source\TermsDlg.cpp" />
-    <ClCompile Include="source\UpdateAvailDlg.cpp" />
     <ClCompile Include="source\UrlString.cpp" />
     <ClCompile Include="source\WindowBuf.cpp" />
   </ItemGroup>
@@ -422,7 +420,6 @@
     <ClInclude Include="source\LookupDlg.h" />
     <ClInclude Include="source\MainFrm.h" />
     <ClInclude Include="source\Md5.h" />
-    <ClInclude Include="source\ModelessDlg.h" />
     <ClInclude Include="source\NoteDlg.h" />
     <ClInclude Include="source\OffsetDlg.h" />
     <ClInclude Include="source\OverlayBufDlg.h" />
@@ -433,7 +430,6 @@
     <ClInclude Include="source\SnoopConfig.h" />
     <ClInclude Include="source\stdafx.h" />
     <ClInclude Include="source\TermsDlg.h" />
-    <ClInclude Include="source\UpdateAvailDlg.h" />
     <ClInclude Include="source\UrlString.h" />
     <ClInclude Include="source\WindowBuf.h" />
     <ClInclude Include="source\SafeExport.h" />

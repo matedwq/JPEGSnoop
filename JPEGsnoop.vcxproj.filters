@@ -143,9 +143,6 @@
     <ClCompile Include="source\Md5.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="source\ModelessDlg.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="source\NoteDlg.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -168,9 +165,6 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="source\TermsDlg.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="source\UpdateAvailDlg.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="source\UrlString.cpp">
@@ -315,9 +309,6 @@
     <ClInclude Include="source\Md5.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="source\ModelessDlg.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="source\NoteDlg.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -343,9 +334,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="source\TermsDlg.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="source\UpdateAvailDlg.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="source\UrlString.h">

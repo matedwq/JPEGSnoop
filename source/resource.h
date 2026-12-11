@@ -9,8 +9,6 @@
 #define IDP_FAILED_TO_CREATE            102
 #define IDD_SETTINGSDLG                 103
 #define IDD_TERMSDLG                    104
-#define IDD_UPDATEAVAILDLG              105
-#define IDD_MODELESSDLG                 106
 #define IDD_NOTEDLG                     107
 #define IDD_DBMANAGEDLG                 109
 #define IDD_EXPORTDLG                   112
@@ -50,14 +48,10 @@
 #define IDC_BASEH                       1007
 #define IDC_BUTTON1                     1007
 #define IDC_BASED                       1008
-#define IDC_VER_CUR                     1008
 #define IDC_OFFSETVAL                   1009
-#define IDC_VER_LATEST                  1009
 #define IDC_X                           1010
-#define IDC_UPDATE_AUTO_STILL           1010
 #define IDC_Y                           1011
 #define IDC_OFFSET                      1012
-#define IDC_DATE_LATEST                 1012
 #define IDC_BTN_CALC                    1013
 #define IDC_COACH_OFF                   1013
 #define IDC_RNGX                        1014
@@ -168,7 +162,6 @@
 #define ID_FILE_SAVELOG                 32790
 #define ID_OPTIONS_DECODESCAN           32795
 #define ID_OPTIONS_CONFIGURATION        32796
-#define ID_OPTIONS_CHECKFORUPDATES      32799
 #define ID_PREVIEW_RGB                  32800
 #define ID_PREVIEW_YCC                  32801
 #define ID_PREVIEW_R                    32802
