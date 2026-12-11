@@ -58,3 +58,18 @@ Clean staging commit 941dc68b7c2b74b283e867c8e57e04f6bca5258a, 143 source/projec
 
 ## R6.1 — clean native test project correction
 Run 48691571567: AMD64 job 149668023931 and ARM64 job 149668024307 both compiled the actual clean production EXE successfully, with version 1.8.6.8 and exact qualified sizes 4941312/5464576 bytes. Both then failed in Generate_Windows_Native_Batch.py on the absent VERSION.txt IDE Text item; publication was skipped. A direct comparison of every literal project Include against the 143-file clean tree found this is the only missing item. Correct the test generator to omit only the exact absent VERSION.txt Text item from its generated harness project; all compiled source/header/resource and other inputs still required. Do not reintroduce VERSION.txt into the clean tree or alter any production blob. Staging commit 941dc68b7c2b74b283e867c8e57e04f6bca5258a remains unchanged. Main remains 9e0f83c4f738a4a5483cd353100aa8dc12e3219e until the complete clean-native checks and verified draft assets pass. Restart R6 with the same qualified products, archive ancestry and publication gates. No release claim until success.
+
+
+## R6.1 — RELEASED / CLOSED
+Run 48692270543: AMD64 job 149670428211, ARM64 job 149670428705, publication job 149671686924 all completed successfully. Clean production builds, native video/complete About license checks, packaging, draft redownload and checksum verification, Main promotion and branch cleanup PASS. Published 2026-12-11 01:45:13 UTC as latest stable v1.8.6.8 (not draft or prerelease). Verified live GitHub release metadata and Main tree after publication: Main 941dc68b7c2b74b283e867c8e57e04f6bca5258a, 143 files, no compiled libraries, executables, PDBs, scripts, tests or development documents. Remaining branches: main, archive/1.8.6.7-development, archive/1.8.6.8-development. Eight superseded research/staging branches removed with ancestry preserved. Published assets:
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| JPEGsnoop-1.8.6.8-x64.exe | 4941312 | 819db0673a53a00e5ebc52027e46f62a6c1377e3cfeb3081359b4ded3fa3847f |
+| JPEGsnoop-1.8.6.8-ARM64.exe | 5464576 | 11d3dded6417b17682a2b70fa400a07269d2fb611026b61a9ec4666cbbbb98bd |
+| JPEGsnoop-1.8.6.8-x64.zip | 2105172 | ce06af74e5b244748ecc633c64d399ba6715027387bb848a5400d8f2c11d0388 |
+| JPEGsnoop-1.8.6.8-ARM64.zip | 2024192 | 7f2a1930472be474305220bc824e86cd2fd7d86c21e39c089aa60544fc8894d6 |
+| JPEGsnoop-1.8.6.8-source.zip | 744630 | 67b0a955a4a457f530ca4feaec63f5502f2eed54aa223314bb83b704b5847259 |
+| SHA256SUMS.txt | 467 | cf935f3b2307f017597f1a1fda4e019f9409e3d56bb4d58c264cc111e42400ba |
+
+Final status: RELEASED. All mandatory R1–R6 gates closed; rejected R3.3 and R4.2 experiments excluded from production. Original unavailable 1137/14587 datasets were not tested. Source-only distribution requires the documented pinned WebP static build dependencies. No unresolved release blocker. [Stable release](https://github.com/matedwq/JPEGSnoop/releases/tag/v1.8.6.8).
