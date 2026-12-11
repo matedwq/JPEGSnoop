@@ -78,8 +78,6 @@ private:
 	void			CmdLineMessage(CString strMsg);
 	void			CmdLineDoneMessage();
 
-	void			CheckUpdates(bool bForceNow);
-	bool			CheckUpdatesWww();
 	bool			CheckEula();
 	CString			RemoveTokenWithSeparators(CString& strText, LPCTSTR szCharSet);
 	CString			RemoveTokenFromCharset(CString& strText, LPCTSTR szCharSet);
@@ -101,7 +99,6 @@ private:
 	afx_msg void	OnUpdateOptionsDecodescan(CCmdUI *pCmdUI);
 	afx_msg void	OnUpdateOptionsHistoydump(CCmdUI *pCmdUI);
 	afx_msg void	OnOptionsConfiguration();
-	afx_msg void	OnOptionsCheckforupdates();
 	afx_msg void	OnToolsManagelocaldb();
 	afx_msg void	OnOptionsSignaturesearch();
 	afx_msg void	OnUpdateOptionsSignaturesearch(CCmdUI *pCmdUI);

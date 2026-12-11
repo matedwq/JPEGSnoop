@@ -1,0 +1,116 @@
+name: 1.8.6.9 P1.3b2 isolated legacy update stub cleanup
+on:
+  push:
+    branches: ['P1.3b2_Update_Stub_Cleanup']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+            name: JPEGsnoop-1.8.6.8-ARM64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0232e1f21df4c2198af237955f0e6620620dd16a
+          path: _baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 941dc68b7c2b74b283e867c8e57e04f6bca5258a
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Exact narrow source gate and static tests
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
+          python -W error -m py_compile tests/P13UpdateStubTrial.py
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid script' }
+          python -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); from P13UpdateStubTrial import source_gate; source_gate(Path('_baseline'),Path('_clean'))"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected production difference' }
+          python tests/OfflineAndPrintSmoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Offline smoke failed' }
+          python tests/ConfigurationUpdateCleanupSmoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Configuration smoke failed' }
+          New-Item -ItemType Directory -Force _trial_report | Out-Null
+      - name: Build actual Release baseline and candidate
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          ./Restore_WebP.ps1 -Platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
+          New-Item -ItemType Directory -Force _baseline/third_party/libwebp/lib | Out-Null
+          Copy-Item third_party/libwebp/lib/* _baseline/third_party/libwebp/lib/ -Recurse -Force
+          Push-Location _baseline
+          try {
+            msbuild JPEGsnoop.sln /m /t:Rebuild /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+            if ($LASTEXITCODE -ne 0) { throw 'Baseline build failed' }
+          } finally { Pop-Location }
+          msbuild JPEGsnoop.sln /m /t:Rebuild /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed' }
+      - name: Actual PE resources and runtime retired command and registry
+        shell: pwsh
+        run: |
+          $base = '${{ matrix.arch }}/Release/${{ matrix.name }}'
+          python tests/P13UpdateStubTrial.py --base _baseline --clean _clean --old "_baseline/$base.exe" --new "$base.exe" --oldmap "_baseline/$base.map" --newmap "$base.map" --out _trial_report --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Trial comparison failed' }
+      - name: Build native Batch harnesses from the two source trees
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          python tests/Generate_Windows_Native_Batch.py --source-root _baseline --build-dir _ref_harness --platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline harness generation failed' }
+          msbuild _ref_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline harness build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _trial_harness --platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
+          msbuild _trial_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+      - name: Exact extraction and JPEG repair comparisons
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          @{reference_commit='0232e1f21df4c2198af237955f0e6620620dd16a'; candidate_commit=$env:GITHUB_SHA; note='Historical script labels 1.8.6.6 and 1.8.6.8 are reference/candidate aliases for this trial, not actual release versions'} | ConvertTo-Json | Set-Content -Encoding utf8 _trial_report/provenance.json
+          python tests/P12HistoricalBaseline.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_extraction --report _trial_report/historical.json --provenance _trial_report/provenance.json --arch ${{ matrix.arch }}
+          $extract = $LASTEXITCODE
+          python tests/P12HistoricalRepair.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_repair --report _trial_report/repair.json --arch ${{ matrix.arch }}
+          if ($extract -ne 0 -or $LASTEXITCODE -ne 0) { throw 'Extraction or repair regression' }
+      - name: Balanced performance gates all modes and sizes
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python tests/P12HistoricalTimingControl.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Timing review required' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p13b2-trial-${{ matrix.arch }}
+          path: _trial_report/
+          if-no-files-found: warn

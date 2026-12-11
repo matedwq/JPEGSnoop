@@ -26,11 +26,9 @@ assert 'CheckUpdates(false)' not in app
 assert 'm_pAppConfig->bUpdateAuto = false' in app
 assert 'bUpdateAuto = false' in config
 assert 'bDbSubmitNet = false' in config
-check_updates = app.split("void CJPEGsnoopApp::CheckUpdates(bool bForceNow)", 1)[1]
-check_updates = check_updates.split("bool CJPEGsnoopApp::CheckUpdatesWww()", 1)[0]
-assert re.search(r'\breturn;[^\n]*\n#if 0', check_updates)
-check_web = app.split("bool CJPEGsnoopApp::CheckUpdatesWww()", 1)[1]
-assert re.search(r'\breturn false;[^\n]*\n#if 0', check_web)
+assert not re.search(r'\b(?:CheckUpdates(?:Www)?|OnOptionsCheckforupdates)\b', app)
+app_header = (root / "source/JPEGsnoop.h").read_text(encoding="utf-8-sig")
+assert not re.search(r'\b(?:CheckUpdates(?:Www)?|OnOptionsCheckforupdates)\b', app_header)
 assert 'MENUITEM "Check for Updates...' not in resource
 assert 'IDC_DBSUBMIT_NET' not in resource.split("IDD_SETTINGSDLG DIALOGEX", 1)[1].split("IDD_TERMSDLG DIALOGEX", 1)[0]
 print("Offline/Print: no automatic updates, legacy signature POST or print commands")
