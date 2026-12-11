@@ -1,8 +1,8 @@
-name: 1.8.6.9 P1.2a6a separate historical archive and executable provenance
+name: 1.8.6.9 P1.2a7 active Stop and fresh replay
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
-    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py', 'tests/P12HistoricalExtended.py', 'tests/P12HistoricalMedia.py', 'tests/P12HistoricalVideoPerformance.py', 'tests/P12HistoricalScaleProvenance.py']
+    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py', 'tests/P12HistoricalExtended.py', 'tests/P12HistoricalMedia.py', 'tests/P12HistoricalVideoPerformance.py', 'tests/P12HistoricalScaleProvenance.py', 'tests/P12HistoricalActiveStop.py', 'tests/WindowsNativeBatchDriver.inl']
   workflow_dispatch:
 permissions:
   contents: read
@@ -75,6 +75,9 @@ jobs:
           from P12HistoricalScaleProvenance import preflight as scale_preflight
           with tempfile.TemporaryDirectory() as tmp:
               scale_preflight(Path(tmp).resolve())
+          from P12HistoricalActiveStop import preflight as stop_preflight
+          with tempfile.TemporaryDirectory() as tmp:
+              stop_preflight(Path(tmp).resolve())
           PY
   historical:
     needs: preflight
@@ -214,10 +217,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Current source archive retrieval failed' }
           python tests/P12HistoricalScaleProvenance.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --reference-source _historical --clean-source _clean --archive-source _historical_archive --assets _historical_assets --root _historical_scale --report _historical_report/scale-provenance.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Source archive or worker ceiling qualification requires review' }
+      - name: Qualify active Stop and fresh full replay
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python tests/P12HistoricalActiveStop.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --root _historical_stop --report _historical_report/active-stop.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Active Stop or fresh replay requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a6a-historical-${{ matrix.arch }}
+          name: p12a7-historical-${{ matrix.arch }}
           path: _historical_report/
           if-no-files-found: warn
   cross_arch:
@@ -234,11 +243,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p12a6a-historical-x64
+          name: p12a7-historical-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p12a6a-historical-ARM64
+          name: p12a7-historical-ARM64
           path: _cross/ARM64
       - run: python tests/P12HistoricalExtended.py --cross-arch _cross _cross_report/comparison.json
       - if: ${{ !cancelled() }}
@@ -247,9 +256,11 @@ jobs:
         run: python tests/P12HistoricalVideoPerformance.py --cross-arch _cross _cross_report/video-performance-comparison.json
       - if: ${{ !cancelled() }}
         run: python tests/P12HistoricalScaleProvenance.py --cross-arch _cross _cross_report/scale-provenance-comparison.json
+      - if: ${{ !cancelled() }}
+        run: python tests/P12HistoricalActiveStop.py --cross-arch _cross _cross_report/active-stop-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a6a-cross-architecture
+          name: p12a7-cross-architecture
           path: _cross_report/
           if-no-files-found: warn

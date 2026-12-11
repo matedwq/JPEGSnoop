@@ -7,6 +7,9 @@ struct NativeBatchNotices {
     bool success = false;
     unsigned stageNotices = 0, rawProgressNotices = 0, invalidStageNotices = 0, finishedNotices = 0;
     CString lastFinished;
+    std::atomic<bool>* stopFlag = nullptr;
+    bool stopIssued = false, wasStopped = false;
+    unsigned stopAt = 0, stopTotal = 0;
 };
 
 void NativeBatchLog(FILE* log, const CString& value)
@@ -39,6 +42,18 @@ LRESULT CALLBACK NativeBatchWindow(HWND window, UINT message, WPARAM wp, LPARAM 
             ++state->finishedNotices;
             state->lastFinished = notice->filename;
         }
+        // Opt-in active Stop probe: a real delivered progress notice must
+        // show work completed and work remaining before requesting Stop.
+        if (state->stopFlag && !state->stopIssued && !notice->diagnostic &&
+            notice->current > 0 && notice->current < notice->total) {
+            state->stopIssued = true;
+            state->stopAt = notice->current;
+            state->stopTotal = notice->total;
+            state->stopFlag->store(true);
+            CString marker;
+            marker.Format(_T("NATIVE_STOP_REQUEST current=%u total=%u"), state->stopAt, state->stopTotal);
+            NativeBatchLog(state->log, marker);
+        }
         NativeBatchLog(state->log, notice->filename);
 #ifdef JPEGSNOOP_BATCH_ACTIVE_STAGE_NOTICE
         if (notice->finishedFile && !notice->activeStage.IsEmpty())
@@ -50,6 +65,7 @@ LRESULT CALLBACK NativeBatchWindow(HWND window, UINT message, WPARAM wp, LPARAM 
     if (state && message == WM_JPEGSNOOP_BATCH_FINISHED) {
         std::unique_ptr<CBatchFinishedNotice> notice(reinterpret_cast<CBatchFinishedNotice*>(lp));
         state->completed = true;
+        state->wasStopped = notice->stopped;
         state->success = notice->success && !notice->stopped;
         NativeBatchLog(state->log, notice->error);
         NativeBatchLog(state->log, state->success ? _T("NATIVE_BATCH_SUCCESS") : _T("NATIVE_BATCH_FAILED"));
@@ -131,8 +147,35 @@ int RunNativeBatchHarness(int argc, wchar_t** argv)
     // Exactly the production supervisor and production MFC child threads.
     // Messages are drained afterwards; this deliberately small corpus cannot
     // fill the Windows queue. No GUI controls or fake filesystem APIs exist.
-    RunBatchWorker(job.release());
+    wchar_t activeStop[8] = {};
+    const bool stopProbe = ::GetEnvironmentVariableW(L"JPEGSNOOP_TEST_ACTIVE_STOP", activeStop, 8) == 1 &&
+        activeStop[0] == L'1';
     MSG message;
+    if (stopProbe) {
+        // Same MFC supervisor entry point as the product, with a live Win32
+        // message pump instead of the ordinary harness's post-run drain.
+        state.stopFlag = &stopped;
+        BatchWorkerContext* context = job.release();
+        CWinThread* supervisor = AfxBeginThread(RunBatchWorker, context,
+            THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
+        if (!supervisor) { delete context; ::DestroyWindow(window); std::fclose(state.log); return 100; }
+        supervisor->m_bAutoDelete = FALSE;
+        HANDLE workerHandle = supervisor->m_hThread;
+        if (supervisor->ResumeThread() == static_cast<DWORD>(-1)) ::ExitProcess(101);
+        for (;;) {
+            while (::PeekMessage(&message, NULL, 0, 0, PM_REMOVE)) {
+                ::TranslateMessage(&message);
+                ::DispatchMessage(&message);
+            }
+            DWORD wait = ::MsgWaitForMultipleObjects(1, &workerHandle, FALSE, 50, QS_ALLINPUT);
+            if (wait == WAIT_OBJECT_0) break;
+            if (wait == WAIT_FAILED) ::ExitProcess(102);
+        }
+        delete supervisor;
+        NativeBatchLog(state.log, _T("NATIVE_SUPERVISOR_JOINED"));
+    } else {
+        RunBatchWorker(job.release());
+    }
     while (::PeekMessage(&message, NULL, 0, 0, PM_REMOVE)) {
         ::TranslateMessage(&message);
         ::DispatchMessage(&message);
@@ -143,7 +186,15 @@ int RunNativeBatchHarness(int argc, wchar_t** argv)
     NativeBatchLog(state.log, delivered);
     NativeBatchLog(state.log, _T("NATIVE_LAST_FINISHED ") + state.lastFinished);
     ::DestroyWindow(window);
+    if (stopProbe) {
+        CString outcome;
+        outcome.Format(_T("NATIVE_STOP_OUTCOME issued=%u stopped=%u completed=%u success=%u current=%u total=%u"),
+            state.stopIssued ? 1u : 0u, state.wasStopped ? 1u : 0u,
+            state.completed ? 1u : 0u, state.success ? 1u : 0u, state.stopAt, state.stopTotal);
+        NativeBatchLog(state.log, outcome);
+    }
     const bool flushed = std::fflush(state.log) == 0;
     const bool closed = std::fclose(state.log) == 0;
-    return state.completed && state.success && !state.invalidStageNotices && flushed && closed ? 0 : 97;
+    const bool expectedOutcome = stopProbe ? state.stopIssued && state.wasStopped && !state.success : state.success;
+    return state.completed && expectedOutcome && !state.invalidStageNotices && flushed && closed ? 0 : 97;
 }
