@@ -168,20 +168,40 @@ def dialog_self_test():
 
 def capture_inventory(folder,arch):
     rows={}
+    failures=[]
     for name in ('formats','video-range','about','batch','batch-repair'):
         bmp=folder/(name+'.bmp')
-        with Image.open(bmp) as im:
-            rgb=im.convert('RGB')
-            assert rgb.width>100 and rgb.height>60 and len(rgb.getcolors(1<<24))>8,(name,'blank screenshot')
-            pixelhash=sha(rgb.tobytes())
-            dimensions=list(rgb.size)
-        control=folder/(name+'.bmp.controls.tsv')
-        lines=control.read_bytes().decode('utf-16le').splitlines()
-        assert lines and lines[0].startswith('window\t') and len(lines)>=3,(name,'control inventory')
-        rows[name]={'dimensions':dimensions,'pixel_sha256':pixelhash,'bmp_sha256':sha(bmp.read_bytes()),
-                    'control_inventory_sha256':sha(control.read_bytes()),'rows':len(lines)-1,'window':lines[0]}
-    return {'status':'PASS','scope':'four native dialogs; five states at actual runner DPI, not full UI qualification',
-            'arch':arch,'platform':platform.platform(),'captures':rows}
+        try:
+            with Image.open(bmp) as im:
+                rgb=im.convert('RGB')
+                colors=rgb.getcolors(8)
+                enough_colors=colors is None
+                pixelhash=sha(rgb.tobytes())
+                dimensions=list(rgb.size)
+            control=folder/(name+'.bmp.controls.tsv')
+            lines=control.read_bytes().decode('utf-16le').splitlines()
+            render=(folder/(name+'.bmp.render.tsv')).read_bytes().decode('utf-16le').strip().split('\t')
+            assert len(render)==5,(name,'render metadata',render)
+            method=render[0]
+            attempts,*color_counts=map(int,render[1:])
+            methods=['PrintWindow','PrintWindowFullContent','WM_PRINT']
+            assert 1<=attempts<=3 and all(0<=n<=9 for n in color_counts),(name,render)
+            valid_method=method in methods and methods.index(method)==attempts-1 and color_counts[attempts-1]==9
+            valid_controls=bool(lines and lines[0].startswith('window\t') and len(lines)>=3)
+            passed=valid_method and enough_colors and dimensions[0]>100 and dimensions[1]>60 and valid_controls
+            rows[name]={'status':'PASS' if passed else 'FAIL','dimensions':dimensions,
+                        'more_than_eight_colors':enough_colors,'render_method':method,
+                        'render_attempts':attempts,'attempt_colors_capped_at_nine':color_counts,
+                        'pixel_sha256':pixelhash,'bmp_sha256':sha(bmp.read_bytes()),
+                        'control_inventory_sha256':sha(control.read_bytes()),
+                        'rows':len(lines)-1,'window':lines[0] if lines else ''}
+            if not passed:failures.append(name)
+        except (OSError,ValueError,AssertionError) as exc:
+            failures.append(name)
+            rows[name]={'status':'FAIL','error':str(exc)}
+    return {'status':'FAIL' if failures else 'PASS',
+            'scope':'four native dialogs; five states rendered at actual runner DPI, not full UI qualification or desktop screenshots',
+            'arch':arch,'platform':platform.platform(),'captures':rows,'failed_captures':failures}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -231,5 +251,6 @@ def main():
                 'resource_ids':identifiers,'resources':inventory}
     a.report.write_text(json.dumps(report,indent=2,ensure_ascii=True))
     print(json.dumps({k:v for k,v in report.items() if k not in ('resources','resource_ids')},indent=2))
+    if report['status']!='PASS':raise SystemExit('UI capture qualification failed; see report')
 
 if __name__=='__main__':main()

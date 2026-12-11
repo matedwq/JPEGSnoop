@@ -48,7 +48,78 @@ bool CaptureControlState(CWnd& window,const CString& path) {
     file.Write(all.GetString(),static_cast<UINT>(all.GetLength()*sizeof(wchar_t)));file.Close();
     return actualDpi!=0;
 }
+// P1.2-only capture: do not rely on PrintWindow's boolean result on
+// service desktops. Render real window content into a cleared DIB section,
+// inspect actual pixels, and record which native rendering API succeeded.
+unsigned P12DistinctColors(const unsigned char* bytes,int width,int height,DWORD stride) {
+    unsigned colors[9]={};unsigned count=0;
+    for(int y=0;y<height;++y) {
+        const auto* row=bytes+static_cast<size_t>(y)*stride;
+        for(int x=0;x<width;++x) {
+            const auto* p=row+3*x;
+            const unsigned color=unsigned(p[0])|(unsigned(p[1])<<8)|(unsigned(p[2])<<16);
+            unsigned i=0;while(i<count && colors[i]!=color)++i;
+            if(i==count) {colors[count++]=color;if(count==9)return count;}
+        }
+    }
+    return count;
+}
+bool CaptureP12Dialog(CWnd& window,const CString& path) {
+    const HWND hwnd=window.GetSafeHwnd();
+    window.ShowWindow(SW_SHOW);
+    ::RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_FRAME|RDW_ALLCHILDREN|RDW_UPDATENOW);
+    CRect rect;window.GetWindowRect(&rect);
+    const int width=rect.Width(),height=rect.Height();
+    if(width<=100 || height<=60 || width>10000 || height>10000)return false;
+    const DWORD stride=(width*3+3)&~3;
+    const size_t length=static_cast<size_t>(stride)*height;
+    BITMAPINFO info={};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=width;info.bmiHeader.biHeight=height;
+    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=24;info.bmiHeader.biCompression=BI_RGB;
+    HDC memory=::CreateCompatibleDC(nullptr);
+    if(!memory)return false;
+    void* bits=nullptr;
+    HBITMAP bitmap=::CreateDIBSection(memory,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    if(!bitmap || !bits) {if(bitmap)::DeleteObject(bitmap);::DeleteDC(memory);return false;}
+    HGDIOBJ old=::SelectObject(memory,bitmap);
+    if(!old || old==HGDI_ERROR) {::DeleteObject(bitmap);::DeleteDC(memory);return false;}
+    const wchar_t* method=L"NONE";
+    const wchar_t* names[]={L"PrintWindow",L"PrintWindowFullContent",L"WM_PRINT"};
+    unsigned counts[3]={};int attempted=0;
+    for(int i=0;i<3;++i) {
+        ::GdiFlush();::ZeroMemory(bits,length);
+        BOOL apiOkay=TRUE;
+        if(i<2)apiOkay=::PrintWindow(hwnd,memory,i==0?0:2);
+        else ::SendMessageW(hwnd,WM_PRINT,reinterpret_cast<WPARAM>(memory),
+            PRF_NONCLIENT|PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN);
+        ::GdiFlush();
+        counts[i]=P12DistinctColors(static_cast<const unsigned char*>(bits),width,height,stride);
+        attempted=i+1;
+        if(apiOkay && counts[i]>=9) {method=names[i];break;}
+    }
+    // Even a failed render is retained for diagnosis; Python checks both
+    // the method marker and actual image pixels for all five states.
+    FILE* file=nullptr;
+    bool okay=false;
+    if(_wfopen_s(&file,path,L"wb")==0 && file) {
+        BITMAPFILEHEADER header={};header.bfType=0x4d42;
+        header.bfOffBits=sizeof(header)+sizeof(info.bmiHeader);
+        header.bfSize=header.bfOffBits+static_cast<DWORD>(length);
+        okay=std::fwrite(&header,sizeof(header),1,file)==1 &&
+            std::fwrite(&info.bmiHeader,sizeof(info.bmiHeader),1,file)==1 &&
+            std::fwrite(bits,1,length,file)==length;
+        if(std::fclose(file))okay=false;
+    }
+    ::SelectObject(memory,old);::DeleteObject(bitmap);::DeleteDC(memory);
+    CString metadata;metadata.Format(L"%s\t%d\t%u\t%u\t%u\r\n",method,attempted,counts[0],counts[1],counts[2]);
+    CFile meta;
+    if(!meta.Open(path+L".render.tsv",CFile::modeCreate|CFile::modeWrite|CFile::typeBinary))return false;
+    meta.Write(metadata.GetString(),static_cast<UINT>(metadata.GetLength()*sizeof(wchar_t)));meta.Close();
+    return okay && CaptureControlState(window,path);
+}
 bool CaptureVideoDialog(CWnd& window,const CString& path) {
+    if(P12Enabled())return CaptureP12Dialog(window,path);
     window.ShowWindow(SW_SHOW);window.UpdateWindow();
     CRect rect;window.GetWindowRect(&rect);
     const int width=rect.Width(),height=rect.Height();
