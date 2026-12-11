@@ -1,8 +1,8 @@
-name: 1.8.6.9 P1.2a7 active Stop and fresh replay
+name: 1.8.6.9 P1.2a7a balanced repair timing and Stop latency
 on:
   push:
     branches: ['P1.2.1_UI_Resource_Baseline']
-    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py', 'tests/P12HistoricalExtended.py', 'tests/P12HistoricalMedia.py', 'tests/P12HistoricalVideoPerformance.py', 'tests/P12HistoricalScaleProvenance.py', 'tests/P12HistoricalActiveStop.py', 'tests/WindowsNativeBatchDriver.inl']
+    paths: ['.github/workflows/historical-functional-baseline.yml', 'tests/P12HistoricalBaseline.py', 'tests/P12HistoricalRepair.py', 'tests/P12HistoricalExtended.py', 'tests/P12HistoricalMedia.py', 'tests/P12HistoricalVideoPerformance.py', 'tests/P12HistoricalScaleProvenance.py', 'tests/P12HistoricalActiveStop.py', 'tests/WindowsNativeBatchDriver.inl', 'tests/P12HistoricalTimingControl.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -78,6 +78,8 @@ jobs:
           from P12HistoricalActiveStop import preflight as stop_preflight
           with tempfile.TemporaryDirectory() as tmp:
               stop_preflight(Path(tmp).resolve())
+          from P12HistoricalTimingControl import preflight as timing_preflight
+          timing_preflight()
           PY
   historical:
     needs: preflight
@@ -223,10 +225,16 @@ jobs:
         run: |
           python tests/P12HistoricalActiveStop.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --root _historical_stop --report _historical_report/active-stop.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Active Stop or fresh replay requires review' }
+      - name: Balanced repair timing controls
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python tests/P12HistoricalTimingControl.py --reference-exe _old_harness/out/NativeBatchHarness.exe --candidate-exe _new_harness/out/NativeBatchHarness.exe --root _historical_timing --report _historical_report/timing-control.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Balanced repair timing requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a7-historical-${{ matrix.arch }}
+          name: p12a7a-historical-${{ matrix.arch }}
           path: _historical_report/
           if-no-files-found: warn
   cross_arch:
@@ -243,11 +251,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p12a7-historical-x64
+          name: p12a7a-historical-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p12a7-historical-ARM64
+          name: p12a7a-historical-ARM64
           path: _cross/ARM64
       - run: python tests/P12HistoricalExtended.py --cross-arch _cross _cross_report/comparison.json
       - if: ${{ !cancelled() }}
@@ -258,9 +266,11 @@ jobs:
         run: python tests/P12HistoricalScaleProvenance.py --cross-arch _cross _cross_report/scale-provenance-comparison.json
       - if: ${{ !cancelled() }}
         run: python tests/P12HistoricalActiveStop.py --cross-arch _cross _cross_report/active-stop-comparison.json
+      - if: ${{ !cancelled() }}
+        run: python tests/P12HistoricalTimingControl.py --cross-arch _cross _cross_report/timing-control-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p12a7-cross-architecture
+          name: p12a7a-cross-architecture
           path: _cross_report/
           if-no-files-found: warn

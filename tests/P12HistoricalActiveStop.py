@@ -54,7 +54,12 @@ def stop_status(status,workers,total):
     completed,n=map(int,done[0])
     assert n==total and at<=completed<total,(at,completed,total)
     assert status.index('NATIVE_STOP_REQUEST')<status.index('NATIVE_BATCH_FAILED')
-    return {'request_at':at,'completed':completed,'total':total}
+    timing=re.findall(r'^NATIVE_STOP_TIMING request_to_finished_ms=(\d+) request_to_join_ms=(\d+)$',status,re.M)
+    assert len(timing)==1,timing
+    finished_ms,joined_ms=map(int,timing[0])
+    assert max(finished_ms,joined_ms)<=300000
+    return {'request_at':at,'completed':completed,'total':total,
+            'request_to_finished_ms':finished_ms,'request_to_join_ms':joined_ms}
 
 
 def subset_outputs(out,expected,completed):
@@ -112,7 +117,8 @@ def preflight(root):
             'NATIVE_STOP_REQUEST current=5 total=512\n'
             'Stopped by user after 128 of 512 input files. Existing exports and reports were preserved.\n'
             'NATIVE_BATCH_FAILED\nNATIVE_SUPERVISOR_JOINED\n'
-            'NATIVE_STOP_OUTCOME issued=1 stopped=1 completed=1 success=0 current=5 total=512\n')
+            'NATIVE_STOP_OUTCOME issued=1 stopped=1 completed=1 success=0 current=5 total=512\n'
+            'NATIVE_STOP_TIMING request_to_finished_ms=123 request_to_join_ms=124\n')
     assert stop_status(status,128,512)['completed']==128
     for bad in (status.replace('after 128','after 512'),status.replace('started 128','started 127'),
                 status.replace('stopped=1','stopped=0'),status.replace('current=5','current=0'),
@@ -161,7 +167,7 @@ def main():
                     failed.append(key)
                 result['stop'][key]=run;save()
                 print('Historical active stop',key,run['status'],run.get('request_at'),
-                      run.get('completed'),len(run.get('files',{})),run.get('error',''),flush=True)
+                      run.get('completed'),len(run.get('files',{})),run.get('request_to_finished_ms'),run.get('request_to_join_ms'),run.get('error',''),flush=True)
         key=version+'-fresh-replay'
         dest=root/key
         try:

@@ -10,6 +10,7 @@ struct NativeBatchNotices {
     std::atomic<bool>* stopFlag = nullptr;
     bool stopIssued = false, wasStopped = false;
     unsigned stopAt = 0, stopTotal = 0;
+    ULONGLONG stopTick = 0, finishedTick = 0, joinedTick = 0;
 };
 
 void NativeBatchLog(FILE* log, const CString& value)
@@ -49,6 +50,7 @@ LRESULT CALLBACK NativeBatchWindow(HWND window, UINT message, WPARAM wp, LPARAM 
             state->stopIssued = true;
             state->stopAt = notice->current;
             state->stopTotal = notice->total;
+            state->stopTick = ::GetTickCount64();
             state->stopFlag->store(true);
             CString marker;
             marker.Format(_T("NATIVE_STOP_REQUEST current=%u total=%u"), state->stopAt, state->stopTotal);
@@ -66,6 +68,7 @@ LRESULT CALLBACK NativeBatchWindow(HWND window, UINT message, WPARAM wp, LPARAM 
         std::unique_ptr<CBatchFinishedNotice> notice(reinterpret_cast<CBatchFinishedNotice*>(lp));
         state->completed = true;
         state->wasStopped = notice->stopped;
+        if (state->stopFlag) state->finishedTick = ::GetTickCount64();
         state->success = notice->success && !notice->stopped;
         NativeBatchLog(state->log, notice->error);
         NativeBatchLog(state->log, state->success ? _T("NATIVE_BATCH_SUCCESS") : _T("NATIVE_BATCH_FAILED"));
@@ -171,6 +174,7 @@ int RunNativeBatchHarness(int argc, wchar_t** argv)
             if (wait == WAIT_OBJECT_0) break;
             if (wait == WAIT_FAILED) ::ExitProcess(102);
         }
+        state.joinedTick = ::GetTickCount64();
         delete supervisor;
         NativeBatchLog(state.log, _T("NATIVE_SUPERVISOR_JOINED"));
     } else {
@@ -192,6 +196,13 @@ int RunNativeBatchHarness(int argc, wchar_t** argv)
             state.stopIssued ? 1u : 0u, state.wasStopped ? 1u : 0u,
             state.completed ? 1u : 0u, state.success ? 1u : 0u, state.stopAt, state.stopTotal);
         NativeBatchLog(state.log, outcome);
+        if (state.stopTick && state.finishedTick >= state.stopTick && state.joinedTick >= state.stopTick) {
+            CString latency;
+            latency.Format(_T("NATIVE_STOP_TIMING request_to_finished_ms=%I64u request_to_join_ms=%I64u"),
+                static_cast<unsigned __int64>(state.finishedTick - state.stopTick),
+                static_cast<unsigned __int64>(state.joinedTick - state.stopTick));
+            NativeBatchLog(state.log, latency);
+        }
     }
     const bool flushed = std::fflush(state.log) == 0;
     const bool closed = std::fclose(state.log) == 0;

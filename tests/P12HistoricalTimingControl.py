@@ -1,0 +1,159 @@
+"""P1.2a7a: paired repair timing with same-binary controls, longer non-sparse workload."""
+import argparse
+import json
+import math
+from pathlib import Path
+import platform
+import re
+import shutil
+import statistics
+import time
+from P12HistoricalBaseline import input_manifest,sha
+from P12HistoricalVideoPerformance import photo_fixture,photo_outputs
+from P12HistoricalRepair import difference
+import WindowsNativeBatchRegression as native
+
+VERSIONS=('1.8.6.6','1.8.6.8')
+BLOCKS=8
+LIMIT=768*1024*1024
+
+
+def plan(index):
+    a,b=VERSIONS if index%2==0 else VERSIONS[::-1]
+    return (a,b,b,a)
+
+
+def analyze(blocks):
+    assert len(blocks)==BLOCKS
+    med=statistics.median
+    samples={v:[] for v in VERSIONS}
+    controls={v:[] for v in VERSIONS}
+    ratios=[]
+    for i,block in enumerate(blocks):
+        assert [r['version'] for r in block]==list(plan(i))
+        vals={v:[r['seconds'] for r in block if r['version']==v] for v in VERSIONS}
+        for v,rows in vals.items():
+            assert len(rows)==2 and min(rows)>0 and all(math.isfinite(x) for x in rows)
+            samples[v].extend(rows)
+            controls[v].append(rows[1]/rows[0])
+        ratios.append(sum(vals[VERSIONS[1]])/sum(vals[VERSIONS[0]]))
+    medians={v:med(x) for v,x in samples.items()}
+    ratio=medians[VERSIONS[1]]/medians[VERSIONS[0]]
+    pair=med(ratios)
+    # Two independently measured repeats of each binary per block. A
+    # direction-independent spread prevents opposing drift hiding noise.
+    spread={v:med([max(r,1/r) for r in rows]) for v,rows in controls.items()}
+    drift={v:med(rows) for v,rows in controls.items()}
+    control_bad=max(spread.values())>1.05
+    slowdown=max(ratio,pair)>1.05
+    status='REVIEW_CONTROL_BIAS' if control_bad else 'REVIEW_SLOWDOWN' if slowdown else 'PASS'
+    return {'status':status,'slowdown_gate_pass':not slowdown,'control_gate_pass':not control_bad,
+            'median_seconds':medians,'candidate_over_reference':ratio,'median_block_ratio':pair,
+            'block_ratios':ratios,'same_binary_second_over_first':controls,
+            'same_binary_median_drift':drift,'same_binary_median_spread':spread}
+
+
+def preflight():
+    def make(a,b,unstable=False):
+        result=[]
+        for i in range(BLOCKS):
+            count={v:0 for v in VERSIONS}
+            rows=[]
+            for v in plan(i):
+                t=a if v==VERSIONS[0] else b
+                if unstable and count[v]:t*=1.2
+                count[v]+=1
+                rows.append({'version':v,'seconds':t})
+            result.append(rows)
+        return result
+    assert analyze(make(1,1.02))['status']=='PASS'
+    assert analyze(make(1,1.10))['status']=='REVIEW_SLOWDOWN'
+    assert analyze(make(1,1.02,True))['status']=='REVIEW_CONTROL_BIAS'
+    r=analyze(make(1,1.1,True))
+    assert not r['control_gate_pass'] and not r['slowdown_gate_pass']
+    print('Balanced timing control oracle PASS (slowdown and noisy-control negatives)')
+
+
+def fixture(root):
+    original=root/'short'
+    expected=photo_fixture(original)
+    long=root/'long';long.mkdir()
+    expanded={}
+    for i in range(4):
+        for name,row in expected.items():
+            target=f'block{i}-{name}'
+            shutil.copyfile(original/name,long/target)
+            expanded[target]=row
+    assert len(expanded)==96
+    return original,expected,long,expanded
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ('reference-exe','candidate-exe','root','report'):
+        p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--arch',choices=('x64','ARM64'),required=True)
+    a=p.parse_args();root=a.root.resolve();root.mkdir(parents=True,exist_ok=False)
+    a.report.parent.mkdir(parents=True,exist_ok=True)
+    tools=dict(zip(VERSIONS,(a.reference_exe.resolve(),a.candidate_exe.resolve())))
+    short,se,long,le=fixture(root)
+    result={'status':'RUNNING','architecture':a.arch,'host':platform.platform(),
+            'harnesses':{v:sha(exe.read_bytes()) for v,exe in tools.items()},'cases':{}}
+    def save():a.report.write_text(json.dumps(result,indent=2),encoding='utf-8')
+    for label,source,expected in (('24-input',short,se),('96-input',long,le)):
+        before=input_manifest(source)
+        case={'inputs':before,'input_bytes':sum(r['bytes'] for r in before.values()),
+              'status':'RUNNING','blocks':[],'warmup':[]}
+        result['cases'][label]=case;save()
+        for block in range(-1,BLOCKS):
+            rows=[]
+            for position,version in enumerate(plan(block)):
+                dest=root/f'{label}-{block}-{position}'
+                metrics={}
+                start=time.perf_counter()
+                out,logs,status=native.invoke(tools[version],source,dest,formats='JPG',
+                    workers=4,auto_repair=True,timeout=300,memory_metrics=metrics,private_limit=LIMIT)
+                seconds=time.perf_counter()-start
+                assert f'Batch workers: requested 4, started 4, input files {len(expected)}' in status
+                files=photo_outputs(out,expected)
+                if 'files' not in case:case['files']=files
+                assert case['files']==files and input_manifest(source)==before
+                summary=[x for x in status.splitlines() if x.startswith(('Batch summary:','Batch stages','Legacy stages'))]
+                assert any(x.startswith('Batch summary:') for x in summary)
+                row={'version':version,'seconds':seconds,'process_seconds':metrics['elapsed_seconds'],
+                     'position':position,'memory':metrics,'summary':summary,'outputs':len(files)}
+                rows.append(row)
+                print('Historical timing control',label,block,position,version,round(seconds,5),flush=True)
+                shutil.rmtree(dest)
+            if block<0:case['warmup']=rows
+            else:case['blocks'].append(rows)
+            save()
+        case.update(analyze(case['blocks']))
+        save()
+        print('Historical timing control summary '+json.dumps({'case':label,**{k:v for k,v in case.items() if k not in ('inputs','files','blocks','warmup')}},ensure_ascii=True),flush=True)
+    result['status']='PASS' if all(x['status']=='PASS' for x in result['cases'].values()) else 'REVIEW'
+    save()
+    assert result['status']=='PASS',[(k,v['status']) for k,v in result['cases'].items()]
+
+
+def cross(root,report):
+    a,b=(json.loads((root/arch/'timing-control.json').read_text(encoding='utf-8-sig')) for arch in ('x64','ARM64'))
+    assert (a['architecture'],b['architecture'])==('x64','ARM64')
+    checks={}
+    for label in ('24-input','96-input'):
+        for field in ('inputs','files'):
+            x,y=a['cases'].get(label,{}),b['cases'].get(label,{})
+            checks[label+'-'+field]=difference(x[field],y[field]) if field in x and field in y else {'status':'BLOCKED'}
+    failed=[k for k,v in checks.items() if v['status']!='PASS']
+    result={'status':'PASS' if not failed else 'FAIL','checks':checks,'failures':failed,
+            'native_timing_status':[a['status'],b['status']],'scope':'exact corpus and outputs only; timing verdict stays native'}
+    report.parent.mkdir(parents=True,exist_ok=True)
+    report.write_text(json.dumps(result,indent=2),encoding='utf-8')
+    print('Timing control cross architecture '+json.dumps({'status':result['status'],'checks':len(checks),'failures':failed}),flush=True)
+    assert not failed,failed
+
+
+if __name__=='__main__':
+    import sys
+    if len(sys.argv)==4 and sys.argv[1]=='--cross-arch':cross(Path(sys.argv[2]),Path(sys.argv[3]))
+    else:main()
