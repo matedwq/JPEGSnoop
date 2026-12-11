@@ -1228,15 +1228,212 @@ def stress_batch_actions(h,proc,work,out,report,source_root):
     print('Stress batch exact parity PASS '+json.dumps(result),flush=True)
     report['actions'].append({'command':'Stress batch exact 1/128-started parity','status':'PASS'})
 
+def active_stop_actions(h,proc,work,out,report,source_root):
+    """Stop a real, deliberately longer batch on test-owned JPEG inputs."""
+    import random, shutil
+    root=work/'batch-stop'
+    inp=root/'input';logs=root/'logs';exports=root/'recovered'
+    for p in (inp,logs,exports):p.mkdir(parents=True)
+    total=64
+    width,height=3072,2048
+    # One complete deterministic noise image, copied to distinct paths.
+    # No private files, synthetic padding, or malformed media.
+    rng=random.Random(122110)
+    sample=root/'fixture.jpg'
+    image=Image.frombytes('RGB',(width,height),rng.randbytes(width*height*3))
+    image.save(sample,format='JPEG',quality=90,subsampling=0,progressive=False)
+    del image
+    def file_digest(p):
+        with p.open('rb') as f:
+            return {'bytes':p.stat().st_size,'sha256':hashlib.file_digest(f,'sha256').hexdigest()}
+    wanted=file_digest(sample)
+    assert 2048<=wanted['bytes']<=200*1024*1024
+    assert wanted['bytes']*total<=2*1024**3,'bounded fixture storage'
+    with Image.open(sample) as im:im.load();assert im.size==(width,height)
+    assert shutil.disk_usage(root).free>3*wanted['bytes']*total+256*1024**2,'insufficient disk for isolated stop fixture'
+    for i in range(total):shutil.copyfile(sample,inp/f'input-{i:03d}.jpg')
+    def manifest(folder):
+        return {p.relative_to(folder).as_posix():file_digest(p)
+                for p in sorted(folder.rglob('*')) if p.is_file()}
+    original=manifest(inp)
+    assert len(original)==total and all(v==wanted for v in original.values())
+    state={'status':'RUNNING','fixture':wanted,'width':width,'height':height,
+           'input_count':total,'input_manifest':original,'transitions':[]}
+    report['active_stop']=state
+    header=(source_root/'source/resource.h').read_text(encoding='utf-8-sig',errors='replace')
+    ids={k:int(v) for k,v in re.findall(r'^\s*#define\s+(\w+)\s+(\d+)\s*$',header,re.M)}
+    def control(w,name,kind):
+        cid=ids[name] if isinstance(name,str) else name
+        matches=[e for e in collect(enumchild,w) if visible(e) and controlid(e)==cid
+                 and txt(klass,e).lower()==kind.lower()]
+        assert len(matches)==1,(name,kind,len(matches))
+        return matches[0]
+    def modal(caption):
+        return next((w for w in owned(proc.pid) if visible(w) and txt(klass,w)=='#32770'
+                     and txt(title,w)==caption),None)
+    def batch():
+        assert enabled(h)
+        assert post(h,0x111,lookup(menurows(menu(h)),'Batch Process...'),0)
+        w=wait(lambda:modal('Batch Processing'),'stop Batch dialog')
+        message(w,0);assert not enabled(h)
+        return w
+    def set_edit(w,name,value):
+        e=control(w,name,'Edit');assert enabled(e)
+        buf=C.create_unicode_buffer(str(value))
+        assert message(e,0x000C,0,C.addressof(buf))
+        assert child_text(e)==str(value),(name,child_text(e),str(value))
+    def record(label,**extra):
+        report['actions'].append({'command':label,'status':'PASS',**extra})
+        print('Active stop '+json.dumps({'command':label,**extra}),flush=True)
+    def stop_menu():
+        m=menu(h)
+        roots=menurows(m)
+        indices=[i for i,r in enumerate(roots) if r['text']=='&File' and 'children' in r]
+        assert len(indices)==1
+        i=indices[0];sub=submenu(m,i);assert sub
+        message(h,0x117,sub,i)
+        rows=[r for r in menurows(sub) if r['text']=='Stop Batch Process']
+        assert len(rows)==1 and rows[0]['id']==ids['ID_FILE_STOPBATCHPROCESS']
+        return not bool(rows[0]['state']&3)
+    def probe(label,require_active=True):
+        assert proc.poll() is None and enabled(h)
+        begin=time.perf_counter();message(h,0)
+        elapsed=time.perf_counter()-begin
+        caption=txt(title,h)
+        active=stop_menu()
+        evidence={'phase':label,'title':caption,'stop_enabled':active,
+                  'minimized':bool(isiconic(h)),'wm_null_seconds':round(elapsed,6)}
+        state['transitions'].append(evidence)
+        print('Active stop transition '+json.dumps(evidence),flush=True)
+        assert elapsed<=5.0,('UI response exceeded bound',evidence)
+        if require_active:
+            assert active and caption.startswith('JPEGsnoop - Batch'),('not actively processing',evidence)
+        else:assert not active,('Stop still enabled',evidence)
+        return evidence
+    bindings=(('IDC_EDIT_DIR_SRC',inp),('IDC_EDIT_DIR_DST',logs),('IDC_EDIT_DIR_EXTRACT',exports))
+    prior_title=txt(title,h)
+    try:
+        w=batch()
+        assert child_text(control(w,'IDC_EDIT_WORKERS','Edit'))=='128'
+        for name,path in bindings:set_edit(w,name,path)
+        set_edit(w,'IDC_EDIT_WORKERS',1)
+        for name,value in [('IDC_CHECK_SUBDIRS',1),('IDC_CHECK_JPEG_AUTO_REPAIR',0),
+                           ('IDC_CHECK_REPAIR_EXISTING',0)]:
+            assert message(control(w,name,'Button'),0x00F0)==value
+        assert child_text(control(w,'IDC_EDIT_FORMATS','Edit'))=='*'
+        report['states']['batch-stop-configured']=snapshot(w,out,'batch-stop-configured')
+        record('Active stop isolated sustained fixture configured',bytes_per_input=wanted['bytes'],inputs=total)
+        assert post(control(w,1,'Button'),0x00F5,0,0)
+        wait(lambda:not modal('Batch Processing'),'stop Batch setup closed',30)
+        def processing():
+            assert proc.poll() is None
+            if txt(title,h).startswith('JPEGsnoop - Batch') and enabled(h):
+                text=full_analysis_text(h)
+                return text if f'Batch workers: requested 1, started 1, input files {total}' in text and re.search(r'Batch processed file \d+ of '+str(total),text) else None
+            if modal('JPEGsnoop'):raise AssertionError('Batch completed or failed before active test')
+            return None
+        started=wait(processing,'active Batch with at least one completed input',60)
+        write_analysis_evidence(out/'batch-stop-before.txt',started)
+        probe('running')
+        record('Active Batch progress and UI message response')
+        # Post normal system window commands and prove actual minimized and
+        # restored state while Stop is still available.
+        assert post(h,0x112,0xF020,0)
+        wait(lambda:isiconic(h),'active Batch minimized',5)
+        probe('minimized')
+        assert post(h,0x112,0xF120,0)
+        wait(lambda:not isiconic(h) and visible(h),'active Batch restored',5)
+        probe('restored')
+        record('Active Batch minimize and restore while running')
+        before_stop=full_analysis_text(h)
+        write_analysis_evidence(out/'batch-stop-pre-command.txt',before_stop)
+        progress=[int(v) for v in re.findall(r'Batch processed file (\d+) of '+str(total),before_stop)]
+        assert progress and 1<=max(progress)<total,('not a partial running batch',progress)
+        assert stop_menu()
+        stop_time=time.perf_counter()
+        # Synchronous bounded WM_COMMAND proves the real handler returned.
+        message(h,0x111,ids['ID_FILE_STOPBATCHPROCESS'])
+        assert not stop_menu(),'Stop remains enabled after request'
+        record('Active Batch Stop command accepted',completed_before=max(progress))
+        def stopped():
+            assert proc.poll() is None
+            if modal('JPEGsnoop'):raise AssertionError('unexpected modal after Stop')
+            if txt(title,h)==prior_title and enabled(h):
+                text=full_analysis_text(h)
+                return text if 'Batch processing stopped:' in text else None
+            return None
+        final=wait(stopped,'active Batch stopped and title restored',120)
+        state['stop_elapsed_seconds']=round(time.perf_counter()-stop_time,6)
+        write_analysis_evidence(out/'batch-stop-final.txt',final)
+        assert 'Stop requested: no new input files will start. Active files will finish safely.' in final
+        match=re.search(r'Batch processing stopped: Stopped by user after (\d+) of (\d+) input files\. Existing exports and reports were preserved\.',final)
+        assert match,('missing stopped summary',final[-2000:])
+        completed,count=map(int,match.groups())
+        assert count==total and 1<=completed<total and completed>=max(progress)
+        assert 'Batch processing failed:' not in final and 'Batch processing complete' not in final
+        state['completed_before_stop']=max(progress);state['completed_final']=completed
+        probe('stopped',False)
+        statusbars=[e for e in collect(enumchild,h) if visible(e) and controlid(e)==59393
+                    and txt(klass,e)=='msctls_statusbar32']
+        assert len(statusbars)==1 and child_text(statusbars[0])=='Batch processing stopped by user'
+        report['states']['batch-stop-restored']=snapshot(h,out,'batch-stop-restored')
+        record('Active Batch stopped without success modal and restored UI',completed=completed,total=total)
+        # Every finished input must have one report and two exact JPEG copies;
+        # no outputs for any input outside the completed subset.
+        observed_logs=manifest(logs);observed_exports=manifest(exports)
+        state['logs']=observed_logs;state['exports']=observed_exports
+        assert len(observed_logs)==completed and len(observed_exports)==2*completed
+        finished_names=set()
+        for rel in observed_logs:
+            assert rel.endswith('_report.txt')
+            name=rel.removesuffix('_report.txt')
+            assert name in original
+            finished_names.add(name)
+            text=(logs/rel).read_bytes().decode('ascii')
+            assert f'Input size: {wanted["bytes"]} bytes' in text
+            assert f'bytes={wanted["bytes"]} size={width}x{height}' in text
+            assert 'Complete=1 Truncated=0' in text
+        counts={name:{'carver':0,'legacy':0} for name in finished_names}
+        for rel,row in observed_exports.items():
+            assert row==wanted,('stop output not byte exact',rel,row)
+            match=re.fullmatch(r'JPG/\d+_(input-\d{3}\.jpg)\.(carver|legacy)\.export\.\d+\.jpg',rel)
+            assert match and match.group(1) in counts,('unexpected stop output',rel)
+            counts[match.group(1)][match.group(2)]+=1
+        assert all(v=={'carver':1,'legacy':1} for v in counts.values()),counts
+        state['completed_names']=sorted(finished_names)
+        record('Active Batch completed outputs preserved exactly',completed=completed,outputs=len(observed_exports))
+        assert manifest(inp)==original
+        assert file_digest(sample)==wanted
+        assert hashlib.sha256((work/'p122-fixture.jpg').read_bytes()).hexdigest()==report['file_fixture']['sha256_before']
+        record('Active Batch all source files unchanged')
+        w=batch()
+        for name,path in bindings:
+            assert child_text(control(w,name,'Edit'))==str(path)
+        assert child_text(control(w,'IDC_EDIT_WORKERS','Edit'))=='1'
+        assert post(control(w,2,'Button'),0x00F5,0,0)
+        wait(lambda:not modal('Batch Processing') and enabled(h),'stopped Batch reopen cancel')
+        record('Active Batch dialog reopens after Stop')
+        state['status']='PASS'
+    except Exception as exc:
+        state['status']='FAIL';state['error']=repr(exc)
+        raise
+    finally:
+        state['input_manifest_after']=manifest(inp)
+        state['logs']=manifest(logs);state['exports']=manifest(exports)
+        (out/'batch-stop-inventory.json').write_text(json.dumps(state,indent=2),encoding='utf-8')
+        print('Active stop final evidence '+json.dumps({k:v for k,v in state.items()
+              if k not in ('input_manifest','input_manifest_after','logs','exports','completed_names')}),flush=True)
+        assert state['input_manifest_after']==original,'stop test input modified'
+
 def verify_batch_registry(report,work):
-    base=work/'batch-stress-128'
+    base=work/'batch-stop'
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG+r'\General') as key:
-        assert winreg.QueryValueEx(key,'BatchWorkersV2')==(128,winreg.REG_DWORD),'worker setting not persisted'
+        assert winreg.QueryValueEx(key,'BatchWorkersV2')==(1,winreg.REG_DWORD),'stop worker setting not persisted'
         for name,folder in [('BatchLastInput','input'),('BatchLastOutput','logs'),('BatchExtractOutput','recovered')]:
             value,kind=winreg.QueryValueEx(key,name)
             assert kind==winreg.REG_SZ and Path(value)==base/folder,(name,value,kind)
-    report['actions'].append({'command':'Real batch paths and requested 128 workers persisted after exit','status':'PASS'})
-    print('Real batch paths and requested 128 workers persisted after exit PASS',flush=True)
+    report['actions'].append({'command':'Real batch paths and stopped-run worker count persisted after exit','status':'PASS'})
+    print('Real batch paths and stopped-run worker count persisted after exit PASS',flush=True)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -1326,6 +1523,7 @@ def main():
         real_batch_actions(h,proc,work,a.out,report,a.source)
         parallel_batch_actions(h,proc,work,a.out,report,a.source)
         stress_batch_actions(h,proc,work,a.out,report,a.source)
+        active_stop_actions(h,proc,work,a.out,report,a.source)
         assert post(h,0x10,0,0)
         proc.wait(timeout=25);assert proc.returncode==0,proc.returncode
         report['actions'].append({'command':'WM_CLOSE','status':'PASS'})
