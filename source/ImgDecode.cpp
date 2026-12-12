@@ -2347,7 +2347,7 @@ void CimgDecode::PrecalcIdct()
 
 					fCu = (nU==0)?fSqrtHalf:1;
 					fCv = (nV==0)?fSqrtHalf:1;
-					fCosProd = cos((2*nX+1)*nU*fPi/16) * cos((2*nY+1)*nV*fPi/16);
+					fCosProd = ::cos(static_cast<double>((2*nX+1)*nU*fPi/16)) * ::cos(static_cast<double>((2*nY+1)*nV*fPi/16));
 					// Note that the only part we are missing from
 					// the "Inside Product" is the "m_afDctBlock[nV*8+nU]" term
 					fInsideProd = fCu*fCv*fCosProd;

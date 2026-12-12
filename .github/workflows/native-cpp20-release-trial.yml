@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4a4a integrity qualification checkout fix
+name: 1.8.6.9 P1.4a6 C++20 Release qualification with reference IDCT
 on:
   push:
-    branches: ['P1.4a4a_Integrity_Qualification_Checkout_Fix']
+    branches: ['P1.4a6_Cpp20_Release_Qualification']
   workflow_dispatch:
 permissions:
   contents: read
@@ -111,6 +111,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
           msbuild _trial_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+      - name: Original IDCT and real legacy full AC YCC pixel parity
+        if: ${{ !cancelled() && steps.harnesses.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/P14LegacyYccParity.py --base _baseline --current . --work _legacy_ycc --report _trial_report --arch ${{ matrix.arch }} --reference _ref_harness/out/NativeBatchHarness.exe --candidate _trial_harness/out/NativeBatchHarness.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Original IDCT or decoded pixel regression' }
       - name: Full native signature table and exact lookup parity
         if: ${{ !cancelled() && steps.harnesses.outcome == 'success' }}
         shell: pwsh
@@ -145,7 +151,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a4a-trial-${{ matrix.arch }}
+          name: p14a6-trial-${{ matrix.arch }}
           path: _trial_report/
           if-no-files-found: warn
   cross_arch:
@@ -162,11 +168,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14a4a-trial-x64
+          name: p14a6-trial-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14a4a-trial-ARM64
+          name: p14a6-trial-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -184,7 +190,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a4a-trial-cross
+          name: p14a6-trial-cross
           path: _cross_report/
           if-no-files-found: warn
   retained_evidence:
@@ -196,35 +202,17 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          run-id: 48986229323
+          run-id: 49002072875
           github-token: ${{ github.token }}
-          name: p14a4-trial-x64
+          name: p14a5a-size-idct-x64
           path: _retained/x64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 48986229323
+          run-id: 49002072875
           github-token: ${{ github.token }}
-          name: p14a4-trial-ARM64
+          name: p14a5a-size-idct-ARM64
           path: _retained/ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 48938563634
-          github-token: ${{ github.token }}
-          name: p13c3-trial-x64
-          path: _retained/prior-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 48944428518
-          github-token: ${{ github.token }}
-          name: p13c3a-trial-ARM64
-          path: _retained/prior-ARM64
-      - run: python tests/P14IntegrityEvidenceReplay.py _retained _retained_report/replay.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: p14a4a-retained-evidence
-          path: _retained_report/
-          if-no-files-found: warn
+      - run: python -m pip install Pillow==11.3.0
+      - run: python tests/P14SizeTrialsReplay.py _retained

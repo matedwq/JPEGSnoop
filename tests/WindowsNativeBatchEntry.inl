@@ -107,6 +107,53 @@ static int DumpSignatureDb(const wchar_t* path)
     return ok?0:131;
 }
 
+
+// Test-only entry: exercise the actual legacy JFIF decoder with full AC.
+#include "ImgDecode.h"
+#include "JfifDecode.h"
+#include "WindowBuf.h"
+#include "DocLog.h"
+#include <memory>
+static int DumpLegacyYcc(const wchar_t* input,const wchar_t* output)
+{
+    auto* config=theApp.m_pAppConfig;
+    config->bDecodeScanImg=true;
+    config->bDecodeScanImgAc=true;
+    config->bHistoEn=false;
+    config->bDumpHistoY=false;
+    config->bStatClipEn=false;
+    config->nPosStart=0;
+    CDocLog log;
+    log.SetQuickMode(true);
+    struct Scope {
+        CDocLog* previousLog;
+        CSnoopConfig* previousConfig;
+        Scope(CDocLog* l,CSnoopConfig* c):previousLog(glb_pDocLog),previousConfig(glb_workerConfig)
+        {glb_pDocLog=l;glb_workerConfig=c;}
+        ~Scope(){glb_pDocLog=previousLog;glb_workerConfig=previousConfig;}
+    } scope(&log,config);
+    std::unique_ptr<CwindowBuf> buf(new CwindowBuf);
+    std::unique_ptr<CimgDecode> img(new CimgDecode(&log,buf.get()));
+    std::unique_ptr<CjfifDecode> jfif(new CjfifDecode(&log,buf.get(),img.get()));
+    CFile file;
+    if(!file.Open(input,CFile::modeRead|CFile::shareDenyWrite))return 160;
+    buf->BufFileSet(&file);buf->BufLoadWindow(0);
+    jfif->ProcessFile(&file);
+    buf->BufFileUnset();file.Close();
+    if(!jfif->GetDecodeStatus() || !img->IsPreviewReady())return 161;
+    unsigned w=0,h=0;img->GetImageSize(w,h);
+    if(!w || !h || w>256 || h>256)return 162;
+    short *y=nullptr,*cb=nullptr,*cr=nullptr;img->GetPixMapPtrs(y,cb,cr);
+    if(!y||!cb||!cr)return 163;
+    FILE* f=nullptr;
+    if(_wfopen_s(&f,output,L"wb") || !f)return 164;
+    const unsigned n=w*h;
+    const bool ok=fwrite(&w,sizeof(w),1,f)==1 && fwrite(&h,sizeof(h),1,f)==1 &&
+        fwrite(y,sizeof(short),n,f)==n && fwrite(cb,sizeof(short),n,f)==n &&
+        fwrite(cr,sizeof(short),n,f)==n;
+    return fclose(f)==0 && ok?0:165;
+}
+
 int RunNativeBatchHarness(int argc, wchar_t** argv);
 
 BOOL CJPEGsnoopApp::InitInstance()
@@ -124,7 +171,8 @@ BOOL CJPEGsnoopApp::InitInstance()
         DumpDicomTables(argv[2],false) : argc==3 && wcscmp(argv[1],L"--dicom-missing")==0 ?
         DumpDicomTables(argv[2],true) : argc==3 && wcscmp(argv[1],L"--dicom-time")==0 ?
         TimeDicomLookup(argv[2]) : argc==3 && wcscmp(argv[1],L"--signature-db")==0 ?
-        DumpSignatureDb(argv[2]) : RunNativeBatchHarness(argc, argv)) : 91;
+        DumpSignatureDb(argv[2]) : argc==4 && wcscmp(argv[1],L"--legacy-ycc")==0 ?
+        DumpLegacyYcc(argv[2],argv[3]) : RunNativeBatchHarness(argc, argv)) : 91;
     if (argv) ::LocalFree(argv);
     // The normal destructor persists preferences. A test process must not
     // read or write the runner's/user's application registry settings.

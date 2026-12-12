@@ -22,8 +22,12 @@ def main(root,out):
             assert signature['status']=='PASS' and signature['rows']==3347 and signature['exact_lookups_per_run']==6694
             integrity=load(arch,'integrity-parity.json')
             assert integrity['status']=='PASS' and integrity['cases']==126 and not integrity['differences']
+            idct=load(arch,'idct-parity.json')
+            assert idct['status']=='PASS' and idct['words']==12288 and idct['sha256']=='efb79ecdbb84fc5be5af9904843bbbe5d34a699a357ff7f98be503a4c5db344f'
+            pixels=load(arch,'legacy-ycc-parity.json')
+            assert pixels['status']=='PASS' and pixels['cases']==48 and len(pixels['files'])==48
             t=load(arch,'trial.json')
-            assert t['source']=={'changed':CHANGED,'unchanged':126,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
+            assert t['source']=={'changed':CHANGED,'unchanged':125,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
             assert t['pe']['resource_count']==129 and t['pe']['size_delta']<=0 and t['pe']['comparison']['exact_resources']
             assert t['local_db']['status']=='PASS_PARITY_ONLY'
             assert load(arch,'provenance.json')['reference_commit']==BASE
@@ -33,6 +37,7 @@ def main(root,out):
         assert load('x64','provenance.json')==load('ARM64','provenance.json')
         assert load('x64','signature-table.json')['sha256']==load('ARM64','signature-table.json')['sha256']
         assert load('x64','integrity-parity.json')['semantic_sha256']==load('ARM64','integrity-parity.json')['semantic_sha256']
+        assert load('x64','legacy-ycc-parity.json')['files']==load('ARM64','legacy-ycc-parity.json')['files']
         for label,_,_,_ in CASES:
             for field in ('inputs','files'):result['checks'][label+'-'+field]=lanes['x64']['cases'][label][field]==lanes['ARM64']['cases'][label][field]
         assert len(result['checks'])==16 and all(result['checks'].values())
