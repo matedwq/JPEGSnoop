@@ -684,7 +684,7 @@ void CJPEGsnoopCore::GenBatchFileListSingle(CString strSrcRootName,CString strDs
 	// Extensionless files are normal in forensic input. Never pass -1 to
 	// CString::Mid or accidentally treat a dot in a parent directory as
 	// the file's extension.
-	strFnameExt = nInd >= 0 ? strFnameOnly.Mid(nInd) : _T("");
+	strFnameExt = nInd >= 0 ? strFnameOnly.Mid(nInd) : CString();
 	if (nInd >= 0) strFnameOnly = strFnameOnly.Left(nInd);
 	strFnameExt.MakeLower();
 	// -----------

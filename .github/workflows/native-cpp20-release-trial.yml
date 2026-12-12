@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4a C++20 Release trial
+name: 1.8.6.9 P1.4a1 C++20 const correctness
 on:
   push:
-    branches: ['P1.4a_Cpp20_Release_Trial']
+    branches: ['P1.4a1_Cpp20_Const_Correctness']
   workflow_dispatch:
 permissions:
   contents: read
@@ -106,6 +106,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
           msbuild _trial_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+      - name: Full native signature table and exact lookup parity
+        if: ${{ !cancelled() && steps.harnesses.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/SignatureTableParity.py --reference _ref_harness/out/NativeBatchHarness.exe --candidate _trial_harness/out/NativeBatchHarness.exe --report _trial_report/signature-table.json
+          if ($LASTEXITCODE -ne 0) { throw 'Signature table or lookup review required' }
       - name: Exact extraction and JPEG repair comparisons
         if: ${{ !cancelled() && steps.harnesses.outcome == 'success' }}
         shell: pwsh
@@ -134,7 +140,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a-trial-${{ matrix.arch }}
+          name: p14a1-trial-${{ matrix.arch }}
           path: _trial_report/
           if-no-files-found: warn
   cross_arch:
@@ -151,11 +157,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14a-trial-x64
+          name: p14a1-trial-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14a-trial-ARM64
+          name: p14a1-trial-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -173,6 +179,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a-trial-cross
+          name: p14a1-trial-cross
           path: _cross_report/
           if-no-files-found: warn

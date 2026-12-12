@@ -33,8 +33,8 @@
 
 // Signature exception structure with metadata fields
 struct CompExcMm {
-	LPTSTR		strXMake;			// EXIF Make
-	LPTSTR		strXModel;			// EXIF Model
+	LPCTSTR		strXMake;			// EXIF Make
+	LPCTSTR		strXModel;			// EXIF Model
 };
 
 
@@ -100,7 +100,7 @@ public:
 	bool		LookupExcMmIsEdit(CString strMake,CString strModel);
 
 	unsigned	GetIjgNum();
-	LPTSTR		GetIjgEntry(unsigned nInd);
+	LPCTSTR		GetIjgEntry(unsigned nInd);
 
 	void		SetDbDir(CString strDbDir);
 	void		SetFirstRun(bool bFirstRun);
@@ -119,10 +119,10 @@ private:
 	static const CompExcMm		m_sExcMmIsEditList[];
 	
 	unsigned					m_nSwIjgListNum;
-	static LPTSTR				m_sSwIjgList[];
+	static LPCTSTR				m_sSwIjgList[];
 
 	unsigned					m_nXcomSwListNum;
-	static LPTSTR				m_sXComSwList[];
+	static LPCTSTR				m_sXComSwList[];
 
 	CString						m_strDbDir;				// Database directory
 

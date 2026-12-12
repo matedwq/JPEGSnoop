@@ -100,7 +100,8 @@ void CRegDWORD::write()
 {
 	ASSERT(m_key != _T(""));
 	DWORD disp;
-	if (RegCreateKeyEx(m_base, m_path, 0, _T(""), REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
+	TCHAR className[] = _T("");
+	if (RegCreateKeyEx(m_base, m_path, 0, className, REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
 	{
 		return;
 	}
@@ -205,7 +206,8 @@ void CRegString::write()
 {
 	ASSERT(m_key != _T(""));
 	DWORD disp;
-	if (RegCreateKeyEx(m_base, m_path, 0, _T(""), REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
+	TCHAR className[] = _T("");
+	if (RegCreateKeyEx(m_base, m_path, 0, className, REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
 	{
 		return;
 	}
@@ -313,7 +315,8 @@ void CRegRect::write()
 {
 	ASSERT(m_key != _T(""));
 	DWORD disp;
-	if (RegCreateKeyEx(m_base, m_path, 0, _T(""), REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
+	TCHAR className[] = _T("");
+	if (RegCreateKeyEx(m_base, m_path, 0, className, REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
 	{
 		return;
 	}
@@ -419,7 +422,8 @@ void CRegPoint::write()
 {
 	ASSERT(m_key != _T(""));
 	DWORD disp;
-	if (RegCreateKeyEx(m_base, m_path, 0, _T(""), REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
+	TCHAR className[] = _T("");
+	if (RegCreateKeyEx(m_base, m_path, 0, className, REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
 	{
 		return;
 	}
@@ -522,7 +526,8 @@ stdstring	CRegStdString::read()
 void CRegStdString::write()
 {
 	DWORD disp;
-	if (RegCreateKeyEx(m_base, m_path.c_str(), 0, _T(""), REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
+	TCHAR className[] = _T("");
+	if (RegCreateKeyEx(m_base, m_path.c_str(), 0, className, REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
 	{
 		return;
 	}
@@ -625,7 +630,8 @@ DWORD	CRegStdWORD::read()
 void CRegStdWORD::write()
 {
 	DWORD disp;
-	if (RegCreateKeyEx(m_base, m_path.c_str(), 0, _T(""), REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
+	TCHAR className[] = _T("");
+	if (RegCreateKeyEx(m_base, m_path.c_str(), 0, className, REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &m_hKey, &disp)!=ERROR_SUCCESS)
 	{
 		return;
 	}

@@ -8,6 +8,21 @@ from P11DependencyBaseline import PRODUCTION_PATHS
 
 BASE='564b44cd4e4b4f9e7b6c1f3adc5d60c139a2bb8f'
 FILE='JPEGsnoop.vcxproj'
+PATCHES={
+    "source/DbSigs.h": [("LPTSTR\t\tstrXMake;".encode('ascii'), "LPCTSTR\t\tstrXMake;".encode('ascii'), 1), ("LPTSTR\t\tstrXModel;".encode('ascii'), "LPCTSTR\t\tstrXModel;".encode('ascii'), 1), ("LPTSTR\t\tGetIjgEntry(".encode('ascii'), "LPCTSTR\t\tGetIjgEntry(".encode('ascii'), 1), ("static LPTSTR\t\t\t\tm_sSwIjgList[];".encode('ascii'), "static LPCTSTR\t\t\t\tm_sSwIjgList[];".encode('ascii'), 1), ("static LPTSTR\t\t\t\tm_sXComSwList[];".encode('ascii'), "static LPCTSTR\t\t\t\tm_sXComSwList[];".encode('ascii'), 1)],
+    "source/DbSigs.cpp": [("LPTSTR CDbSigs::GetIjgEntry(".encode('ascii'), "LPCTSTR CDbSigs::GetIjgEntry(".encode('ascii'), 1), ("LPTSTR pWildcard;".encode('ascii'), "LPCTSTR pWildcard;".encode('ascii'), 1), ("LPTSTR CDbSigs::m_sSwIjgList[]".encode('ascii'), "LPCTSTR CDbSigs::m_sSwIjgList[]".encode('ascii'), 1), ("LPTSTR CDbSigs::m_sXComSwList[]".encode('ascii'), "LPCTSTR CDbSigs::m_sXComSwList[]".encode('ascii'), 1)],
+    "source/JfifDecode.h": [("LPTSTR\t\tstrName;".encode('ascii'), "LPCTSTR\t\tstrName;".encode('ascii'), 1)],
+    "source/JPEGsnoopCore.cpp": [("strFnameOnly.Mid(nInd) : _T(\"\")".encode('ascii'), "strFnameOnly.Mid(nInd) : CString()".encode('ascii'), 1)],
+    "source/MainFrm.cpp": [("_T(\"JPEGsnoop - Stopping Batch Processing...\") : title);".encode('ascii'), "_T(\"JPEGsnoop - Stopping Batch Processing...\") : static_cast<LPCTSTR>(title));".encode('ascii'), 1)],
+    "source/Registry.cpp": [("\tDWORD disp;\r\n\tif (RegCreateKeyEx(m_base, m_path, 0, _T(\"\"),".encode('ascii'), "\tDWORD disp;\r\n\tTCHAR className[] = _T(\"\");\r\n\tif (RegCreateKeyEx(m_base, m_path, 0, className,".encode('ascii'), 4), ("\tDWORD disp;\r\n\tif (RegCreateKeyEx(m_base, m_path.c_str(), 0, _T(\"\"),".encode('ascii'), "\tDWORD disp;\r\n\tTCHAR className[] = _T(\"\");\r\n\tif (RegCreateKeyEx(m_base, m_path.c_str(), 0, className,".encode('ascii'), 2)],
+}
+CHANGED=[FILE]+sorted(PATCHES)
+def expected_file(path,raw):
+    if path==FILE:return expected(raw)
+    for before,after,count in PATCHES[path]:
+        assert raw.count(before)==count,(path,before,count)
+        raw=raw.replace(before,after)
+    return raw
 def expected(raw):
     pattern=rb'<ItemDefinitionGroup Condition="[^"]*Release\|(x64|ARM64)\x27">[\s\S]*?</ItemDefinitionGroup>'
     def replace(m):
@@ -23,12 +38,13 @@ def source_gate(base):
     assert git(base,'rev-parse','HEAD').decode().strip()==BASE
     a,b=tree(base),tree(current)
     assert len(a)==len(b)==135 and a.keys()==b.keys()
-    assert {k for k in a if a[k]!=b[k]}=={FILE}
+    assert {k for k in a if a[k]!=b[k]}==set(CHANGED)
     for root in (base,current):
         assert not git(root,'status','--porcelain','--untracked-files=no','--',*PRODUCTION_PATHS)
-    assert expected(git(base,'show','HEAD:'+FILE))==git(current,'show','HEAD:'+FILE)
-    print('Exact two Release language-standard changes; 134 other production blobs unchanged PASS',flush=True)
-    return {'changed':[FILE],'unchanged':134,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
+    for path in CHANGED:
+        assert expected_file(path,git(base,'show','HEAD:'+path))==git(current,'show','HEAD:'+path),path
+    print('Exact Release C++20 and six const/API source fixes; 128 other production blobs unchanged PASS',flush=True)
+    return {'changed':CHANGED,'unchanged':128,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
 
 def compiler_evidence(root,arch,std):
     paths=list((root/arch/'Release').rglob('CL.command.1.tlog'))
@@ -58,16 +74,17 @@ def main():
         except Exception:report['errors'][label]=traceback.format_exc()
     record('source',lambda:source_gate(a.base))
     def build():
-        path=a.base/FILE;old=path.read_bytes();new=(current/FILE).read_bytes()
-        assert expected(old)==new
+        original={path:(a.base/path).read_bytes() for path in CHANGED}
+        candidate={path:(current/path).read_bytes() for path in CHANGED}
+        for path in CHANGED:assert expected_file(path,original[path])==candidate[path],path
         try:
             x=snapshot(a.base,a.arch,a.name,a.out,'reference')
             c14=compiler_evidence(a.base,a.arch,'14')
-            path.write_bytes(new)
+            for path in CHANGED:(a.base/path).write_bytes(candidate[path])
             y=snapshot(a.base,a.arch,a.name,a.out,'candidate')
             c20=compiler_evidence(a.base,a.arch,'20')
         finally:
-            path.write_bytes(old)
+            for path in CHANGED:(a.base/path).write_bytes(original[path])
             source_gate(a.base)
         delta=compare(x,y)
         result={'old':x[0],'new':y[0],'size_delta':delta['delta_bytes'],'resource_count':len(x[0]['resources']),
@@ -78,6 +95,12 @@ def main():
             assert result[label+'_dlls'],'Missing import DLL evidence'
         return result
     if not report['errors']:record('pe',build)
+    if 'pe' in report['errors']:
+        for label in ('reference','candidate'):
+            log=a.out/label/'build.log'
+            if log.exists():
+                for line in log.read_text(encoding='utf-8',errors='replace').splitlines():
+                    if re.search(r'error [A-Z]+[0-9]+',line,re.I):print(line,flush=True)
     if 'pe' in report:
         pe=report['pe']
         if not pe['comparison']['exact_resources'] or pe['resource_count']!=129:report['errors']['resources']='PE resource payload difference'

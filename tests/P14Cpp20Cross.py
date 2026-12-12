@@ -1,6 +1,7 @@
 """P1.4a: independent strict reanalysis of all new and pinned prior observations."""
 import json,sys
 from pathlib import Path
+from P14Cpp20Trial import CHANGED
 from P13NetworkDefinitionTiming import checked_prior,replay,subruns,INVOCATIONS,PRIOR_RUN,CASES,sha
 BASE='564b44cd4e4b4f9e7b6c1f3adc5d60c139a2bb8f'
 def main(root,out):
@@ -17,8 +18,10 @@ def main(root,out):
             lanes[arch]=lane
             for name in ('trial.json','historical.json','repair.json'):
                 r=load(arch,name);assert r['status']=='PASS' and r['architecture']==arch,(name,r['status'])
+            signature=load(arch,'signature-table.json')
+            assert signature['status']=='PASS' and signature['rows']==3347 and signature['exact_lookups_per_run']==6694
             t=load(arch,'trial.json')
-            assert t['source']=={'changed':['JPEGsnoop.vcxproj'],'unchanged':134,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
+            assert t['source']=={'changed':CHANGED,'unchanged':128,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
             assert t['pe']['resource_count']==129 and t['pe']['size_delta']<=0 and t['pe']['comparison']['exact_resources']
             assert t['local_db']['status']=='PASS_PARITY_ONLY'
             assert load(arch,'provenance.json')['reference_commit']==BASE
@@ -26,6 +29,7 @@ def main(root,out):
         except Exception as e:result['errors'][arch]=repr(e)
     try:
         assert load('x64','provenance.json')==load('ARM64','provenance.json')
+        assert load('x64','signature-table.json')['sha256']==load('ARM64','signature-table.json')['sha256']
         for label,_,_,_ in CASES:
             for field in ('inputs','files'):result['checks'][label+'-'+field]=lanes['x64']['cases'][label][field]==lanes['ARM64']['cases'][label][field]
         assert len(result['checks'])==16 and all(result['checks'].values())

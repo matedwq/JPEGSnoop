@@ -859,7 +859,7 @@ unsigned CDbSigs::GetIjgNum()
 	return m_nSwIjgListNum;
 }
 
-LPTSTR CDbSigs::GetIjgEntry(unsigned nInd)
+LPCTSTR CDbSigs::GetIjgEntry(unsigned nInd)
 {
 	return m_sSwIjgList[nInd];
 }
@@ -900,7 +900,7 @@ bool CDbSigs::LookupExcMmNoMkr(CString strMake,CString strModel)
 					// Since we may like to do a substring match, support wildcards
 
 					// FnInd position of "*" if it exists in DB entry
-					LPTSTR pWildcard;
+					LPCTSTR pWildcard;
 					unsigned nCompareLen;
 					pWildcard = _tcschr(m_sExcMmNoMkrList[nInd].strXModel,'*');
 					if (pWildcard != NULL) {
@@ -978,7 +978,7 @@ bool CDbSigs::LookupExcMmIsEdit(CString strMake,CString strModel)
 
 
 // Sample list of software programs that also use the IJG encoder
-LPTSTR CDbSigs::m_sSwIjgList[] = {
+LPCTSTR CDbSigs::m_sSwIjgList[] = {
 	_T("GIMP"),
 	_T("IrfanView"),
 	_T("idImager"),
@@ -999,7 +999,7 @@ LPTSTR CDbSigs::m_sSwIjgList[] = {
 //   "U-Lead Systems"
 //   "Intel(R) JPEG Library" (unsure if ever in hardware)
 //
-LPTSTR CDbSigs::m_sXComSwList[] = {
+LPCTSTR CDbSigs::m_sXComSwList[] = {
 	_T("gd-jpeg"),
 	_T("Photoshop"),
 	_T("ACD Systems"),

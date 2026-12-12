@@ -141,7 +141,7 @@ LRESULT CMainFrame::OnBatchProgress(WPARAM, LPARAM lParam)
 		notice->total, notice->total ?
 		100.0 * notice->current / notice->total : 100.0);
 	SetWindowText(m_batchStopRequested.load() ?
-		_T("JPEGsnoop - Stopping Batch Processing...") : title);
+		_T("JPEGsnoop - Stopping Batch Processing...") : static_cast<LPCTSTR>(title));
 	if (notice->finishedFile) {
 		CJPEGsnoopDoc* doc = DYNAMIC_DOWNCAST(CJPEGsnoopDoc, GetActiveDocument());
 		if (doc)
