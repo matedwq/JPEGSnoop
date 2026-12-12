@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.3c3 unused UrlString project cleanup
+name: 1.8.6.9 P1.3c3a targeted ARM64 timing requalification
 on:
   push:
     branches: ['P1.3c3_UrlString_Project_Cleanup']
@@ -12,18 +12,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2022
-            arch: x64
-            python_arch: x64
-            msvc: amd64
-            name: JPEGsnoop-1.8.6.8
           - os: windows-11-arm
             arch: ARM64
             python_arch: arm64
             msvc: arm64
             name: JPEGsnoop-1.8.6.8-ARM64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,6 +32,11 @@ jobs:
         with:
           ref: bffdde9d7ae6d86d66b151edba2f6d4f4951fb1e
           path: _clean
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 5236299583e8e435e97b47e3d4da03f5cd0ef0f5
+          path: _prior_candidate
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -55,6 +55,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Invalid script' }
           python -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); from P13UrlCleanupTrial import source_gate; source_gate(Path('_baseline'),Path('_clean'))"
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected production difference' }
+          python -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); from P13UpdateStubTrial import tree; assert len(tree(Path('.')))==135 and tree(Path('.'))==tree(Path('_prior_candidate'))"
+          if ($LASTEXITCODE -ne 0) { throw 'Production differs from P1.3c3' }
           python tests/P13UrlCleanupTrial.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'URL deletion fixtures failed' }
           python tests/OfflineAndPrintSmoke.py
@@ -133,22 +135,22 @@ jobs:
         id: prior
         if: ${{ !cancelled() && steps.harnesses.outcome == 'success' }}
         with:
-          run-id: 48933778249
+          run-id: 48938563634
           github-token: ${{ github.token }}
-          name: p13c2a-trial-${{ matrix.arch }}
+          name: p13c3-trial-${{ matrix.arch }}
           path: _prior_review
       - name: Balanced aggregate performance gates all modes and sizes
         if: ${{ !cancelled() && steps.harnesses.outcome == 'success' && steps.prior.outcome == 'success' }}
         shell: pwsh
         run: |
-          python tests/P13UrlCleanupTiming.py --preflight
+          python tests/P13UrlCleanupArmTiming.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Timing fixture failed' }
-          python tests/P13UrlCleanupTiming.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --prior _prior_review --arch ${{ matrix.arch }}
+          python tests/P13UrlCleanupArmTiming.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --prior _prior_review --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Timing review required' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13c3-trial-${{ matrix.arch }}
+          name: p13c3a-trial-${{ matrix.arch }}
           path: _trial_report/
           if-no-files-found: warn
   cross_arch:
@@ -159,22 +161,35 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 5236299583e8e435e97b47e3d4da03f5cd0ef0f5
+          path: _prior_candidate
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
+          run-id: 48938563634
+          github-token: ${{ github.token }}
           name: p13c3-trial-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
+          run-id: 48938563634
+          github-token: ${{ github.token }}
           name: p13c3-trial-ARM64
+          path: _cross/prior-arm
+      - uses: actions/download-artifact@v4
+        with:
+          name: p13c3a-trial-ARM64
           path: _cross/ARM64
-      - run: python tests/P13UrlCleanupTiming.py --cross-arch _cross _cross_report/comparison.json
+      - run: python tests/P13UrlCleanupArmTiming.py --cross-arch _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13c3-trial-cross
+          name: p13c3a-trial-cross
           path: _cross_report/
           if-no-files-found: warn
