@@ -2614,10 +2614,10 @@ unsigned CjfifDecode::DecodeExifIfd(CString strIfd,unsigned nPosExifStart,unsign
 				case 9 : strValOut = _T("Fine weather"); break;
 				case 10 : strValOut = _T("Cloudy weather"); break;
 				case 11 : strValOut = _T("Shade"); break;
-				case 12 : strValOut = _T("Daylight fluorescent (D 5700 Â– 7100K)"); break;
-				case 13 : strValOut = _T("Day white fluorescent (N 4600 Â– 5400K)"); break;
-				case 14 : strValOut = _T("Cool white fluorescent (W 3900 Â– 4500K)"); break;
-				case 15 : strValOut = _T("White fluorescent (WW 3200 Â– 3700K)"); break;
+				case 12 : strValOut = _T("Daylight fluorescent (D 5700 – 7100K)"); break;
+				case 13 : strValOut = _T("Day white fluorescent (N 4600 – 5400K)"); break;
+				case 14 : strValOut = _T("Cool white fluorescent (W 3900 – 4500K)"); break;
+				case 15 : strValOut = _T("White fluorescent (WW 3200 – 3700K)"); break;
 				case 17 : strValOut = _T("Standard light A"); break;
 				case 18 : strValOut = _T("Standard light B"); break;
 				case 19 : strValOut = _T("Standard light C"); break;
@@ -3851,7 +3851,7 @@ unsigned CjfifDecode::DecodeMarker()
 	// Handle Marker Padding
 	//
 	// According to Section B.1.1.2:
-	//   "Any marker may optionally be preceded by any number of fill bytes, which are bytes assigned code XÂ’FFÂ’."
+	//   "Any marker may optionally be preceded by any number of fill bytes, which are bytes assigned code X’FF’."
 	//
 	unsigned	nSkipMarkerPad = 0;
 	while (nCode == 0xFF) {
