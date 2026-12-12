@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4a6 C++20 Release qualification with reference IDCT
+name: 1.8.6.9 P1.4a6a AMD64 timing control qualification
 on:
   push:
-    branches: ['P1.4a6_Cpp20_Release_Qualification']
+    branches: ['P1.4a6a_AMD64_Timing_Control_Qualification']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,13 +19,6 @@ jobs:
             name: JPEGsnoop-1.8.6.8
             prior_run: 48938563634
             prior_name: p13c3-trial-x64
-          - os: windows-11-arm
-            arch: ARM64
-            python_arch: arm64
-            msvc: arm64
-            name: JPEGsnoop-1.8.6.8-ARM64
-            prior_run: 48944428518
-            prior_name: p13c3a-trial-ARM64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
@@ -50,7 +43,7 @@ jobs:
           if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14Cpp20Trial.py tests/P14Cpp20Cross.py
+          python -W error -m py_compile tests/P14Cpp20Trial.py tests/P14ReleaseRequalification.py tests/P14AMD64Timing.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid script' }
           python tests/P14Cpp20Trial.py --verify-source _baseline
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected production difference' }
@@ -144,14 +137,14 @@ jobs:
         if: ${{ !cancelled() && steps.harnesses.outcome == 'success' && steps.prior.outcome == 'success' }}
         shell: pwsh
         run: |
-          python tests/P13NetworkDefinitionTiming.py --preflight
+          python tests/P14AMD64Timing.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Timing fixture failed' }
-          python tests/P13NetworkDefinitionTiming.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --prior _prior_review --arch ${{ matrix.arch }}
+          python tests/P14AMD64Timing.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --prior _prior_review --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Timing review required' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a6-trial-${{ matrix.arch }}
+          name: p14a6a-trial-${{ matrix.arch }}
           path: _trial_report/
           if-no-files-found: warn
   cross_arch:
@@ -162,16 +155,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 8bd29bb9ed3cee2dd584ba738230ce01ec2bd345
+          path: _pinned
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14a6-trial-x64
+          name: p14a6a-trial-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49004137911
+          github-token: ${{ github.token }}
+          name: p14a6-trial-x64
+          path: _cross/old-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49004137911
+          github-token: ${{ github.token }}
           name: p14a6-trial-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
@@ -186,33 +192,10 @@ jobs:
           github-token: ${{ github.token }}
           name: p13c3a-trial-ARM64
           path: _cross/prior-ARM64
-      - run: python tests/P14Cpp20Cross.py _cross _cross_report/comparison.json
+      - run: python tests/P14ReleaseRequalification.py _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a6-trial-cross
+          name: p14a6a-trial-cross
           path: _cross_report/
           if-no-files-found: warn
-  retained_evidence:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49002072875
-          github-token: ${{ github.token }}
-          name: p14a5a-size-idct-x64
-          path: _retained/x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49002072875
-          github-token: ${{ github.token }}
-          name: p14a5a-size-idct-ARM64
-          path: _retained/ARM64
-      - run: python -m pip install Pillow==11.3.0
-      - run: python tests/P14SizeTrialsReplay.py _retained
