@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -83,6 +84,30 @@ public:
 			if (!filled_) { ioError_ = true; return -1; }
 		}
 		return buffer_[static_cast<std::size_t>(position_++ - blockStart_)];
+	}
+	// Locate the next entropy marker without scanning bytes outside the
+	// already-read buffer or beyond the original file length. Get() owns
+	// refill/error handling; consume the FF itself just as the old loop did.
+	int NextEntropyFF() {
+		while (position_ < bytes_) {
+			if (position_ < blockStart_ || position_ - blockStart_ >= filled_) {
+				const int value = Get();
+				if (value < 0) return -1;
+				if (value == 0xFF) return 1;
+				continue;
+			}
+			const auto offset = static_cast<std::size_t>(position_ - blockStart_);
+			const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(
+				filled_ - offset, bytes_ - position_));
+			const auto* start = buffer_ + offset;
+			const auto* found = static_cast<const unsigned char*>(std::memchr(start, 0xFF, count));
+			if (found) {
+				position_ += static_cast<std::size_t>(found - start) + 1;
+				return 1;
+			}
+			position_ += count;
+		}
+		return 0;
 	}
 	int Get16() {
 		const int hi = Get();
@@ -169,10 +194,10 @@ bool InspectMarkers(Reader& reader, IntegrityResult& result)
 		int marker = -1;
 		if (inScan) {
 			while (reader.Pos() < reader.Length()) {
-				const int value = reader.Get();
-				if (value < 0)
+				const int found = reader.NextEntropyFF();
+				if (found < 0)
 					return Fail(r, reader.Pos(), "Cannot read JPEG entropy data", "IO_ERROR");
-				if (value != 0xFF) continue;
+				if (!found) break;
 				const std::uint64_t ffOffset = reader.Pos() - 1;
 				marker = reader.Get();
 				while (marker == 0xFF) marker = reader.Get();
