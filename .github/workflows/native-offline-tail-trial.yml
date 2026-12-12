@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.3c2a extended OFF4 timing qualification
+name: 1.8.6.9 P1.3c3 unused UrlString project cleanup
 on:
   push:
-    branches: ['P1.3c2_Offline_Submit_Tail_Cleanup']
+    branches: ['P1.3c3_UrlString_Project_Cleanup']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,18 +30,13 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 847d743e0be2db6c5c3b0377ee1633a7ebd2a4d3
+          ref: a876663d1a8d2e63f8cad1c3ec04dec80a8d39dc
           path: _baseline
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ca50c1e2a4a2a03eb1f98ccb378fdb78f009e9c9
-          path: _clean
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
           ref: bffdde9d7ae6d86d66b151edba2f6d4f4951fb1e
-          path: _prior_candidate
+          path: _clean
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -56,12 +51,12 @@ jobs:
           if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P13OfflineTailTrial.py
+          python -W error -m py_compile tests/P13UrlCleanupTrial.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid script' }
-          python -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); from P13OfflineTailTrial import source_gate; source_gate(Path('_baseline'),Path('_clean'))"
+          python -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); from P13UrlCleanupTrial import source_gate; source_gate(Path('_baseline'),Path('_clean'))"
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected production difference' }
-          python -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); from P13UpdateStubTrial import tree; assert tree(Path('.')) == tree(Path('_prior_candidate'))"
-          if ($LASTEXITCODE -ne 0) { throw 'Production changed since P1.3c2' }
+          python tests/P13UrlCleanupTrial.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'URL deletion fixtures failed' }
           python tests/OfflineAndPrintSmoke.py
           if ($LASTEXITCODE -ne 0) { throw 'Offline smoke failed' }
           python tests/ConfigurationUpdateCleanupSmoke.py
@@ -109,7 +104,7 @@ jobs:
         shell: pwsh
         run: |
           $base = '${{ matrix.arch }}/Release/${{ matrix.name }}'
-          python tests/P13OfflineTailTrial.py --base _baseline --clean _clean --old "_baseline/$base.exe" --new "$base.exe" --oldmap "_baseline/$base.map" --newmap "$base.map" --out _trial_report --arch ${{ matrix.arch }}
+          python tests/P13UrlCleanupTrial.py --base _baseline --clean _clean --old "_baseline/$base.exe" --new "$base.exe" --oldmap "_baseline/$base.map" --newmap "$base.map" --out _trial_report --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Trial comparison failed' }
       - name: Build native Batch harnesses from the two source trees
         id: harnesses
@@ -129,7 +124,7 @@ jobs:
         if: ${{ !cancelled() && steps.harnesses.outcome == 'success' }}
         shell: pwsh
         run: |
-          @{reference_commit='847d743e0be2db6c5c3b0377ee1633a7ebd2a4d3'; candidate_commit=$env:GITHUB_SHA; note='Historical script labels 1.8.6.6 and 1.8.6.8 are reference/candidate aliases for this trial, not actual release versions'} | ConvertTo-Json | Set-Content -Encoding utf8 _trial_report/provenance.json
+          @{reference_commit='a876663d1a8d2e63f8cad1c3ec04dec80a8d39dc'; candidate_commit=$env:GITHUB_SHA; note='Historical script labels 1.8.6.6 and 1.8.6.8 are reference/candidate aliases for this trial, not actual release versions'} | ConvertTo-Json | Set-Content -Encoding utf8 _trial_report/provenance.json
           python tests/P12HistoricalBaseline.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_extraction --report _trial_report/historical.json --provenance _trial_report/provenance.json --arch ${{ matrix.arch }}
           $extract = $LASTEXITCODE
           python tests/P12HistoricalRepair.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_repair --report _trial_report/repair.json --arch ${{ matrix.arch }}
@@ -138,22 +133,22 @@ jobs:
         id: prior
         if: ${{ !cancelled() && steps.harnesses.outcome == 'success' }}
         with:
-          run-id: 48930027658
+          run-id: 48933778249
           github-token: ${{ github.token }}
-          name: p13c2-trial-${{ matrix.arch }}
+          name: p13c2a-trial-${{ matrix.arch }}
           path: _prior_review
       - name: Balanced aggregate performance gates all modes and sizes
         if: ${{ !cancelled() && steps.harnesses.outcome == 'success' && steps.prior.outcome == 'success' }}
         shell: pwsh
         run: |
-          python tests/P13OfflineTailTiming.py --preflight
+          python tests/P13UrlCleanupTiming.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Timing fixture failed' }
-          python tests/P13OfflineTailTiming.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --prior _prior_review --arch ${{ matrix.arch }}
+          python tests/P13UrlCleanupTiming.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --prior _prior_review --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Timing review required' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13c2a-trial-${{ matrix.arch }}
+          name: p13c3-trial-${{ matrix.arch }}
           path: _trial_report/
           if-no-files-found: warn
   cross_arch:
@@ -170,16 +165,16 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p13c2a-trial-x64
+          name: p13c3-trial-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p13c2a-trial-ARM64
+          name: p13c3-trial-ARM64
           path: _cross/ARM64
-      - run: python tests/P13OfflineTailTiming.py --cross-arch _cross _cross_report/comparison.json
+      - run: python tests/P13UrlCleanupTiming.py --cross-arch _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13c2a-trial-cross
+          name: p13c3-trial-cross
           path: _cross_report/
           if-no-files-found: warn

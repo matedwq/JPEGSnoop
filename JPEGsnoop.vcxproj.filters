@@ -167,9 +167,6 @@
     <ClCompile Include="source\TermsDlg.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="source\UrlString.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="source\WindowBuf.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -334,9 +331,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="source\TermsDlg.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="source\UrlString.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="source\WindowBuf.h">
