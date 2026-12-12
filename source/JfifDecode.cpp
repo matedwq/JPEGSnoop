@@ -31,10 +31,8 @@
 
 #include "Md5.h"
 
-#include "afxinet.h"
 
 #include "windows.h"
-#include "UrlString.h"
 #include "DbSigs.h"
 
 #include "General.h"
@@ -2616,10 +2614,10 @@ unsigned CjfifDecode::DecodeExifIfd(CString strIfd,unsigned nPosExifStart,unsign
 				case 9 : strValOut = _T("Fine weather"); break;
 				case 10 : strValOut = _T("Cloudy weather"); break;
 				case 11 : strValOut = _T("Shade"); break;
-				case 12 : strValOut = _T("Daylight fluorescent (D 5700 – 7100K)"); break;
-				case 13 : strValOut = _T("Day white fluorescent (N 4600 – 5400K)"); break;
-				case 14 : strValOut = _T("Cool white fluorescent (W 3900 – 4500K)"); break;
-				case 15 : strValOut = _T("White fluorescent (WW 3200 – 3700K)"); break;
+				case 12 : strValOut = _T("Daylight fluorescent (D 5700 Â– 7100K)"); break;
+				case 13 : strValOut = _T("Day white fluorescent (N 4600 Â– 5400K)"); break;
+				case 14 : strValOut = _T("Cool white fluorescent (W 3900 Â– 4500K)"); break;
+				case 15 : strValOut = _T("White fluorescent (WW 3200 Â– 3700K)"); break;
 				case 17 : strValOut = _T("Standard light A"); break;
 				case 18 : strValOut = _T("Standard light B"); break;
 				case 19 : strValOut = _T("Standard light C"); break;
@@ -3853,7 +3851,7 @@ unsigned CjfifDecode::DecodeMarker()
 	// Handle Marker Padding
 	//
 	// According to Section B.1.1.2:
-	//   "Any marker may optionally be preceded by any number of fill bytes, which are bytes assigned code X’FF’."
+	//   "Any marker may optionally be preceded by any number of fill bytes, which are bytes assigned code XÂ’FFÂ’."
 	//
 	unsigned	nSkipMarkerPad = 0;
 	while (nCode == 0xFF) {
@@ -6569,12 +6567,6 @@ void CjfifDecode::SendSubmit(CString strExifMake, CString strExifModel, CString 
 	ASSERT(strSig != _T(""));
 	ASSERT(strSigRot != _T(""));
 
-	CUrlString curls;
-
-	// Version "03": (v1.8.0+)
-	// - Adds JPEGsnoop version (js_ver) to enable signature source correction
-	CString DB_SUBMIT_WWW_VER = _T("03");
-
 #ifndef BATCH_DO
 	if (m_bSigExactInDB) {
 		if (m_pAppConfig->bInteractive)
@@ -6589,184 +6581,6 @@ void CjfifDecode::SendSubmit(CString strExifMake, CString strExifModel, CString 
 			AfxMessageBox(_T("Added Compression signature to database"));
 	}
 #endif
-
-
-	// Is automatic internet update enabled?
-	if (!theApp.m_pAppConfig->bDbSubmitNet) {
-		return;
-	}
-
-	CString		strTmp;
-
-	CString		strFormat;
-	CString		strFormDataPre;
-	CString		strFormData;
-	unsigned	nFormDataLen;
-
-	unsigned	nChecksum=32;
-	CString		strSubmitHost;
-	CString		strSubmitPage;
-	strSubmitHost = IA_HOST;
-	strSubmitPage = IA_DB_SUBMIT_PAGE;
-	for (unsigned i=0;i<_tcslen(IA_HOST);i++) {
-		nChecksum += strSubmitHost.GetAt(i);
-		nChecksum += 3*strSubmitPage.GetAt(i);
-	}
-
-	//if ( (m_pAppConfig->bIsWindowsNTorLater) && (nChecksum == 9678) ) {
-	if (nChecksum == 9678) {
-
-		// Submit to online database
-		// - Mark the encoding as UTF-8
-		CString strHeaders =
-			_T("Content-Type: application/x-www-form-urlencoded; charset=utf-8");
-
-		// URL-encoded form variables -
-		strFormat  = _T("ver=%s&js_ver=%s&x_make=%s&x_model=%s&um_qual=%s&x_dqt0=%s&x_dqt1=%s&x_dqt2=%s&x_dqt3=%s");
-		strFormat += _T("&x_subsamp=%s&c_sig=%s&c_sigrot=%s&c_qfact0=%f&c_qfact1=%f&x_img_w=%u&x_img_h=%u");
-		strFormat += _T("&x_sw=%s&x_com=%s&x_maker=%u&u_source=%d&u_sw=%s");
-		strFormat += _T("&x_extra=%s&u_notes=%s&c_sigthumb=%s&c_sigthumbrot=%s&x_landscape=%u");
-		strFormat += _T("&x_thumbx=%u&x_thumby=%u");
-
-
-		strFormDataPre.Format(strFormat,
-			(LPCTSTR)DB_SUBMIT_WWW_VER,(LPCTSTR)VERSION_STR,(LPCTSTR)strExifMake,(LPCTSTR)strExifModel,
-			(LPCTSTR)strQual,(LPCTSTR)strDqt0,(LPCTSTR)strDqt1,(LPCTSTR)strDqt2,(LPCTSTR)strDqt3,
-			(LPCTSTR)strCss,(LPCTSTR)strSig,(LPCTSTR)strSigRot,fQFact0,fQFact1,nImgW,nImgH,
-			(LPCTSTR)strExifSoftware,(LPCTSTR)strComment,
-			eMaker,eUserSource,(LPCTSTR)strUserSoftware,
-			(LPCTSTR)strExtra,(LPCTSTR)strUserNotes,
-			(LPCTSTR)strSigThumb, (LPCTSTR)strSigThumbRot,nExifLandscape,nThumbX,nThumbY);
-
-		//*** Need to sanitize data for URL submission!
-		// Search for "&", "?", "="
-		strFormData.Format(strFormat,
-			(LPCTSTR)DB_SUBMIT_WWW_VER,(LPCTSTR)VERSION_STR,(LPCTSTR)curls.Encode(strExifMake),(LPCTSTR)curls.Encode(strExifModel),
-			(LPCTSTR)strQual,(LPCTSTR)strDqt0,(LPCTSTR)strDqt1,(LPCTSTR)strDqt2,(LPCTSTR)strDqt3,
-			(LPCTSTR)strCss,(LPCTSTR)strSig,(LPCTSTR)strSigRot,fQFact0,fQFact1,nImgW,nImgH,
-			(LPCTSTR)curls.Encode(strExifSoftware),(LPCTSTR)curls.Encode(strComment),
-			eMaker,eUserSource,(LPCTSTR)curls.Encode(strUserSoftware),
-			(LPCTSTR)curls.Encode(strExtra),(LPCTSTR)curls.Encode(strUserNotes),
-			(LPCTSTR)strSigThumb,(LPCTSTR)strSigThumbRot,nExifLandscape,nThumbX,nThumbY);
-
-		nFormDataLen = strFormData.GetLength();
-
-
-#ifdef DEBUG_SIG
-		if (m_pAppConfig->bInteractive) {
-			AfxMessageBox(strFormDataPre);
-			AfxMessageBox(strFormData);
-		}
-#endif
-
-#ifdef WWW_WININET
-		//static LPSTR astrAcceptTypes[2]={"*/*", NULL};
-		HINTERNET hINet = NULL;
-		HINTERNET hConnection = NULL;
-		HINTERNET hData = NULL;
-
-		hINet = InternetOpen(_T("JPEGsnoop/1.0"), INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0 );
-		if ( !hINet )
-		{
-			if (m_pAppConfig->bInteractive)
-				AfxMessageBox(_T("InternetOpen Failed"));
-			return;
-		}
-		try
-		{
-			hConnection = InternetConnect( hINet, (LPCTSTR)strSubmitHost, 80, NULL,NULL, INTERNET_SERVICE_HTTP, 0, 1 );
-			if ( !hConnection )
-			{
-				InternetCloseHandle(hINet);
-				return;
-			}
-			hData = HttpOpenRequest( hConnection, _T("POST"), (LPCTSTR)strSubmitPage, NULL, NULL, NULL, 0, 1 );
-			if ( !hData )
-			{
-				InternetCloseHandle(hConnection);
-				InternetCloseHandle(hINet);
-				return;
-			}
-			// GET HttpSendRequest( hData, NULL, 0, NULL, 0);
-
-			// POST requests from HttpSendRequest() don't work well with
-			// unicode, so convert from unicode to ANSI
-			CStringA strHeadersA = CW2A(strHeaders,CP_UTF8);
-			CStringA strFormDataA = CW2A(strFormData,CP_UTF8);
-			HttpSendRequestA( hData, strHeadersA, strHeadersA.GetLength(), strFormDataA.GetBuffer(), strFormDataA.GetLength());
-
-		}
-		catch( CInternetException* e)
-		{
-			e->ReportError();
-			e->Delete();
-			//AfxMessageBox(_T("EXCEPTION!"));
-		}
-		InternetCloseHandle(hConnection);
-		InternetCloseHandle(hINet);
-		InternetCloseHandle(hData);
-#endif
-
-#ifdef WWW_WINHTTP
-
-		CInternetSession		sSession;
-		CHttpConnection*		pConnection;
-		CHttpFile*				pFile;
-		BOOL					bResult;
-		DWORD					dwRet;
-
-		// *** NOTE: Will not work on Windows 95/98!
-		// This section is avoided in early OSes otherwise we get an Illegal Op
-		try {		
-			pConnection = sSession.GetHttpConnection(submit_host);
-			ASSERT (pConnection);
-			pFile = pConnection->OpenRequest(CHttpConnection::HTTP_VERB_POST,_T(submit_page));
-			ASSERT (pFile);
-			bResult = pFile->SendRequest(
-				strHeaders,(LPVOID)(LPCTSTR)strFormData, strFormData.GetLength());
-			ASSERT (bResult != 0);
-			pFile->QueryInfoStatusCode(dwRet);
-			ASSERT (dwRet == HTTP_STATUS_OK);
-
-			// Clean up!
-			if (pFile) {
-				pFile->Close();
-				delete pFile;
-				pFile = NULL;
-			}
-			if (pConnection) {
-				pConnection->Close();
-				delete pConnection;
-				pConnection = NULL;
-			}
-			sSession.Close();
-
-		}
-
-		catch (CInternetException* pEx) 
-		{
-		// catch any exceptions from WinINet      
-			TCHAR szErr[MAX_BUF_EX_ERR_MSG];
-			szErr[0] = '\0';
-			if(!pEx->GetErrorMessage(szErr, MAX_BUF_EX_ERR_MSG))
-				_tcscpy(szErr,_T("Unknown error"));
-			TRACE("Submit Failed! - %s",szErr);   
-			if (m_pAppConfig->bInteractive)
-				AfxMessageBox(szErr);
-			pEx->Delete();
-			if(pFile)
-				delete pFile;
-			if(pConnection)
-				delete pConnection;
-			session.Close(); 
-			return;
-		}
-#endif
-
-
-
-	}
-
 }
 
 
