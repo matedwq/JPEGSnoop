@@ -1,0 +1,158 @@
+name: 1.8.6.9 P1.3d cumulative dead-code closure audit
+on:
+  push:
+    branches: ['P1.3d_Dead_Code_Closure_Audit']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - run: python tests/P13ReachabilityCensus.py --preflight
+      - run: python tests/P13DeadCodeClosure.py --preflight
+  native:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+            name: JPEGsnoop-1.8.6.8-ARM64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: 944ad4541fa40c52508d3d7d320396d9c553b46f
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Verify production source and restore qualified WebP
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Pillow install failed' }
+          python tests/P13DeadCodeClosure.py --verify-source _clean
+          if ($LASTEXITCODE -ne 0) { throw 'Qualified production mismatch' }
+          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
+          $libs = if ('${{ matrix.arch }}' -eq 'x64') { @('libwebp.lib') } else { @('ARM64/libwebp.lib','ARM64/libwebpdemux.lib','ARM64/libsharpyuv.lib') }
+          foreach ($lib in $libs) {
+            $p = Join-Path third_party/libwebp/lib $lib
+            if (!(Test-Path -LiteralPath $p -PathType Leaf)) { throw "Missing WebP $lib" }
+            if ((Get-Item -LiteralPath $p).Length -le 0) { throw "Empty WebP $lib" }
+            if ('${{ matrix.arch }}' -eq 'x64' -and (Get-Item -LiteralPath $p).Length -ne 1793568) { throw 'Unexpected x64 WebP library size' }
+          }
+          New-Item -ItemType Directory -Force _p13_report | Out-Null
+      - name: Actual production Release build with linker evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:LINK = '/VERBOSE:LIB /VERBOSE:REF /VERBOSE:ICF'
+          msbuild JPEGsnoop.sln /m /t:Rebuild /p:Configuration=Release /p:Platform=${{ matrix.arch }} /verbosity:normal /fl '/flp:logfile=_p13_report/link-trace.txt;verbosity=diagnostic;encoding=UTF-8'
+          if ($LASTEXITCODE -ne 0) { throw 'Production build failed' }
+          Remove-Item Env:LINK
+          $base = '${{ matrix.arch }}/Release/${{ matrix.name }}'
+          if (!(Test-Path "$base.exe") -or !(Test-Path "$base.map")) { throw 'Missing actual production link output' }
+          Copy-Item "$base.map" _p13_report/product.map
+          dumpbin /nologo /headers /imports /dependents /loadconfig "$base.exe" | Out-File -Encoding utf8 _p13_report/pe.txt
+          if ($LASTEXITCODE -ne 0) { throw 'PE inventory failed' }
+          python tests/P13ReachabilityCensus.py --source _clean --map _p13_report/product.map --exe "$base.exe" --trace _p13_report/link-trace.txt --arch ${{ matrix.arch }} --report _p13_report/reachability.json
+          $censusExit = $LASTEXITCODE
+          python tests/P13DeadCodeClosure.py --verify-source _clean
+          if ($LASTEXITCODE -ne 0) { throw 'Production source changed' }
+          if ($censusExit -ne 0) { throw 'Reachability evidence incomplete' }
+          python tests/P13DeadCodeClosure.py --source _clean --map _p13_report/product.map --trace _p13_report/link-trace.txt --pe _p13_report/pe.txt --exe "$base.exe" --census _p13_report/reachability.json --mfc (Join-Path $env:VCToolsInstallDir 'atlmfc') --arch ${{ matrix.arch }} --report _p13_report/print-network-review.json
+          if ($LASTEXITCODE -ne 0) { throw 'Offline review failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p13d-closure-${{ matrix.arch }}
+          path: _p13_report/
+          if-no-files-found: warn
+  cross_arch:
+    needs: native
+    if: ${{ !cancelled() && needs.native.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: p13d-closure-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p13d-closure-ARM64
+          path: _cross/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48952083335
+          github-token: ${{ github.token }}
+          name: p13c4a-print-review-x64
+          path: _cross/prior-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48952083335
+          github-token: ${{ github.token }}
+          name: p13c4a-print-review-ARM64
+          path: _cross/prior-ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48959422066
+          github-token: ${{ github.token }}
+          name: p13c5a-diagnosis-x64
+          path: _cross/diagnosis-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48959422066
+          github-token: ${{ github.token }}
+          name: p13c5a-diagnosis-ARM64
+          path: _cross/diagnosis-ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48959422066
+          github-token: ${{ github.token }}
+          name: p13c5a-retained-evidence
+          path: _cross/retained
+      - run: python tests/P13ReachabilityCensus.py --cross-arch _cross _cross_report/reachability-comparison.json
+      - run: python tests/P13DeadCodeClosure.py --cross-arch _cross _cross_report/print-network-comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p13d-closure-cross
+          path: _cross_report/
+          if-no-files-found: warn
