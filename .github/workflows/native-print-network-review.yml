@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.3c4 remaining network definitions and MFC print review
+name: 1.8.6.9 P1.3c4a typed resource namespace correction
 on:
   push:
     branches: ['P1.3c4_Network_Definitions_Print_Review']
@@ -41,6 +41,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/checkout@v4
         with:
           ref: b16bcdf6bc59661f07e1507b179fa9cc35b6a555
@@ -94,7 +95,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13c4-print-review-${{ matrix.arch }}
+          name: p13c4a-print-review-${{ matrix.arch }}
           path: _p13_report/
           if-no-files-found: warn
   cross_arch:
@@ -111,17 +112,17 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p13c4-print-review-x64
+          name: p13c4a-print-review-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p13c4-print-review-ARM64
+          name: p13c4a-print-review-ARM64
           path: _cross/ARM64
       - run: python tests/P13ReachabilityCensus.py --cross-arch _cross _cross_report/reachability-comparison.json
       - run: python tests/P13PrintNetworkReview.py --cross-arch _cross _cross_report/print-network-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13c4-print-review-cross
+          name: p13c4a-print-review-cross
           path: _cross_report/
           if-no-files-found: warn

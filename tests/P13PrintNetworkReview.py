@@ -1,5 +1,5 @@
-"""P1.3c4 read-only remaining network definitions and actual MFC print inventory."""
-import argparse,hashlib,json,re,sys,traceback
+"""P1.3c4a: namespace-aware MFC print inventory and exact typed PE comparison."""
+import argparse,hashlib,json,re,struct,sys,traceback
 from pathlib import Path
 from P13UpdateStubTrial import git,tree
 from P11DependencyBaseline import PRODUCTION_PATHS
@@ -10,6 +10,9 @@ from P13UpdateResourceTrial import string_slots
 from BinarySizeAudit import inspect
 
 BASE='b16bcdf6bc59661f07e1507b179fa9cc35b6a555'
+PRIOR='0f4c6ae138685413a04d75fe0a91457a8c850397'
+VERSION_PATH=(16,1,1033)
+VERSION_SHA={'x64':'cdbb2512e4fc38b42abbf00e6f8752bd5cd6d3c0c7698e8403222d8fb649fd09','ARM64':'805b59fa4fe3bad99eda2be797fdcebece421bd2f97b87338ab37347a67a6110'}
 CORE={'ID_FILE_PAGE_SETUP':0xe105,'ID_FILE_PRINT_SETUP':0xe106,'ID_FILE_PRINT':0xe107,
       'ID_FILE_PRINT_DIRECT':0xe108,'ID_FILE_PRINT_PREVIEW':0xe109}
 NETWORK=('WWW_WININET','WWW_WINHTTP','IA_HOST','IA_DB_SUBMIT_PAGE','BATCH_DO_DBSUBMIT',
@@ -24,6 +27,7 @@ def verify_source(base):
     assert git(base,'rev-parse','HEAD').decode().strip()==BASE
     a,b=tree(base),tree(current)
     assert len(a)==135 and a==b
+    assert git(current,'ls-tree','-r','-z',PRIOR,'--',*PRODUCTION_PATHS)==git(current,'ls-tree','-r','-z','HEAD','--',*PRODUCTION_PATHS)
     for p in (base,current):
         assert not git(p,'status','--porcelain','--untracked-files=no','--',*PRODUCTION_PATHS)
     print('Exact135 production paths/modes/blobs PASS',flush=True)
@@ -85,32 +89,96 @@ def framework(root):
             'source_status':'MATCHES_FOUND' if rows else 'SOURCE_EVIDENCE_UNAVAILABLE_OR_NO_MATCH',
             'runtime_routing_proven':False}
 
-def compiled(exe,ids):
-    targets=set(ids.values());surfaces=[];strings=[];dialogs=[];other=[]
-    raw=pe_resources(exe.read_bytes());assert len(raw)==129
+def typed_ids(ids):
+    def pick(fn):return {k:v for k,v in ids.items() if fn(k)}
+    core=lambda k:k in CORE
+    preview=lambda k:k.startswith('AFX_ID_PREVIEW_')
+    return {'commands':pick(lambda k:core(k) or preview(k)),
+            'strings':pick(lambda k:core(k) or k.startswith(('AFX_IDS_','AFX_IDP_'))),
+            'dialogs':pick(lambda k:k.startswith('AFX_IDD_')),
+            'dialog_controls':pick(lambda k:k.startswith('AFX_IDC_') or preview(k)),
+            'accelerators':pick(lambda k:k.startswith('AFX_IDR_')),
+            'non_resource_or_help':pick(lambda k:not(core(k) or preview(k) or k.startswith(('AFX_IDS_','AFX_IDP_','AFX_IDD_','AFX_IDC_','AFX_IDR_'))))}
+
+def classify(raw,ids):
+    typed=typed_ids(ids)
+    values={k:set(v.values()) for k,v in typed.items()}
+    surfaces=[];strings=[];dialogs=[];keyword_only=[];manifest=[]
     for path,payload,cp in raw:
         t,rid,lang=path
+        manifest.append({'path':path,'sha256':hashlib.sha256(payload).hexdigest(),'bytes':len(payload),'codepage':cp})
         if t in (4,9,241):
             c=list(commands(menu(payload))) if t==4 else [r['id'] for r in accelerator(payload)] if t==9 else toolbar(payload)['items']
-            surfaces.append({'path':path,'ids':c,'print_id_hits':sorted(set(c)&targets)})
+            surfaces.append({'path':path,'ids':c,'print_id_hits':sorted(set(c)&values['commands']),
+                             'named_print_accelerator':t==9 and rid in values['accelerators']})
         elif t==6 and isinstance(rid,int):
             for i,slot in enumerate(string_slots(payload)):
                 sid=(rid-1)*16+i
                 if not slot:continue
                 text=slot.decode('utf-16le')
-                if sid in targets or re.search(r'\bprint(?:er|ing|ed)?\b|\bpreview\b',text,re.I):
-                    strings.append({'id':sid,'path':path,'text':text,'names':sorted(k for k,v in ids.items() if v==sid)})
+                if sid in values['strings']:
+                    strings.append({'id':sid,'path':path,'text':text,'names':sorted(k for k,v in typed['strings'].items() if v==sid)})
+                elif re.search(r'\bprint(?:er|ing|ed)?\b|\bpreview\b',text,re.I):
+                    keyword_only.append({'id':sid,'path':path,'text':text})
         elif t==5:
             decoded=dialog(payload)
-            controls=[{'id':c['id'],'title':c['title']} for c in decoded['controls'] if c['id'] in targets]
-            if rid in targets or controls:dialogs.append({'path':path,'title':decoded['title'],'controls':controls})
-        elif rid in targets:other.append({'path':path,'sha256':hashlib.sha256(payload).hexdigest()})
+            # Control IDs have dialog-local scope; unrelated controls with
+            # the same numeric values are not printing resource references.
+            if rid in values['dialogs']:
+                controls=[{'id':c['id'],'title':c['title']} for c in decoded['controls'] if c['id'] in values['dialog_controls']]
+                dialogs.append({'path':path,'title':decoded['title'],'controls':controls})
     core_hits=sorted({v for r in surfaces for v in r['ids'] if v in CORE.values()})
     assert not core_hits,('core print command present in compiled surface',core_hits)
-    return {'resource_count':len(raw),'surfaces':surfaces,'core_command_hits':core_hits,'strings':strings,'dialogs':dialogs,'other_numeric_matches':other}
+    assert len({tuple(r['path']) for r in manifest})==len(manifest)
+    return {'resource_count':len(raw),'surfaces':surfaces,'core_command_hits':core_hits,'strings':strings,'dialogs':dialogs,
+            'keyword_only_strings':keyword_only,'typed_ids':typed,'manifest':manifest}
+
+def compiled(exe,ids):
+    raw=pe_resources(exe.read_bytes());assert len(raw)==129
+    return classify(raw,ids)
+
+def compare_manifest(a,b,expected_count=129,version_sha=VERSION_SHA):
+    def index(rows):
+        result={tuple(r['path']):r for r in rows}
+        assert len(result)==len(rows)==expected_count
+        return result
+    left,right=index(a),index(b)
+    assert left.keys()==right.keys()
+    assert VERSION_PATH in left
+    # Only this specific RT_VERSION resource, not every ID=1, is
+    # architecture-specific. Exact original hashes are required.
+    assert left[VERSION_PATH]['sha256']==version_sha['x64']
+    assert right[VERSION_PATH]['sha256']==version_sha['ARM64']
+    assert left[VERSION_PATH]['codepage']==right[VERSION_PATH]['codepage']
+    changed=sorted(k for k in left if left[k]!=right[k])
+    assert changed==[VERSION_PATH],changed
+    return {'identical':expected_count-1,'architecture_specific':list(VERSION_PATH),
+            'version_sha256':{arch:idx[VERSION_PATH]['sha256'] for arch,idx in (('x64',left),('ARM64',right))}}
+
+def namespace_fixture():
+    ids={**CORE,'AFX_PREVIEW_VIEW_ID':1,'AFX_IDS_PREVIEW_CLOSE':61445,
+         'AFX_IDD_PRINTDLG':30722,'AFX_IDC_PRINT_DOCNAME':201,'AFX_ID_PREVIEW_CLOSE':58112}
+    t=typed_ids(ids)
+    assert 1 not in {v for k,rows in t.items() if k!='non_resource_or_help' for v in rows.values()}
+    assert t['non_resource_or_help']['AFX_PREVIEW_VIEW_ID']==1
+    assert t['dialog_controls']['AFX_IDC_PRINT_DOCNAME']==201
+    assert 201 not in t['strings'].values()
+    slots=[b'']*16;slots[1]='Unrelated ID one'.encode('utf-16le')
+    raw=[([6,1,1033],b''.join(struct.pack('<H',len(x)//2)+x for x in slots),0),
+         ([16,1,1033],b'x64 version',0),([3,1,1033],b'icon',0)]
+    arm=raw.copy();arm[1]=([16,1,1033],b'arm64 version',0)
+    a,b=classify(raw,ids),classify(arm,ids)
+    assert not a['strings'] and not a['dialogs'] and not a['surfaces']
+    expected={arch:hashlib.sha256(rows[1][1]).hexdigest() for arch,rows in (('x64',raw),('ARM64',arm))}
+    assert compare_manifest(a['manifest'],b['manifest'],3,expected)['identical']==2
+    for bad in ([*arm[:2],([3,1,1033],b'changed icon',0)], [arm[0],([16,1,1033],b'wrong version',0),arm[2]]):
+        try:compare_manifest(a['manifest'],classify(bad,ids)['manifest'],3,expected)
+        except AssertionError:pass
+        else:raise AssertionError('Unapproved resource delta accepted')
+    print('Typed resource namespace and strict architecture-version delta fixtures PASS',flush=True)
 
 def preflight():
-    self_test();dialog_self_test()
+    self_test();dialog_self_test();namespace_fixture()
     assert len(set(CORE.values()))==5 and min(CORE.values())==0xe105 and max(CORE.values())==0xe109
     assert RX['BATCH_DO_DBSUBMIT'].search('#define BATCH_DO_DBSUBMIT')
     assert not RX['BATCH_DO_DBSUBMIT'].search('#define BATCH_DO_DBSUBMIT_ALL')
@@ -147,7 +215,7 @@ def review(a):
         'framework_ids':result.get('framework',{}).get('ids'),'framework_source_files':result.get('framework',{}).get('source_files_scanned'),
         'framework_source_hits':len(result.get('framework',{}).get('source_matches',[])),
         'framework_message_map_hits':[r for r in result.get('framework',{}).get('source_matches',[]) if r['kind']=='message_map'],
-        'resources':{k:v for k,v in result.get('resources',{}).items() if k!='surfaces'},
+        'resources':{k:v for k,v in result.get('resources',{}).items() if k not in ('surfaces','manifest','typed_ids')},
         'linked_print_rows':len(result.get('linked_print_rows',[])),'linked_network_rows':len(result.get('linked_network_rows',[])),
         'deletion_authorized':False},ensure_ascii=True),flush=True)
     assert result['status']=='PASS'
@@ -158,8 +226,10 @@ def cross(root,report):
     assert a['status']==b['status']=='PASS' and not a['deletion_authorized'] and not b['deletion_authorized']
     assert a['source']==b['source']
     assert a['framework']['ids']==b['framework']['ids']
-    assert a['resources']==b['resources']
-    result={'status':'PASS','source_identity':True,'command_resource_identity':True,'framework_ids_identity':True,
+    assert {k:v for k,v in a['resources'].items() if k!='manifest'}=={k:v for k,v in b['resources'].items() if k!='manifest'}
+    comparison=compare_manifest(a['resources']['manifest'],b['resources']['manifest'])
+    assert a['decisions']==b['decisions']
+    result={'status':'PASS','source_identity':True,'command_resource_identity':True,'framework_ids_identity':True,'resource_manifest':comparison,
         'definitions':a['source']['definitions'],'framework_source_status':{x['architecture']:x['framework']['source_status'] for x in (a,b)},
         'print_code_rows':{x['architecture']:len(x['linked_print_rows']) for x in (a,b)},
         'decisions':a['decisions'],'deletion_authorized':False}
