@@ -1,0 +1,196 @@
+name: 1.8.6.9 P1.3c5 obsolete network definitions cleanup
+on:
+  push:
+    branches: ['P1.3c5_Obsolete_Network_Definitions_Cleanup']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+            prior_run: 48938563634
+            prior_name: p13c3-trial-x64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+            name: JPEGsnoop-1.8.6.8-ARM64
+            prior_run: 48944428518
+            prior_name: p13c3a-trial-ARM64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: fcee66d361f85b293d71fdf674982793103dc5d8
+          path: _baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: b16bcdf6bc59661f07e1507b179fa9cc35b6a555
+          path: _clean
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Exact narrow source gate and static tests
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
+          python -W error -m py_compile tests/P13NetworkDefinitionTrial.py
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid script' }
+          python -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); from P13NetworkDefinitionTrial import source_gate; source_gate(Path('_baseline'),Path('_clean'))"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected production difference' }
+          python tests/P13NetworkDefinitionTrial.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'URL deletion fixtures failed' }
+          python tests/OfflineAndPrintSmoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Offline smoke failed' }
+          python tests/ConfigurationUpdateCleanupSmoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Configuration smoke failed' }
+          New-Item -ItemType Directory -Force _trial_report | Out-Null
+      - name: Restore and verify identical WebP libraries
+        id: webp
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $arch = '${{ matrix.arch }}'
+          # A successful pure PowerShell script need not set LASTEXITCODE.
+          # Invoke a separate process so the exit status belongs to this invocation.
+          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
+          $libs = if ($arch -eq 'x64') { @('libwebp.lib') } else { @('ARM64/libwebp.lib','ARM64/libwebpdemux.lib','ARM64/libsharpyuv.lib') }
+          $manifest = @{}
+          foreach ($lib in $libs) {
+            $src = Join-Path third_party/libwebp/lib $lib
+            $dst = Join-Path _baseline/third_party/libwebp/lib $lib
+            if (!(Test-Path -LiteralPath $src -PathType Leaf)) { throw "Missing restored library $src" }
+            $size = (Get-Item -LiteralPath $src).Length
+            if ($size -le 0 -or ($arch -eq 'x64' -and $size -ne 1793568)) { throw "Invalid library size: $src" }
+            New-Item -ItemType Directory -Force (Split-Path -Parent $dst) | Out-Null
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+            $hash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+            if ($hash -ne (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash) { throw "Library copy mismatch: $lib" }
+            $manifest[$lib] = @{sha256=$hash; bytes=$size}
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/webp.json
+      - name: Build actual Release baseline and candidate
+        id: product
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $arch = '${{ matrix.arch }}'
+          Push-Location _baseline
+          try {
+            msbuild JPEGsnoop.sln /m /t:Rebuild /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+            if ($LASTEXITCODE -ne 0) { throw 'Baseline build failed' }
+          } finally { Pop-Location }
+          msbuild JPEGsnoop.sln /m /t:Rebuild /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed' }
+      - name: Actual PE resources, retired command, registry and local DB parity
+        shell: pwsh
+        run: |
+          $base = '${{ matrix.arch }}/Release/${{ matrix.name }}'
+          python tests/P13NetworkDefinitionTrial.py --base _baseline --clean _clean --old "_baseline/$base.exe" --new "$base.exe" --oldmap "_baseline/$base.map" --newmap "$base.map" --out _trial_report --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Trial comparison failed' }
+      - name: Build native Batch harnesses from the two source trees
+        id: harnesses
+        if: ${{ !cancelled() && steps.webp.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          python tests/Generate_Windows_Native_Batch.py --source-root _baseline --build-dir _ref_harness --platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline harness generation failed' }
+          msbuild _ref_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline harness build failed' }
+          python tests/Generate_Windows_Native_Batch.py --source-root . --build-dir _trial_harness --platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness generation failed' }
+          msbuild _trial_harness/NativeBatchHarness.vcxproj /m /p:Configuration=Release /p:Platform=$arch /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate harness build failed' }
+      - name: Exact extraction and JPEG repair comparisons
+        if: ${{ !cancelled() && steps.harnesses.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          @{reference_commit='fcee66d361f85b293d71fdf674982793103dc5d8'; candidate_commit=$env:GITHUB_SHA; note='Historical script labels 1.8.6.6 and 1.8.6.8 are reference/candidate aliases for this trial, not actual release versions'} | ConvertTo-Json | Set-Content -Encoding utf8 _trial_report/provenance.json
+          python tests/P12HistoricalBaseline.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_extraction --report _trial_report/historical.json --provenance _trial_report/provenance.json --arch ${{ matrix.arch }}
+          $extract = $LASTEXITCODE
+          python tests/P12HistoricalRepair.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_repair --report _trial_report/repair.json --arch ${{ matrix.arch }}
+          if ($extract -ne 0 -or $LASTEXITCODE -ne 0) { throw 'Extraction or repair regression' }
+      - uses: actions/download-artifact@v4
+        id: prior
+        if: ${{ !cancelled() && steps.harnesses.outcome == 'success' }}
+        with:
+          run-id: ${{ matrix.prior_run }}
+          github-token: ${{ github.token }}
+          name: ${{ matrix.prior_name }}
+          path: _prior_review
+      - name: Balanced aggregate performance gates all modes and sizes
+        if: ${{ !cancelled() && steps.harnesses.outcome == 'success' && steps.prior.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/P13NetworkDefinitionTiming.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Timing fixture failed' }
+          python tests/P13NetworkDefinitionTiming.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --prior _prior_review --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Timing review required' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p13c5-trial-${{ matrix.arch }}
+          path: _trial_report/
+          if-no-files-found: warn
+  cross_arch:
+    needs: native
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: p13c5-trial-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p13c5-trial-ARM64
+          path: _cross/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48938563634
+          github-token: ${{ github.token }}
+          name: p13c3-trial-x64
+          path: _cross/prior-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48944428518
+          github-token: ${{ github.token }}
+          name: p13c3a-trial-ARM64
+          path: _cross/prior-ARM64
+      - run: python tests/P13NetworkDefinitionTiming.py --cross-arch _cross _cross_report/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p13c5-trial-cross
+          path: _cross_report/
+          if-no-files-found: warn
