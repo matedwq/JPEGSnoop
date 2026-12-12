@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4a5 AMD64 size and IDCT diagnosis
+name: 1.8.6.9 P1.4a5a IDCT preservation and size trials
 on:
   push:
-    branches: ['P1.4a5_AMD64_Size_IDCT_Diagnosis']
+    branches: ['P1.4a5a_IDCT_Preservation_Size_Trials']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,13 @@ jobs:
             name: JPEGsnoop-1.8.6.8
             prior_run: 48938563634
             prior_name: p13c3-trial-x64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+            name: JPEGsnoop-1.8.6.8-ARM64
+            prior_run: 48944428518
+            prior_name: p13c3a-trial-ARM64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -42,13 +49,13 @@ jobs:
         shell: pwsh
         run: |
           if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
-          git cat-file -e '4554100de2631ae1f1521ab1c39b63e35e815a0a^{commit}'
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned P1.4a4a commit missing' }
-          git merge-base --is-ancestor 4554100de2631ae1f1521ab1c39b63e35e815a0a HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned P1.4a4a is not an ancestor' }
+          git cat-file -e '7a3b46b6cc7c9ec654d1b4cd28907b1d7cacf051^{commit}'
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned P1.4a5 commit missing' }
+          git merge-base --is-ancestor 7a3b46b6cc7c9ec654d1b4cd28907b1d7cacf051 HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned P1.4a5 is not an ancestor' }
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14SizeIdctDiagnosis.py
+          python -W error -m py_compile tests/P14SizeIdctDiagnosis.py tests/P14SizeTrials.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid script' }
           python tests/P14Cpp20Trial.py --verify-source _baseline
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected production difference' }
@@ -84,15 +91,15 @@ jobs:
             $manifest[$lib] = @{sha256=$hash; bytes=$size}
           }
           $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/webp.json
-      - name: Four same-path real products and exact IDCT table diagnostics
+      - name: Same-path IDCT precision and isolated size options
         shell: pwsh
         run: |
-          python tests/P14SizeIdctDiagnosis.py --base _baseline --out _trial_report
+          python tests/P14SizeTrials.py --base _baseline --out _trial_report --arch '${{ matrix.arch }}' --name '${{ matrix.name }}'
           if ($LASTEXITCODE -ne 0) { throw 'Size diagnosis incomplete' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a5-amd64-size-idct
+          name: p14a5a-size-idct-${{ matrix.arch }}
           path: _trial_report/
           if-no-files-found: warn
   retained_evidence:
@@ -129,10 +136,17 @@ jobs:
           github-token: ${{ github.token }}
           name: p13c3a-trial-ARM64
           path: _retained/prior-ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49000743394
+          github-token: ${{ github.token }}
+          name: p14a5-amd64-size-idct
+          path: _retained_idct
+      - run: python tests/P14IdctEvidenceReplay.py _retained_idct
       - run: python tests/P14SizeEvidenceReplay.py _retained _retained_report/replay.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a5-retained-evidence
+          name: p14a5a-retained-evidence
           path: _retained_report/
           if-no-files-found: warn

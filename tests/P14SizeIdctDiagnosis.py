@@ -15,7 +15,7 @@ def patch(raw,replacement):
     assert raw.count(ORIGINAL)==1
     return raw.replace(ORIGINAL,replacement)
 
-def probe(root,folder,standard):
+def probe(root,folder,standard,extra_flags=()):
     # Extract the actual complete function and its production include context.
     # Only the owning class name changes. This is a formula/table oracle,
     # not a substitute for testing the full native decoder.
@@ -59,7 +59,7 @@ int main() {
     file=folder/'probe.cpp';file.write_bytes(source.encode('latin1'))
     with (folder/'probe-build.log').open('wb') as log:
         subprocess.run(['cl','/nologo','/O2','/MT','/EHsc','/Gy','/Gw','/std:c++'+standard,
-            '/DWIN32','/D_WINDOWS','/DNDEBUG','/DUNICODE','/D_UNICODE','/DWEBP_BUNDLED_CODEC',
+            *extra_flags,'/DWIN32','/D_WINDOWS','/DNDEBUG','/DUNICODE','/D_UNICODE','/DWEBP_BUNDLED_CODEC',
             '/I'+str(root/'source'),'/I'+str(root),str(file),'/Fe:probe.exe','/link','/SUBSYSTEM:CONSOLE','/OPT:REF','/OPT:ICF'],
             cwd=folder,stdout=log,stderr=subprocess.STDOUT,check=True)
     cp=subprocess.run([str(folder/'probe.exe')],cwd=folder,capture_output=True,text=True,check=True,timeout=30)
