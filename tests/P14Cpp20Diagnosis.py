@@ -86,6 +86,7 @@ def main(a):
     current=Path(__file__).resolve().parents[1];base=a.base.resolve();out=a.out.resolve()
     out.mkdir(parents=True,exist_ok=True)
     assert git(current,'ls-tree','-r','-z',PIN,'--',*PRODUCTION_PATHS)==git(current,'ls-tree','-r','-z','HEAD','--',*PRODUCTION_PATHS)
+    print('Pinned P1.4a2 production tree identity PASS (135 paths)',flush=True)
     source_gate(base)
     old={p:(base/p).read_bytes() for p in CHANGED};new={p:(current/p).read_bytes() for p in CHANGED}
     variants={'A':old,'B':{**new,FILE:old[FILE]},'C':new}
@@ -98,6 +99,11 @@ def main(a):
             compiler[label]=compiler_evidence(base,'x64','20' if label=='C' else '14')
             objects[label]=object_inventory(base/'x64'/'Release')
             assert objects[label]
+            integrity=list((base/'x64'/'Release').rglob('JpegIntegrity.obj'))
+            assert len(integrity)==1,integrity
+            for option,name in (('/symbols','integrity-symbols.txt'),('/disasm','integrity-disassembly.txt')):
+                with (out/label/name).open('wb') as log:
+                    assert subprocess.run(['dumpbin',option,str(integrity[0])],stdout=log,stderr=subprocess.STDOUT).returncode==0
             if harness.exists():shutil.rmtree(harness)
             project=generate(base,harness,'x64')
             with (out/label/'harness-build.log').open('wb') as log:

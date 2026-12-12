@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4a3 AMD64 factorial diagnosis
+name: 1.8.6.9 P1.4a3a AMD64 factorial diagnosis checkout fix
 on:
   push:
-    branches: ['P1.4a3_Cpp20_AMD64_Diagnosis']
+    branches: ['P1.4a3a_AMD64_Diagnosis_Checkout_Fix']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,6 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/checkout@v4
         with:
           ref: 564b44cd4e4b4f9e7b6c1f3adc5d60c139a2bb8f
@@ -41,6 +42,10 @@ jobs:
         shell: pwsh
         run: |
           if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
+          git cat-file -e '80f027c3c8aacf07a86f642a52cb26d647a2024c^{commit}'
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned P1.4a2 commit missing' }
+          git merge-base --is-ancestor 80f027c3c8aacf07a86f642a52cb26d647a2024c HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned P1.4a2 is not an ancestor' }
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
           python -W error -m py_compile tests/P14Cpp20Diagnosis.py
@@ -93,7 +98,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a3-amd64-diagnosis
+          name: p14a3a-amd64-diagnosis
           path: |
             _trial_report/
             !_trial_report/work-harness/**
@@ -136,6 +141,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a3-retained-evidence
+          name: p14a3a-retained-evidence
           path: _replay/
           if-no-files-found: warn
