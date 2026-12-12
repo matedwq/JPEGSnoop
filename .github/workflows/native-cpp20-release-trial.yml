@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4a1 C++20 const correctness
+name: 1.8.6.9 P1.4a2 C++20 recovery error compatibility
 on:
   push:
-    branches: ['P1.4a1_Cpp20_Const_Correctness']
+    branches: ['P1.4a2_Cpp20_Recovery_Error_Compatibility']
   workflow_dispatch:
 permissions:
   contents: read
@@ -140,7 +140,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a1-trial-${{ matrix.arch }}
+          name: p14a2-trial-${{ matrix.arch }}
           path: _trial_report/
           if-no-files-found: warn
   cross_arch:
@@ -157,11 +157,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14a1-trial-x64
+          name: p14a2-trial-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14a1-trial-ARM64
+          name: p14a2-trial-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -179,6 +179,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a1-trial-cross
+          name: p14a2-trial-cross
           path: _cross_report/
           if-no-files-found: warn

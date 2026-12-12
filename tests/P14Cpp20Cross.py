@@ -21,7 +21,7 @@ def main(root,out):
             signature=load(arch,'signature-table.json')
             assert signature['status']=='PASS' and signature['rows']==3347 and signature['exact_lookups_per_run']==6694
             t=load(arch,'trial.json')
-            assert t['source']=={'changed':CHANGED,'unchanged':128,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
+            assert t['source']=={'changed':CHANGED,'unchanged':127,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
             assert t['pe']['resource_count']==129 and t['pe']['size_delta']<=0 and t['pe']['comparison']['exact_resources']
             assert t['local_db']['status']=='PASS_PARITY_ONLY'
             assert load(arch,'provenance.json')['reference_commit']==BASE

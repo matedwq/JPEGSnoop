@@ -1134,7 +1134,7 @@ bool TryRecoveryCall(const Action& action, Error& error)
     try { return action(); }
     catch (CException* ex) {
         TCHAR detail[512] = {};
-        const CString message = ex->GetErrorMessage(detail, 512) ? CString(detail) : _T("MFC recovery error");
+        const CString message = ex->GetErrorMessage(detail, 512) ? CString(detail) : CString(_T("MFC recovery error"));
         ex->Delete(); SetRecoveryError(error, message);
     } catch (const std::exception& ex) { SetRecoveryError(error, CString(ex.what())); }
     catch (...) { SetRecoveryError(error, CString(_T("Unexpected recovery error"))); }

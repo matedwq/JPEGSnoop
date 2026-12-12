@@ -9,6 +9,7 @@ from P11DependencyBaseline import PRODUCTION_PATHS
 BASE='564b44cd4e4b4f9e7b6c1f3adc5d60c139a2bb8f'
 FILE='JPEGsnoop.vcxproj'
 PATCHES={
+    'source/JPEGsnoopDoc.cpp': [("CString(detail) : _T(\"MFC recovery error\")".encode('ascii'), "CString(detail) : CString(_T(\"MFC recovery error\"))".encode('ascii'), 1)],
     "source/DbSigs.h": [("LPTSTR\t\tstrXMake;".encode('ascii'), "LPCTSTR\t\tstrXMake;".encode('ascii'), 1), ("LPTSTR\t\tstrXModel;".encode('ascii'), "LPCTSTR\t\tstrXModel;".encode('ascii'), 1), ("LPTSTR\t\tGetIjgEntry(".encode('ascii'), "LPCTSTR\t\tGetIjgEntry(".encode('ascii'), 1), ("static LPTSTR\t\t\t\tm_sSwIjgList[];".encode('ascii'), "static LPCTSTR\t\t\t\tm_sSwIjgList[];".encode('ascii'), 1), ("static LPTSTR\t\t\t\tm_sXComSwList[];".encode('ascii'), "static LPCTSTR\t\t\t\tm_sXComSwList[];".encode('ascii'), 1)],
     "source/DbSigs.cpp": [("LPTSTR CDbSigs::GetIjgEntry(".encode('ascii'), "LPCTSTR CDbSigs::GetIjgEntry(".encode('ascii'), 1), ("LPTSTR pWildcard;".encode('ascii'), "LPCTSTR pWildcard;".encode('ascii'), 1), ("LPTSTR CDbSigs::m_sSwIjgList[]".encode('ascii'), "LPCTSTR CDbSigs::m_sSwIjgList[]".encode('ascii'), 1), ("LPTSTR CDbSigs::m_sXComSwList[]".encode('ascii'), "LPCTSTR CDbSigs::m_sXComSwList[]".encode('ascii'), 1)],
     "source/JfifDecode.h": [("LPTSTR\t\tstrName;".encode('ascii'), "LPCTSTR\t\tstrName;".encode('ascii'), 1)],
@@ -43,8 +44,8 @@ def source_gate(base):
         assert not git(root,'status','--porcelain','--untracked-files=no','--',*PRODUCTION_PATHS)
     for path in CHANGED:
         assert expected_file(path,git(base,'show','HEAD:'+path))==git(current,'show','HEAD:'+path),path
-    print('Exact Release C++20 and six const/API source fixes; 128 other production blobs unchanged PASS',flush=True)
-    return {'changed':CHANGED,'unchanged':128,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
+    print('Exact Release C++20 and seven const/API source fixes; 127 other production blobs unchanged PASS',flush=True)
+    return {'changed':CHANGED,'unchanged':127,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
 
 def compiler_evidence(root,arch,std):
     paths=list((root/arch/'Release').rglob('CL.command.1.tlog'))
