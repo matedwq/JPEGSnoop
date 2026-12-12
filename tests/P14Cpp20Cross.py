@@ -1,0 +1,37 @@
+"""P1.4a: independent strict reanalysis of all new and pinned prior observations."""
+import json,sys
+from pathlib import Path
+from P13NetworkDefinitionTiming import checked_prior,replay,subruns,INVOCATIONS,PRIOR_RUN,CASES,sha
+BASE='564b44cd4e4b4f9e7b6c1f3adc5d60c139a2bb8f'
+def main(root,out):
+    result={'status':'FAIL','errors':{},'checks':{},'lanes':{}}
+    lanes={}
+    def load(arch,name):return json.loads((root/arch/name).read_text(encoding='utf-8-sig'))
+    for arch in ('x64','ARM64'):
+        try:
+            prior=checked_prior(root/('prior-'+arch),arch)
+            lane=replay(load(arch,'timing-control.json'),arch,lambda r,w:subruns(arch,r,w),INVOCATIONS[arch],set())
+            assert lane['prior_run']==PRIOR_RUN[arch] and lane['prior_report_sha256']==sha((root/('prior-'+arch)/'timing-control.json').read_bytes())
+            for label,_,_,_ in CASES:
+                for field in ('inputs','files'):assert lane['cases'][label][field]==prior['cases'][label][field]
+            lanes[arch]=lane
+            for name in ('trial.json','historical.json','repair.json'):
+                r=load(arch,name);assert r['status']=='PASS' and r['architecture']==arch,(name,r['status'])
+            t=load(arch,'trial.json')
+            assert t['source']=={'changed':['JPEGsnoop.vcxproj'],'unchanged':134,'standard':'stdcpp20','configurations':['Release|x64','Release|ARM64']}
+            assert t['pe']['resource_count']==129 and t['pe']['size_delta']<=0 and t['pe']['comparison']['exact_resources']
+            assert t['local_db']['status']=='PASS_PARITY_ONLY'
+            assert load(arch,'provenance.json')['reference_commit']==BASE
+            result['lanes'][arch]={'invocations':INVOCATIONS[arch],'size_delta':t['pe']['size_delta']}
+        except Exception as e:result['errors'][arch]=repr(e)
+    try:
+        assert load('x64','provenance.json')==load('ARM64','provenance.json')
+        for label,_,_,_ in CASES:
+            for field in ('inputs','files'):result['checks'][label+'-'+field]=lanes['x64']['cases'][label][field]==lanes['ARM64']['cases'][label][field]
+        assert len(result['checks'])==16 and all(result['checks'].values())
+    except Exception as e:result['errors']['cross']=repr(e)
+    result['status']='PASS' if not result['errors'] else 'FAIL'
+    out.parent.mkdir(parents=True,exist_ok=True);out.write_text(json.dumps(result,indent=2),encoding='utf-8')
+    print('C++20 cross '+json.dumps(result),flush=True)
+    assert result['status']=='PASS'
+if __name__=='__main__':main(Path(sys.argv[1]),Path(sys.argv[2]))
