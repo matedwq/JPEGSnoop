@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4a4 bounded integrity entropy scan
+name: 1.8.6.9 P1.4a4a integrity qualification checkout fix
 on:
   push:
-    branches: ['P1.4a4_Integrity_Bounded_Entropy_Scan']
+    branches: ['P1.4a4a_Integrity_Qualification_Checkout_Fix']
   workflow_dispatch:
 permissions:
   contents: read
@@ -145,7 +145,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a4-trial-${{ matrix.arch }}
+          name: p14a4a-trial-${{ matrix.arch }}
           path: _trial_report/
           if-no-files-found: warn
   cross_arch:
@@ -162,11 +162,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14a4-trial-x64
+          name: p14a4a-trial-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14a4-trial-ARM64
+          name: p14a4a-trial-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -184,6 +184,47 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a4-trial-cross
+          name: p14a4a-trial-cross
           path: _cross_report/
+          if-no-files-found: warn
+  retained_evidence:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48986229323
+          github-token: ${{ github.token }}
+          name: p14a4-trial-x64
+          path: _retained/x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48986229323
+          github-token: ${{ github.token }}
+          name: p14a4-trial-ARM64
+          path: _retained/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48938563634
+          github-token: ${{ github.token }}
+          name: p13c3-trial-x64
+          path: _retained/prior-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48944428518
+          github-token: ${{ github.token }}
+          name: p13c3a-trial-ARM64
+          path: _retained/prior-ARM64
+      - run: python tests/P14IntegrityEvidenceReplay.py _retained _retained_report/replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p14a4a-retained-evidence
+          path: _retained_report/
           if-no-files-found: warn

@@ -25,6 +25,13 @@ def expected_file(path,raw):
         assert raw.count(before)==count,(path,before,count)
         raw=raw.replace(before,after)
     return raw
+def checked_checkout(path,raw,working):
+    # Exact Git blobs are checked independently by source_gate. Windows may
+    # materialize LF blobs with CRLF; accept only that checkout transformation.
+    if working!=raw and working!=raw.replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'):
+        raise AssertionError(('Unexpected checkout bytes',path))
+    return working
+
 def expected(raw):
     pattern=rb'<ItemDefinitionGroup Condition="[^"]*Release\|(x64|ARM64)\x27">[\s\S]*?</ItemDefinitionGroup>'
     def replace(m):
@@ -78,7 +85,13 @@ def main():
     def build():
         original={path:(a.base/path).read_bytes() for path in CHANGED}
         candidate={path:(current/path).read_bytes() for path in CHANGED}
-        for path in CHANGED:assert expected_file(path,original[path])==candidate[path],path
+        for path in CHANGED:
+            before=git(a.base,'show','HEAD:'+path)
+            after=git(current,'show','HEAD:'+path)
+            assert expected_file(path,before)==after,path
+            checked_checkout(path,before,original[path])
+            checked_checkout(path,after,candidate[path])
+        print('Exact raw Git patch and LF/CRLF checkout verification PASS',flush=True)
         try:
             x=snapshot(a.base,a.arch,a.name,a.out,'reference')
             c14=compiler_evidence(a.base,a.arch,'14')
@@ -127,5 +140,12 @@ if __name__=='__main__':
     if sys.argv[1:]==['--preflight']:
         sample=b'<ItemDefinitionGroup Condition="xRelease|x64\x27"><LanguageStandard>stdcpp14</LanguageStandard></ItemDefinitionGroup><ItemDefinitionGroup Condition="xRelease|ARM64\x27"><LanguageStandard>stdcpp14</LanguageStandard></ItemDefinitionGroup>'
         assert expected(sample).count(b'stdcpp20')==2
+        for raw in (b'a\nb\n',b'a\r\nb\r\n',b'a\r\nb\n'):
+            assert checked_checkout('fixture',raw,raw)==raw
+            crlf=raw.replace(b'\r\n',b'\n').replace(b'\n',b'\r\n')
+            assert checked_checkout('fixture',raw,crlf)==crlf
+            try:checked_checkout('fixture',raw,b'a\r\nc\r\n')
+            except AssertionError:pass
+            else:raise AssertionError('Unexpected checkout change accepted')
     elif len(sys.argv)==3 and sys.argv[1]=='--verify-source':source_gate(Path(sys.argv[2]))
     else:main()
