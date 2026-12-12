@@ -1,4 +1,4 @@
-name: 1.8.6.9 P1.3c2 offline signature transport tail cleanup
+name: 1.8.6.9 P1.3c2a extended OFF4 timing qualification
 on:
   push:
     branches: ['P1.3c2_Offline_Submit_Tail_Cleanup']
@@ -23,7 +23,7 @@ jobs:
             msvc: arm64
             name: JPEGsnoop-1.8.6.8-ARM64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,6 +37,11 @@ jobs:
         with:
           ref: ca50c1e2a4a2a03eb1f98ccb378fdb78f009e9c9
           path: _clean
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: bffdde9d7ae6d86d66b151edba2f6d4f4951fb1e
+          path: _prior_candidate
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -55,6 +60,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Invalid script' }
           python -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); from P13OfflineTailTrial import source_gate; source_gate(Path('_baseline'),Path('_clean'))"
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected production difference' }
+          python -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); from P13UpdateStubTrial import tree; assert tree(Path('.')) == tree(Path('_prior_candidate'))"
+          if ($LASTEXITCODE -ne 0) { throw 'Production changed since P1.3c2' }
           python tests/OfflineAndPrintSmoke.py
           if ($LASTEXITCODE -ne 0) { throw 'Offline smoke failed' }
           python tests/ConfigurationUpdateCleanupSmoke.py
@@ -131,22 +138,22 @@ jobs:
         id: prior
         if: ${{ !cancelled() && steps.harnesses.outcome == 'success' }}
         with:
-          run-id: 48821850963
+          run-id: 48930027658
           github-token: ${{ github.token }}
-          name: p13b2-trial-ARM64
-          path: _prior_arm
+          name: p13c2-trial-${{ matrix.arch }}
+          path: _prior_review
       - name: Balanced aggregate performance gates all modes and sizes
         if: ${{ !cancelled() && steps.harnesses.outcome == 'success' && steps.prior.outcome == 'success' }}
         shell: pwsh
         run: |
-          python tests/P13UpdateTrialTiming.py --preflight
+          python tests/P13OfflineTailTiming.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Timing fixture failed' }
-          python tests/P13UpdateTrialTiming.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --prior _prior_arm/timing-control.json --arch ${{ matrix.arch }}
+          python tests/P13OfflineTailTiming.py --reference-exe _ref_harness/out/NativeBatchHarness.exe --candidate-exe _trial_harness/out/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --prior _prior_review --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Timing review required' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13c2-trial-${{ matrix.arch }}
+          name: p13c2a-trial-${{ matrix.arch }}
           path: _trial_report/
           if-no-files-found: warn
   cross_arch:
@@ -163,16 +170,16 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p13c2-trial-x64
+          name: p13c2a-trial-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p13c2-trial-ARM64
+          name: p13c2a-trial-ARM64
           path: _cross/ARM64
-      - run: python tests/P13UpdateTrialTiming.py --cross-arch _cross _cross_report/comparison.json
+      - run: python tests/P13OfflineTailTiming.py --cross-arch _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p13c2-trial-cross
+          name: p13c2a-trial-cross
           path: _cross_report/
           if-no-files-found: warn
