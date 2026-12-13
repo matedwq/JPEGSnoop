@@ -1,9 +1,10 @@
 """P1.4a7: only Debug C++ standard changes; Release qualification retained."""
 import argparse,json,re,shutil,struct,subprocess,sys,traceback,random
-from pathlib import Path
+from pathlib import Path, PureWindowsPath, PurePosixPath
 import xml.etree.ElementTree as ET
 from PIL import Image
 from P13UpdateStubTrial import git,tree,runtime,resources
+from P11DependencyBaseline import PRODUCTION_PATHS
 from P14Cpp20Trial import checked_checkout,compiler_evidence
 from P13NetworkPEDiagnosis import snapshot,compare,save,sha,detailed_pe
 from Generate_Windows_Native_Batch import generate,NS
@@ -11,6 +12,7 @@ from P12HistoricalBaseline import input_manifest
 from P12HistoricalVideoPerformance import photo_outputs
 import WindowsNativeBatchRegression as native
 PIN='7646f196fcdaa69378db907d5770a9770aca51f6'
+TRIAL_PIN='0be3b03c4e610c3a106517cc2a4147ab0ddeaf48'
 FILE='JPEGsnoop.vcxproj'
 SIG='ff186d28ce58a866f087265e20f1ad7bf3adffbedccb698dd0f8d4e41d3bab7b'
 def expected(raw):
@@ -25,6 +27,7 @@ def gate(base,current):
     a,b=tree(base),tree(current)
     assert len(a)==len(b)==135 and a.keys()==b.keys()
     assert {k for k in a if a[k]!=b[k]}=={FILE}
+    assert git(current,'ls-tree','-r','-z',TRIAL_PIN,'--',*PRODUCTION_PATHS)==git(current,'ls-tree','-r','-z','HEAD','--',*PRODUCTION_PATHS)
     raw=git(base,'show','HEAD:'+FILE);new=git(current,'show','HEAD:'+FILE)
     assert expected(raw)==new
     for root,blob in ((base,raw),(current,new)):
@@ -37,9 +40,9 @@ def run(cmd,cwd,log):
         for line in log.read_text(encoding='utf-8',errors='replace').splitlines():
             if re.search(r'error [A-Z]+\d+',line,re.I):print(line,flush=True)
         raise AssertionError(('Build failed',str(log),cp.returncode))
-def debug_evidence(root,arch,std):
+def debug_evidence(objroot,std):
     rows=[]
-    for p in (root/arch/'Debug').rglob('CL.command.1.tlog'):
+    for p in objroot.rglob('CL.command.1.tlog'):
         data=p.read_bytes()
         for line in data.decode('utf-16' if data.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig',errors='replace').splitlines():
             if line.startswith('^') or not re.search(r'(?i)/std:c\+\+',line):continue
@@ -52,7 +55,7 @@ def debug_evidence(root,arch,std):
 def debug_build(root,arch,std,folder,harness):
     folder.mkdir()
     run(['msbuild','JPEGsnoop.sln','/m','/t:Rebuild','/p:Configuration=Debug','/p:Platform='+arch,'/verbosity:minimal'],root,folder/'build.log')
-    evidence=debug_evidence(root,arch,std)
+    evidence=debug_evidence(root/arch/'Debug',std)
     exes=list((root/arch/'Debug').glob('*.exe'));assert len(exes)==1,exes
     exe=folder/exes[0].name;shutil.copyfile(exes[0],exe)
     pe=detailed_pe(exe);assert pe['machine']=={'x64':0x8664,'ARM64':0xaa64}[arch]
@@ -69,7 +72,8 @@ def debug_build(root,arch,std,folder,harness):
     run(['msbuild',str(project),'/m','/t:Rebuild','/p:Configuration=Debug','/p:Platform='+arch,'/verbosity:minimal'],root,folder/'harness-build.log')
     target=folder/'NativeBatchHarness.exe';shutil.copyfile(harness/'out'/'NativeBatchHarness.exe',target)
     assert detailed_pe(target)['machine']==pe['machine']
-    return exe,target,{'pe':pe,'imports':dlls,'compiler':evidence}
+    harness_evidence=debug_evidence(harness/'obj',std)
+    return exe,target,{'pe':pe,'imports':dlls,'compiler':evidence,'harness_compiler':harness_evidence}
 def invoke(exe,args):
     cp=subprocess.run([str(exe),*map(str,args)],capture_output=True,timeout=90)
     assert cp.returncode==0,(exe,args,cp.returncode,cp.stdout,cp.stderr)
@@ -108,6 +112,21 @@ def smoke(exes,work):
         assert results[0]==results[1] and len(results[0])==16
         batch[str(int(repair))]=results[0]
     return {'signature_rows':3347,'signature_sha256':SIG,'ycc_cases':48,'files':files,'batch':batch}
+def build_folders(out,label):
+    assert label in ('reference','candidate')
+    return out/('release-'+label),out/('debug-'+label),out/'harness-work'
+
+def preflight():
+    # Exercise the exact path expressions before expensive native builds.
+    for path_type,root in ((PureWindowsPath,r'D:\\a\\JPEGSnoop\\_trial_report'),(PurePosixPath,'/tmp/report')):
+        out=path_type(root)
+        for label in ('reference','candidate'):
+            release,debug,harness=build_folders(out,label)
+            assert release.parent==debug.parent==harness.parent==out
+            assert release.name=='release-'+label and debug.name=='debug-'+label
+            assert harness.name=='harness-work'
+    print('Debug native build path preflight PASS (Windows and POSIX)',flush=True)
+
 def main():
     p=argparse.ArgumentParser()
     for k in ('base','out'):p.add_argument('--'+k,type=Path,required=True)
@@ -125,28 +144,52 @@ def main():
         try:
             for label,std,data in [('reference','14',old),('candidate','20',new)]:
                 (root/FILE).write_bytes(data)
-                release[label]=snapshot(root,a.arch,a.name,out,'release-'+label)
-                compiler_evidence(root,a.arch,'20')
-                products[label],exes[label],debug[label]=debug_build(root,a.arch,std,out/'debug-'+label,out/'harness-work')
+                release_dir,debug_dir,harness=build_folders(out,label)
+                def release_build():
+                    value=snapshot(root,a.arch,a.name,out,release_dir.name)
+                    compiler_evidence(root,a.arch,'20')
+                    return value
+                try:
+                    release[label]=release_build()
+                    result.setdefault('release_builds',{})[label]={'status':'PASS','bytes':release[label][0]['bytes']}
+                except Exception:
+                    result['errors']['release-'+label]=traceback.format_exc()
+                try:
+                    products[label],exes[label],debug[label]=debug_build(root,a.arch,std,debug_dir,harness)
+                    result.setdefault('debug',{})[label]=debug[label]
+                    print('Debug native build '+json.dumps({'label':label,'standard':std,'bytes':debug[label]['pe']['bytes']}),flush=True)
+                except Exception:
+                    result['errors']['debug-'+label]=traceback.format_exc()
+                # Preserve results independently, even if a sibling build fails.
+                save(out/'debug-trial.json',result)
         finally:
             (root/FILE).write_bytes(old)
             gate(root,current)
-        delta=compare(release['reference'],release['candidate'])
-        assert delta['delta_bytes']==0 and delta['exact_sections'] and delta['exact_resources']
-        assert not delta['added_symbols'] and not delta['removed_symbols']
-        assert release['reference'][0]['bytes']==(4636672 if a.arch=='x64' else 5448704)
-        result['release']={'bytes':release['reference'][0]['bytes'],'comparison':delta}
-        assert debug['reference']['pe']['resources']==debug['candidate']['pe']['resources']
-        assert debug['reference']['imports']==debug['candidate']['imports']
-        result['debug']=debug
-        record('runtime',lambda:{label:runtime(exe,root,out/('profile-'+label)) for label,exe in products.items()})
-        if 'runtime' in result and result['runtime']['reference']!=result['runtime']['candidate']:
-            result['errors']['runtime']='Debug runtime difference'
-        record('smoke',lambda:smoke(exes,out/'smoke-work'))
-        return {'status':'PASS'}
+        def release_compare():
+            assert len(release)==2,'Incomplete Release controls'
+            delta=compare(release['reference'],release['candidate'])
+            assert delta['delta_bytes']==0 and delta['exact_sections'] and delta['exact_resources']
+            assert not delta['added_symbols'] and not delta['removed_symbols']
+            assert release['reference'][0]['bytes']==(4636672 if a.arch=='x64' else 5448704)
+            return {'bytes':release['reference'][0]['bytes'],'comparison':delta}
+        record('release',release_compare)
+        if len(debug)==2:
+            def debug_compare():
+                assert debug['reference']['pe']['resources']==debug['candidate']['pe']['resources']
+                assert debug['reference']['imports']==debug['candidate']['imports']
+                return {'status':'PASS'}
+            record('debug_comparison',debug_compare)
+            record('runtime',lambda:{label:runtime(exe,root,out/('profile-'+label)) for label,exe in products.items()})
+            if 'runtime' in result and result['runtime']['reference']!=result['runtime']['candidate']:
+                result['errors']['runtime']='Debug runtime difference'
+            record('smoke',lambda:smoke(exes,out/'smoke-work'))
+        else:result['errors']['smoke']='Incomplete Debug build pair; runtime and parity not executed'
+        return {'status':'PASS' if not result['errors'] else 'FAIL'}
     if not result['errors']:record('builds',builds)
     result['status']='PASS' if not result['errors'] else 'FAIL'
     save(out/'debug-trial.json',result)
     print('Debug qualification '+json.dumps({'status':result['status'],'architecture':a.arch,'errors':result['errors'],'source':result.get('source'),'release_bytes':result.get('release',{}).get('bytes'),'debug_bytes':{k:v['pe']['bytes'] for k,v in result.get('debug',{}).items()},'ycc_cases':result.get('smoke',{}).get('ycc_cases'),'signature_rows':result.get('smoke',{}).get('signature_rows')}),flush=True)
     assert result['status']=='PASS'
-if __name__=='__main__':main()
+if __name__=='__main__':
+    if sys.argv[1:]==['--preflight']:preflight()
+    else:main()
