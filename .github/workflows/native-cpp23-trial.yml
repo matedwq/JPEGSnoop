@@ -1,0 +1,205 @@
+name: 1.8.6.9 P1.4b1 isolated C++23 qualification
+on:
+  push:
+    branches: ['P1.4b1_Cpp23_Isolated_Qualification']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+            prior_run: 48938563634
+            prior_name: p13c3-trial-x64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+            name: JPEGsnoop-1.8.6.8-ARM64
+            prior_run: 48944428518
+            prior_name: p13c3a-trial-ARM64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: 43dadb6032c2340740bf54ed5c82c4dd43ab46ba
+          path: _baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Exact narrow source gate and static tests
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
+          python -W error -m py_compile tests/P14Cpp23Trial.py tests/P14Cpp23Cross.py tests/P14Cpp23Integrity.py
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid script' }
+          python tests/P14Cpp23Trial.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Debug path preflight failed' }
+          python tests/P14Cpp20Trial.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Standard migration fixtures failed' }
+          python tests/OfflineAndPrintSmoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Offline smoke failed' }
+          python tests/ConfigurationUpdateCleanupSmoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Configuration smoke failed' }
+          New-Item -ItemType Directory -Force _trial_report | Out-Null
+      - name: Restore and verify identical WebP libraries
+        id: webp
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $arch = '${{ matrix.arch }}'
+          # A successful pure PowerShell script need not set LASTEXITCODE.
+          # Invoke a separate process so the exit status belongs to this invocation.
+          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform $arch
+          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
+          $libs = if ($arch -eq 'x64') { @('libwebp.lib') } else { @('ARM64/libwebp.lib','ARM64/libwebpdemux.lib','ARM64/libsharpyuv.lib') }
+          $manifest = @{}
+          foreach ($lib in $libs) {
+            $src = Join-Path third_party/libwebp/lib $lib
+            $dst = Join-Path _baseline/third_party/libwebp/lib $lib
+            if (!(Test-Path -LiteralPath $src -PathType Leaf)) { throw "Missing restored library $src" }
+            $size = (Get-Item -LiteralPath $src).Length
+            if ($size -le 0 -or ($arch -eq 'x64' -and $size -ne 1793568)) { throw "Invalid library size: $src" }
+            New-Item -ItemType Directory -Force (Split-Path -Parent $dst) | Out-Null
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+            $hash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+            if ($hash -ne (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash) { throw "Library copy mismatch: $lib" }
+            $manifest[$lib] = @{sha256=$hash; bytes=$size}
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/webp.json
+      - name: C++20 and C++23 product/harness Debug and Release qualification
+        shell: pwsh
+        run: |
+          python tests/P14Cpp23Trial.py --base _baseline --out _trial_report --arch ${{ matrix.arch }} --name ${{ matrix.name }}
+          if ($LASTEXITCODE -ne 0) { throw 'C++23 qualification requires review' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p14b1-cpp23-${{ matrix.arch }}
+          path: |
+            _trial_report/cpp23-trial.json
+            _trial_report/**/build.log
+            _trial_report/**/harness-build.log
+            _trial_report/**/imports.txt
+            _trial_report/**/pe.json
+            _trial_report/**/*.tlog
+            _trial_report/**/commands.json
+            _trial_report/integrity-parity.json
+            _trial_report/integrity.log
+            _trial_report/**/probe-build.log
+          if-no-files-found: warn
+  cross_arch:
+    needs: native
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7646f196fcdaa69378db907d5770a9770aca51f6
+          path: _release
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 8bd29bb9ed3cee2dd584ba738230ce01ec2bd345
+          path: _release/_pinned
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: p14b1-cpp23-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p14b1-cpp23-ARM64
+          path: _cross/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49011437509
+          github-token: ${{ github.token }}
+          name: p14a6a-trial-x64
+          path: _cross/release/x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49004137911
+          github-token: ${{ github.token }}
+          name: p14a6-trial-x64
+          path: _cross/release/old-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49004137911
+          github-token: ${{ github.token }}
+          name: p14a6-trial-ARM64
+          path: _cross/release/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48938563634
+          github-token: ${{ github.token }}
+          name: p13c3-trial-x64
+          path: _cross/release/prior-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48944428518
+          github-token: ${{ github.token }}
+          name: p13c3a-trial-ARM64
+          path: _cross/release/prior-ARM64
+      - run: python _release/tests/P14ReleaseRequalification.py _cross/release _cross/release-replay.json
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49074162491
+          github-token: ${{ github.token }}
+          name: p14a7b-debug-x64
+          path: _cross/debug-prior/x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49074162491
+          github-token: ${{ github.token }}
+          name: p14a7b-debug-ARM64
+          path: _cross/debug-prior/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49074162491
+          github-token: ${{ github.token }}
+          name: p14a7b-debug-cross
+          path: _cross/debug-prior-cross
+      - name: Locate pinned Debug cross report
+        shell: bash
+        run: |
+          p=$(find _cross/debug-prior-cross -name comparison.json -type f)
+          test "$(printf '%s\n' "$p" | wc -l)" -eq 1
+          test -f "$p"
+          if [ "$p" != "_cross/debug-prior-cross/comparison.json" ]; then cp "$p" _cross/debug-prior-cross/comparison.json; fi
+      - run: python tests/P14Cpp23Cross.py _cross _cross_report/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p14b1-cpp23-cross
+          path: |
+            _cross_report/
+            _cross/release-replay.json
+          if-no-files-found: warn
