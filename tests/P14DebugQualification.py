@@ -1,6 +1,7 @@
 """P1.4a7: only Debug C++ standard changes; Release qualification retained."""
 import argparse,json,re,shutil,struct,subprocess,sys,traceback,random
 from pathlib import Path, PureWindowsPath, PurePosixPath
+from collections import Counter
 import xml.etree.ElementTree as ET
 from PIL import Image
 from P13UpdateStubTrial import git,tree,runtime,resources
@@ -40,22 +41,57 @@ def run(cmd,cwd,log):
         for line in log.read_text(encoding='utf-8',errors='replace').splitlines():
             if re.search(r'error [A-Z]+\d+',line,re.I):print(line,flush=True)
         raise AssertionError(('Build failed',str(log),cp.returncode))
-def debug_evidence(objroot,std):
-    rows=[]
-    for p in objroot.rglob('CL.command.1.tlog'):
-        data=p.read_bytes()
-        for line in data.decode('utf-16' if data.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig',errors='replace').splitlines():
-            if line.startswith('^') or not re.search(r'(?i)/std:c\+\+',line):continue
-            assert re.search(r'(?i)/std:c\+\+'+std+r'(?:\s|$)',line)
-            assert re.search(r'(?i)(?:^|\s)/MTd(?:\s|$)',line)
-            assert not re.search(r'(?i)(?:^|\s)/(?:Os|O2|Ob1)(?:\s|$)',line)
-            rows.append(line)
+STD=re.compile(r'(?i)(?<!\S)/std:c\+\+(14|20)(?!\S)')
+MTD=re.compile(r'(?i)(?<!\S)/MTd(?!\S)')
+OPT=re.compile(r'(?i)(?<!\S)/(?:Od|O1|O2|Ox|Os|Ot|Ob[0-3]|Oi-?|Oy-?)(?!\S)')
+def parse_commands(text,std):
+    """Preserve every per-source CL command; only standard token may differ."""
+    sources=[];rows=[]
+    for line in text.splitlines():
+        if not line.strip():continue
+        if line.startswith('^'):
+            sources=line[1:].split('|')
+            assert sources and all(sources),line
+            continue
+        assert sources,('Missing CL source root',line)
+        matches=STD.findall(line)
+        assert matches==[std] and MTD.search(line),('Unexpected Debug command',line)
+        for source in sources:
+            rows.append([source,line])
     assert rows,'Missing Debug compile commands'
-    return {'standard':std,'command_rows':rows}
+    return rows
+def normalized(evidence,std):
+    assert evidence['standard']==std
+    rows=evidence['command_rows']
+    assert rows
+    result=Counter()
+    for source,line in rows:
+        assert STD.findall(line)==[std] and MTD.search(line),(source,line)
+        result[(source,STD.sub('/std:c++REFERENCE',line))]+=1
+    return result
+def compare_commands(reference,candidate):
+    a,b=normalized(reference,'14'),normalized(candidate,'20')
+    missing=[[source,line,count] for (source,line),count in sorted((a-b).items())]
+    added=[[source,line,count] for (source,line),count in sorted((b-a).items())]
+    return {'status':'PASS' if a==b else 'FAIL','source_commands':sum(a.values()),'missing':missing,'added':added}
+def debug_evidence(objroot,std,output):
+    output.mkdir(parents=True,exist_ok=True)
+    rows=[]
+    paths=sorted(objroot.rglob('CL.command.1.tlog'))
+    assert paths,('Missing CL tracking logs',str(objroot))
+    for i,p in enumerate(paths):
+        data=p.read_bytes()
+        (output/f'{i:02}-CL.command.1.tlog').write_bytes(data)
+        text=data.decode('utf-16' if data.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig',errors='strict')
+        rows.extend(parse_commands(text,std))
+    evidence={'standard':std,'command_rows':rows,'optimization_tokens':dict(sorted(Counter(m.group() for _,line in rows for m in OPT.finditer(line)).items()))}
+    save(output/'commands.json',evidence)
+    print('Debug compiler evidence '+json.dumps({'standard':std,'sources':len(rows),'optimization_tokens':evidence['optimization_tokens'],'output':str(output)}),flush=True)
+    return evidence
 def debug_build(root,arch,std,folder,harness):
     folder.mkdir()
     run(['msbuild','JPEGsnoop.sln','/m','/t:Rebuild','/p:Configuration=Debug','/p:Platform='+arch,'/verbosity:minimal'],root,folder/'build.log')
-    evidence=debug_evidence(root/arch/'Debug',std)
+    evidence=debug_evidence(root/arch/'Debug',std,folder/'product-compiler')
     exes=list((root/arch/'Debug').glob('*.exe'));assert len(exes)==1,exes
     exe=folder/exes[0].name;shutil.copyfile(exes[0],exe)
     pe=detailed_pe(exe);assert pe['machine']=={'x64':0x8664,'ARM64':0xaa64}[arch]
@@ -64,6 +100,13 @@ def debug_build(root,arch,std,folder,harness):
     assert dlls
     if harness.exists():shutil.rmtree(harness)
     project=generate(root,harness,arch)
+    # The generated entry adds STL includes after the original MFC DEBUG_NEW
+    # macro. Pre-include these headers before the macro only in the test copy.
+    app=harness/'NativeBatchApp.cpp'
+    text=app.read_text(encoding='utf-8-sig')
+    anchor='#ifdef _DEBUG\n#define new DEBUG_NEW\n#endif'
+    assert text.count(anchor)==1
+    app.write_text(text.replace(anchor,'#include <memory>\n#include <cstdio>\n'+anchor),encoding='utf-8-sig')
     xml=ET.parse(project)
     groups=[g for g in xml.getroot().findall(f'{{{NS}}}PropertyGroup') if g.findtext(f'{{{NS}}}TargetName')=='NativeBatchHarness']
     assert len(groups)==1
@@ -72,7 +115,7 @@ def debug_build(root,arch,std,folder,harness):
     run(['msbuild',str(project),'/m','/t:Rebuild','/p:Configuration=Debug','/p:Platform='+arch,'/verbosity:minimal'],root,folder/'harness-build.log')
     target=folder/'NativeBatchHarness.exe';shutil.copyfile(harness/'out'/'NativeBatchHarness.exe',target)
     assert detailed_pe(target)['machine']==pe['machine']
-    harness_evidence=debug_evidence(harness/'obj',std)
+    harness_evidence=debug_evidence(harness/'obj',std,folder/'harness-compiler')
     return exe,target,{'pe':pe,'imports':dlls,'compiler':evidence,'harness_compiler':harness_evidence}
 def invoke(exe,args):
     cp=subprocess.run([str(exe),*map(str,args)],capture_output=True,timeout=90)
@@ -125,7 +168,20 @@ def preflight():
             assert release.parent==debug.parent==harness.parent==out
             assert release.name=='release-'+label and debug.name=='debug-'+label
             assert harness.name=='harness-work'
-    print('Debug native build path preflight PASS (Windows and POSIX)',flush=True)
+    # Old Debug optimization flags are not forbidden; compare exact commands.
+    example='^A.CPP|B.CPP\n/MTd /O2 /Ob1 /std:c++14 /D_DEBUG\n^C.CPP\n/MTd /Od /std:c++14'
+    reference={'standard':'14','command_rows':parse_commands(example,'14')}
+    candidate={'standard':'20','command_rows':parse_commands(example.replace('c++14','c++20'),'20')}
+    assert compare_commands(reference,candidate)['status']=='PASS'
+    changed={'standard':'20','command_rows':parse_commands(example.replace('c++14','c++20').replace('/O2','/Os'),'20')}
+    assert compare_commands(reference,changed)['status']=='FAIL'
+    missing={'standard':'20','command_rows':candidate['command_rows'][:-1]}
+    assert compare_commands(reference,missing)['status']=='FAIL'
+    for invalid in (example.replace('/MTd','/MT'),example.replace('c++14','c++20'),example.replace('/std:c++14','')):
+        try:parse_commands(invalid,'14')
+        except AssertionError:pass
+        else:raise AssertionError('Invalid CL commands accepted')
+    print('Debug path and per-source compiler command parity preflight PASS',flush=True)
 
 def main():
     p=argparse.ArgumentParser()
@@ -179,6 +235,10 @@ def main():
                 assert debug['reference']['imports']==debug['candidate']['imports']
                 return {'status':'PASS'}
             record('debug_comparison',debug_compare)
+            checks={k:compare_commands(debug['reference'][k],debug['candidate'][k]) for k in ('compiler','harness_compiler')}
+            result['compiler_parity']=checks
+            print('Debug command parity '+json.dumps({k:{'status':v['status'],'source_commands':v['source_commands'],'missing_count':len(v['missing']),'added_count':len(v['added'])} for k,v in checks.items()}),flush=True)
+            if any(v['status']!='PASS' for v in checks.values()):result['errors']['compiler_parity']='Unexpected non-standard compiler command differences; see exact rows in report'
             record('runtime',lambda:{label:runtime(exe,root,out/('profile-'+label)) for label,exe in products.items()})
             if 'runtime' in result and result['runtime']['reference']!=result['runtime']['candidate']:
                 result['errors']['runtime']='Debug runtime difference'

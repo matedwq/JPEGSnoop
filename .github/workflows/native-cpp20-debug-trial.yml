@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4a7a Debug qualification harness fix
+name: 1.8.6.9 P1.4a7b Debug compiler command parity
 on:
   push:
-    branches: ['P1.4a7a_Debug_Qualification_Harness_Fix']
+    branches: ['P1.4a7b_Debug_Compiler_Command_Parity']
   workflow_dispatch:
 permissions:
   contents: read
@@ -95,13 +95,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a7a-debug-${{ matrix.arch }}
+          name: p14a7b-debug-${{ matrix.arch }}
           path: |
             _trial_report/debug-trial.json
             _trial_report/**/build.log
             _trial_report/**/harness-build.log
             _trial_report/**/imports.txt
             _trial_report/**/pe.json
+            _trial_report/**/*.tlog
+            _trial_report/**/commands.json
           if-no-files-found: warn
   cross_arch:
     needs: native
@@ -127,11 +129,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14a7a-debug-x64
+          name: p14a7b-debug-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14a7a-debug-ARM64
+          name: p14a7b-debug-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -168,7 +170,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14a7a-debug-cross
+          name: p14a7b-debug-cross
           path: |
             _cross_report/
             _cross/release-replay.json
