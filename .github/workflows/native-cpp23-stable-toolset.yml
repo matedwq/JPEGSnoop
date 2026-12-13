@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b4g signature cache control repeat
+name: 1.8.6.9 P1.4b4h signature cache stable control
 on:
   push:
-    branches: ['P1.4b4g_Signature_Cache_Control_Repeat']
+    branches: ['P1.4b4h_Signature_Cache_Stable_Control']
   workflow_dispatch:
 permissions:
   contents: read
@@ -80,7 +80,7 @@ jobs:
         id: cpu
         shell: pwsh
         run: |
-          python tests/P14SignatureCacheControlRepeat.py --probe --out _trial_report --lane ${{ matrix.lane }}
+          python tests/P14SignatureCacheStableControl.py --probe --out _trial_report --lane ${{ matrix.lane }}
           if ($LASTEXITCODE -ne 0) { throw 'CPU probe failed' }
       - uses: actions/download-artifact@v4
         if: steps.cpu.outputs.target == 'true'
@@ -187,22 +187,23 @@ jobs:
             $manifest[$lib] = @{sha256=$hash; bytes=$size}
           }
           $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/webp.json
-      - name: Repeat original single-CD control twice
+      - name: Measure fixed affinity-controlled single and grouped CD
         if: steps.cpu.outputs.target == 'true'
         shell: pwsh
         run: |
-          python -W error -m py_compile tests/P14SignatureTimingIsolation.py tests/P14SignatureTimingCross.py tests/P14SignaturePhaseDiagnosis.py tests/P14SignatureMatchedRequalification.py tests/P14SignatureCompareCacheTrial.py tests/P14SignatureCacheAmdCoverage.py tests/P14SignatureCacheControlRepeat.py
+          python -W error -m py_compile tests/P14SignatureTimingIsolation.py tests/P14SignatureTimingCross.py tests/P14SignaturePhaseDiagnosis.py tests/P14SignatureMatchedRequalification.py tests/P14SignatureCompareCacheTrial.py tests/P14SignatureCacheAmdCoverage.py tests/P14SignatureCacheControlRepeat.py tests/P14SignatureCacheStableControl.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid signature scripts' }
-          python tests/P14SignatureCacheControlRepeat.py --preflight
+          python tests/P14SignatureCacheStableControl.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Signature preflight' }
-          python tests/P14SignatureCacheControlRepeat.py --base _baseline --out _trial_report --lane ${{ matrix.lane }}
+          python tests/P14SignatureCacheStableControl.py --base _baseline --out _trial_report --lane ${{ matrix.lane }}
           if ($LASTEXITCODE -ne 0) { throw 'Signature compare cache trial requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b4g-control-${{ matrix.lane }}
+          name: p14b4h-stable-${{ matrix.lane }}
           path: |
             _trial_report/cpu-probe.json
+            _trial_report/affinity.json
             _trial_report/repeat-builds.json
             _trial_report/repeat-summary.json
             _trial_report/repeat/
@@ -233,8 +234,20 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          pattern: p14b4g-control-*
+          pattern: p14b4h-stable-*
+          path: _cross/stable-control
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49129373486
+          github-token: ${{ github.token }}
+          pattern: p14b4g-control-[1-6]
           path: _cross/repeat
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49129373486
+          github-token: ${{ github.token }}
+          name: p14b4g-control-cross
+          path: _cross/prior-repeat-cross
       - uses: actions/download-artifact@v4
         with:
           run-id: 49127287974
@@ -343,10 +356,10 @@ jobs:
           github-token: ${{ github.token }}
           name: p14b3a-stable-x64
           path: _cross/b3a
-      - run: python tests/P14SignatureCacheControlRepeat.py --cross _cross _cross_report/comparison.json
+      - run: python tests/P14SignatureCacheStableControl.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b4g-control-cross
+          name: p14b4h-stable-cross
           path: _cross_report/
           if-no-files-found: warn
