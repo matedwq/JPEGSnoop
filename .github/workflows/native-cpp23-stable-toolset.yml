@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b4d signature compare cache trial
+name: 1.8.6.9 P1.4b4e Zen4 signature cache qualification
 on:
   push:
-    branches: ['P1.4b4d_Signature_Compare_Cache_Trial']
+    branches: ['P1.4b4e_Signature_Cache_Zen4_Qualification']
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +28,22 @@ jobs:
             prior_run: 49011437509
             prior_name: p14a6a-trial-x64
             lane: 2
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+            prior_run: 49011437509
+            prior_name: p14a6a-trial-x64
+            lane: 3
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+            prior_run: 49011437509
+            prior_name: p14a6a-trial-x64
+            lane: 4
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -44,13 +60,21 @@ jobs:
         with:
           python-version: '3.13'
           architecture: ${{ matrix.python_arch }}
+      - name: Probe exact target CPU before expensive setup
+        id: cpu
+        shell: pwsh
+        run: |
+          python tests/P14SignatureCacheZen4.py --probe --out _trial_report --lane ${{ matrix.lane }}
+          if ($LASTEXITCODE -ne 0) { throw 'CPU probe failed' }
       - uses: actions/download-artifact@v4
+        if: steps.cpu.outputs.target == 'true'
         with:
           run-id: 49092614353
           github-token: ${{ github.token }}
           name: p14b3-stable-x64
           path: _previous
       - name: Read retained failed v143 build log
+        if: steps.cpu.outputs.target == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -61,6 +85,7 @@ jobs:
           New-Item -ItemType Directory -Force _trial_report | Out-Null
           Copy-Item -LiteralPath $logs[0].FullName -Destination _trial_report/previous-v143-build.log
       - name: Verify and restore matching v143 MFC and ATL components
+        if: steps.cpu.outputs.target == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -99,9 +124,11 @@ jobs:
           Write-Host "Missing after: $($missing -join ', ')"
           if ($missing.Count -ne 0) { throw 'Matching v143 components not available after repair' }
       - uses: ilammy/msvc-dev-cmd@v1
+        if: steps.cpu.outputs.target == 'true'
         with:
           arch: ${{ matrix.msvc }}
       - name: Exact narrow source gate and static tests
+        if: steps.cpu.outputs.target == 'true'
         shell: pwsh
         run: |
           if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
@@ -119,6 +146,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Configuration smoke failed' }
           New-Item -ItemType Directory -Force _trial_report | Out-Null
       - name: Restore and verify identical WebP libraries
+        if: steps.cpu.outputs.target == 'true'
         id: webp
         shell: pwsh
         run: |
@@ -143,20 +171,22 @@ jobs:
             $manifest[$lib] = @{sha256=$hash; bytes=$size}
           }
           $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/webp.json
-      - name: Transient signature compare cache qualification
+      - name: Qualify identical cache on target CPU
+        if: steps.cpu.outputs.target == 'true'
         shell: pwsh
         run: |
-          python -W error -m py_compile tests/P14SignatureTimingIsolation.py tests/P14SignatureTimingCross.py tests/P14SignaturePhaseDiagnosis.py tests/P14SignatureMatchedRequalification.py tests/P14SignatureCompareCacheTrial.py
+          python -W error -m py_compile tests/P14SignatureTimingIsolation.py tests/P14SignatureTimingCross.py tests/P14SignaturePhaseDiagnosis.py tests/P14SignatureMatchedRequalification.py tests/P14SignatureCompareCacheTrial.py tests/P14SignatureCacheZen4.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid signature scripts' }
-          python tests/P14SignatureCompareCacheTrial.py --preflight
+          python tests/P14SignatureCacheZen4.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Signature preflight' }
-          python tests/P14SignatureCompareCacheTrial.py --base _baseline --out _trial_report --lane ${{ matrix.lane }}
+          python tests/P14SignatureCacheZen4.py --base _baseline --out _trial_report --lane ${{ matrix.lane }}
           if ($LASTEXITCODE -ne 0) { throw 'Signature compare cache trial requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b4d-cache-x64-${{ matrix.lane }}
+          name: p14b4e-zen4-${{ matrix.lane }}
           path: |
+            _trial_report/cpu-probe.json
             _trial_report/cache-builds.json
             _trial_report/cache-summary.json
             _trial_report/cache-host.json
@@ -169,7 +199,7 @@ jobs:
             _trial_report/**/compiler-version.txt
             _trial_report/v143-components.json
             _trial_report/previous-v143-build.log
-          if-no-files-found: warn
+          if-no-files-found: error
   cross_arch:
     needs: native
     if: ${{ !cancelled() }}
@@ -189,10 +219,18 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
+          pattern: p14b4e-zen4-*
+          path: _cross/zen4
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49124269372
+          github-token: ${{ github.token }}
           name: p14b4d-cache-x64-1
           path: _cross/opt-1
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49124269372
+          github-token: ${{ github.token }}
           name: p14b4d-cache-x64-2
           path: _cross/opt-2
       - uses: actions/download-artifact@v4
@@ -267,10 +305,10 @@ jobs:
           github-token: ${{ github.token }}
           name: p14b3a-stable-x64
           path: _cross/b3a
-      - run: python tests/P14SignatureCompareCacheTrial.py --cross _cross _cross_report/comparison.json
+      - run: python tests/P14SignatureCacheZen4.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b4d-cache-cross
+          name: p14b4e-zen4-cross
           path: _cross_report/
           if-no-files-found: warn
