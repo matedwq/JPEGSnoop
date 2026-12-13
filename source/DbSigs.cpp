@@ -751,9 +751,26 @@ void CDbSigs::DatabaseExtraAdd(CString strExifMake,CString strExifModel,
 }
 
 // TODO: Should we include editors in this search?
-#if defined(_MSC_VER) && defined(_M_ARM64) && !defined(_DEBUG)
-#pragma optimize("s", on)
-#endif
+#if defined(_M_ARM64)
+// Cache only make comparisons on ARM64; retain exact CString equality.
+bool CDbSigs::SearchSignatureExactInternal(CString strMake, CString strModel, CString strSig)
+{
+    unsigned lastMake=0x10000u;
+    bool makeMatch=false;
+    for(unsigned i=0;i<m_nSigListNum;++i) {
+        const auto& row=m_sSigList[i];
+        const unsigned make=row.fields[0];
+        if(make!=lastMake) {
+            lastMake=make;
+            makeMatch=(kSignatureStrings[make]==strMake);
+        }
+        if(makeMatch && (kSignatureStrings[row.fields[1]]==strModel) &&
+           ((kSignatureStrings[row.fields[3]]==strSig) ||
+            (kSignatureStrings[row.fields[4]]==strSig)))return true;
+    }
+    return false;
+}
+#else
 bool CDbSigs::SearchSignatureExactInternal(CString strMake, CString strModel, CString strSig)
 {
     // Cache only the last immutable string ID's comparison result per field.
@@ -778,9 +795,6 @@ bool CDbSigs::SearchSignatureExactInternal(CString strMake, CString strModel, CS
     }
     return false;
 }
-
-#if defined(_MSC_VER) && defined(_M_ARM64) && !defined(_DEBUG)
-#pragma optimize("", on)
 #endif
 
 bool CDbSigs::SearchCom(CString strCom)

@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b5a ARM64 cache size qualification
+name: 1.8.6.9 P1.4b5b ARM64 compact cache qualification
 on:
   push:
-    branches: ['P1.4b5a_Signature_Cache_ARM64_Size']
+    branches: ['P1.4b5b_Signature_Cache_ARM64_Compact']
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,7 +47,7 @@ jobs:
           if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14SignatureCacheArmSize.py
+          python -W error -m py_compile tests/P14SignatureCacheArmCompact.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid integration script' }
           New-Item -ItemType Directory -Force _trial_report | Out-Null
       - name: Restore and verify identical WebP libraries
@@ -78,7 +78,7 @@ jobs:
       - name: Integrated source product and harness qualification
         shell: pwsh
         run: |
-          python tests/P14SignatureCacheArmSize.py --base _baseline --out _trial_report --arch ${{ matrix.arch }} --name ${{ matrix.name }}
+          python tests/P14SignatureCacheArmCompact.py --base _baseline --out _trial_report --arch ${{ matrix.arch }} --name ${{ matrix.name }}
           if ($LASTEXITCODE -ne 0) { throw 'Integration qualification failed' }
       - name: Historical extraction and JPEG repair
         shell: pwsh
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b5a-size-${{ matrix.arch }}
+          name: p14b5b-compact-${{ matrix.arch }}
           path: |
             _trial_report/integration.json
             _trial_report/timing/
@@ -127,11 +127,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14b5a-size-x64
+          name: p14b5b-compact-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14b5a-size-ARM64
+          name: p14b5b-compact-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -139,43 +139,26 @@ jobs:
           github-token: ${{ github.token }}
           name: p14b4h-stable-cross
           path: _cross/stable-control
-      - uses: actions/checkout@v4
-        with:
-          ref: b74c3b8fa1e66e76ec4f7b5183d1bf81f0d846ed
-          path: _prior_b5
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: fa7367abafcaf80698846003805a9d995a494db3
-          path: _prior_b5/_integration_base
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49132405416
+          run-id: 49135703669
           github-token: ${{ github.token }}
-          name: p14b5-integration-x64
-          path: _prior_artifacts/x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49132405416
-          github-token: ${{ github.token }}
-          name: p14b5-integration-ARM64
-          path: _prior_artifacts/ARM64
-      - name: Replay previous integration with report directory repaired
+          name: p14b5a-size-cross
+          path: _prior_size
+      - name: Locate previous size report
         shell: bash
         run: |
-          cp -R _cross/stable-control _prior_artifacts/stable-control
-          mkdir -p _cross
-          rc=0
-          python _prior_b5/tests/P14SignatureCacheIntegration.py --cross _prior_artifacts _cross/prior-replay.json || rc=$?
-          test "$rc" -eq 1
-          test -s _cross/prior-replay.json
-      - run: python tests/P14SignatureCacheArmSize.py --cross _cross _cross_report/comparison.json
+          p=$(find _prior_size -name comparison.json -type f)
+          test "$(printf '%s\n' "$p" | wc -l)" -eq 1
+          test -f "$p"
+          mkdir -p _cross/prior-size
+          cp "$p" _cross/prior-size/comparison.json
+      - run: python tests/P14SignatureCacheArmCompact.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b5a-size-cross
+          name: p14b5b-compact-cross
           path: |
             _cross_report/
-            _cross/prior-replay.json
+            _cross/prior-size/comparison.json
           if-no-files-found: warn
