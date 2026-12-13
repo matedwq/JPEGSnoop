@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b1 isolated C++23 qualification
+name: 1.8.6.9 P1.4b2 full C++23 regression and performance
 on:
   push:
-    branches: ['P1.4b1_Cpp23_Isolated_Qualification']
+    branches: ['P1.4b2_Cpp23_Full_Regression_Performance']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,15 +17,15 @@ jobs:
             python_arch: x64
             msvc: amd64
             name: JPEGsnoop-1.8.6.8
-            prior_run: 48938563634
-            prior_name: p13c3-trial-x64
+            prior_run: 49011437509
+            prior_name: p14a6a-trial-x64
           - os: windows-11-arm
             arch: ARM64
             python_arch: arm64
             msvc: arm64
             name: JPEGsnoop-1.8.6.8-ARM64
-            prior_run: 48944428518
-            prior_name: p13c3a-trial-ARM64
+            prior_run: 49004137911
+            prior_name: p14a6-trial-ARM64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
@@ -51,7 +51,7 @@ jobs:
           if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14Cpp23Trial.py tests/P14Cpp23Cross.py tests/P14Cpp23Integrity.py
+          python -W error -m py_compile tests/P14Cpp23Trial.py tests/P14Cpp23Cross.py tests/P14Cpp23Integrity.py tests/P14Cpp23Timing.py tests/P14Cpp23FullCross.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid script' }
           python tests/P14Cpp23Trial.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Debug path preflight failed' }
@@ -88,14 +88,46 @@ jobs:
           }
           $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/webp.json
       - name: C++20 and C++23 product/harness Debug and Release qualification
+        id: qualification
         shell: pwsh
         run: |
           python tests/P14Cpp23Trial.py --base _baseline --out _trial_report --arch ${{ matrix.arch }} --name ${{ matrix.name }}
           if ($LASTEXITCODE -ne 0) { throw 'C++23 qualification requires review' }
+      - name: Full historical extraction and JPEG repair
+        if: ${{ !cancelled() && steps.qualification.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          @{reference_commit='43dadb6032c2340740bf54ed5c82c4dd43ab46ba'; candidate_commit=$env:GITHUB_SHA; note='Historical labels 1.8.6.6 and 1.8.6.8 are C++20 and C++23 aliases'} | ConvertTo-Json | Set-Content -Encoding utf8 _trial_report/provenance.json
+          python tests/P12HistoricalBaseline.py --reference-exe _trial_report/release-reference/NativeBatchHarness.exe --candidate-exe _trial_report/release-candidate/NativeBatchHarness.exe --root _trial_extraction --report _trial_report/historical.json --provenance _trial_report/provenance.json --arch ${{ matrix.arch }}
+          $extract = $LASTEXITCODE
+          python tests/P12HistoricalRepair.py --reference-exe _trial_report/release-reference/NativeBatchHarness.exe --candidate-exe _trial_report/release-candidate/NativeBatchHarness.exe --root _trial_repair --report _trial_report/repair.json --arch ${{ matrix.arch }}
+          if ($extract -ne 0 -or $LASTEXITCODE -ne 0) { throw 'Historical regression' }
+      - name: Full signature lookup timing and parity
+        if: ${{ !cancelled() && steps.qualification.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/SignatureTableParity.py --reference _trial_report/release-reference/NativeBatchHarness.exe --candidate _trial_report/release-candidate/NativeBatchHarness.exe --report _trial_report/signature-table.json
+          if ($LASTEXITCODE -ne 0) { throw 'Signature review' }
+      - uses: actions/download-artifact@v4
+        id: prior
+        if: ${{ !cancelled() && steps.qualification.outcome == 'success' }}
+        with:
+          run-id: ${{ matrix.prior_run }}
+          github-token: ${{ github.token }}
+          name: ${{ matrix.prior_name }}
+          path: _prior
+      - name: Balanced C++20 versus C++23 performance all eight scenarios
+        if: ${{ !cancelled() && steps.qualification.outcome == 'success' && steps.prior.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/P14Cpp23Timing.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Timing preflight failed' }
+          python tests/P14Cpp23Timing.py --reference-exe _trial_report/release-reference/NativeBatchHarness.exe --candidate-exe _trial_report/release-candidate/NativeBatchHarness.exe --root _trial_timing --report _trial_report/timing-control.json --prior _prior --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Timing review required' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b1-cpp23-${{ matrix.arch }}
+          name: p14b2-cpp23-${{ matrix.arch }}
           path: |
             _trial_report/cpp23-trial.json
             _trial_report/**/build.log
@@ -106,6 +138,13 @@ jobs:
             _trial_report/**/commands.json
             _trial_report/integrity-parity.json
             _trial_report/integrity.log
+            _trial_report/historical.json
+            _trial_report/repair.json
+            _trial_report/provenance.json
+            _trial_report/signature-table.json
+            _trial_report/timing-control.json
+            _trial_report/*-status.txt
+            _trial_report/*-native-status.txt
             _trial_report/**/probe-build.log
           if-no-files-found: warn
   cross_arch:
@@ -132,11 +171,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14b1-cpp23-x64
+          name: p14b2-cpp23-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14b1-cpp23-ARM64
+          name: p14b2-cpp23-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -194,11 +233,28 @@ jobs:
           test "$(printf '%s\n' "$p" | wc -l)" -eq 1
           test -f "$p"
           if [ "$p" != "_cross/debug-prior-cross/comparison.json" ]; then cp "$p" _cross/debug-prior-cross/comparison.json; fi
-      - run: python tests/P14Cpp23Cross.py _cross _cross_report/comparison.json
+      - uses: actions/checkout@v4
+        with:
+          ref: 45cf0c833ea638b997c17d7d8d7d32a0d7a338d3
+          path: _b1
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49077500327
+          github-token: ${{ github.token }}
+          name: p14b1-cpp23-x64
+          path: _cross/b1-prior/x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49077500327
+          github-token: ${{ github.token }}
+          name: p14b1-cpp23-ARM64
+          path: _cross/b1-prior/ARM64
+      - run: python tests/P14Cpp23FullCross.py _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b1-cpp23-cross
+          name: p14b2-cpp23-cross
           path: |
             _cross_report/
             _cross/release-replay.json
