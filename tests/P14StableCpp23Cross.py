@@ -14,7 +14,15 @@ def main(root,out):
     assert prior['status']=='PASS' and prior['production_blobs_identical']==135 and len(prior['checks'])==16 and all(prior['checks'].values())
     assert {k:v['invocations'] for k,v in prior['lanes'].items()}=={'old-x64':1872,'ARM64':1584,'x64':2664}
     assert prior['lanes']['old-x64']['status']=='REVIEW' and prior['lanes']['ARM64']['status']==prior['lanes']['x64']['status']=='PASS'
+    old=load(root/'previous'/'cpp23-trial.json')
+    assert old['status']=='FAIL' and set(old['errors'])=={'legacy_v143'}
     q=load(root/'stable'/'cpp23-trial.json')
+    components=load(root/'stable'/'v143-components.json')
+    assert not components['missing_after'] and components['installer_exit'] in (0,3010)
+    for key in ('release_smoke','debug_smoke','idct'):
+        assert q[key]==old[key],key
+    assert q['integrity']['semantic_sha256']==old['integrity']['semantic_sha256']
+    assert q['language']['mode']==old['language']['mode']=='23'
     x=load(root/'prior-x64'/'cpp23-trial.json');y=load(root/'prior-ARM64'/'cpp23-trial.json')
     assert x['status']==y['status']=='PASS' and q['architecture']=='x64'
     for config in ('release','debug'):

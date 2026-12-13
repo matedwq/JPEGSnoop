@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b3 AMD64 stable C++23 toolset trial
+name: 1.8.6.9 P1.4b3a v143 control environment repair
 on:
   push:
-    branches: ['P1.4b3_AMD64_Stable_Cpp23_Toolset_Trial']
+    branches: ['P1.4b3a_V143_Control_Environment_Repair']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,60 @@ jobs:
         with:
           python-version: '3.13'
           architecture: ${{ matrix.python_arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49092614353
+          github-token: ${{ github.token }}
+          name: p14b3-stable-x64
+          path: _previous
+      - name: Read retained failed v143 build log
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = @(Get-ChildItem _previous -Recurse -Filter build.log | Where-Object { $_.Directory.Name -eq 'legacy-release' })
+          if ($logs.Count -ne 1) { throw "Expected one retained v143 build log, found $($logs.Count)" }
+          Write-Host 'Original v143 build errors:'
+          Get-Content -LiteralPath $logs[0].FullName | Select-String -Pattern 'error|MSB\d{4}|LNK\d{4}|fatal'
+          New-Item -ItemType Directory -Force _trial_report | Out-Null
+          Copy-Item -LiteralPath $logs[0].FullName -Destination _trial_report/previous-v143-build.log
+      - name: Verify and restore matching v143 MFC and ATL components
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installerDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
+          $vswhere = Join-Path $installerDir 'vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -version '[18.0,19.0)' -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'VS2026 installation not found' }
+          $vs = ($vs | Select-Object -First 1).Trim()
+          function Get-OldTools {
+            $dirs = @(Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory -Filter '14.44.*' | Sort-Object Name -Descending)
+            if ($dirs.Count -eq 0) { throw 'v143 compiler not found' }
+            return $dirs[0].FullName
+          }
+          function Get-Missing($root) {
+            @('bin\Hostx64\x64\cl.exe','atlmfc\include\afxwin.h','atlmfc\include\atlbase.h','atlmfc\lib\x64\uafxcw.lib','atlmfc\lib\x64\atls.lib') | Where-Object { !(Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf) }
+          }
+          $root = Get-OldTools
+          $missing = @(Get-Missing $root)
+          Write-Host "v143 root: $root"
+          Write-Host "Missing before: $($missing -join ', ')"
+          $initial = @($missing)
+          $exitCode = 0
+          if ($missing.Count -gt 0) {
+            $setup = Join-Path $installerDir 'setup.exe'
+            if (!(Test-Path -LiteralPath $setup)) { throw 'Visual Studio Installer setup.exe missing' }
+            $args = 'modify --installPath "' + $vs + '" --add Microsoft.VisualStudio.Component.VC.14.44.17.14.MFC --add Microsoft.VisualStudio.Component.VC.14.44.17.14.ATL --quiet --norestart --noUpdateInstaller'
+            $proc = Start-Process -FilePath $setup -ArgumentList $args -PassThru -Wait
+            $exitCode = $proc.ExitCode
+            Write-Host "VS Installer exit code: $exitCode"
+            Get-ChildItem $env:TEMP -Filter 'dd_setup*' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 4 | Copy-Item -Destination _trial_report -ErrorAction Continue
+            if ($exitCode -notin @(0,3010)) { throw "v143 component installation failed: $exitCode" }
+          }
+          $root = Get-OldTools
+          $missing = @(Get-Missing $root)
+          @{installation=$vs; toolset=$root; missing_before=$initial; missing_after=$missing; installer_exit=$exitCode} | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/v143-components.json
+          Write-Host "Missing after: $($missing -join ', ')"
+          if ($missing.Count -ne 0) { throw 'Matching v143 components not available after repair' }
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.msvc }}
@@ -89,9 +143,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b3-stable-x64
+          name: p14b3a-stable-x64
           path: |
             _trial_report/cpp23-trial.json
+            _trial_report/previous-v143-build.log
+            _trial_report/v143-components.json
+            _trial_report/dd_setup*
             _trial_report/**/build.log
             _trial_report/**/harness-build.log
             _trial_report/**/imports.txt
@@ -123,7 +180,7 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14b3-stable-x64
+          name: p14b3a-stable-x64
           path: _cross/stable
       - uses: actions/download-artifact@v4
         with:
@@ -150,10 +207,16 @@ jobs:
           test "$(printf '%s\n' "$p" | wc -l)" -eq 1
           test -f "$p"
           if [ "$p" != "_cross/qualified-cross/comparison.json" ]; then cp "$p" _cross/qualified-cross/comparison.json; fi
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49092614353
+          github-token: ${{ github.token }}
+          name: p14b3-stable-x64
+          path: _cross/previous
       - run: python tests/P14StableCpp23Cross.py _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b3-stable-cross
+          name: p14b3a-stable-cross
           path: _cross_report/
           if-no-files-found: warn

@@ -184,6 +184,14 @@ def main():
             legacy['product']=exe
             return {'toolset':info,'pe':snap[0],'compiler':evidence,'dlls':dlls}
         record('legacy_v143',legacy_build)
+        if 'legacy_v143' in result['errors']:
+            log=out/'legacy-release'/'build.log'
+            if log.exists():
+                lines=log.read_text(encoding='utf-8',errors='replace').splitlines()
+                errors=[line for line in lines if re.search(r'(?i)error|MSB[0-9]{4}|LNK[0-9]{4}|fatal',line)]
+                print('v143 control diagnostics '+json.dumps(errors[-40:] or lines[-30:]),flush=True)
+                result['legacy_build_diagnostics']=errors[-40:] or lines[-30:]
+                save(out/'cpp23-trial.json',result)
         for label,data in [('reference',v145(old)),('candidate',v145(new))]:
             (root/FILE).write_bytes(data)
             for config in ('Release','Debug'):
