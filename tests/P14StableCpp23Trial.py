@@ -182,7 +182,11 @@ def main():
             dlls=imports(exe,out/'legacy-release')
             evidence=capture(root/a.arch/'Release','reference','Release',out/'legacy-release/product-compiler')
             legacy['product']=exe
-            return {'toolset':info,'pe':snap[0],'compiler':evidence,'dlls':dlls}
+            # Use the very same generated harness path as B/C, and archive
+            # the binary before the next variant rebuilds it.
+            target,harness_evidence=harness_build(root,a.arch,'Release','reference',out/'legacy-release',out/'harness-release')
+            return {'toolset':info,'pe':snap[0],'compiler':evidence,'dlls':dlls,
+                    'harness_compiler':harness_evidence,'harness_sha256':sha(target.read_bytes())}
         record('legacy_v143',legacy_build)
         if 'legacy_v143' in result['errors']:
             log=out/'legacy-release'/'build.log'

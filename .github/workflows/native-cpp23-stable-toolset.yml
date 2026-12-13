@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b3a v143 control environment repair
+name: 1.8.6.9 P1.4b4 stable C++23 toolset performance
 on:
   push:
-    branches: ['P1.4b3a_V143_Control_Environment_Repair']
+    branches: ['P1.4b4_Stable_Cpp23_Toolset_Performance']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
             prior_run: 49011437509
             prior_name: p14a6a-trial-x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,7 +98,7 @@ jobs:
           if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14StableCpp23Trial.py tests/P14StableCpp23Cross.py tests/P14Cpp23Integrity.py
+          python -W error -m py_compile tests/P14StableCpp23Trial.py tests/P14StableCpp23Cross.py tests/P14Cpp23Integrity.py tests/P14StableCpp23Timing.py tests/P14StableCpp23FullCross.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid script' }
           python tests/P14StableCpp23Trial.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Debug path preflight failed' }
@@ -140,10 +140,52 @@ jobs:
         run: |
           python tests/P14StableCpp23Trial.py --base _baseline --out _trial_report --arch ${{ matrix.arch }} --name ${{ matrix.name }}
           if ($LASTEXITCODE -ne 0) { throw 'C++23 qualification requires review' }
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49087432374
+          github-token: ${{ github.token }}
+          name: p14b2a-cpp23-x64
+          path: _prior
+      - name: Full historical and signature comparison A B C
+        if: ${{ !cancelled() && steps.qualification.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exes = @{A='_trial_report/legacy-release/NativeBatchHarness.exe';B='_trial_report/release-reference/NativeBatchHarness.exe';C='_trial_report/release-candidate/NativeBatchHarness.exe'}
+          $bad = @()
+          foreach ($pair in @('AB','BC','AC')) {
+            $left = $exes[$pair.Substring(0,1)]
+            $right = $exes[$pair.Substring(1,1)]
+            $report = "_trial_report/$pair"
+            New-Item -ItemType Directory -Force $report | Out-Null
+            @{reference_commit='43dadb6032c2340740bf54ed5c82c4dd43ab46ba'; candidate_commit=$env:GITHUB_SHA; pair=$pair; note='A=v143 C++20 B=v145 C++20 C=v145 stable C++23; historical labels are aliases'} | ConvertTo-Json | Set-Content -Encoding utf8 "$report/provenance.json"
+            python tests/P12HistoricalBaseline.py --reference-exe $left --candidate-exe $right --root "_extraction_$pair" --report "$report/historical.json" --provenance "$report/provenance.json" --arch x64
+            if ($LASTEXITCODE -ne 0) { $bad += "$pair extraction" }
+            python tests/P12HistoricalRepair.py --reference-exe $left --candidate-exe $right --root "_repair_$pair" --report "$report/repair.json" --arch x64
+            if ($LASTEXITCODE -ne 0) { $bad += "$pair repair" }
+            python tests/SignatureTableParity.py --reference $left --candidate $right --report "$report/signature-table.json"
+            if ($LASTEXITCODE -ne 0) { $bad += "$pair signatures" }
+          }
+          if ($bad.Count) { throw ($bad -join ', ') }
+      - name: Fixed balanced performance all three pairs
+        if: ${{ !cancelled() && steps.qualification.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/P14StableCpp23Timing.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Timing preflight failed' }
+          $exes = @{A='_trial_report/legacy-release/NativeBatchHarness.exe';B='_trial_report/release-reference/NativeBatchHarness.exe';C='_trial_report/release-candidate/NativeBatchHarness.exe'}
+          $bad = @()
+          foreach ($pair in @('AB','BC','AC')) {
+            $left = $exes[$pair.Substring(0,1)]
+            $right = $exes[$pair.Substring(1,1)]
+            python tests/P14StableCpp23Timing.py --pair $pair --reference-exe $left --candidate-exe $right --root "_timing_$pair" --report "_trial_report/$pair/timing-control.json" --prior _prior --arch x64
+            if ($LASTEXITCODE -ne 0) { $bad += $pair }
+          }
+          if ($bad.Count) { throw "Timing review: $($bad -join ', ')" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b3a-stable-x64
+          name: p14b4-stable-x64
           path: |
             _trial_report/cpp23-trial.json
             _trial_report/previous-v143-build.log
@@ -160,6 +202,9 @@ jobs:
             _trial_report/integrity-parity.json
             _trial_report/integrity.log
             _trial_report/**/probe-build.log
+            _trial_report/AB/
+            _trial_report/BC/
+            _trial_report/AC/
           if-no-files-found: warn
   cross_arch:
     needs: native
@@ -180,7 +225,7 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14b3a-stable-x64
+          name: p14b4-stable-x64
           path: _cross/stable
       - uses: actions/download-artifact@v4
         with:
@@ -213,10 +258,21 @@ jobs:
           github-token: ${{ github.token }}
           name: p14b3-stable-x64
           path: _cross/previous
-      - run: python tests/P14StableCpp23Cross.py _cross _cross_report/comparison.json
+      - uses: actions/checkout@v4
+        with:
+          ref: bb894c1917043f35dbdbfc06d64b602abc2c8a60
+          path: _b3a
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49097205948
+          github-token: ${{ github.token }}
+          name: p14b3a-stable-x64
+          path: _cross/b3a
+      - run: python tests/P14StableCpp23FullCross.py _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b3a-stable-cross
+          name: p14b4-stable-cross
           path: _cross_report/
           if-no-files-found: warn
