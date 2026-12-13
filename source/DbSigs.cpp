@@ -751,6 +751,9 @@ void CDbSigs::DatabaseExtraAdd(CString strExifMake,CString strExifModel,
 }
 
 // TODO: Should we include editors in this search?
+#if defined(_MSC_VER) && defined(_M_ARM64) && !defined(_DEBUG)
+#pragma optimize("s", on)
+#endif
 bool CDbSigs::SearchSignatureExactInternal(CString strMake, CString strModel, CString strSig)
 {
     // Cache only the last immutable string ID's comparison result per field.
@@ -775,6 +778,10 @@ bool CDbSigs::SearchSignatureExactInternal(CString strMake, CString strModel, CS
     }
     return false;
 }
+
+#if defined(_MSC_VER) && defined(_M_ARM64) && !defined(_DEBUG)
+#pragma optimize("", on)
+#endif
 
 bool CDbSigs::SearchCom(CString strCom)
 {
