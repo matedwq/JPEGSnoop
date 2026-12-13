@@ -753,26 +753,27 @@ void CDbSigs::DatabaseExtraAdd(CString strExifMake,CString strExifModel,
 // TODO: Should we include editors in this search?
 bool CDbSigs::SearchSignatureExactInternal(CString strMake, CString strModel, CString strSig)
 {
-	bool		bFoundExact = false;
-	bool		bDone = false;
-	unsigned	nInd = 0;
-	while (!bDone) {
-		if (nInd >= m_nSigListNum) {
-			bDone = true;
-		} else {
-
-			if ( (kSignatureStrings[m_sSigList[nInd].fields[0]]  == strMake) &&
-				(kSignatureStrings[m_sSigList[nInd].fields[1]] == strModel) &&
-				((kSignatureStrings[m_sSigList[nInd].fields[3]]  == strSig) || (kSignatureStrings[m_sSigList[nInd].fields[4]] == strSig)) )
-			{
-				bFoundExact = true;
-				bDone = true;
-			}
-			nInd++;
-		}
-	}
-
-	return bFoundExact;
+    // Cache only the last immutable string ID's comparison result per field.
+    // Keep the original CString equality and normal/rotated semantics.
+    unsigned lastMake=0x10000u, lastModel=0x10000u;
+    bool makeMatch=false, modelMatch=false;
+    for(unsigned i=0;i<m_nSigListNum;++i) {
+        const auto& row=m_sSigList[i];
+        const unsigned make=row.fields[0];
+        if(make!=lastMake) {
+            lastMake=make;
+            makeMatch=(kSignatureStrings[make]==strMake);
+        }
+        if(!makeMatch)continue;
+        const unsigned model=row.fields[1];
+        if(model!=lastModel) {
+            lastModel=model;
+            modelMatch=(kSignatureStrings[model]==strModel);
+        }
+        if(modelMatch && ((kSignatureStrings[row.fields[3]]==strSig) ||
+                          (kSignatureStrings[row.fields[4]]==strSig)))return true;
+    }
+    return false;
 }
 
 bool CDbSigs::SearchCom(CString strCom)
