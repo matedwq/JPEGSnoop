@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b4b signature phase diagnosis
+name: 1.8.6.9 P1.4b4c matched signature requalification
 on:
   push:
-    branches: ['P1.4b4b_Signature_Phase_Diagnosis']
+    branches: ['P1.4b4c_Signature_Matched_Requalification']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,15 @@ jobs:
             name: JPEGsnoop-1.8.6.8
             prior_run: 49011437509
             prior_name: p14a6a-trial-x64
+            lane: 1
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+            prior_run: 49011437509
+            prior_name: p14a6a-trial-x64
+            lane: 2
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -134,23 +143,24 @@ jobs:
             $manifest[$lib] = @{sha256=$hash; bytes=$size}
           }
           $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/webp.json
-      - name: Attribute external signature timing by phase
+      - name: Matched unmodified and profiled signature measurements
         shell: pwsh
         run: |
-          python -W error -m py_compile tests/P14SignatureTimingIsolation.py tests/P14SignatureTimingCross.py tests/P14SignaturePhaseDiagnosis.py
+          python -W error -m py_compile tests/P14SignatureTimingIsolation.py tests/P14SignatureTimingCross.py tests/P14SignaturePhaseDiagnosis.py tests/P14SignatureMatchedRequalification.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid signature scripts' }
-          python tests/P14SignaturePhaseDiagnosis.py --preflight
+          python tests/P14SignatureMatchedRequalification.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Signature preflight' }
-          python tests/P14SignaturePhaseDiagnosis.py --base _baseline --out _trial_report
-          if ($LASTEXITCODE -ne 0) { throw 'Signature phase diagnostic failed' }
+          python tests/P14SignatureMatchedRequalification.py --base _baseline --out _trial_report --lane ${{ matrix.lane }}
+          if ($LASTEXITCODE -ne 0) { throw 'Matched signature qualification requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b4b-phase-x64
+          name: p14b4c-matched-x64-${{ matrix.lane }}
           path: |
-            _trial_report/phase-builds.json
-            _trial_report/phase-summary.json
-            _trial_report/phase/
+            _trial_report/matched-builds.json
+            _trial_report/matched-summary.json
+            _trial_report/matched-host.json
+            _trial_report/matched/
             _trial_report/**/harness-build.log
             _trial_report/**/commands.json
             _trial_report/**/*.tlog
@@ -178,6 +188,16 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
+          name: p14b4c-matched-x64-1
+          path: _cross/matched-1
+      - uses: actions/download-artifact@v4
+        with:
+          name: p14b4c-matched-x64-2
+          path: _cross/matched-2
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49119409806
+          github-token: ${{ github.token }}
           name: p14b4b-phase-x64
           path: _cross/phase
       - uses: actions/download-artifact@v4
@@ -234,10 +254,10 @@ jobs:
           github-token: ${{ github.token }}
           name: p14b3a-stable-x64
           path: _cross/b3a
-      - run: python tests/P14SignaturePhaseDiagnosis.py --cross _cross _cross_report/comparison.json
+      - run: python tests/P14SignatureMatchedRequalification.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b4b-phase-cross
+          name: p14b4c-matched-cross
           path: _cross_report/
           if-no-files-found: warn
