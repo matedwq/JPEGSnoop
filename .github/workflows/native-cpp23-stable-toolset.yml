@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b4f AMD signature cache coverage
+name: 1.8.6.9 P1.4b4g signature cache control repeat
 on:
   push:
-    branches: ['P1.4b4f_Signature_Cache_AMD_Coverage']
+    branches: ['P1.4b4g_Signature_Cache_Control_Repeat']
   workflow_dispatch:
 permissions:
   contents: read
@@ -76,11 +76,11 @@ jobs:
         with:
           python-version: '3.13'
           architecture: ${{ matrix.python_arch }}
-      - name: Probe AMD CPU and exact target model
+      - name: Probe exact Zen4 target CPU
         id: cpu
         shell: pwsh
         run: |
-          python tests/P14SignatureCacheAmdCoverage.py --probe --out _trial_report --lane ${{ matrix.lane }}
+          python tests/P14SignatureCacheControlRepeat.py --probe --out _trial_report --lane ${{ matrix.lane }}
           if ($LASTEXITCODE -ne 0) { throw 'CPU probe failed' }
       - uses: actions/download-artifact@v4
         if: steps.cpu.outputs.target == 'true'
@@ -187,27 +187,25 @@ jobs:
             $manifest[$lib] = @{sha256=$hash; bytes=$size}
           }
           $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/webp.json
-      - name: Qualify identical cache on every AMD CPU
+      - name: Repeat original single-CD control twice
         if: steps.cpu.outputs.target == 'true'
         shell: pwsh
         run: |
-          python -W error -m py_compile tests/P14SignatureTimingIsolation.py tests/P14SignatureTimingCross.py tests/P14SignaturePhaseDiagnosis.py tests/P14SignatureMatchedRequalification.py tests/P14SignatureCompareCacheTrial.py tests/P14SignatureCacheAmdCoverage.py
+          python -W error -m py_compile tests/P14SignatureTimingIsolation.py tests/P14SignatureTimingCross.py tests/P14SignaturePhaseDiagnosis.py tests/P14SignatureMatchedRequalification.py tests/P14SignatureCompareCacheTrial.py tests/P14SignatureCacheAmdCoverage.py tests/P14SignatureCacheControlRepeat.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid signature scripts' }
-          python tests/P14SignatureCacheAmdCoverage.py --preflight
+          python tests/P14SignatureCacheControlRepeat.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Signature preflight' }
-          python tests/P14SignatureCacheAmdCoverage.py --base _baseline --out _trial_report --lane ${{ matrix.lane }}
+          python tests/P14SignatureCacheControlRepeat.py --base _baseline --out _trial_report --lane ${{ matrix.lane }}
           if ($LASTEXITCODE -ne 0) { throw 'Signature compare cache trial requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b4f-amd-${{ matrix.lane }}
+          name: p14b4g-control-${{ matrix.lane }}
           path: |
             _trial_report/cpu-probe.json
-            _trial_report/cache-builds.json
-            _trial_report/cache-summary.json
-            _trial_report/cache-host.json
-            _trial_report/variants-*.bin
-            _trial_report/cache/
+            _trial_report/repeat-builds.json
+            _trial_report/repeat-summary.json
+            _trial_report/repeat/
             _trial_report/**/harness-build.log
             _trial_report/**/commands.json
             _trial_report/**/*.tlog
@@ -235,8 +233,20 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          pattern: p14b4f-amd-*
+          pattern: p14b4g-control-*
+          path: _cross/repeat
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49127287974
+          github-token: ${{ github.token }}
+          pattern: p14b4f-amd-[1-6]
           path: _cross/amd
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49127287974
+          github-token: ${{ github.token }}
+          name: p14b4f-amd-cross
+          path: _cross/prior-amd-cross
       - uses: actions/download-artifact@v4
         with:
           run-id: 49126590003
@@ -333,10 +343,10 @@ jobs:
           github-token: ${{ github.token }}
           name: p14b3a-stable-x64
           path: _cross/b3a
-      - run: python tests/P14SignatureCacheAmdCoverage.py --cross _cross _cross_report/comparison.json
+      - run: python tests/P14SignatureCacheControlRepeat.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b4f-amd-cross
+          name: p14b4g-control-cross
           path: _cross_report/
           if-no-files-found: warn
