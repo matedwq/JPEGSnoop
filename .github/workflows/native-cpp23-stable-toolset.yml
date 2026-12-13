@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b4e Zen4 signature cache qualification
+name: 1.8.6.9 P1.4b4f AMD signature cache coverage
 on:
   push:
-    branches: ['P1.4b4e_Signature_Cache_Zen4_Qualification']
+    branches: ['P1.4b4f_Signature_Cache_AMD_Coverage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -44,6 +44,22 @@ jobs:
             prior_run: 49011437509
             prior_name: p14a6a-trial-x64
             lane: 4
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+            prior_run: 49011437509
+            prior_name: p14a6a-trial-x64
+            lane: 5
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+            prior_run: 49011437509
+            prior_name: p14a6a-trial-x64
+            lane: 6
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -60,11 +76,11 @@ jobs:
         with:
           python-version: '3.13'
           architecture: ${{ matrix.python_arch }}
-      - name: Probe exact target CPU before expensive setup
+      - name: Probe AMD CPU and exact target model
         id: cpu
         shell: pwsh
         run: |
-          python tests/P14SignatureCacheZen4.py --probe --out _trial_report --lane ${{ matrix.lane }}
+          python tests/P14SignatureCacheAmdCoverage.py --probe --out _trial_report --lane ${{ matrix.lane }}
           if ($LASTEXITCODE -ne 0) { throw 'CPU probe failed' }
       - uses: actions/download-artifact@v4
         if: steps.cpu.outputs.target == 'true'
@@ -171,20 +187,20 @@ jobs:
             $manifest[$lib] = @{sha256=$hash; bytes=$size}
           }
           $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/webp.json
-      - name: Qualify identical cache on target CPU
+      - name: Qualify identical cache on every AMD CPU
         if: steps.cpu.outputs.target == 'true'
         shell: pwsh
         run: |
-          python -W error -m py_compile tests/P14SignatureTimingIsolation.py tests/P14SignatureTimingCross.py tests/P14SignaturePhaseDiagnosis.py tests/P14SignatureMatchedRequalification.py tests/P14SignatureCompareCacheTrial.py tests/P14SignatureCacheZen4.py
+          python -W error -m py_compile tests/P14SignatureTimingIsolation.py tests/P14SignatureTimingCross.py tests/P14SignaturePhaseDiagnosis.py tests/P14SignatureMatchedRequalification.py tests/P14SignatureCompareCacheTrial.py tests/P14SignatureCacheAmdCoverage.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid signature scripts' }
-          python tests/P14SignatureCacheZen4.py --preflight
+          python tests/P14SignatureCacheAmdCoverage.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Signature preflight' }
-          python tests/P14SignatureCacheZen4.py --base _baseline --out _trial_report --lane ${{ matrix.lane }}
+          python tests/P14SignatureCacheAmdCoverage.py --base _baseline --out _trial_report --lane ${{ matrix.lane }}
           if ($LASTEXITCODE -ne 0) { throw 'Signature compare cache trial requires review' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b4e-zen4-${{ matrix.lane }}
+          name: p14b4f-amd-${{ matrix.lane }}
           path: |
             _trial_report/cpu-probe.json
             _trial_report/cache-builds.json
@@ -219,8 +235,20 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          pattern: p14b4e-zen4-*
+          pattern: p14b4f-amd-*
+          path: _cross/amd
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49126590003
+          github-token: ${{ github.token }}
+          pattern: p14b4e-zen4-[1-4]
           path: _cross/zen4
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49126590003
+          github-token: ${{ github.token }}
+          name: p14b4e-zen4-cross
+          path: _cross/blocked-zen4
       - uses: actions/download-artifact@v4
         with:
           run-id: 49124269372
@@ -305,10 +333,10 @@ jobs:
           github-token: ${{ github.token }}
           name: p14b3a-stable-x64
           path: _cross/b3a
-      - run: python tests/P14SignatureCacheZen4.py --cross _cross _cross_report/comparison.json
+      - run: python tests/P14SignatureCacheAmdCoverage.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b4e-zen4-cross
+          name: p14b4f-amd-cross
           path: _cross_report/
           if-no-files-found: warn
