@@ -1,11 +1,6 @@
 """P1.4b4e: preserve Intel trial and qualify identical candidate on target AMD CPU."""
 import argparse,json,os,platform,sys
 from pathlib import Path
-import P14SignatureCompareCacheTrial as cache
-import P14SignatureMatchedRequalification as matched
-import P14SignatureTimingIsolation as iso
-import P14StableCpp23Trial as trial
-from P13NetworkPEDiagnosis import save,sha
 PIN='a81bca3bc26e3166de2216afde050c8522ebe17c'
 VARIANTS='10f88988e48d65c877f642c1d9303a65aa8c4d93473d9bf4980be35899ccfc75'
 LANES=(1,2,3,4)
@@ -17,7 +12,8 @@ def probe(out,lane):
     report={'lane':lane,'processor':cpu,'runner':os.environ.get('RUNNER_NAME',''),
             'image':os.environ.get('ImageVersion',''),'target':target(cpu)}
     assert report['runner']
-    save(out/'cpu-probe.json',report)
+    out.mkdir(parents=True,exist_ok=True)
+    (out/'cpu-probe.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
     with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
         f.write('target='+str(report['target']).lower()+'\n')
     print('CPU probe '+json.dumps(report),flush=True)
@@ -94,6 +90,12 @@ def cross(root,out):
     save(out,report);print('Zen4 cache qualification '+json.dumps(report),flush=True)
     assert status=='PASS'
 if __name__=='__main__':
+    if '--probe' not in sys.argv:
+        import P14SignatureCompareCacheTrial as cache
+        import P14SignatureMatchedRequalification as matched
+        import P14SignatureTimingIsolation as iso
+        import P14StableCpp23Trial as trial
+        from P13NetworkPEDiagnosis import save,sha
     if sys.argv[1:]==['--preflight']:preflight()
     elif len(sys.argv)==4 and sys.argv[1]=='--cross':cross(Path(sys.argv[2]),Path(sys.argv[3]))
     else:
