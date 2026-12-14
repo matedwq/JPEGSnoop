@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c1 native resource generator trial
+name: 1.8.6.9 P1.4c1a console PE qualification
 on:
   push:
-    branches: ['P1.4c1_Native_Resource_Generator_Trial']
+    branches: ['P1.4c1a_Native_Resource_Console_PE_Qualification']
   workflow_dispatch:
 permissions:
   contents: read
@@ -49,11 +49,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c1-resource-${{ matrix.arch }}
+          name: p14c1a-resource-${{ matrix.arch }}
           path: |
             _resource_report/trial.json
             _resource_report/*.log
             _resource_report/assets-*/
+            _resource_report/direct-assets/
+            _resource_report/generator-pe.json
           if-no-files-found: error
   cross_arch:
     needs: native
@@ -71,11 +73,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14c1-resource-x64
+          name: p14c1a-resource-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14c1-resource-ARM64
+          name: p14c1a-resource-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -87,6 +89,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c1-resource-cross
+          name: p14c1a-resource-cross
           path: _cross_report/
           if-no-files-found: warn

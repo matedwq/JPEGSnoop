@@ -1,5 +1,5 @@
 """P1.4c1: compare actual MSBuild resource target and a transient native generator."""
-import argparse,base64,hashlib,json,math,platform,re,shutil,subprocess,sys,time
+import argparse,base64,hashlib,json,math,platform,re,shutil,struct,subprocess,sys,time
 from pathlib import Path
 from P13UpdateStubTrial import git,tree
 from P13NetworkPEDiagnosis import save,sha
@@ -43,8 +43,29 @@ def timed(cmd,root,log):
     with log.open('wb') as f:
         rc=subprocess.run(cmd,cwd=root,stdout=f,stderr=subprocess.STDOUT,timeout=180).returncode
     elapsed=time.perf_counter()-start
+    if rc:
+        print(log.read_text(encoding='utf-8',errors='replace')[-8000:],flush=True)
     assert rc==0,(cmd,rc,log)
     return elapsed
+def console_pe(path):
+    # A build-time console utility has no obligation to contain .rsrc.
+    # Validate PE32+, machine, executable characteristics and console subsystem.
+    data=path.read_bytes()
+    assert len(data)>=64 and data[:2]==b'MZ'
+    pe=struct.unpack_from('<I',data,0x3c)[0]
+    assert 64<=pe<=len(data)-24 and data[pe:pe+4]==b'PE\0\0'
+    machine,sections,_,_,_,size,flags=struct.unpack_from('<HHIIIHH',data,pe+4)
+    opt=pe+24
+    assert size>=112 and opt+size+40*sections<=len(data) and sections>0
+    assert struct.unpack_from('<H',data,opt)[0]==0x20b
+    assert flags&2 and not flags&0x2000
+    subsystem=struct.unpack_from('<H',data,opt+68)[0]
+    assert subsystem==3
+    directories=struct.unpack_from('<I',data,opt+108)[0]
+    assert directories>=3 and size>=112+8*directories
+    resource=struct.unpack_from('<II',data,opt+128)
+    assert (resource[0]==0)==(resource[1]==0)
+    return {'machine':machine,'sections':sections,'subsystem':subsystem,'resource_rva':resource[0],'resource_size':resource[1]}
 def native(out,arch):
     root=Path(__file__).resolve().parents[1];out=out.resolve();out.mkdir(parents=True,exist_ok=True)
     source=gate(root);oracle=expected(root);project=root/'JPEGsnoop.vcxproj';original=project.read_bytes()
@@ -53,13 +74,18 @@ def native(out,arch):
     candidate,n=re.subn(pattern,replacement,original);assert n==1 and b'RoslynCodeTaskFactory' not in candidate
     exe=out/'NativeResourceGenerator.exe'
     compile_seconds=timed(['cl','/nologo','/std:c++23','/MT','/O2','/EHsc','/W4','/Bv',str(root/'tests/P14NativeResourceGenerator.cpp'),'/Fo:'+str(out/'generator.obj'),'/Fe:'+str(exe)],root,out/'compile.log')
-    import P13NetworkPEDiagnosis as pe
-    info=pe.detailed_pe(exe)
+    info=console_pe(exe)
+    save(out/'generator-pe.json',info)
+    print('Native generator PE '+json.dumps(info),flush=True)
     assert info['machine']=={'x64':0x8664,'ARM64':0xaa64}[arch]
     timed([str(exe),'--self-test'],root,out/'self-test.log')
+    # Test actual native output before involving MSBuild target dispatch.
+    direct=out/'direct-assets'
+    timed([str(exe),str(direct)],root,out/'direct.log')
+    assert actual(direct)==oracle
     intdir=out/'target';folder=intdir/'embedded-images'
     cmd=['msbuild','JPEGsnoop.vcxproj','/nologo','/v:quiet','/t:PrepareEmbeddedImages','/p:Configuration=Release','/p:Platform='+arch,'/p:IntDir='+intdir.as_posix()+'/', '/p:NativeResourceGenerator='+str(exe)]
-    result={'status':'RUNNING','architecture':arch,'host':platform.processor(),'source':source,'assets':manifest(oracle),'compile_seconds':compile_seconds,'generator_bytes':exe.stat().st_size,'generator_sha256':sha(exe.read_bytes()),'cases':{},'invocations':0}
+    result={'status':'RUNNING','architecture':arch,'host':platform.processor(),'source':source,'assets':manifest(oracle),'compile_seconds':compile_seconds,'generator_bytes':exe.stat().st_size,'generator_sha256':sha(exe.read_bytes()),'generator_pe':info,'direct_parity':'PASS','cases':{},'invocations':0}
     try:
         for v,data in zip(VERSIONS,(original,candidate)):
             project.write_bytes(data)
@@ -120,6 +146,9 @@ def cross(root,out):
         f=root/arch;q=load(f/'trial.json')
         assert q['architecture']==arch and q['status']=='PASS_EXPERIMENT' and q['source']==source
         assert q['assets']==manifest(oracle) and q['parity']=='PASS' and q['invocations']==72
+        info=load(f/'generator-pe.json')
+        assert info==q['generator_pe'] and info['machine']=={'x64':0x8664,'ARM64':0xaa64}[arch] and info['subsystem']==3
+        assert q['direct_parity']=='PASS' and actual(f/'direct-assets')==oracle
         assert q['compile_seconds']>0 and q['generator_bytes']>0 and set(q['cases'])==set(SCENARIOS)
         for v in VERSIONS:assert actual(f/('assets-'+v))==oracle
         lane={}
