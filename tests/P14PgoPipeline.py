@@ -250,25 +250,64 @@ def product_work(exe,root,out,workers,count):
         if proc is not None and proc.poll() is None:proc.kill();proc.wait(timeout=10)
         if created:gui.erase(gui.REG)
         save(out/'gui-evidence.json',report)
-def harness_work(exe,source,out):
+def product_training(exe,root,out):
+    out.mkdir(parents=True)
+    runs={}
+    for workers,count in ((1,8),(4,8),(128,128)):
+        name=f'w{workers}-n{count}'
+        q=product_work(exe,root,out/name,workers,count)
+        assert len(q['inputs'])==count+1 and len(q['exports'])==2*count
+        runs[name]=q
+    return runs
+TRAIN_SEED=18690401
+HOLD_SEED=18690499
+def expanded_fixture(out,seed,groups):
+    from JpegRepairRealSmoke import remove_dht
+    out.mkdir()
+    rng=random.Random(seed)
+    for i in range(groups):
+        for kind,ext in (('JPEG','jpg'),('PNG','png'),('WEBP','webp'),('TIFF','tif'),('GIF','gif')):
+            w,h=128+16*i,112+16*i
+            image=Image.frombytes('RGB',(w,h),rng.randbytes(w*h*3))
+            folder=out/('Unicode_Тест_数据' if i%2 else 'plain')
+            folder.mkdir(exist_ok=True)
+            p=folder/f'{i:02}-{ext}.{ext}'
+            options={'quality':87+i%5,'progressive':bool(i%2)} if kind=='JPEG' else {'lossless':True} if kind=='WEBP' else {}
+            image.save(p,kind,**options)
+            raw=p.read_bytes()
+            assert batch.MIN_BYTES<=len(raw)<=batch.MAX_BYTES
+            with Image.open(p) as check:check.load();assert check.size==(w,h)
+            if kind=='JPEG' and i==0:
+                for name,data in (('missing-eoi',raw[:-2]),('missing-dht',remove_dht(raw)),('missing-both',remove_dht(raw)[:-2])):
+                    assert batch.MIN_BYTES<=len(data)
+                    (folder/(name+'.jpg')).write_bytes(data)
+            if kind=='JPEG' and i==1:
+                (folder/'embedded-boundary.bin').write_bytes(b'\x97'*((1<<20)-2)+raw+b'GAP'+raw+b'TAIL')
+    # Genuine negative input with no image markers; empty input filtered.
+    (out/'no-signature.bin').write_bytes(b'\x35'*8192+seed.to_bytes(4,'little'))
+    (out/'empty.bin').write_bytes(b'')
+    return input_manifest(out)
+def harness_work(exe,source,out,training=False):
     before=input_manifest(source)
     rows={}
-    for repair,workers in ((False,1),(False,4),(True,4)):
+    plan=((False,1),(False,4),(False,16),(True,4),(True,16)) if training else ((False,1),(False,4),(True,4))
+    for repair,workers in plan:
         f=out/f'{int(repair)}-{workers}'
-        exports,logs,status=batch.invoke(exe,source,f,formats='JPG',workers=workers,auto_repair=repair,timeout=300)
+        exports,logs,status=batch.invoke(exe,source,f,formats='*',workers=workers,auto_repair=repair,timeout=600)
         assert input_manifest(source)==before
         rows[f.name]=input_manifest(exports)
         assert rows[f.name]
-    return {'inputs':before,'outputs':rows}
-def training_fixture(out):
-    out.mkdir()
-    rng=random.Random(18690301)
-    for i in range(6):
-        im=Image.frombytes('RGB',(384+i*16,256),rng.randbytes((384+i*16)*256*3))
-        p=out/f'train-{i}.jpg';im.save(p,quality=87,progressive=bool(i%2))
-        if i==4:p.write_bytes(p.read_bytes()[:-2])
-        if i==5:p.write_bytes(b'prefix'+p.read_bytes()+b'trailer')
-    return input_manifest(out)
+        assert any(k.upper().startswith('JPG/') for k in rows[f.name])
+    # Exercise the full signature database on instrumented harness only.
+    # The known signature oracle is a functional test, not held-out timing.
+    signatures={}
+    if training:
+        for flag,want in (('--signature-db',compact.SIG),('--signature-variants',compact.VARIANTS)):
+            dest=out/(flag[2:]+'.bin')
+            cp=subprocess.run([str(exe),flag,str(dest)],capture_output=True,timeout=600)
+            assert cp.returncode==0 and sha(dest.read_bytes())==want
+            signatures[flag]=fileinfo(dest)
+    return {'inputs':before,'outputs':rows,'signatures':signatures}
 def pipeline(root,project,raw,exe,obj,out,arch,train,check):
     out.mkdir(parents=True)
     pgd=out/(exe.stem+'.pgd');profiles=out/'pgc';profiles.mkdir()
@@ -379,7 +418,7 @@ def native(out,arch,name,prior):
     save(out/'pgo.json',result)
     # GUI product profile: actual Batch supervisor, normal shutdown.
     a,b,q=pipeline(root,project,raw,product,product_dir,out/'product',arch,
-        lambda e,f:product_work(e,root,f,4,8),
+        lambda e,f:product_training(e,root,f),
         lambda e,f:product_work(e,root,f,1,2))
     result['product']=q
     profiles={k:trial.runtime(e,root,out/('runtime-'+k)) for k,e in (('C',a),('D',b))}
@@ -389,13 +428,16 @@ def native(out,arch,name,prior):
     work=out/'harness-work';hp=trial.generate(root,work,arch)
     hraw=hp.read_text(encoding='utf-8').replace(r'$(MSBuildProjectDirectory)\source',str(root/'source')).encode('utf-8')
     app=work/'NativeBatchApp.cpp';app.write_text(compact.cache.app_patch(app.read_text(encoding='utf-8-sig')),encoding='utf-8-sig')
-    train=out/'train-input';training_fixture(train)
-    hold=out/'holdout-input';hold.mkdir()
-    Image.new('RGB',(192,160),(19,43,71)).save(hold/'hold.jpg',quality=95)
-    # Use independent nonuniform held-out data so size threshold is met.
-    rng=random.Random(18690399);Image.frombytes('RGB',(192,160),rng.randbytes(192*160*3)).save(hold/'hold.jpg',quality=95)
+    train=out/'train-input';train_manifest=expanded_fixture(train,TRAIN_SEED,6)
+    hold=out/'holdout-input';hold_manifest=expanded_fixture(hold,HOLD_SEED,2)
+    # Empty inputs intentionally have the same hash; all nonempty inputs differ.
+    assert len(train_manifest)==36 and len(hold_manifest)==16
+    assert not ({v['sha256'] for v in train_manifest.values() if v['bytes']} &
+                {v['sha256'] for v in hold_manifest.values() if v['bytes']})
+    result['corpora']={'train':train_manifest,'holdout':hold_manifest,'seeds':[TRAIN_SEED,HOLD_SEED]}
+    save(out/'pgo.json',result)
     ha,hb,q=pipeline(root,hp,hraw,work/'out'/'NativeBatchHarness.exe',work/'obj',out/'harness',arch,
-        lambda e,f:harness_work(e,train,f),lambda e,f:harness_work(e,hold,f))
+        lambda e,f:harness_work(e,train,f,True),lambda e,f:harness_work(e,hold,f))
     result['harness']=q
     for label,e in (('C',ha),('D',hb)):
         dest=out/(label+'-variants.bin')
@@ -421,7 +463,9 @@ def cross(root,out):
     pinned=list((root/'prior').rglob('comparison.json'))
     old=[load(p) for p in pinned if load(p).get('status')=='PASS' and load(p).get('source')==source]
     assert len(old)==1 and old[0]['retained_batch_invocations']==4248 and old[0]['retained_signature_invocations']==1352 and not old[0]['errors']
-    result={'status':'REVIEW','source':source,'architectures':{},'errors':[]}
+    qualified=load(root/'qualified-pgo'/'comparison.json')
+    assert qualified['status']=='PASS_EXPERIMENT' and qualified['source']==source and not qualified['errors'] and qualified['decision']=='TIMING_TRIAL_ELIGIBLE'
+    result={'status':'REVIEW','source':source,'architectures':{},'errors':[],'retained_small_profile':qualified['architectures']}
     for arch in ('x64','ARM64'):
         try:
             f=root/arch;q=load(f/'pgo.json');assert q['status']=='PASS_EXPERIMENT' and q['source']==source and q['architecture']==arch
@@ -452,6 +496,28 @@ def cross(root,out):
                 assert a['dlls']==b['dlls'] and not any('pgort' in n.lower() for n in b['dlls'])
                 assert z['holdout'] and z['training']
             assert q['product']['profile_name']!=q['harness']['profile_name']
+            p=q['product'];h=q['harness']
+            assert set(p['training'])=={'w1-n8','w4-n8','w128-n128'} and len(p['pgc'])==3
+            for name,workers,count in (('w1-n8',1,8),('w4-n8',4,8),('w128-n128',128,128)):
+                z=p['training'][name]
+                assert z['status']=='PASS' and z['inputs']==z['inputs_after'] and len(z['inputs'])==count+1 and len(z['exports'])==2*count
+                assert z['worker_line']==f'Batch workers: requested {workers}, started {workers}, input files {count}'
+            corp=q['corpora']
+            assert corp['seeds']==[TRAIN_SEED,HOLD_SEED]
+            assert corp['train']==input_manifest(f/'train-input') and len(corp['train'])==36
+            assert corp['holdout']==input_manifest(f/'holdout-input') and len(corp['holdout'])==16
+            assert not ({v['sha256'] for v in corp['train'].values() if v['bytes']} & {v['sha256'] for v in corp['holdout'].values() if v['bytes']})
+            assert h['training']['inputs']==corp['train'] and h['holdout']['inputs']==corp['holdout']
+            assert set(h['training']['outputs'])=={'0-1','0-4','0-16','1-4','1-16'} and len(h['pgc'])==7
+            assert set(h['holdout']['outputs'])=={'0-1','0-4','1-4'} and not h['holdout']['signatures']
+            assert h['training']['signatures']['--signature-db']['sha256']==compact.SIG
+            assert h['training']['signatures']['--signature-variants']['sha256']==compact.VARIANTS
+            for kind in ('product','harness'):
+                for label in ('reference','optimized'):
+                    z=q[kind][label]
+                    files=list((f/kind/label).glob('*.exe'))
+                    assert len(files)==1 and fileinfo(files[0])=={'sha256':z['sha256'],'bytes':z['pe']['bytes']}
+                    assert machine(files[0])==MACHINE[arch]
             assert q['runtime']['C']==q['runtime']['D'] and q['db']['status']=='PASS_PARITY_ONLY'
             assert q['smoke']['signature_sha256']==compact.SIG and q['smoke']['ycc_cases']==48
             for label in 'CD':assert sha((f/(label+'-variants.bin')).read_bytes())==compact.VARIANTS
@@ -460,7 +526,7 @@ def cross(root,out):
             size=q['size'];assert size=={'reference':q['product']['reference']['pe']['bytes'],'candidate':q['product']['optimized']['pe']['bytes']}
             assert size['reference']==adoption.QUALIFIED[arch]
             assert q['size_pass']==(size['candidate']<=adoption.CAP[arch] and 10*size['candidate']<=11*size['reference'])
-            result['architectures'][arch]={'size':size,'size_pass':q['size_pass'],'product_pgc':len(q['product']['pgc']),'harness_pgc':len(q['harness']['pgc']),'historical':7,'repair':33,'profile_pipeline':'PASS'}
+            result['architectures'][arch]={'size':size,'size_pass':q['size_pass'],'product_pgc':len(q['product']['pgc']),'harness_pgc':len(q['harness']['pgc']),'gui_training_inputs':144,'gui_training_outputs':288,'harness_train_inputs':36,'harness_holdout_inputs':16,'historical':7,'repair':33,'profile_pipeline':'PASS','small_profile_size':qualified['architectures'][arch]['size']['candidate'],'profile_usage':{k:q[k]['profile_usage'] for k in ('product','harness')}}
         except Exception:result['errors'].append(arch+' '+traceback.format_exc())
     result['status']='PASS_EXPERIMENT' if not result['errors'] else 'REVIEW'
     result['decision']='TIMING_TRIAL_ELIGIBLE' if result['status']=='PASS_EXPERIMENT' and all(v['size_pass'] for v in result['architectures'].values()) else 'RETAIN_OR_REVIEW'

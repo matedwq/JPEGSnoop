@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c3a7 PGO direct relink
+name: 1.8.6.9 P1.4c3b expanded PGO training
 on:
   push:
-    branches: ['P1.4c3a7_PGO_Direct_Relink']
+    branches: ['P1.4c3b_Expanded_PGO_Training']
   workflow_dispatch:
 permissions:
   contents: read
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3a7-pgo-${{ matrix.arch }}
+          name: p14c3b-pgo-${{ matrix.arch }}
           path: |
             _pgo_report/preflight.log
             _pgo_report/pgo.json
@@ -85,6 +85,12 @@ jobs:
             _pgo_report/**/*.pgc.evidence
             _pgo_report/*-variants.bin
             _pgo_report/regression/
+            _pgo_report/train-input/
+            _pgo_report/holdout-input/
+            _pgo_report/product/reference/*.exe
+            _pgo_report/product/optimized/*.exe
+            _pgo_report/harness/reference/*.exe
+            _pgo_report/harness/optimized/*.exe
           if-no-files-found: warn
   cross_arch:
     needs: native
@@ -103,11 +109,11 @@ jobs:
       - run: python tests/P14PgoPipeline.py --preflight
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3a7-pgo-x64
+          name: p14c3b-pgo-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3a7-pgo-ARM64
+          name: p14c3b-pgo-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -127,10 +133,16 @@ jobs:
           github-token: ${{ github.token }}
           name: p14c2a-adoption-cross
           path: _cross/prior
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49262811217
+          github-token: ${{ github.token }}
+          name: p14c3a7-pgo-cross
+          path: _cross/qualified-pgo
       - run: python tests/P14PgoPipeline.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3a7-pgo-cross
+          name: p14c3b-pgo-cross
           path: _cross_report/
           if-no-files-found: warn
