@@ -220,23 +220,41 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
         assert pgcs and all(p.stat().st_size>0 for p in pgcs)
         pgc_manifest={str(p):fileinfo(p) for p in pgcs}
         checkpoint('TRAINED',pgc=pgc_manifest)
+        # Retain exact training bytes before any profile management operation.
+        evidence=out/'merged-pgc';evidence.mkdir()
+        for i,p in enumerate(pgcs):
+            retained=evidence/f'{i:03}.pgc.evidence'
+            shutil.copyfile(p,retained)
+            assert fileinfo(retained)==pgc_manifest[str(p)]
         run(['pgomgr','/merge',*map(str,pgcs),str(pgd)],root,out/'merge.log')
         merged=fileinfo(pgd);assert merged!=initial
         shutil.copyfile(pgd,out/'merged.pgd.evidence')
         assert fileinfo(out/'merged.pgd.evidence')==merged
         checkpoint('MERGED',merged_pgd=merged)
-        run(['pgomgr','/summary','/detail',str(pgd)],root,out/'profile-detail.log')
-        assert (out/'profile-detail.log').stat().st_size>0
-        assert fileinfo(pgd)==merged
-        checkpoint('SUMMARY_PASS',summary=fileinfo(out/'profile-detail.log'))
-        # Avoid automatic second merge of PGCs by retaining a copy under
-        # a non-profile extension after the explicit merge.
-        evidence=out/'merged-pgc';evidence.mkdir()
+        # Remove only the explicitly merged training files before relink,
+        # preventing implicit double counting. Exact copies are retained.
         for i,p in enumerate(pgcs):
-            retained=evidence/f'{i:03}.pgc.evidence'
-            shutil.move(str(p),str(retained))
-            assert fileinfo(retained)==pgc_manifest[str(p)]
+            assert fileinfo(evidence/f'{i:03}.pgc.evidence')==pgc_manifest[str(p)]
+            if p.exists():
+                assert fileinfo(p)==pgc_manifest[str(p)]
+                p.unlink()
+        assert not (set(profiles.rglob('*.pgc'))|set(out.rglob('*.pgc'))|set(exe.parent.glob('*.pgc')))
+        # PGOMGR summary can rewrite its input. Use an isolated copy
+        # and a separate working directory, not the linker's PGD.
+        summary_dir=out/'summary-copy';summary_dir.mkdir()
+        summary_pgd=summary_dir/pgd.name
+        shutil.copyfile(pgd,summary_pgd)
+        assert fileinfo(summary_pgd)==merged
+        run(['pgomgr','/summary','/detail',str(summary_pgd)],summary_dir,out/'profile-detail.log')
+        assert (out/'profile-detail.log').stat().st_size>0
+        summary_after=fileinfo(summary_pgd)
+        assert summary_after['bytes']>0
+        assert fileinfo(pgd)==fileinfo(out/'merged.pgd.evidence')==merged
+        checkpoint('SUMMARY_PASS',summary=fileinfo(out/'profile-detail.log'),
+                   summary_pgd_before=merged,summary_pgd_after=summary_after,
+                   summary_modified_copy=summary_after!=merged,link_pgd_before=merged)
         project.write_bytes(patch(raw,'optimized',pgd))
+        assert fileinfo(pgd)==merged
         exe.unlink()
         run(cmd+['/t:Link'],root,out/'optimized-link.log')
         assert exe.is_file() and tracked_objects(obj)==objects
@@ -321,6 +339,10 @@ def cross(root,out):
                 assert z['initial_pgd']!=z['merged_pgd'] and z['pgc'] and z['objects']>0 and z['objects_unchanged'] and z['compiler_unchanged']
                 assert z['stage']=='PASS' and fileinfo(f/kind/'merged.pgd.evidence')==z['merged_pgd']
                 assert fileinfo(f/kind/'profile-detail.log')==z['summary'] and z['summary']['bytes']>0
+                assert z['summary_pgd_before']==z['link_pgd_before']==z['merged_pgd']
+                assert fileinfo(f/kind/'summary-copy'/z['profile_name'])==z['summary_pgd_after']
+                assert z['summary_pgd_after']['bytes']>0
+                assert z['summary_modified_copy']==(z['summary_pgd_after']!=z['merged_pgd'])
                 retained=sorted((f/kind/'merged-pgc').glob('*.pgc.evidence'))
                 assert len(retained)==len(z['pgc'])
                 assert sorted((fileinfo(p)['sha256'],fileinfo(p)['bytes']) for p in retained)==sorted((v['sha256'],v['bytes']) for v in z['pgc'].values())
