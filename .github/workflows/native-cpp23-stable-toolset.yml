@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b7 stable C++23 toolset adoption
+name: 1.8.6.9 P1.4b7a GUI control qualification
 on:
   push:
-    branches: ['P1.4b7_Stable_Cpp23_Toolset_Adoption']
+    branches: ['P1.4b7a_Adoption_GUI_Control_Qualification']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,11 +17,6 @@ jobs:
             python_arch: x64
             msvc: amd64
             name: JPEGsnoop-1.8.6.8
-          - os: windows-11-arm
-            arch: ARM64
-            python_arch: arm64
-            msvc: arm64
-            name: JPEGsnoop-1.8.6.8-ARM64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
@@ -47,7 +42,7 @@ jobs:
           if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14StableCpp23Adoption.py
+          python -W error -m py_compile tests/P14StableCpp23Adoption.py tests/P122RuntimeBaseline.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid integration script' }
           New-Item -ItemType Directory -Force _trial_report | Out-Null
       - name: Restore and verify identical WebP libraries
@@ -93,7 +88,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b7-adoption-${{ matrix.arch }}
+          name: p14b7a-adoption-${{ matrix.arch }}
           path: |
             _trial_report/adoption.json
             _trial_report/**/toolset.json
@@ -108,6 +103,9 @@ jobs:
             _trial_report/**/*.tlog
             _trial_report/**/pe.json
             _trial_report/**/imports.txt
+            _trial_report/db-reference/
+            _trial_report/db-candidate/
+            _trial_report/webp.json
           if-no-files-found: error
   cross_arch:
     needs: native
@@ -130,10 +128,12 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14b7-adoption-x64
+          name: p14b7a-adoption-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49210431566
+          github-token: ${{ github.token }}
           name: p14b7-adoption-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
@@ -154,10 +154,22 @@ jobs:
           github-token: ${{ github.token }}
           name: p14b6b-independent-cross
           path: _cross/prior-cross
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49210431566
+          github-token: ${{ github.token }}
+          name: p14b7-adoption-cross
+          path: _cross/adoption-prior
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49210431566
+          github-token: ${{ github.token }}
+          name: p14b7-adoption-x64
+          path: _cross/adoption-prior-x64
       - run: python tests/P14StableCpp23Adoption.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b7-adoption-cross
+          name: p14b7a-adoption-cross
           path: _cross_report/
           if-no-files-found: warn

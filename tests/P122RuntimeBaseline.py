@@ -2993,9 +2993,10 @@ def actual_local_signature_db_actions(h,proc,work,out,report,source_root):
         rows=[]
         for i in range(n):
             length=message(e,0x018A,i)
-            assert 0<length<4096
+            assert 0<length<4096,('local DB row length',i,n,length,message(e,0x018B))
             buf=C.create_unicode_buffer(length+1)
-            assert message(e,0x0189,i,C.addressof(buf))==length
+            actual=message(e,0x0189,i,C.addressof(buf))
+            assert actual==length,('local DB row text length',i,n,length,actual)
             rows.append(buf.value)
         return rows
     expected_list=[f'Make: [{software}]\tModel: []\tQual: [{quality}]']
@@ -3059,7 +3060,10 @@ def actual_local_signature_db_actions(h,proc,work,out,report,source_root):
         e=control(w,'IDC_LIST','ListBox')
         assert message(e,0x0186,0)==0
         click(w,'IDC_REMOVE')
-        wait(lambda:list_rows(w)==[],'pending remove')
+        # A posted Remove may delete a row between LB_GETCOUNT and LB_GETTEXTLEN.
+        # Poll only the count during mutation, then verify the final list.
+        wait(lambda:message(e,0x018B)==0,'pending remove')
+        assert list_rows(w)==[]
         shot(w,'manage-remove-pending')
         close(w,manage_caption,2)
         persisted_rows=[expected] if persistence=='PASS' else []
@@ -3077,8 +3081,10 @@ def actual_local_signature_db_actions(h,proc,work,out,report,source_root):
         record('Local signature search and Manage Remove Cancel / OK roundtrip')
         w=manage()
         assert list_rows(w)==expected_list
+        e=control(w,'IDC_LIST','ListBox')
         click(w,'IDC_REMOVEALL')
-        wait(lambda:list_rows(w)==[],'pending remove all')
+        wait(lambda:message(e,0x018B)==0,'pending remove all')
+        assert list_rows(w)==[]
         close(w,manage_caption,1)
         assert disk('removed',[])==initial_db
         w=manage()

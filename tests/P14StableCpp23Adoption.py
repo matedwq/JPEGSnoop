@@ -107,11 +107,16 @@ def native(base,out,arch,name):
         save(out/'adoption.json',result)
     pe=trial.compare(snaps['reference'],snaps['candidate']);result['release_pe']=pe
     assert pe['exact_sections'] and pe['exact_resources'] and not pe['removed_symbols'] and not pe['added_symbols']
-    result['local_db']=db_gate(product['release-reference'],product['release-candidate'],root,out,arch)
+    try:
+        result['local_db']=db_gate(product['release-reference'],product['release-candidate'],root,out,arch)
+    except Exception:
+        result['local_db']={'status':'REVIEW','error':traceback.format_exc()}
+        print('Local DB adoption review '+json.dumps(result['local_db']),flush=True)
+    save(out/'adoption.json',result)
     result['language']=trial.feature_probe(root,'23',out/'language-probe')
     assert 'MSC_VER=1952' in result['language']['evidence']
     result['size']={label:rows['release-'+label]['pe']['bytes'] for label in ('reference','candidate')}
-    result['status']='PASS' if result['size']['candidate']==result['size']['reference'] and result['size']['candidate']<=CAPS[arch] else 'REVIEW_SIZE'
+    result['status']='PASS' if result['size']['candidate']==result['size']['reference'] and result['size']['candidate']<=CAPS[arch] and result['local_db']['status']=='PASS_PARITY_ONLY' else 'REVIEW'
     save(out/'adoption.json',result)
     print('Stable toolset adoption '+json.dumps({'status':result['status'],'arch':arch,'size':result['size'],'source':source,'semantic_sha256':result['semantic_sha256']}),flush=True)
 def cross(root,out):
@@ -120,7 +125,14 @@ def cross(root,out):
     prior=load(root/'prior-cross'/'comparison.json')
     assert prior['status']=='PASS' and not prior['errors'] and prior['source']['new_sha256']==source['cache_sha256']
     assert prior['fresh_batch']+prior['retained']['batch']==9648 and prior['fresh_signature']+prior['retained']['signature']==5408
-    result={'status':'REVIEW','source':source,'retained_batch':9648,'retained_signature':5408,'architectures':{},'errors':[]}
+    pinned=load(root/'adoption-prior'/'comparison.json')
+    assert pinned['status']=='REVIEW' and pinned['source']==source
+    assert set(pinned['architectures'])=={'ARM64'} and pinned['architectures']['ARM64']['status']=='PASS'
+    assert len(pinned['errors'])==1 and pinned['errors'][0].startswith('x64 ')
+    incomplete=load(root/'adoption-prior-x64'/'adoption.json')
+    assert incomplete['source']==source and incomplete['status']=='RUNNING' and incomplete['architecture']=='x64'
+    assert set(incomplete['builds'])=={config+'-'+label for config in ('release','debug') for label in ('reference','candidate')}
+    result={'status':'REVIEW','source':source,'retained_batch':9648,'retained_signature':5408,'retained_adoption_review':pinned['errors'],'architectures':{},'errors':[]}
     for arch in ('x64','ARM64'):
         try:
             f=root/arch;q=load(f/'adoption.json');p=root/('compact-'+arch);old=load(p/'integration.json')
@@ -147,6 +159,7 @@ def cross(root,out):
             full.historical(f,p,builds,'CD')
             result['architectures'][arch]={'status':'PASS','size':q['size'],'historical':7,'repair':33,'variants':sha(raw),'toolset':'v145','same_compiler_commands':True,'same_sections':True}
         except Exception:result['errors'].append(arch+' '+traceback.format_exc())
+    assert result['architectures'].get('ARM64')==pinned['architectures']['ARM64']
     result['status']='PASS' if not result['errors'] else 'REVIEW'
     out.parent.mkdir(parents=True,exist_ok=True);save(out,result)
     print('Stable toolset adoption cross '+json.dumps(result),flush=True)
