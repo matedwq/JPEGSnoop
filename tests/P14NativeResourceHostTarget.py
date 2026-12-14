@@ -109,7 +109,7 @@ def native(out,lane,envfile):
         result['tool']=tool
         result['product_unchanged']=True
         result['status']='PASS_EXPERIMENT'
-        assert result['invocations']==72
+        assert result['invocations']==36*COUNT
         save(out/'host-target.json',result)
         print('Resource host target '+json.dumps({k:v for k,v in result.items() if k not in ('builds','warmup','blocks')}),flush=True)
     finally:
