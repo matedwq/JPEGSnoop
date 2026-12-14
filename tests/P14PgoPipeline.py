@@ -53,8 +53,8 @@ def commands(folder,out,mode):
     assert ('/USEPROFILE:' in text.upper())==(mode=='optimized')
     return text
 def init_report_dir(out):
-    out=out.resolve()
     out.mkdir(parents=True,exist_ok=True)
+    out=out.resolve(strict=True)
     entries=list(out.iterdir())
     assert all(p.name=='preflight.log' and p.is_file() and not p.is_symlink() for p in entries),('Refusing stale PGO report directory',str(out),[p.name for p in entries])
     return out
@@ -67,11 +67,16 @@ def preflight():
     with tempfile.TemporaryDirectory(prefix='pgo preflight ') as tmp:
         folder=Path(tmp);logs=folder/'obj';logs.mkdir();dest=folder/'reports';dest.mkdir()
         fresh=folder/'fresh-report'
-        assert init_report_dir(fresh)==fresh and fresh.is_dir()
+        actual=init_report_dir(fresh)
+        assert actual.is_dir() and fresh.is_dir() and actual.samefile(fresh),(str(actual),str(fresh))
         # The CI workflow creates this directory before starting native().
         existing=folder/'existing-report';existing.mkdir()
         log=existing/'preflight.log';log.write_bytes(b'preflight evidence')
-        assert init_report_dir(existing)==existing and log.read_bytes()==b'preflight evidence'
+        actual=init_report_dir(existing)
+        assert actual.samefile(existing) and log.read_bytes()==b'preflight evidence',(str(actual),str(existing))
+        # Equivalent paths need not have identical spelling (8.3 aliases, junctions).
+        alias=existing/'..'/'existing-report'
+        assert init_report_dir(alias).samefile(existing)
         stale=existing/'pgo.json';stale.write_bytes(b'{}')
         try:init_report_dir(existing)
         except AssertionError:pass
@@ -104,7 +109,7 @@ def preflight():
             try:commands(logs,dest,mode)
             except AssertionError:pass
             else:raise AssertionError('wrong linker mode accepted')
-    print('PGO preflight PASS: XML flags, 18 encoding/newline/mode combinations, three negative flag cases, report-directory checks, frozen source',flush=True)
+    print('PGO preflight PASS: XML flags, 18 encoding/newline/mode combinations, three negative flag cases, report-directory identity checks, frozen source',flush=True)
 def install_profiler(exe,arch,out):
     imports=trial.imports(exe,out)
     names=[n for n in imports if re.fullmatch(r'pgort[\w.-]*\.dll',n,re.I)]

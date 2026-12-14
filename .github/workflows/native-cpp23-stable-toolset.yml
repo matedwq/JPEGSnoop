@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c3a3 PGO report directory
+name: 1.8.6.9 P1.4c3a4 PGO path identity
 on:
   push:
-    branches: ['P1.4c3a3_PGO_Report_Directory']
+    branches: ['P1.4c3a4_PGO_Path_Identity']
   workflow_dispatch:
 permissions:
   contents: read
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3a3-pgo-${{ matrix.arch }}
+          name: p14c3a4-pgo-${{ matrix.arch }}
           path: |
             _pgo_report/preflight.log
             _pgo_report/pgo.json
@@ -98,11 +98,11 @@ jobs:
       - run: python tests/P14PgoPipeline.py --preflight
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3a3-pgo-x64
+          name: p14c3a4-pgo-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3a3-pgo-ARM64
+          name: p14c3a4-pgo-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -126,6 +126,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3a3-pgo-cross
+          name: p14c3a4-pgo-cross
           path: _cross_report/
           if-no-files-found: warn
