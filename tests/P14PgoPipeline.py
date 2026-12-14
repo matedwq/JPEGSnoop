@@ -1,5 +1,5 @@
 """P1.4c3a: establish actual separate product and Batch-harness PGO profiles."""
-import argparse,json,os,re,random,shutil,struct,subprocess,sys,traceback,tempfile
+import argparse,json,os,re,random,shutil,struct,subprocess,sys,traceback,tempfile,time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from PIL import Image
@@ -216,6 +216,50 @@ def install_profiler(exe,arch,out):
         assert not dest.exists()
         shutil.copyfile(candidates[0],dest);copied.append(dest)
     return copied
+def batch_observer(gui,proc,work,out,original_wait):
+    """Record real progress without modifying or injecting code into the child."""
+    import ctypes as C
+    from ctypes import wintypes as W
+    kernel=C.WinDLL('kernel32',use_last_error=True)
+    times=kernel.GetProcessTimes
+    times.argtypes=[W.HANDLE]+[C.POINTER(W.FILETIME)]*4
+    times.restype=W.BOOL
+    def cpu():
+        v=[W.FILETIME() for _ in range(4)]
+        if not times(int(proc._handle),*(C.byref(t) for t in v)):return None
+        return sum((t.dwHighDateTime<<32)|t.dwLowDateTime for t in v[2:])/1e7
+    def observe(predicate,desc,seconds=25):
+        if desc!='real Batch completion notice':return original_wait(predicate,desc,seconds)
+        start=time.monotonic();next_sample=0
+        rows=[];status='RUNNING';deadline=600
+        def sample():
+            roots=sorted(p for p in work.glob('batch-*') if p.is_dir())
+            assert len(roots)==1,roots
+            batchroot=roots[0]
+            windows=[{'title':gui.txt(gui.title,h),'class':gui.txt(gui.klass,h),'enabled':bool(gui.enabled(h))}
+                     for h in gui.owned(proc.pid) if gui.visible(h)]
+            row={'elapsed_seconds':round(time.monotonic()-start,3),'cpu_seconds':cpu(),
+                 'process_exit':proc.poll(),'windows':windows,
+                 'reports':input_manifest(batchroot/'logs'),'exports':input_manifest(batchroot/'recovered')}
+            rows.append(row)
+            save(out/'batch-observation.json',{'status':status,'original_limit_seconds':seconds,'diagnostic_limit_seconds':deadline,'samples':rows})
+            print('PGO Batch observation '+json.dumps({k:v for k,v in row.items() if k not in ('reports','exports')}|{'reports':len(row['reports']),'exports':len(row['exports'])}),flush=True)
+        try:
+            while time.monotonic()-start<deadline:
+                value=predicate()
+                if value:
+                    status='PASS';sample();return value
+                if time.monotonic()-start>=next_sample:
+                    sample();next_sample=time.monotonic()-start+5
+                time.sleep(.1)
+            status='TIMEOUT'
+            raise AssertionError('timeout: '+desc+' (diagnostic 600-second bound)')
+        except Exception:
+            if status=='RUNNING':status='FAIL'
+            raise
+        finally:
+            if status!='PASS':sample()
+    return observe
 def product_work(exe,root,out,workers,count):
     import winreg
     import P122RuntimeBaseline as gui
@@ -241,7 +285,10 @@ def product_work(exe,root,out,workers,count):
             assert proc.poll() is None,proc.returncode
             return next((h for h in gui.owned(proc.pid) if gui.visible(h) and gui.menu(h) and [r['text'] for r in gui.menurows(gui.menu(h))]==gui.ROOTS),None)
         h=gui.wait(frame,'PGO main frame',60)
-        gui.real_batch_actions(h,proc,work,out,report,root,workers,count,1)
+        original_wait=gui.wait
+        gui.wait=batch_observer(gui,proc,work,out,original_wait)
+        try:gui.real_batch_actions(h,proc,work,out,report,root,workers,count,1)
+        finally:gui.wait=original_wait
         assert gui.post(h,0x10,0,0);proc.wait(timeout=60);assert proc.returncode==0
         key='real_batch' if count==2 else ('stress' if count==128 else 'parallel')+'_batch_'+str(workers)
         q=report[key];assert q['status']=='PASS' and q['inputs']==q['inputs_after']
@@ -250,6 +297,10 @@ def product_work(exe,root,out,workers,count):
         if proc is not None and proc.poll() is None:proc.kill();proc.wait(timeout=10)
         if created:gui.erase(gui.REG)
         save(out/'gui-evidence.json',report)
+def product_check(exe,root,out):
+    out.mkdir(parents=True)
+    return {'w1-n2':product_work(exe,root,out/'w1-n2',1,2),
+            'w1-n8':product_work(exe,root,out/'w1-n8',1,8)}
 def product_training(exe,root,out):
     out.mkdir(parents=True)
     runs={}
@@ -419,7 +470,7 @@ def native(out,arch,name,prior):
     # GUI product profile: actual Batch supervisor, normal shutdown.
     a,b,q=pipeline(root,project,raw,product,product_dir,out/'product',arch,
         lambda e,f:product_training(e,root,f),
-        lambda e,f:product_work(e,root,f,1,2))
+        lambda e,f:product_check(e,root,f))
     result['product']=q
     profiles={k:trial.runtime(e,root,out/('runtime-'+k)) for k,e in (('C',a),('D',b))}
     assert profiles['C']==profiles['D'];result['runtime']=profiles
@@ -465,7 +516,10 @@ def cross(root,out):
     assert len(old)==1 and old[0]['retained_batch_invocations']==4248 and old[0]['retained_signature_invocations']==1352 and not old[0]['errors']
     qualified=load(root/'qualified-pgo'/'comparison.json')
     assert qualified['status']=='PASS_EXPERIMENT' and qualified['source']==source and not qualified['errors'] and qualified['decision']=='TIMING_TRIAL_ELIGIBLE'
-    result={'status':'REVIEW','source':source,'architectures':{},'errors':[],'retained_small_profile':qualified['architectures']}
+    previous=load(root/'retained-expanded'/'comparison.json')
+    assert previous['status']=='REVIEW' and previous['source']==source and set(previous['architectures'])=={'ARM64'}
+    assert previous['architectures']['ARM64']['profile_pipeline']=='PASS'
+    result={'status':'REVIEW','source':source,'architectures':{},'errors':[],'retained_small_profile':qualified['architectures'],'retained_ARM64_run':49266287681}
     for arch in ('x64','ARM64'):
         try:
             f=root/arch;q=load(f/'pgo.json');assert q['status']=='PASS_EXPERIMENT' and q['source']==source and q['architecture']==arch
@@ -502,6 +556,15 @@ def cross(root,out):
                 z=p['training'][name]
                 assert z['status']=='PASS' and z['inputs']==z['inputs_after'] and len(z['inputs'])==count+1 and len(z['exports'])==2*count
                 assert z['worker_line']==f'Batch workers: requested {workers}, started {workers}, input files {count}'
+            if arch=='x64':
+                assert p['holdout']['w1-n8']==p['training']['w1-n8']
+                for path,expect in (('reference-check/w1-n2',4),('reference-check/w1-n8',16),
+                                    ('training/w1-n8',16),('training/w4-n8',16),('training/w128-n128',256),
+                                    ('optimized-check/w1-n2',4),('optimized-check/w1-n8',16)):
+                    obs=load(f/'product'/path/'batch-observation.json')
+                    assert obs['status']=='PASS' and obs['diagnostic_limit_seconds']==600
+                    assert obs['samples'] and len(obs['samples'][-1]['exports'])==expect
+                    assert obs['samples'][-1]['process_exit'] is None
             corp=q['corpora']
             assert corp['seeds']==[TRAIN_SEED,HOLD_SEED]
             assert corp['train']==input_manifest(f/'train-input') and len(corp['train'])==36
@@ -528,6 +591,8 @@ def cross(root,out):
             assert q['size_pass']==(size['candidate']<=adoption.CAP[arch] and 10*size['candidate']<=11*size['reference'])
             result['architectures'][arch]={'size':size,'size_pass':q['size_pass'],'product_pgc':len(q['product']['pgc']),'harness_pgc':len(q['harness']['pgc']),'gui_training_inputs':144,'gui_training_outputs':288,'harness_train_inputs':36,'harness_holdout_inputs':16,'historical':7,'repair':33,'profile_pipeline':'PASS','small_profile_size':qualified['architectures'][arch]['size']['candidate'],'profile_usage':{k:q[k]['profile_usage'] for k in ('product','harness')}}
         except Exception:result['errors'].append(arch+' '+traceback.format_exc())
+    if result['architectures'].get('ARM64')!=previous['architectures']['ARM64']:
+        result['errors'].append('Retained ARM64 cross evidence mismatch')
     result['status']='PASS_EXPERIMENT' if not result['errors'] else 'REVIEW'
     result['decision']='TIMING_TRIAL_ELIGIBLE' if result['status']=='PASS_EXPERIMENT' and all(v['size_pass'] for v in result['architectures'].values()) else 'RETAIN_OR_REVIEW'
     out.parent.mkdir(parents=True,exist_ok=True);save(out,result)

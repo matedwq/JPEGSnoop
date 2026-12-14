@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c3b expanded PGO training
+name: 1.8.6.9 P1.4c3b1 AMD64 PGO training diagnostics
 on:
   push:
-    branches: ['P1.4c3b_Expanded_PGO_Training']
+    branches: ['P1.4c3b1_AMD64_PGO_Training_Diagnostics']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,13 +19,6 @@ jobs:
             name: JPEGsnoop-1.8.6.8
             prior_run: 49087432374
             prior_name: p14b2a-cpp23-x64
-          - os: windows-11-arm
-            arch: ARM64
-            python_arch: arm64
-            msvc: arm64
-            name: JPEGsnoop-1.8.6.8-ARM64
-            prior_run: 49004137911
-            prior_name: p14a6-trial-ARM64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
@@ -65,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3b-pgo-${{ matrix.arch }}
+          name: p14c3b1-pgo-${{ matrix.arch }}
           path: |
             _pgo_report/preflight.log
             _pgo_report/pgo.json
@@ -80,6 +73,7 @@ jobs:
             _pgo_report/**/commands.json
             _pgo_report/**/imports.txt
             _pgo_report/**/gui-evidence.json
+            _pgo_report/**/batch-observation.json
             _pgo_report/**/*.pgd
             _pgo_report/**/*.pgd.evidence
             _pgo_report/**/*.pgc.evidence
@@ -109,12 +103,20 @@ jobs:
       - run: python tests/P14PgoPipeline.py --preflight
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3b-pgo-x64
+          name: p14c3b1-pgo-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49266287681
+          github-token: ${{ github.token }}
           name: p14c3b-pgo-ARM64
           path: _cross/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49266287681
+          github-token: ${{ github.token }}
+          name: p14c3b-pgo-cross
+          path: _cross/retained-expanded
       - uses: actions/download-artifact@v4
         with:
           run-id: 49087432374
@@ -143,6 +145,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3b-pgo-cross
+          name: p14c3b1-pgo-cross
           path: _cross_report/
           if-no-files-found: warn
