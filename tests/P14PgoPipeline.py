@@ -52,6 +52,12 @@ def commands(folder,out,mode):
     assert ('/GENPROFILE:' in text.upper())==(mode=='instrument')
     assert ('/USEPROFILE:' in text.upper())==(mode=='optimized')
     return text
+def init_report_dir(out):
+    out=out.resolve()
+    out.mkdir(parents=True,exist_ok=True)
+    entries=list(out.iterdir())
+    assert all(p.name=='preflight.log' and p.is_file() and not p.is_symlink() for p in entries),('Refusing stale PGO report directory',str(out),[p.name for p in entries])
+    return out
 def preflight():
     root=Path(__file__).resolve().parents[1]
     source=gate(root)
@@ -60,6 +66,17 @@ def preflight():
     ns={'m':'http://schemas.microsoft.com/developer/msbuild/2003'}
     with tempfile.TemporaryDirectory(prefix='pgo preflight ') as tmp:
         folder=Path(tmp);logs=folder/'obj';logs.mkdir();dest=folder/'reports';dest.mkdir()
+        fresh=folder/'fresh-report'
+        assert init_report_dir(fresh)==fresh and fresh.is_dir()
+        # The CI workflow creates this directory before starting native().
+        existing=folder/'existing-report';existing.mkdir()
+        log=existing/'preflight.log';log.write_bytes(b'preflight evidence')
+        assert init_report_dir(existing)==existing and log.read_bytes()==b'preflight evidence'
+        stale=existing/'pgo.json';stale.write_bytes(b'{}')
+        try:init_report_dir(existing)
+        except AssertionError:pass
+        else:raise AssertionError('Stale result accepted')
+        assert stale.read_bytes()==b'{}'
         pgd=folder/'profile data.pgd'
         for mode,flag in (('reference',''),('instrument','/GENPROFILE:EXACT,PGD="'+str(pgd)+'"'),('optimized','/USEPROFILE:PGD="'+str(pgd)+'"')):
             expected=raw if mode=='reference' else patch(raw,mode,pgd)
@@ -87,7 +104,7 @@ def preflight():
             try:commands(logs,dest,mode)
             except AssertionError:pass
             else:raise AssertionError('wrong linker mode accepted')
-    print('PGO preflight PASS: XML flags, 18 encoding/newline/mode combinations, three negative cases, frozen source',flush=True)
+    print('PGO preflight PASS: XML flags, 18 encoding/newline/mode combinations, three negative flag cases, report-directory checks, frozen source',flush=True)
 def install_profiler(exe,arch,out):
     imports=trial.imports(exe,out)
     names=[n for n in imports if re.fullmatch(r'pgort[\w.-]*\.dll',n,re.I)]
@@ -232,7 +249,7 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
         if old_env is None:os.environ.pop('VCPROFILE_PATH',None)
         else:os.environ['VCPROFILE_PATH']=old_env
 def native(out,arch,name,prior):
-    root=Path(__file__).resolve().parents[1];out=out.resolve();out.mkdir(parents=True)
+    root=Path(__file__).resolve().parents[1];out=init_report_dir(out)
     source=gate(root);project=root/trial.FILE;raw=project.read_bytes()
     assert sha(raw)==source['new_project']
     product_dir=root/arch/'Release';product=product_dir/(name+'.exe')
