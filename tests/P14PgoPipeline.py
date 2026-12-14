@@ -45,7 +45,8 @@ def tracked_objects(folder):
 def commands(folder,out,mode):
     logs=list(folder.rglob('link.command.1.tlog'));assert logs
     text='\n'.join(p.read_bytes().decode('utf-16' if p.read_bytes().startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig') for p in logs)
-    (out/('link-'+mode+'.txt')).write_text(text,encoding='utf-8')
+    text=text.replace('\r\n','\n').replace('\r','\n')
+    (out/('link-'+mode+'.txt')).write_bytes(text.encode('utf-8'))
     assert re.search(r'(?i)(?<!\S)/LTCG(?!\S)',text)
     assert mode in ('reference','instrument','optimized')
     assert ('/GENPROFILE:' in text.upper())==(mode=='instrument')
@@ -75,15 +76,18 @@ def preflight():
                 if g not in modern:
                     assert not any('/GENPROFILE:' in (e.text or '') or '/USEPROFILE:' in (e.text or '') for e in g.iter())
             text='^OBJECT.OBJ\n/LTCG /OUT:product.exe '+flag+'\n'
-            (logs/'link.command.1.tlog').write_text(text,encoding='utf-16')
-            assert commands(logs,dest,mode)==text
-            assert (dest/('link-'+mode+'.txt')).read_text(encoding='utf-8')==text
+            for encoding in ('utf-8','utf-8-sig','utf-16'):
+                for newline in ('\n','\r\n'):
+                    # Explicit bytes emulate both Windows and Linux on every host.
+                    (logs/'link.command.1.tlog').write_bytes(text.replace('\n',newline).encode(encoding))
+                    assert commands(logs,dest,mode)==text,(mode,encoding,repr(newline))
+                    assert (dest/('link-'+mode+'.txt')).read_bytes()==text.encode('utf-8')
         for text,mode in (('/LTCG /USEPROFILE:PGD=a.pgd','instrument'),('/LTCG /GENPROFILE:EXACT','reference'),('/GENPROFILE:EXACT','instrument')):
             (logs/'link.command.1.tlog').write_text(text,encoding='utf-8')
             try:commands(logs,dest,mode)
             except AssertionError:pass
             else:raise AssertionError('wrong linker mode accepted')
-    print('PGO preflight PASS: XML flags, UTF-16 logs, three negative cases, frozen source',flush=True)
+    print('PGO preflight PASS: XML flags, 18 encoding/newline/mode combinations, three negative cases, frozen source',flush=True)
 def install_profiler(exe,arch,out):
     imports=trial.imports(exe,out)
     names=[n for n in imports if re.fullmatch(r'pgort[\w.-]*\.dll',n,re.I)]
