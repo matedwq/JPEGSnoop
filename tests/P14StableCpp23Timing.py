@@ -50,7 +50,7 @@ def main():
     for k in ('reference-exe','candidate-exe','root','report','prior'):
         p.add_argument('--'+k,type=Path,required=True)
     p.add_argument('--arch',choices=('x64',),required=True)
-    p.add_argument('--pair',choices=('AB','BC','AC'),required=True)
+    p.add_argument('--pair',choices=('AB','BC','AC','AD','CD'),required=True)
     a=p.parse_args()
     root=a.root.resolve();root.mkdir(parents=True,exist_ok=False)
     a.report.parent.mkdir(parents=True,exist_ok=True)

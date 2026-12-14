@@ -1,4 +1,4 @@
-"""P1.4b6: fresh same-host A/D and C/D Batch and signature regression."""
+"""P1.4b6a: repair AMD64 dispatch; repeat ARM64 control review, retain previous raw evidence."""
 import argparse,json,platform,subprocess,sys,traceback
 from pathlib import Path
 from collections import Counter
@@ -9,6 +9,9 @@ import P14SignatureCacheStableControl as stable
 import P14StableCpp23Timing as x64timing
 import P14Cpp23Timing as armtiming
 from P13UrlCleanupArmTiming import replay
+import P13UrlCleanupArmTiming as replay_module
+import P12HistoricalTimingControl as timing_oracle
+TARGET='repair0-w16-24-input'
 from P12HistoricalBaseline import compare_rows
 from P13NetworkPEDiagnosis import save,sha
 stable.iso=iso
@@ -93,9 +96,9 @@ def native(a):
                 sig[kind]=q['status']
                 if q['status']!='PASS':errors.append(pair+' signature '+kind+' '+q['status'])
         finally:set_mask(original_mask)
-        script='P14StableCpp23Timing.py' if arch=='x64' else 'P14Cpp23Timing.py'
+        script='P14StableCpp23Timing.py' if arch=='x64' else 'P14Cpp23CacheArmRepeat.py'
         args=common+['--root',out/('batch-'+pair),'--report',folder/'timing-control.json','--prior',prior]
-        if arch=='x64':args+=['--pair',pair]
+        args+=['--pair',pair]
         run_test(script,args)
         result['pairs'][pair]={'signature':sig,'batch':load(folder/'timing-control.json')['status'] if (folder/'timing-control.json').exists() else 'MISSING'}
         result['errors']=errors
@@ -121,6 +124,58 @@ def historical(f,prior,builds,pair):
             if field in target:assert v[field]==target[field],(k,field)
     for alias,label in zip(('1.8.6.6','1.8.6.8'),pair):
         assert h['harnesses'][alias]['sha256']==p['harnesses'][alias]==builds[label]['sha256']
+def expected_sources(cur,label):
+    root=cur if label=='D' else cur/'_integration_base'
+    raw=trial.git(root,'show','HEAD:'+compact.cache.SOURCE)
+    assert sha(raw)==SOURCES['new' if label=='D' else 'old']
+    return {sha(raw),sha(raw.replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))}
+def replay_repeat(t,arch,reviews):
+    assert arch=='ARM64'
+    original=replay_module.CASES
+    cases=tuple(c for c in original if c[0]==TARGET)
+    assert len(cases)==1
+    try:
+        replay_module.CASES=cases
+        return replay(t,arch,lambda r,w:16,576,reviews)
+    finally:replay_module.CASES=original
+def retained(root,cur,source):
+    summary={'batch':0,'signature':0,'architectures':{}}
+    for arch in ('x64','ARM64'):
+        f=root/('b6-'+arch);prior=root/('prior-'+arch)
+        q=load(f/'full.json');builds=q['builds'];assert q['source']==source and q['architecture']==arch and q['status']=='REVIEW'
+        assert set(builds)==set('ACD')
+        compact.same(builds['C']['compiler'],builds['D']['compiler'],'Release')
+        assert builds['C']['project_sha256']==builds['D']['project_sha256']
+        for label in 'ACD':
+            assert builds[label]['source_sha256'] in expected_sources(cur,label)
+            assert builds[label]['toolset']['PlatformToolset']==('v143' if arch=='x64' and label=='A' else 'v145')
+            assert builds[label]['compiler']['mode']==('20' if label=='A' else '23')
+        truth=schedule(arch).checked_prior(prior,arch)
+        lane={};summary['architectures'][arch]=lane
+        for pair in PAIRS:
+            folder=f/pair;historical(folder,prior,builds,pair)
+            sig={}
+            for kind in ('single','grouped'):
+                s=load(folder/'signature'/kind/'timing.json')
+                s=stable.sized(lambda:iso.replay_report(s,'external',pair),kind)
+                assert s['status']=='PASS' and list(s['harnesses'].values())==[builds[label]['sha256'] for label in pair]
+                summary['signature']+=s['invocations'];sig[kind]=s['candidate_over_reference']
+            lane[pair]={'signature':sig}
+            if arch=='x64':
+                assert q['pairs'][pair]['batch']=='MISSING' and not (folder/'timing-control.json').exists()
+                lane[pair]['batch']='MISSING'
+            else:
+                t=load(folder/'timing-control.json')
+                assert t['prior_report_sha256']==sha((prior/'timing-control.json').read_bytes())
+                assert list(t['harnesses'].values())==[builds[label]['sha256'] for label in pair]
+                v=replay(t,arch,lambda r,w:armtiming.subruns(arch,r,w),1584,{TARGET})
+                for k in truth['cases']:
+                    for field in ('inputs','files'):assert v['cases'][k][field]==truth['cases'][k][field]
+                summary['batch']+=v['invocations']
+                lane[pair]['batch']='REVIEW_CONTROL_BIAS'
+                lane[pair]['review']={k:v['cases'][TARGET][k] for k in ('candidate_over_reference','median_block_ratio','same_binary_median_spread')}
+    assert summary['batch']==3168 and summary['signature']==2704
+    return summary
 def cross(root,out):
     out.parent.mkdir(parents=True,exist_ok=True)
     cur=Path(__file__).resolve().parents[1]
@@ -128,6 +183,7 @@ def cross(root,out):
     pinned=load(root/'compact-cross'/'comparison.json')
     assert pinned['status']=='PASS' and pinned['source']==source and not pinned['errors']
     result={'status':'REVIEW','source':source,'architectures':{},'errors':[],'fresh_batch':0,'fresh_signature':0}
+    result['retained']=retained(root,cur,source)
     for arch in ('x64','ARM64'):
         try:
             f=root/arch;q=load(f/'full.json');prior=root/('prior-'+arch);oracle=schedule(arch)
@@ -139,7 +195,7 @@ def cross(root,out):
             compact.same(builds['C']['compiler'],builds['D']['compiler'],'Release')
             assert builds['C']['project_sha256']==builds['D']['project_sha256']
             for label in 'ACD':
-                assert builds[label]['source_sha256']==sha((cur/compact.cache.SOURCE).read_bytes()) if label=='D' else builds[label]['source_sha256'] in (SOURCES['old'],sha((cur/'_integration_base'/compact.cache.SOURCE).read_bytes()))
+                assert builds[label]['source_sha256'] in expected_sources(cur,label)
                 assert builds[label]['toolset']['PlatformToolset']==('v143' if arch=='x64' and label=='A' else 'v145')
                 assert builds[label]['compiler']['mode']==('20' if label=='A' else '23')
             lane={};result['architectures'][arch]=lane
@@ -150,10 +206,10 @@ def cross(root,out):
                     t=load(folder/'timing-control.json')
                     assert t['prior_report_sha256']==sha((prior/'timing-control.json').read_bytes())
                     assert list(t['harnesses'].values())==[builds[label]['sha256'] for label in pair]
-                    assert t['comparison']==(pair if arch=='x64' else 'C++20 versus C++23')
+                    assert t['comparison']==pair
                     reviews={k for k,v in t['cases'].items() if v['status']!='PASS'}
-                    v=replay(t,arch,lambda r,w:oracle.subruns(arch,r,w),oracle.INVOCATIONS[arch],reviews)
-                    for k in truth['cases']:
+                    v=replay(t,arch,lambda r,w:oracle.subruns(arch,r,w),oracle.INVOCATIONS[arch],reviews) if arch=='x64' else replay_repeat(t,arch,reviews)
+                    for k in v['cases']:
                         for field in ('inputs','files'):assert v['cases'][k][field]==truth['cases'][k][field]
                     result['fresh_batch']+=v['invocations']
                     sig={}
@@ -172,7 +228,7 @@ def cross(root,out):
                 except Exception:result['errors'].append(arch+' '+pair+' '+traceback.format_exc())
             assert q['status']=='PASS' and not q['errors']
         except Exception:result['errors'].append(arch+' '+traceback.format_exc())
-    if result['fresh_batch']!=8496 or result['fresh_signature']!=2704:result['errors'].append('fresh counts incomplete')
+    if result['fresh_batch']!=6480 or result['fresh_signature']!=2704:result['errors'].append('fresh counts incomplete')
     result['status']='PASS' if not result['errors'] else 'REVIEW'
     save(out,result);print('Cache full regression cross '+json.dumps(result),flush=True)
     assert result['status']=='PASS'

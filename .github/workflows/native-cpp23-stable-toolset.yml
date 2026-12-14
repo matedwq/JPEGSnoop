@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4b6 full C++23 cache regression
+name: 1.8.6.9 P1.4b6a cache regression requalification
 on:
   push:
-    branches: ['P1.4b6_Full_Cpp23_Cache_Regression']
+    branches: ['P1.4b6a_Full_Cache_Regression_Requalification']
   workflow_dispatch:
 permissions:
   contents: read
@@ -96,7 +96,7 @@ jobs:
           if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14Cpp23CacheFullRegression.py
+          python -W error -m py_compile tests/P14Cpp23CacheFullRegression.py tests/P14StableCpp23Timing.py tests/P14Cpp23CacheArmRepeat.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid integration script' }
           New-Item -ItemType Directory -Force _trial_report | Out-Null
       - name: Restore and verify identical WebP libraries
@@ -138,7 +138,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b6-full-${{ matrix.arch }}
+          name: p14b6a-requal-${{ matrix.arch }}
           path: |
             _trial_report/full.json
             _trial_report/v143-components.json
@@ -175,11 +175,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14b6-full-x64
+          name: p14b6a-requal-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14b6-full-ARM64
+          name: p14b6a-requal-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -211,18 +211,37 @@ jobs:
           github-token: ${{ github.token }}
           name: p14b5b-compact-cross
           path: _compact_cross
-      - name: Locate pinned integration report
+      - name: Locate pinned integration report by schema
         shell: bash
         run: |
-          p=$(find _compact_cross -name comparison.json -type f)
-          test "$(printf '%s\n' "$p" | wc -l)" -eq 1
-          test -f "$p"
-          mkdir -p _cross/compact-cross
-          cp "$p" _cross/compact-cross/comparison.json
+          python - <<'PY'
+          import json, pathlib, shutil
+          found=[]
+          for p in pathlib.Path('_compact_cross').rglob('comparison.json'):
+              j=json.loads(p.read_text(encoding='utf-8-sig'))
+              if j.get('status')=='PASS' and j.get('source',{}).get('new_sha256')=='35e00be248da1458a5f411812f629f95c582e79ac511372e206a9a6085cff2f2' and not j.get('errors'):
+                  found.append(p)
+          assert len(found)==1,found
+          dest=pathlib.Path('_cross/compact-cross/comparison.json')
+          dest.parent.mkdir(parents=True,exist_ok=True)
+          shutil.copyfile(found[0],dest)
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49142946910
+          github-token: ${{ github.token }}
+          name: p14b6-full-x64
+          path: _cross/b6-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49142946910
+          github-token: ${{ github.token }}
+          name: p14b6-full-ARM64
+          path: _cross/b6-ARM64
       - run: python tests/P14Cpp23CacheFullRegression.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b6-full-cross
+          name: p14b6a-requal-cross
           path: _cross_report/
           if-no-files-found: warn
