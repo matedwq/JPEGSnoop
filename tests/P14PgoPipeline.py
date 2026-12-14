@@ -164,6 +164,7 @@ def preflight():
         except AssertionError:pass
         else:raise AssertionError('Stale result accepted')
         assert stale.read_bytes()==b'{}'
+        observer_preflight(folder/'observer-test')
         pgd=folder/'profile data.pgd'
         ref='^A.OBJ|B.RES\n/LTCG /OUT:product.exe A.OBJ\nB.RES\n'
         inst=ref.replace(' A.OBJ\n',' /GENPROFILE:EXACT,PGD="'+str(pgd)+'" A.OBJ\n')
@@ -201,7 +202,7 @@ def preflight():
             try:commands(logs,dest,mode)
             except AssertionError:pass
             else:raise AssertionError('wrong linker mode accepted')
-    print('PGO preflight PASS: XML flags, 18 encoding/newline/mode combinations, three negative flag cases, report-directory identity checks, frozen source',flush=True)
+    print('PGO preflight PASS: XML flags, 18 encoding/newline/mode combinations, three negative flag cases, report-directory identity checks, nonintrusive observer, frozen source',flush=True)
 def install_profiler(exe,arch,out):
     imports=trial.imports(exe,out)
     names=[n for n in imports if re.fullmatch(r'pgort[\w.-]*\.dll',n,re.I)]
@@ -216,6 +217,43 @@ def install_profiler(exe,arch,out):
         assert not dest.exists()
         shutil.copyfile(candidates[0],dest);copied.append(dest)
     return copied
+def live_inventory(root):
+    """Directory-entry names only: never open, hash or stat a live output."""
+    files=[];temporary=[];errors=[]
+    def onerror(exc):errors.append(str(exc))
+    for folder,dirs,names in os.walk(root,onerror=onerror,followlinks=False):
+        for name in names:
+            rel=(Path(folder)/name).relative_to(root).as_posix()
+            (temporary if name.lower().startswith('.jpegsnoop.writing.') else files).append(rel)
+    return {'files':sorted(files),'temporary':sorted(temporary),'errors':errors}
+def observer_preflight(folder):
+    from unittest.mock import patch as mock_patch
+    folder.mkdir()
+    committed=folder/'finished.jpg';committed.write_bytes(b'finished')
+    pending=folder/'.jpegsnoop.writing.1.1.0';pending.write_bytes(b'pending')
+    expected={'files':['finished.jpg'],'temporary':['.jpegsnoop.writing.1.1.0'],'errors':[]}
+    with mock_patch.object(Path,'open',side_effect=AssertionError('live file opened')), mock_patch.object(Path,'read_bytes',side_effect=AssertionError('live file read')), mock_patch.object(Path,'stat',side_effect=AssertionError('live file stat')):
+        assert live_inventory(folder)==expected
+    if os.name=='nt':
+        # Real Win32 exclusive-open regression for the previous sharing error.
+        import ctypes as C
+        from ctypes import wintypes as W
+        k=C.WinDLL('kernel32',use_last_error=True)
+        create=k.CreateFileW
+        create.argtypes=[W.LPCWSTR,W.DWORD,W.DWORD,C.c_void_p,W.DWORD,W.DWORD,W.HANDLE]
+        create.restype=W.HANDLE
+        close=k.CloseHandle;close.argtypes=[W.HANDLE];close.restype=W.BOOL
+        handle=create(str(pending),0x40000000,0,None,3,0x80,None)
+        assert handle not in (None,C.c_void_p(-1).value),C.get_last_error()
+        try:
+            try:pending.read_bytes()
+            except PermissionError:pass
+            else:raise AssertionError('exclusive file unexpectedly readable')
+            assert live_inventory(folder)==expected
+        finally:assert close(handle)
+    pending.unlink()
+    assert live_inventory(folder)=={'files':['finished.jpg'],'temporary':[],'errors':[]}
+    assert input_manifest(folder)=={'finished.jpg':fileinfo(committed)}
 def batch_observer(gui,proc,work,out,original_wait):
     """Record real progress without modifying or injecting code into the child."""
     import ctypes as C
@@ -238,12 +276,15 @@ def batch_observer(gui,proc,work,out,original_wait):
             batchroot=roots[0]
             windows=[{'title':gui.txt(gui.title,h),'class':gui.txt(gui.klass,h),'enabled':bool(gui.enabled(h))}
                      for h in gui.owned(proc.pid) if gui.visible(h)]
+            reports=live_inventory(batchroot/'logs');exports=live_inventory(batchroot/'recovered')
             row={'elapsed_seconds':round(time.monotonic()-start,3),'cpu_seconds':cpu(),
                  'process_exit':proc.poll(),'windows':windows,
-                 'reports':input_manifest(batchroot/'logs'),'exports':input_manifest(batchroot/'recovered')}
+                 'reports':reports['files'],'exports':exports['files'],
+                 'temporary_reports':reports['temporary'],'temporary_exports':exports['temporary'],
+                 'enumeration_errors':reports['errors']+exports['errors']}
             rows.append(row)
-            save(out/'batch-observation.json',{'status':status,'original_limit_seconds':seconds,'diagnostic_limit_seconds':deadline,'samples':rows})
-            print('PGO Batch observation '+json.dumps({k:v for k,v in row.items() if k not in ('reports','exports')}|{'reports':len(row['reports']),'exports':len(row['exports'])}),flush=True)
+            save(out/'batch-observation.json',{'status':status,'original_limit_seconds':seconds,'diagnostic_limit_seconds':deadline,'sampling':'directory-names-only','samples':rows})
+            print('PGO Batch observation '+json.dumps({k:v for k,v in row.items() if k not in ('reports','exports','temporary_reports','temporary_exports')}|{'reports':len(row['reports']),'exports':len(row['exports']),'temporary_reports':len(row['temporary_reports']),'temporary_exports':len(row['temporary_exports'])}),flush=True)
         try:
             while time.monotonic()-start<deadline:
                 value=predicate()
@@ -258,7 +299,12 @@ def batch_observer(gui,proc,work,out,original_wait):
             if status=='RUNNING':status='FAIL'
             raise
         finally:
-            if status!='PASS':sample()
+            if status!='PASS':
+                try:sample()
+                except Exception as exc:
+                    # Preserve the original diagnostic failure, not a secondary
+                    # failure to enumerate a process that may already have exited.
+                    print('PGO final observation unavailable: '+repr(exc),flush=True)
     return observe
 def product_work(exe,root,out,workers,count):
     import winreg
@@ -292,6 +338,15 @@ def product_work(exe,root,out,workers,count):
         assert gui.post(h,0x10,0,0);proc.wait(timeout=60);assert proc.returncode==0
         key='real_batch' if count==2 else ('stress' if count==128 else 'parallel')+'_batch_'+str(workers)
         q=report[key];assert q['status']=='PASS' and q['inputs']==q['inputs_after']
+        # Only after normal exit: independently hash the completed output tree.
+        batchroot=work/q['root']
+        obs=load(out/'batch-observation.json')
+        obs['final_exports']=input_manifest(batchroot/'recovered')
+        obs['final_reports']=input_manifest(batchroot/'logs')
+        obs['final_process_exit']=proc.returncode
+        assert obs['final_exports']==q['exports'] and obs['final_reports']==q['logs']
+        assert not any(Path(n).name.lower().startswith('.jpegsnoop.writing.') for n in list(obs['final_exports'])+list(obs['final_reports']))
+        save(out/'batch-observation.json',obs)
         return {k:q[k] for k in ('status','inputs','inputs_after','exports','worker_line')}
     finally:
         if proc is not None and proc.poll() is None:proc.kill();proc.wait(timeout=10)
@@ -563,8 +618,15 @@ def cross(root,out):
                                     ('optimized-check/w1-n2',4),('optimized-check/w1-n8',16)):
                     obs=load(f/'product'/path/'batch-observation.json')
                     assert obs['status']=='PASS' and obs['diagnostic_limit_seconds']==600
-                    assert obs['samples'] and len(obs['samples'][-1]['exports'])==expect
-                    assert obs['samples'][-1]['process_exit'] is None
+                    assert obs['sampling']=='directory-names-only' and obs['samples']
+                    assert obs['samples'][-1]['process_exit'] is None and obs['final_process_exit']==0
+                    assert len(obs['final_exports'])==expect and len(obs['final_reports'])==expect//2
+                    phase,name=path.split('/')
+                    target=p['training'][name] if phase=='training' else p['holdout'][name]
+                    assert obs['final_exports']==target['exports']
+                    assert set(obs['samples'][-1]['exports'])==set(obs['final_exports'])
+                    assert not obs['samples'][-1]['temporary_exports'] and not obs['samples'][-1]['temporary_reports']
+                    assert not obs['samples'][-1]['enumeration_errors']
             corp=q['corpora']
             assert corp['seeds']==[TRAIN_SEED,HOLD_SEED]
             assert corp['train']==input_manifest(f/'train-input') and len(corp['train'])==36

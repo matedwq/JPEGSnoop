@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c3b1 AMD64 PGO training diagnostics
+name: 1.8.6.9 P1.4c3b2 nonintrusive PGO observer
 on:
   push:
-    branches: ['P1.4c3b1_AMD64_PGO_Training_Diagnostics']
+    branches: ['P1.4c3b2_Nonintrusive_PGO_Observer']
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3b1-pgo-${{ matrix.arch }}
+          name: p14c3b2-pgo-${{ matrix.arch }}
           path: |
             _pgo_report/preflight.log
             _pgo_report/pgo.json
@@ -103,7 +103,7 @@ jobs:
       - run: python tests/P14PgoPipeline.py --preflight
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3b1-pgo-x64
+          name: p14c3b2-pgo-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
@@ -145,6 +145,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3b1-pgo-cross
+          name: p14c3b2-pgo-cross
           path: _cross_report/
           if-no-files-found: warn
