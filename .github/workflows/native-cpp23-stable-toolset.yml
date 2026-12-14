@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c1da actual resource build timing
+name: 1.8.6.9 P1.4c2 isolated LTCG trial
 on:
   push:
-    branches: ['P1.4c1da_Actual_Resource_Build_Timing']
+    branches: ['P1.4c2_LTCG_Isolated_Trial']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,22 +13,21 @@ jobs:
       matrix:
         include:
           - os: windows-2025-vs2026
-            lane: x64-x64
-            host: x64
-            target: x64
+            arch: x64
+            python_arch: x64
             msvc: amd64
+            name: JPEGsnoop-1.8.6.8
+            prior_run: 49087432374
+            prior_name: p14b2a-cpp23-x64
           - os: windows-11-arm
-            lane: ARM64-ARM64
-            host: arm64
-            target: ARM64
+            arch: ARM64
+            python_arch: arm64
             msvc: arm64
-          - os: windows-2025-vs2026
-            lane: x64-ARM64
-            host: x64
-            target: ARM64
-            msvc: amd64_arm64
+            name: JPEGsnoop-1.8.6.8-ARM64
+            prior_run: 49004137911
+            prior_name: p14a6-trial-ARM64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,42 +36,50 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-          architecture: ${{ matrix.host }}
+          architecture: ${{ matrix.python_arch }}
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.msvc }}
-      - name: Qualify committed resource project
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ matrix.prior_run }}
+          github-token: ${{ github.token }}
+          name: ${{ matrix.prior_name }}
+          path: _prior
+      - name: Qualify isolated /GL /LTCG
         shell: pwsh
         run: |
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14NativeResourceActualTiming.py
-          if ($LASTEXITCODE -ne 0) { throw 'Invalid adoption script' }
-          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.target }}
+          python -W error -m py_compile tests/P14LtcgTrial.py
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid LTCG trial script' }
+          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          python tests/P14NativeResourceActualTiming.py --out _actual_report --lane ${{ matrix.lane }}
-          if ($LASTEXITCODE -ne 0) { throw 'Adoption qualification failed' }
+          python tests/P14LtcgTrial.py --out _ltcg_report --arch ${{ matrix.arch }} --name ${{ matrix.name }} --prior _prior
+          if ($LASTEXITCODE -ne 0) { throw 'LTCG trial incomplete' }
           git diff --exit-code -- JPEGsnoop.vcxproj source
           if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c1da-actual-${{ matrix.lane }}
+          name: p14c2-ltcg-${{ matrix.arch }}
           path: |
-            _actual_report/timing.json
-            _actual_report/*.log
-            _actual_report/**/assets/
-            _actual_report/**/build.log
-            _actual_report/**/commands.json
-            _actual_report/**/*.tlog
-            _actual_report/**/pe.json
-            _actual_report/**/imports.txt
+            _ltcg_report/ltcg.json
+            _ltcg_report/regression/
+            _ltcg_report/**/build.log
+            _ltcg_report/**/harness-build.log
+            _ltcg_report/**/commands.json
+            _ltcg_report/**/*.tlog
+            _ltcg_report/**/link-commands.txt
+            _ltcg_report/**/pe.json
+            _ltcg_report/**/imports.txt
+            _ltcg_report/**/variants.bin
           if-no-files-found: warn
   cross_arch:
     needs: native
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,50 +91,34 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14c1da-actual-x64-x64
-          path: _cross/x64-x64
+          name: p14c2-ltcg-x64
+          path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14c1da-actual-ARM64-ARM64
-          path: _cross/ARM64-ARM64
+          name: p14c2-ltcg-ARM64
+          path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
-          name: p14c1da-actual-x64-ARM64
-          path: _cross/x64-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49227531182
+          run-id: 49087432374
           github-token: ${{ github.token }}
-          name: p14c1d-adoption-x64-x64
-          path: _cross/retained/x64-x64
+          name: p14b2a-cpp23-x64
+          path: _cross/prior-x64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49227531182
+          run-id: 49004137911
           github-token: ${{ github.token }}
-          name: p14c1d-adoption-ARM64-ARM64
-          path: _cross/retained/ARM64-ARM64
+          name: p14a6-trial-ARM64
+          path: _cross/prior-ARM64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49227531182
+          run-id: 49229632248
           github-token: ${{ github.token }}
-          name: p14c1d-adoption-x64-ARM64
-          path: _cross/retained/x64-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49227531182
-          github-token: ${{ github.token }}
-          name: p14c1d-adoption-cross
-          path: _cross/adoption-cross
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49223167645
-          github-token: ${{ github.token }}
-          name: p14c1ca-repeat-cross
-          path: _cross/retained/prior
-      - run: python tests/P14NativeResourceActualTiming.py --cross _cross _cross_report/comparison.json
+          name: p14c1da-actual-cross
+          path: _cross/resource-cross
+      - run: python tests/P14LtcgTrial.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c1da-actual-cross
+          name: p14c2-ltcg-cross
           path: _cross_report/
           if-no-files-found: warn
