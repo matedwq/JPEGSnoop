@@ -222,12 +222,20 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
         checkpoint('TRAINED',pgc=pgc_manifest)
         run(['pgomgr','/merge',*map(str,pgcs),str(pgd)],root,out/'merge.log')
         merged=fileinfo(pgd);assert merged!=initial
-        run(['pgomgr','/detail',str(pgd)],root,out/'profile-detail.log')
+        shutil.copyfile(pgd,out/'merged.pgd.evidence')
+        assert fileinfo(out/'merged.pgd.evidence')==merged
         checkpoint('MERGED',merged_pgd=merged)
+        run(['pgomgr','/summary','/detail',str(pgd)],root,out/'profile-detail.log')
+        assert (out/'profile-detail.log').stat().st_size>0
+        assert fileinfo(pgd)==merged
+        checkpoint('SUMMARY_PASS',summary=fileinfo(out/'profile-detail.log'))
         # Avoid automatic second merge of PGCs by retaining a copy under
         # a non-profile extension after the explicit merge.
         evidence=out/'merged-pgc';evidence.mkdir()
-        for i,p in enumerate(pgcs):shutil.move(str(p),str(evidence/f'{i:03}.pgc.evidence'))
+        for i,p in enumerate(pgcs):
+            retained=evidence/f'{i:03}.pgc.evidence'
+            shutil.move(str(p),str(retained))
+            assert fileinfo(retained)==pgc_manifest[str(p)]
         project.write_bytes(patch(raw,'optimized',pgd))
         exe.unlink()
         run(cmd+['/t:Link'],root,out/'optimized-link.log')
@@ -311,6 +319,11 @@ def cross(root,out):
             for kind in ('product','harness'):
                 z=q[kind];assert z==load(f/kind/'pipeline.json')
                 assert z['initial_pgd']!=z['merged_pgd'] and z['pgc'] and z['objects']>0 and z['objects_unchanged'] and z['compiler_unchanged']
+                assert z['stage']=='PASS' and fileinfo(f/kind/'merged.pgd.evidence')==z['merged_pgd']
+                assert fileinfo(f/kind/'profile-detail.log')==z['summary'] and z['summary']['bytes']>0
+                retained=sorted((f/kind/'merged-pgc').glob('*.pgc.evidence'))
+                assert len(retained)==len(z['pgc'])
+                assert sorted((fileinfo(p)['sha256'],fileinfo(p)['bytes']) for p in retained)==sorted((v['sha256'],v['bytes']) for v in z['pgc'].values())
                 a,b=z['reference'],z['optimized']
                 assert a['pe']['machine']==b['pe']['machine']==MACHINE[arch]
                 assert a['pe']['resources']==b['pe']['resources'] and len(a['pe']['resources'])==129
