@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c3a6 PGO isolated summary
+name: 1.8.6.9 P1.4c3a7 PGO direct relink
 on:
   push:
-    branches: ['P1.4c3a6_PGO_Isolated_Summary']
+    branches: ['P1.4c3a7_PGO_Direct_Relink']
   workflow_dispatch:
 permissions:
   contents: read
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3a6-pgo-${{ matrix.arch }}
+          name: p14c3a7-pgo-${{ matrix.arch }}
           path: |
             _pgo_report/preflight.log
             _pgo_report/pgo.json
@@ -73,6 +73,10 @@ jobs:
             _pgo_report/**/pipeline-progress.json
             _pgo_report/**/*.log
             _pgo_report/**/link-*.txt
+            _pgo_report/**/optimized.rsp
+            _pgo_report/**/relink-invocation.json
+            _pgo_report/**/objects-before.json
+            _pgo_report/**/objects-after.json
             _pgo_report/**/commands.json
             _pgo_report/**/imports.txt
             _pgo_report/**/gui-evidence.json
@@ -99,11 +103,11 @@ jobs:
       - run: python tests/P14PgoPipeline.py --preflight
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3a6-pgo-x64
+          name: p14c3a7-pgo-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3a6-pgo-ARM64
+          name: p14c3a7-pgo-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -127,6 +131,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3a6-pgo-cross
+          name: p14c3a7-pgo-cross
           path: _cross_report/
           if-no-files-found: warn

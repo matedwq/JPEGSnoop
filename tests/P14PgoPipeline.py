@@ -52,6 +52,88 @@ def commands(folder,out,mode):
     assert ('/GENPROFILE:' in text.upper())==(mode=='instrument')
     assert ('/USEPROFILE:' in text.upper())==(mode=='optimized')
     return text
+def relink_command(reference,instrument):
+    # Tlog root header is a dependency inventory, not linker arguments.
+    # Preserve every subsequent argument line and its ordering verbatim.
+    rows=instrument.splitlines()
+    assert rows and rows[0].startswith('^') and len(rows)>1
+    assert sum(x.startswith('^') for x in rows)==1
+    assert '/USEPROFILE:' not in instrument.upper()
+    pat=r'(?i)(?<!\S)/GENPROFILE:EXACT,PGD="([^"\r\n]+)"(?= )'
+    matches=list(re.finditer(pat,instrument))
+    assert len(matches)==1 and instrument.upper().count('/GENPROFILE:')==1
+    m=matches[0]
+    assert instrument[:m.start()]+instrument[m.end()+1:]==reference,'Reference/instrument link command differs beyond PGO'
+    optimized=instrument[:m.start()]+'/USEPROFILE:PGD="'+m.group(1)+'"'+instrument[m.end():]
+    response=optimized.split('\n',1)[1]
+    assert '/GENPROFILE:' not in response.upper() and response.upper().count('/USEPROFILE:')==1
+    assert re.search(r'(?i)(?<!\S)/LTCG(?!\S)',response)
+    return m.group(1),optimized,response
+def profile_usage(log):
+    m=re.search(r'(?i)(\d+)\s+of\s+(\d+)\s+functions\s+\([\d.]+%\)\s+were optimized using profile data',log)
+    assert m,('Missing affirmative profile-use report',log[-5000:])
+    used,total=map(int,m.groups())
+    assert 0<used<=total
+    return {'used':used,'total':total}
+def windows_args(command):
+    import ctypes
+    from ctypes import wintypes
+    count=ctypes.c_int()
+    parse=ctypes.windll.shell32.CommandLineToArgvW
+    parse.argtypes=[wintypes.LPCWSTR,ctypes.POINTER(ctypes.c_int)]
+    parse.restype=ctypes.POINTER(ctypes.c_wchar_p)
+    p=parse('link.exe '+command.replace('\n',' '),ctypes.byref(count))
+    assert p
+    try:return [p[i] for i in range(1,count.value)]
+    finally:
+        free=ctypes.windll.kernel32.LocalFree
+        free.argtypes=[ctypes.c_void_p];free.restype=ctypes.c_void_p
+        free(ctypes.cast(p,ctypes.c_void_p))
+def direct_relink(root,project,exe,obj,out,arch,pgd,objects,merged):
+    reference=(out/'link-reference.txt').read_text(encoding='utf-8')
+    instrument=(out/'link-instrument.txt').read_text(encoding='utf-8')
+    name,optimized,response=relink_command(reference,instrument)
+    assert Path(name).samefile(pgd)
+    args=windows_args(response)
+    output=[a[5:] for a in args if a.upper().startswith('/OUT:')]
+    assert len(output)==1 and Path(output[0]).samefile(exe)
+    assert [a.upper() for a in args if a.upper().startswith('/MACHINE:')]==['/MACHINE:'+arch.upper()]
+    deps=[Path(a) for a in instrument.splitlines()[0][1:].split('|')]
+    assert deps and all(p.is_absolute() and p.is_file() for p in deps)
+    inputs=[a for a in args if not a.startswith('/') and a.lower().endswith(('.obj','.res'))]
+    manifests=[a.split(':',1)[1] for a in args if a.lower().startswith('/manifestinput:')]
+    assert len(inputs)==len(deps) and manifests
+    # Validate the working directory against every recorded object/resource.
+    # Harness project may have absolute or relative paths.
+    expected={os.path.normcase(str(p.resolve(strict=True))) for p in deps}
+    candidates=[]
+    for cwd in dict.fromkeys((project.parent,root)):
+        paths=[cwd/Path(a) for a in inputs]
+        mp=[cwd/Path(a) for a in manifests]
+        if all(p.is_file() for p in paths+mp) and {os.path.normcase(str(p.resolve(strict=True))) for p in paths}==expected:
+            candidates.append((cwd,mp))
+    assert candidates,('No valid linker working directory',str(project),inputs,manifests)
+    if len(candidates)>1:
+        assert all(a.samefile(b) for a,b in zip(candidates[0][1],candidates[1][1]))
+    cwd=candidates[0][0]
+    link=Path(shutil.which('link.exe') or '').resolve(strict=True)
+    assert link.is_file() and link.is_relative_to(Path(os.environ['VCToolsInstallDir']).resolve(strict=True)),str(link)
+    rsp=out/'optimized.rsp'
+    rsp.write_bytes(response.encode('utf-16'))
+    (out/'link-optimized.txt').write_bytes(optimized.encode('utf-8'))
+    save(out/'relink-invocation.json',{'linker':str(link),'linker_machine':machine(link),'linker_file':fileinfo(link),'cwd':str(cwd),'response':fileinfo(rsp),'profile':merged,'input_count':len(deps),'output':str(exe)})
+    assert tracked_objects(obj)==objects and fileinfo(pgd)==merged
+    save(out/'objects-before.json',objects)
+    exe.unlink()
+    try:run([str(link),'@'+str(rsp)],cwd,out/'optimized-link.log')
+    finally:
+        after=tracked_objects(obj)
+        save(out/'objects-after.json',after)
+        changed=sorted(k for k in set(objects)|set(after) if objects.get(k)!=after.get(k))
+        print('PGO direct relink result '+json.dumps({'image':exe.name,'exe_exists':exe.is_file(),'changed_objects':changed}),flush=True)
+    assert exe.is_file() and after==objects
+    log=(out/'optimized-link.log').read_text(encoding='utf-8',errors='replace')
+    return profile_usage(log)
 def init_report_dir(out):
     out.mkdir(parents=True,exist_ok=True)
     out=out.resolve(strict=True)
@@ -83,6 +165,16 @@ def preflight():
         else:raise AssertionError('Stale result accepted')
         assert stale.read_bytes()==b'{}'
         pgd=folder/'profile data.pgd'
+        ref='^A.OBJ|B.RES\n/LTCG /OUT:product.exe A.OBJ\nB.RES\n'
+        inst=ref.replace(' A.OBJ\n',' /GENPROFILE:EXACT,PGD="'+str(pgd)+'" A.OBJ\n')
+        n,opt,rsp=relink_command(ref,inst)
+        assert n==str(pgd) and opt==inst.replace('/GENPROFILE:EXACT,PGD=','/USEPROFILE:PGD=')
+        assert rsp==opt.split('\n',1)[1] and 'B.RES\n' in rsp
+        assert profile_usage('294 of 294 functions (100.0%) were optimized using profile data')=={'used':294,'total':294}
+        for a,b in ((ref,inst.replace('/LTCG','/DEBUG /LTCG')),(ref,ref),(ref,inst.replace(' A.OBJ\n',' C.OBJ\n'))):
+            try:relink_command(a,b)
+            except AssertionError:pass
+            else:raise AssertionError('Bad relink command accepted')
         for mode,flag in (('reference',''),('instrument','/GENPROFILE:EXACT,PGD="'+str(pgd)+'"'),('optimized','/USEPROFILE:PGD="'+str(pgd)+'"')):
             expected=raw if mode=='reference' else patch(raw,mode,pgd)
             xml=ET.fromstring(expected)
@@ -255,11 +347,10 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
                    summary_modified_copy=summary_after!=merged,link_pgd_before=merged)
         project.write_bytes(patch(raw,'optimized',pgd))
         assert fileinfo(pgd)==merged
-        exe.unlink()
-        run(cmd+['/t:Link'],root,out/'optimized-link.log')
-        assert exe.is_file() and tracked_objects(obj)==objects
-        commands(obj,out,'optimized')
-        checkpoint('OPTIMIZED_LINK')
+        usage=direct_relink(root,project,exe,obj,out,arch,pgd,objects,merged)
+        final_compiler=trial.capture(obj,'candidate','Release',out/'optimized-compiler')
+        compact.same(ci,final_compiler,'Release')
+        checkpoint('OPTIMIZED_LINK',profile_usage=usage)
         log=(out/'optimized-link.log').read_text(encoding='utf-8',errors='replace')
         assert not re.search(r'(?i)LNK(?:1268|1257|1269|1270|1271|1272|1273|1274|1275)|profile.*(?:ignored|not found|mismatch|out of date|invalid)',log),log[-8000:]
         opt=out/'optimized';opt.mkdir();new=opt/exe.name;shutil.copyfile(exe,new)
@@ -343,6 +434,15 @@ def cross(root,out):
                 assert fileinfo(f/kind/'summary-copy'/z['profile_name'])==z['summary_pgd_after']
                 assert z['summary_pgd_after']['bytes']>0
                 assert z['summary_modified_copy']==(z['summary_pgd_after']!=z['merged_pgd'])
+                k=f/kind
+                n,opt,rsp=relink_command((k/'link-reference.txt').read_text(encoding='utf-8'),(k/'link-instrument.txt').read_text(encoding='utf-8'))
+                assert (k/'link-optimized.txt').read_text(encoding='utf-8')==opt
+                assert (k/'optimized.rsp').read_bytes().decode('utf-16')==rsp
+                inv=load(k/'relink-invocation.json')
+                assert inv['response']==fileinfo(k/'optimized.rsp') and inv['profile']==z['merged_pgd']
+                assert load(k/'objects-before.json')==load(k/'objects-after.json') and len(load(k/'objects-before.json'))==z['objects']
+                assert z['profile_usage']==profile_usage((k/'optimized-link.log').read_text(encoding='utf-8',errors='replace'))
+                compact.same(load(k/'instrument-compiler'/'commands.json'),load(k/'optimized-compiler'/'commands.json'),'Release')
                 retained=sorted((f/kind/'merged-pgc').glob('*.pgc.evidence'))
                 assert len(retained)==len(z['pgc'])
                 assert sorted((fileinfo(p)['sha256'],fileinfo(p)['bytes']) for p in retained)==sorted((v['sha256'],v['bytes']) for v in z['pgc'].values())
