@@ -515,7 +515,7 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
         project.write_bytes(raw)
         if old_env is None:os.environ.pop('VCPROFILE_PATH',None)
         else:os.environ['VCPROFILE_PATH']=old_env
-def native(out,arch,name,prior):
+def native(out,arch,name,prior,product_builder=None):
     root=Path(__file__).resolve().parents[1];out=init_report_dir(out)
     source=gate(root);project=root/trial.FILE;raw=project.read_bytes()
     assert sha(raw)==source['new_project']
@@ -523,9 +523,12 @@ def native(out,arch,name,prior):
     result={'status':'RUNNING','source':source,'architecture':arch}
     save(out/'pgo.json',result)
     # GUI product profile: actual Batch supervisor, normal shutdown.
-    a,b,q=pipeline(root,project,raw,product,product_dir,out/'product',arch,
-        lambda e,f:product_training(e,root,f),
-        lambda e,f:product_check(e,root,f))
+    if product_builder is None:
+        a,b,q=pipeline(root,project,raw,product,product_dir,out/'product',arch,
+            lambda e,f:product_training(e,root,f),
+            lambda e,f:product_check(e,root,f))
+    else:
+        a,b,q=product_builder(root,arch,name,out/'product')
     result['product']=q
     profiles={k:trial.runtime(e,root,out/('runtime-'+k)) for k,e in (('C',a),('D',b))}
     assert profiles['C']==profiles['D'];result['runtime']=profiles
@@ -564,7 +567,7 @@ def native(out,arch,name,prior):
     result['status']='PASS_EXPERIMENT'
     save(out/'pgo.json',result)
     print('PGO pipeline native '+json.dumps({'arch':arch,'size':size,'size_pass':result['size_pass'],'product_pgc':len(result['product']['pgc']),'harness_pgc':len(result['harness']['pgc'])}),flush=True)
-def cross(root,out):
+def cross(root,out,fresh_both=False):
     cur=Path(__file__).resolve().parents[1];source=gate(cur)
     pinned=list((root/'prior').rglob('comparison.json'))
     old=[load(p) for p in pinned if load(p).get('status')=='PASS' and load(p).get('source')==source]
@@ -653,8 +656,11 @@ def cross(root,out):
             assert q['size_pass']==(size['candidate']<=adoption.CAP[arch] and 10*size['candidate']<=11*size['reference'])
             result['architectures'][arch]={'size':size,'size_pass':q['size_pass'],'product_pgc':len(q['product']['pgc']),'harness_pgc':len(q['harness']['pgc']),'gui_training_inputs':144,'gui_training_outputs':288,'harness_train_inputs':36,'harness_holdout_inputs':16,'historical':7,'repair':33,'profile_pipeline':'PASS','small_profile_size':qualified['architectures'][arch]['size']['candidate'],'profile_usage':{k:q[k]['profile_usage'] for k in ('product','harness')}}
         except Exception:result['errors'].append(arch+' '+traceback.format_exc())
-    if result['architectures'].get('ARM64')!=previous['architectures']['ARM64']:
+    if not fresh_both and result['architectures'].get('ARM64')!=previous['architectures']['ARM64']:
         result['errors'].append('Retained ARM64 cross evidence mismatch')
+    if fresh_both:
+        result['retained_ARM64_run']=None
+        result['fresh_both']=True
     result['status']='PASS_EXPERIMENT' if not result['errors'] else 'REVIEW'
     result['decision']='TIMING_TRIAL_ELIGIBLE' if result['status']=='PASS_EXPERIMENT' and all(v['size_pass'] for v in result['architectures'].values()) else 'RETAIN_OR_REVIEW'
     out.parent.mkdir(parents=True,exist_ok=True);save(out,result)
