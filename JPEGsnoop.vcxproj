@@ -516,7 +516,36 @@
       ]]></Code>
     </Task>
   </UsingTask>
-  <Target Name="PrepareEmbeddedImages" BeforeTargets="ResourceCompile">
+  <Target Name="PrepareEmbeddedImagesLegacy" Condition="'$(Platform)' != 'x64' And '$(Platform)' != 'ARM64'">
     <ExpandEmbeddedImages ResourceFile="@(ResourceCompile->'%(FullPath)')" OutputDirectory="$(IntDir)embedded-images" />
   </Target>
+  <PropertyGroup Condition="'$(Platform)' == 'x64' Or '$(Platform)' == 'ARM64'">
+    <ResourceHostPlatform Condition="'$(PROCESSOR_ARCHITEW6432)' == 'ARM64' Or '$(PROCESSOR_ARCHITECTURE)' == 'ARM64'">ARM64</ResourceHostPlatform>
+    <ResourceHostPlatform Condition="'$(ResourceHostPlatform)' == '' And ('$(PROCESSOR_ARCHITEW6432)' == 'AMD64' Or '$(PROCESSOR_ARCHITECTURE)' == 'AMD64')">x64</ResourceHostPlatform>
+    <ResourceHostToolArch Condition="'$(ResourceHostPlatform)' == 'ARM64'">arm64</ResourceHostToolArch>
+    <ResourceHostToolArch Condition="'$(ResourceHostPlatform)' == 'x64'">x64</ResourceHostToolArch>
+    <ResourceToolProject>$(MSBuildProjectDirectory)\source\build-tools\NativeResourceGenerator.vcxproj</ResourceToolProject>
+    <ResourceToolCache>$(MSBuildProjectDirectory)\.builds\resource-generator\$(ResourceHostPlatform)\$(VCToolsVersion)\$(WindowsTargetPlatformVersion)\$(Platform)\$(Configuration)</ResourceToolCache>
+    <ResourceToolExe>$(ResourceToolCache)\NativeResourceGenerator.exe</ResourceToolExe>
+    <ResourceToolStamp>$(ResourceToolCache)\qualified.stamp</ResourceToolStamp>
+  </PropertyGroup>
+  <Target Name="ValidateResourceHost" Condition="'$(Platform)' == 'x64' Or '$(Platform)' == 'ARM64'">
+    <Error Condition="'$(ResourceHostPlatform)' == '' Or '$(VCToolsVersion)' == '' Or '$(WindowsTargetPlatformVersion)' == ''" Text="Native resource generation requires a supported AMD64/ARM64 host and resolved MSVC/Windows SDK." />
+  </Target>
+  <Target Name="BuildNativeResourceGenerator" Condition="'$(Platform)' == 'x64' Or '$(Platform)' == 'ARM64'"
+          DependsOnTargets="ValidateResourceHost"
+          Inputs="$(ResourceToolProject);$(MSBuildProjectDirectory)\source\build-tools\NativeResourceGenerator.cpp;$(MSBuildProjectDirectory)\source\EmbeddedImages.h;$(MSBuildProjectFullPath)"
+          Outputs="$(ResourceToolExe);$(ResourceToolStamp)">
+    <MakeDir Directories="$(ResourceToolCache)" />
+    <Delete Files="$(ResourceToolStamp)" />
+    <MSBuild Projects="$(ResourceToolProject)" Targets="Rebuild" BuildInParallel="false"
+             RemoveProperties="OutDir;IntDir;TargetName;TargetExt;UseEnv;PreferredToolArchitecture"
+             Properties="Configuration=Release;Platform=$(ResourceHostPlatform);PreferredToolArchitecture=$(ResourceHostToolArch);ResourceToolCache=$(ResourceToolCache);VCToolsVersion=$(VCToolsVersion);WindowsTargetPlatformVersion=$(WindowsTargetPlatformVersion)" />
+    <Exec Command="&quot;$(ResourceToolExe)&quot; --self-test" />
+    <Touch Files="$(ResourceToolStamp)" AlwaysCreate="true" />
+  </Target>
+  <Target Name="PrepareEmbeddedImagesNative" Condition="'$(Platform)' == 'x64' Or '$(Platform)' == 'ARM64'" DependsOnTargets="BuildNativeResourceGenerator">
+    <Exec Command="&quot;$(ResourceToolExe)&quot; &quot;$(IntDir)embedded-images&quot;" />
+  </Target>
+  <Target Name="PrepareEmbeddedImages" BeforeTargets="ResourceCompile" DependsOnTargets="PrepareEmbeddedImagesLegacy;PrepareEmbeddedImagesNative" />
 </Project>

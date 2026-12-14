@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c1ca cross target control repeat
+name: 1.8.6.9 P1.4c1d native resource generator adoption
 on:
   push:
-    branches: ['P1.4c1ca_Resource_Cross_Target_Control']
+    branches: ['P1.4c1d_Native_Resource_Generator_Adoption']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,12 +13,22 @@ jobs:
       matrix:
         include:
           - os: windows-2025-vs2026
+            lane: x64-x64
+            host: x64
+            target: x64
+            msvc: amd64
+          - os: windows-11-arm
+            lane: ARM64-ARM64
+            host: arm64
+            target: ARM64
+            msvc: arm64
+          - os: windows-2025-vs2026
             lane: x64-ARM64
             host: x64
             target: ARM64
-            host_msvc: amd64
+            msvc: amd64_arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,48 +40,39 @@ jobs:
           architecture: ${{ matrix.host }}
       - uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: ${{ matrix.host_msvc }}
-      - name: Capture native compiler environment
+          arch: ${{ matrix.msvc }}
+      - name: Qualify committed resource project
         shell: pwsh
         run: |
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14NativeResourceCrossRepeat.py
-          if ($LASTEXITCODE -ne 0) { throw 'Invalid host trial' }
-          python tests/P14NativeResourceCrossRepeat.py --capture-host _host_environment.json
-          if ($LASTEXITCODE -ne 0) { throw 'Native host capture failed' }
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: matrix.lane == 'x64-ARM64'
-        with:
-          arch: amd64_arm64
-      - name: Restore target WebP libraries and qualify host/target pair
-        shell: pwsh
-        run: |
+          python -W error -m py_compile tests/P14NativeResourceAdoption.py
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid adoption script' }
           pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.target }}
           if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          python tests/P14NativeResourceCrossRepeat.py --out _host_report --host-env _host_environment.json
-          if ($LASTEXITCODE -ne 0) { throw 'Host target trial failed' }
+          python tests/P14NativeResourceAdoption.py --out _adoption_report --lane ${{ matrix.lane }}
+          if ($LASTEXITCODE -ne 0) { throw 'Adoption qualification failed' }
           git diff --exit-code -- JPEGsnoop.vcxproj source
           if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c1ca-repeat-${{ matrix.lane }}
+          name: p14c1d-adoption-${{ matrix.lane }}
           path: |
-            _host_report/host-target.json
-            _host_report/*.log
-            _host_report/**/assets/
-            _host_report/**/build.log
-            _host_report/**/commands.json
-            _host_report/**/*.tlog
-            _host_report/**/pe.json
-            _host_report/**/imports.txt
+            _adoption_report/adoption.json
+            _adoption_report/*.log
+            _adoption_report/**/assets/
+            _adoption_report/**/build.log
+            _adoption_report/**/commands.json
+            _adoption_report/**/*.tlog
+            _adoption_report/**/pe.json
+            _adoption_report/**/imports.txt
           if-no-files-found: warn
   cross_arch:
     needs: native
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,42 +84,26 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p14c1ca-repeat-x64-ARM64
-          path: _cross/fresh
+          name: p14c1d-adoption-x64-x64
+          path: _cross/x64-x64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49221711661
-          github-token: ${{ github.token }}
-          name: p14c1c-host-x64-x64
-          path: _cross/retained/x64-x64
+          name: p14c1d-adoption-ARM64-ARM64
+          path: _cross/ARM64-ARM64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49221711661
-          github-token: ${{ github.token }}
-          name: p14c1c-host-ARM64-ARM64
-          path: _cross/retained/ARM64-ARM64
+          name: p14c1d-adoption-x64-ARM64
+          path: _cross/x64-ARM64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49221711661
+          run-id: 49223167645
           github-token: ${{ github.token }}
-          name: p14c1c-host-x64-ARM64
-          path: _cross/retained/x64-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49221711661
-          github-token: ${{ github.token }}
-          name: p14c1c-host-cross
-          path: _cross/original-cross
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49219083437
-          github-token: ${{ github.token }}
-          name: p14c1b-integration-cross
-          path: _cross/retained/prior
-      - run: python tests/P14NativeResourceCrossRepeat.py --cross _cross _cross_report/comparison.json
+          name: p14c1ca-repeat-cross
+          path: _cross/prior
+      - run: python tests/P14NativeResourceAdoption.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c1ca-repeat-cross
+          name: p14c1d-adoption-cross
           path: _cross_report/
           if-no-files-found: warn
