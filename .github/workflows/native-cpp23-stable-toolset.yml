@@ -1,164 +1,20 @@
-name: 1.8.6.9 P1.4b6a cache regression requalification
+name: 1.8.6.9 P1.4b6b independent full regression replay
 on:
   push:
-    branches: ['P1.4b6a_Full_Cache_Regression_Requalification']
+    branches: ['P1.4b6b_Independent_Full_Regression_Replay']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025-vs2026
-            arch: x64
-            python_arch: x64
-            msvc: amd64
-            name: JPEGsnoop-1.8.6.8
-            prior_run: 49087432374
-            prior_name: p14b2a-cpp23-x64
-          - os: windows-11-arm
-            arch: ARM64
-            python_arch: arm64
-            msvc: arm64
-            name: JPEGsnoop-1.8.6.8-ARM64
-            prior_run: 49004137911
-            prior_name: p14a6-trial-ARM64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 300
+  cross_arch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/checkout@v4
-        with:
-          ref: fa7367abafcaf80698846003805a9d995a494db3
-          path: _baseline
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-          architecture: ${{ matrix.python_arch }}
-      - uses: actions/checkout@v4
-        with:
-          ref: 43dadb6032c2340740bf54ed5c82c4dd43ab46ba
-          path: _cpp20
-          persist-credentials: false
-      - name: Verify and restore matching v143 MFC and ATL components
-        if: matrix.arch == 'x64'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force _trial_report | Out-Null
-          $installerDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
-          $vswhere = Join-Path $installerDir 'vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -version '[18.0,19.0)' -property installationPath
-          if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'VS2026 installation not found' }
-          $vs = ($vs | Select-Object -First 1).Trim()
-          function Get-OldTools {
-            $dirs = @(Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory -Filter '14.44.*' | Sort-Object Name -Descending)
-            if ($dirs.Count -eq 0) { throw 'v143 compiler not found' }
-            return $dirs[0].FullName
-          }
-          function Get-Missing($root) {
-            @('bin\Hostx64\x64\cl.exe','atlmfc\include\afxwin.h','atlmfc\include\atlbase.h','atlmfc\lib\x64\uafxcw.lib','atlmfc\lib\x64\atls.lib') | Where-Object { !(Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf) }
-          }
-          $root = Get-OldTools
-          $missing = @(Get-Missing $root)
-          Write-Host "v143 root: $root"
-          Write-Host "Missing before: $($missing -join ', ')"
-          $initial = @($missing)
-          $exitCode = 0
-          if ($missing.Count -gt 0) {
-            $setup = Join-Path $installerDir 'setup.exe'
-            if (!(Test-Path -LiteralPath $setup)) { throw 'Visual Studio Installer setup.exe missing' }
-            $args = 'modify --installPath "' + $vs + '" --add Microsoft.VisualStudio.Component.VC.14.44.17.14.MFC --add Microsoft.VisualStudio.Component.VC.14.44.17.14.ATL --quiet --norestart --noUpdateInstaller'
-            $proc = Start-Process -FilePath $setup -ArgumentList $args -PassThru -Wait
-            $exitCode = $proc.ExitCode
-            Write-Host "VS Installer exit code: $exitCode"
-            Get-ChildItem $env:TEMP -Filter 'dd_setup*' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 4 | Copy-Item -Destination _trial_report -ErrorAction Continue
-            if ($exitCode -notin @(0,3010)) { throw "v143 component installation failed: $exitCode" }
-          }
-          $root = Get-OldTools
-          $missing = @(Get-Missing $root)
-          @{installation=$vs; toolset=$root; missing_before=$initial; missing_after=$missing; installer_exit=$exitCode} | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/v143-components.json
-          Write-Host "Missing after: $($missing -join ', ')"
-          if ($missing.Count -ne 0) { throw 'Matching v143 components not available after repair' }
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.msvc }}
-      - name: Prepare test environment
-        shell: pwsh
-        run: |
-          if ($env:RUNNER_ARCH -ne ('${{ matrix.arch }}').ToUpperInvariant()) { throw 'Wrong runner architecture' }
-          python -m pip install Pillow==11.3.0
-          if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14Cpp23CacheFullRegression.py tests/P14StableCpp23Timing.py tests/P14Cpp23CacheArmRepeat.py
-          if ($LASTEXITCODE -ne 0) { throw 'Invalid integration script' }
-          New-Item -ItemType Directory -Force _trial_report | Out-Null
-      - name: Restore and verify identical WebP libraries
-        id: webp
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $arch = '${{ matrix.arch }}'
-          # A successful pure PowerShell script need not set LASTEXITCODE.
-          # Invoke a separate process so the exit status belongs to this invocation.
-          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform $arch
-          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          $libs = if ($arch -eq 'x64') { @('libwebp.lib') } else { @('ARM64/libwebp.lib','ARM64/libwebpdemux.lib','ARM64/libsharpyuv.lib') }
-          $manifest = @{}
-          foreach ($lib in $libs) {
-            $src = Join-Path third_party/libwebp/lib $lib
-            $dst = Join-Path _baseline/third_party/libwebp/lib $lib
-            if (!(Test-Path -LiteralPath $src -PathType Leaf)) { throw "Missing restored library $src" }
-            $size = (Get-Item -LiteralPath $src).Length
-            if ($size -le 0 -or ($arch -eq 'x64' -and $size -ne 1793568)) { throw "Invalid library size: $src" }
-            New-Item -ItemType Directory -Force (Split-Path -Parent $dst) | Out-Null
-            Copy-Item -LiteralPath $src -Destination $dst -Force
-            $hash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
-            if ($hash -ne (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash) { throw "Library copy mismatch: $lib" }
-            $manifest[$lib] = @{sha256=$hash; bytes=$size}
-          }
-          $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 _trial_report/webp.json
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: ${{ matrix.prior_run }}
-          github-token: ${{ github.token }}
-          name: ${{ matrix.prior_name }}
-          path: _prior
-      - name: Full native extraction and timing against C++20 and unoptimized C++23
-        shell: pwsh
-        run: |
-          python tests/P14Cpp23CacheFullRegression.py --base _baseline --old _cpp20 --out _trial_report --prior _prior --arch ${{ matrix.arch }}
-          if ($LASTEXITCODE -ne 0) { throw 'Full regression requires review' }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: p14b6a-requal-${{ matrix.arch }}
-          path: |
-            _trial_report/full.json
-            _trial_report/v143-components.json
-            _trial_report/dd_setup*
-            _trial_report/AD/
-            _trial_report/CD/
-            _trial_report/**/harness-build.log
-            _trial_report/**/commands.json
-            _trial_report/**/*.tlog
-            _trial_report/**/toolset.json
-            _trial_report/**/compiler-version.txt
-          if-no-files-found: error
-  cross_arch:
-    needs: native
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           ref: fa7367abafcaf80698846003805a9d995a494db3
@@ -175,10 +31,14 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49193203173
+          github-token: ${{ github.token }}
           name: p14b6a-requal-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49193203173
+          github-token: ${{ github.token }}
           name: p14b6a-requal-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
@@ -238,10 +98,16 @@ jobs:
           github-token: ${{ github.token }}
           name: p14b6-full-ARM64
           path: _cross/b6-ARM64
+      - name: Verify historical commit availability and frozen production tree
+        shell: bash
+        run: |
+          git cat-file -e 08469b692d42603b67f2c922899f5b0dd3187f48^{commit}
+          git cat-file -e 056e52a85e68d92c9562bc9b1675a62d67919f4e^{commit}
+          git diff --exit-code 08469b692d42603b67f2c922899f5b0dd3187f48 HEAD -- source res JPEGsnoop.sln JPEGsnoop.vcxproj JPEGsnoop.vcxproj.filters third_party/libwebp/include third_party/libwebp/COPYING third_party/libwebp/PATENTS LICENSE.txt README-FILES.txt
       - run: python tests/P14Cpp23CacheFullRegression.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14b6a-requal-cross
+          name: p14b6b-independent-cross
           path: _cross_report/
           if-no-files-found: warn
