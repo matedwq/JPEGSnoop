@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c3c1 PGO GUI timing control
+name: 1.8.6.9 P1.4c3c2 ARM64 final GUI control
 on:
   push:
-    branches: ['P1.4c3c1_PGO_GUI_Timing_Control']
+    branches: ['P1.4c3c2_ARM64_GUI_Final_Control']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,13 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025-vs2026
-            arch: x64
-            python_arch: x64
-            qualified_run: 49271064830
-            qualified_name: p14c3b2-pgo-x64
-            prior_run: 49087432374
-            prior_name: p14b2a-cpp23-x64
           - os: windows-11-arm
             arch: ARM64
             python_arch: arm64
@@ -56,21 +49,27 @@ jobs:
           github-token: ${{ github.token }}
           name: p14c3c-performance-cross
           path: _prior
-      - name: Compare exact qualified GUI images without rebuild
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49286275295
+          github-token: ${{ github.token }}
+          name: p14c3c1-gui-cross
+          path: _previous
+      - name: Final ARM64 GUI timing without rebuild
         shell: pwsh
         run: |
-          python -W error -m py_compile tests/P14PgoGuiTiming.py
+          python -W error -m py_compile tests/P14PgoArmGuiFinal.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid timing script' }
-          python tests/P14PgoGuiTiming.py --preflight
+          python tests/P14PgoArmGuiFinal.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Timing preflight failed' }
-          python tests/P14PgoGuiTiming.py --qualified _qualified --verdict _verdict --prior _prior --out _perf --arch ${{ matrix.arch }}
+          python tests/P14PgoArmGuiFinal.py --qualified _qualified --verdict _verdict --prior _prior --previous _previous --out _perf
           if ($LASTEXITCODE -ne 0) { throw 'Incomplete performance evidence' }
           git diff --exit-code -- JPEGsnoop.vcxproj source
           if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3c1-gui-${{ matrix.arch }}
+          name: p14c3c2-gui-${{ matrix.arch }}
           path: |
             _perf/gui-control.json
             _perf/**/timing.json
@@ -89,7 +88,7 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
-      - run: python tests/P14PgoGuiTiming.py --preflight
+      - run: python tests/P14PgoArmGuiFinal.py --preflight
       - uses: actions/download-artifact@v4
         with:
           run-id: 49274128671
@@ -140,16 +139,30 @@ jobs:
           path: _cross/old-verdict
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49286275295
+          github-token: ${{ github.token }}
           name: p14c3c1-gui-x64
           path: _cross/new-x64
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49286275295
+          github-token: ${{ github.token }}
           name: p14c3c1-gui-ARM64
           path: _cross/new-ARM64
-      - run: python tests/P14PgoGuiTiming.py --cross _cross _cross_report/comparison.json
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49286275295
+          github-token: ${{ github.token }}
+          name: p14c3c1-gui-cross
+          path: _cross/previous-verdict
+      - uses: actions/download-artifact@v4
+        with:
+          name: p14c3c2-gui-ARM64
+          path: _cross/final-ARM64
+      - run: python tests/P14PgoArmGuiFinal.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3c1-gui-cross
+          name: p14c3c2-gui-cross
           path: _cross_report/
           if-no-files-found: warn
