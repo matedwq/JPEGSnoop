@@ -1,0 +1,266 @@
+"""P1.4c3a: establish actual separate product and Batch-harness PGO profiles."""
+import argparse,json,os,re,random,shutil,struct,subprocess,sys,traceback
+from pathlib import Path
+from PIL import Image
+import P14LtcgAdoption as adoption
+import P14StableCpp23Trial as trial
+import P14SignatureCacheArmCompact as compact
+import P14Cpp23CacheFullRegression as full
+import P122RuntimeBaseline as gui
+import WindowsNativeBatchRegression as batch
+from P14DebugQualification import run,smoke
+from P13OfflineTailTrial import db_gate
+from P13NetworkPEDiagnosis import save,sha
+from P12HistoricalBaseline import input_manifest
+PIN='814a25b8ca5d7d393ae42c55aefad37a243047c9'
+MACHINE={'x64':0x8664,'ARM64':0xaa64}
+def load(p):return json.loads(p.read_text(encoding='utf-8-sig'))
+def gate(root):
+    assert trial.git(root,'diff','--name-only',PIN,'HEAD','--',*__import__('P11DependencyBaseline').PRODUCTION_PATHS)==b''
+    assert len(trial.tree(root))==137
+    return adoption.gate(root)
+def fileinfo(p):return {'bytes':p.stat().st_size,'sha256':sha(p.read_bytes())}
+def machine(p):
+    raw=p.read_bytes();off=struct.unpack_from('<I',raw,0x3c)[0]
+    assert raw[:2]==b'MZ' and raw[off:off+4]==b'PE\0\0'
+    return struct.unpack_from('<H',raw,off+4)[0]
+def patch(raw,mode,pgd):
+    # Only change modern Release Link additional options; /GL and /LTCG
+    # remain exactly as qualified. Use a distinct absolute PGD for each image.
+    flag=('/GENPROFILE:EXACT,PGD=' if mode=='instrument' else '/USEPROFILE:PGD=')+'&quot;'+str(pgd)+'&quot;'
+    assert not any(x in str(pgd) for x in ('&','<','>',';','"'))
+    pat=rb'<ItemDefinitionGroup Condition="[^"]*Release\|(x64|ARM64)\x27">[\s\S]*?</ItemDefinitionGroup>'
+    def edit(m):
+        s=m.group()
+        assert b'<LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>' in s
+        assert b'<AdditionalOptions>' not in s.split(b'<Link>',1)[1].split(b'</Link>',1)[0]
+        return s.replace(b'<Link>',b'<Link>\n      <AdditionalOptions>'+flag.encode('utf-8')+b' %(AdditionalOptions)</AdditionalOptions>',1)
+    result,n=re.subn(pat,edit,raw)
+    assert n==2
+    return result
+def tracked_objects(folder):
+    rows={p.relative_to(folder).as_posix():fileinfo(p) for p in sorted(folder.rglob('*')) if p.is_file() and p.suffix.lower() in ('.obj','.res','.pch')}
+    assert rows and any(k.lower().endswith('.obj') for k in rows)
+    return rows
+def commands(folder,out,mode):
+    logs=list(folder.rglob('link.command.1.tlog'));assert logs
+    text='\n'.join(p.read_bytes().decode('utf-16' if p.read_bytes().startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig') for p in logs)
+    (out/'link-'+mode+'.txt').write_text(text,encoding='utf-8')
+    assert re.search(r'(?i)(?<!\S)/LTCG(?!\S)',text)
+    assert ('/GENPROFILE:' in text.upper())==(mode=='instrument')
+    assert ('/USEPROFILE:' in text.upper())==(mode=='optimized')
+    return text
+def install_profiler(exe,arch,out):
+    imports=trial.imports(exe,out)
+    names=[n for n in imports if re.fullmatch(r'pgort[\w.-]*\.dll',n,re.I)]
+    # If profiling runtime is statically provided, no additional DLL is needed.
+    copied=[]
+    for name in names:
+        candidates=list(Path(os.environ['VCToolsInstallDir']).rglob(name))
+        candidates += [Path(x)/name for x in os.environ['PATH'].split(os.pathsep) if x]
+        candidates=[p for p in candidates if p.is_file() and machine(p)==MACHINE[arch]]
+        assert candidates,('native profiling runtime missing',name)
+        dest=exe.parent/name
+        assert not dest.exists()
+        shutil.copyfile(candidates[0],dest);copied.append(dest)
+    return copied
+def product_work(exe,root,out,workers,count):
+    import winreg
+    assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
+    out.mkdir(parents=True)
+    work=out/'isolated';work.mkdir()
+    db=work/'db';db.mkdir();gui.seed_database(root,db)
+    fixture=work/'p122-fixture.jpg'
+    Image.new('RGB',(32,32),(1,2,3)).save(fixture)
+    report={'states':{},'actions':[],'file_fixture':{'sha256_before':sha(fixture.read_bytes())}}
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,gui.REG):pass
+    except FileNotFoundError:pass
+    else:raise AssertionError('existing profile: refuse to touch')
+    proc=None;created=False
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,gui.REG):created=True
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,gui.REG+r'\General') as key:
+            for n,v in [('EulaAccepted',1),('UpdateAuto',0),('DbSubmitNet',0)]:winreg.SetValueEx(key,n,0,winreg.REG_DWORD,v)
+            winreg.SetValueEx(key,'UserDbPath',0,winreg.REG_SZ,str(db)+'\\')
+        proc=subprocess.Popen([str(exe)],cwd=work)
+        def frame():
+            assert proc.poll() is None,proc.returncode
+            return next((h for h in gui.owned(proc.pid) if gui.visible(h) and gui.menu(h) and [r['text'] for r in gui.menurows(gui.menu(h))]==gui.ROOTS),None)
+        h=gui.wait(frame,'PGO main frame',60)
+        gui.real_batch_actions(h,proc,work,out,report,root,workers,count,1)
+        assert gui.post(h,0x10,0,0);proc.wait(timeout=60);assert proc.returncode==0
+        key='real_batch' if count==2 else ('stress' if count==128 else 'parallel')+'_batch_'+str(workers)
+        q=report[key];assert q['status']=='PASS' and q['inputs']==q['inputs_after']
+        return {k:q[k] for k in ('status','inputs','inputs_after','exports','worker_line')}
+    finally:
+        if proc is not None and proc.poll() is None:proc.kill();proc.wait(timeout=10)
+        if created:gui.erase(gui.REG)
+        save(out/'gui-evidence.json',report)
+def harness_work(exe,source,out):
+    before=input_manifest(source)
+    rows={}
+    for repair,workers in ((False,1),(False,4),(True,4)):
+        f=out/f'{int(repair)}-{workers}'
+        exports,logs,status=batch.invoke(exe,source,f,formats='JPG',workers=workers,auto_repair=repair,timeout=300)
+        assert input_manifest(source)==before
+        rows[f.name]=input_manifest(exports)
+        assert rows[f.name]
+    return {'inputs':before,'outputs':rows}
+def training_fixture(out):
+    out.mkdir()
+    rng=random.Random(18690301)
+    for i in range(6):
+        im=Image.frombytes('RGB',(384+i*16,256),rng.randbytes((384+i*16)*256*3))
+        p=out/f'train-{i}.jpg';im.save(p,quality=87,progressive=bool(i%2))
+        if i==4:p.write_bytes(p.read_bytes()[:-2])
+        if i==5:p.write_bytes(b'prefix'+p.read_bytes()+b'trailer')
+    return input_manifest(out)
+def pipeline(root,project,raw,exe,obj,out,arch,train,check):
+    out.mkdir(parents=True)
+    pgd=out/(exe.stem+'.pgd');profiles=out/'pgc';profiles.mkdir()
+    assert not pgd.exists()
+    old_env=os.environ.get('VCPROFILE_PATH')
+    os.environ['VCPROFILE_PATH']=str(profiles)
+    cmd=['msbuild',str(project),'/nologo','/m','/p:Configuration=Release','/p:Platform='+arch,'/verbosity:minimal']
+    result={'profile_name':pgd.name,'builds':{}}
+    try:
+        project.write_bytes(raw)
+        run(cmd+['/t:Rebuild'],root,out/'reference-build.log')
+        assert exe.is_file()
+        commands(obj,out,'reference')
+        ref=out/'reference';ref.mkdir();old=ref/exe.name;shutil.copyfile(exe,old)
+        a=trial.detailed_pe(old);dlls=trial.imports(old,ref)
+        compiler=trial.capture(obj,'candidate','Release',out/'reference-compiler')
+        reference_check=check(old,out/'reference-check')
+        # Rebuild once for instrumentation. Reuse exactly the /GL objects for
+        # optimized link; any object mutation blocks feasibility.
+        project.write_bytes(patch(raw,'instrument',pgd))
+        run(cmd+['/t:Rebuild'],root,out/'instrument-build.log')
+        commands(obj,out,'instrument')
+        assert pgd.is_file() and pgd.stat().st_size>0
+        initial=fileinfo(pgd);objects=tracked_objects(obj)
+        ci=trial.capture(obj,'candidate','Release',out/'instrument-compiler')
+        compact.same(compiler,ci,'Release')
+        inst=out/'instrument';inst.mkdir()
+        copied=install_profiler(exe,arch,inst)
+        try:training=train(exe,out/'training')
+        finally:
+            for p in copied:p.unlink()
+        pgcs=sorted(set(profiles.rglob('*.pgc'))|set(out.rglob('*.pgc'))|set(exe.parent.glob('*.pgc')))
+        assert pgcs and all(p.stat().st_size>0 for p in pgcs)
+        pgc_manifest={str(p):fileinfo(p) for p in pgcs}
+        run(['pgomgr','/merge',*map(str,pgcs),str(pgd)],root,out/'merge.log')
+        merged=fileinfo(pgd);assert merged!=initial
+        run(['pgomgr','/detail',str(pgd)],root,out/'profile-detail.log')
+        # Avoid automatic second merge of PGCs by retaining a copy under
+        # a non-profile extension after the explicit merge.
+        evidence=out/'merged-pgc';evidence.mkdir()
+        for i,p in enumerate(pgcs):shutil.move(str(p),str(evidence/f'{i:03}.pgc.evidence'))
+        project.write_bytes(patch(raw,'optimized',pgd))
+        exe.unlink()
+        run(cmd+['/t:Link'],root,out/'optimized-link.log')
+        assert exe.is_file() and tracked_objects(obj)==objects
+        commands(obj,out,'optimized')
+        log=(out/'optimized-link.log').read_text(encoding='utf-8',errors='replace')
+        assert not re.search(r'(?i)LNK(?:1268|1257|1269|1270|1271|1272|1273|1274|1275)|profile.*(?:ignored|not found|mismatch|out of date|invalid)',log),log[-8000:]
+        opt=out/'optimized';opt.mkdir();new=opt/exe.name;shutil.copyfile(exe,new)
+        b=trial.detailed_pe(new);newdlls=trial.imports(new,opt)
+        assert a['machine']==b['machine']==MACHINE[arch] and a['resources']==b['resources'] and len(a['resources'])==129
+        assert dlls==newdlls and not any('pgort' in n.lower() for n in newdlls)
+        optimized_check=check(new,out/'optimized-check')
+        assert reference_check==optimized_check
+        result.update(reference={'pe':a,'dlls':dlls,'sha256':sha(old.read_bytes())},
+                      optimized={'pe':b,'dlls':newdlls,'sha256':sha(new.read_bytes())},
+                      initial_pgd=initial,merged_pgd=merged,pgc=pgc_manifest,objects=len(objects),
+                      training=training,holdout=reference_check,objects_unchanged=True,compiler_unchanged=True)
+        save(out/'pipeline.json',result)
+        return old,new,result
+    finally:
+        project.write_bytes(raw)
+        if old_env is None:os.environ.pop('VCPROFILE_PATH',None)
+        else:os.environ['VCPROFILE_PATH']=old_env
+def native(out,arch,name,prior):
+    root=Path(__file__).resolve().parents[1];out=out.resolve();out.mkdir(parents=True)
+    source=gate(root);project=root/trial.FILE;raw=project.read_bytes()
+    assert sha(raw)==source['new_project']
+    product_dir=root/arch/'Release';product=product_dir/(name+'.exe')
+    result={'status':'RUNNING','source':source,'architecture':arch}
+    save(out/'pgo.json',result)
+    # GUI product profile: actual Batch supervisor, normal shutdown.
+    a,b,q=pipeline(root,project,raw,product,product_dir,out/'product',arch,
+        lambda e,f:product_work(e,root,f,4,8),
+        lambda e,f:product_work(e,root,f,1,2))
+    result['product']=q
+    profiles={k:trial.runtime(e,root,out/('runtime-'+k)) for k,e in (('C',a),('D',b))}
+    assert profiles['C']==profiles['D'];result['runtime']=profiles
+    result['db']=db_gate(a,b,root,out,arch);assert result['db']['status']=='PASS_PARITY_ONLY'
+    save(out/'pgo.json',result)
+    work=out/'harness-work';hp=trial.generate(root,work,arch)
+    hraw=hp.read_text(encoding='utf-8').replace(r'$(MSBuildProjectDirectory)\source',str(root/'source')).encode('utf-8')
+    app=work/'NativeBatchApp.cpp';app.write_text(compact.cache.app_patch(app.read_text(encoding='utf-8-sig')),encoding='utf-8-sig')
+    train=out/'train-input';training_fixture(train)
+    hold=out/'holdout-input';hold.mkdir()
+    Image.new('RGB',(192,160),(19,43,71)).save(hold/'hold.jpg',quality=95)
+    # Use independent nonuniform held-out data so size threshold is met.
+    rng=random.Random(18690399);Image.frombytes('RGB',(192,160),rng.randbytes(192*160*3)).save(hold/'hold.jpg',quality=95)
+    ha,hb,q=pipeline(root,hp,hraw,work/'out'/'NativeBatchHarness.exe',work/'obj',out/'harness',arch,
+        lambda e,f:harness_work(e,train,f),lambda e,f:harness_work(e,hold,f))
+    result['harness']=q
+    for label,e in (('C',ha),('D',hb)):
+        dest=out/(label+'-variants.bin')
+        cp=subprocess.run([str(e),'--signature-variants',str(dest)],capture_output=True,timeout=300)
+        assert cp.returncode==0 and sha(dest.read_bytes())==compact.VARIANTS and dest.stat().st_size==compact.cache.QUERY_COUNT
+    result['smoke']=smoke({'reference':ha,'candidate':hb},out/'smoke')
+    reg=out/'regression';reg.mkdir()
+    common=['--reference-exe',ha,'--candidate-exe',hb,'--arch',arch]
+    save(reg/'provenance.json',{'reference_commit':PIN,'candidate_commit':PIN,'comparison':'LTCG vs experimental PGO','note':'Historical version labels are harness aliases'})
+    for script,extra in (('P12HistoricalBaseline.py',['--root',out/'extract','--report',reg/'historical.json','--provenance',reg/'provenance.json']),('P12HistoricalRepair.py',['--root',out/'repair','--report',reg/'repair.json'])):
+        assert subprocess.run([sys.executable,str(root/'tests'/script),*map(str,common+extra)],cwd=root).returncode==0
+    builds={'C':{'sha256':sha(ha.read_bytes())},'D':{'sha256':sha(hb.read_bytes())}}
+    full.historical(reg,prior.resolve(),builds,'CD')
+    size={'reference':result['product']['reference']['pe']['bytes'],'candidate':result['product']['optimized']['pe']['bytes']}
+    assert size['reference']==adoption.QUALIFIED[arch]
+    result['size']=size;result['size_pass']=size['candidate']<=adoption.CAP[arch] and 10*size['candidate']<=11*size['reference']
+    assert project.read_bytes()==raw;gate(root)
+    result['status']='PASS_EXPERIMENT'
+    save(out/'pgo.json',result)
+    print('PGO pipeline native '+json.dumps({'arch':arch,'size':size,'size_pass':result['size_pass'],'product_pgc':len(result['product']['pgc']),'harness_pgc':len(result['harness']['pgc'])}),flush=True)
+def cross(root,out):
+    cur=Path(__file__).resolve().parents[1];source=gate(cur)
+    pinned=list((root/'prior').rglob('comparison.json'))
+    old=[load(p) for p in pinned if load(p).get('status')=='PASS' and load(p).get('source')==source]
+    assert len(old)==1 and old[0]['retained_batch_invocations']==4248 and old[0]['retained_signature_invocations']==1352 and not old[0]['errors']
+    result={'status':'REVIEW','source':source,'architectures':{},'errors':[]}
+    for arch in ('x64','ARM64'):
+        try:
+            f=root/arch;q=load(f/'pgo.json');assert q['status']=='PASS_EXPERIMENT' and q['source']==source and q['architecture']==arch
+            for kind in ('product','harness'):
+                z=q[kind];assert z==load(f/kind/'pipeline.json')
+                assert z['initial_pgd']!=z['merged_pgd'] and z['pgc'] and z['objects']>0 and z['objects_unchanged'] and z['compiler_unchanged']
+                a,b=z['reference'],z['optimized']
+                assert a['pe']['machine']==b['pe']['machine']==MACHINE[arch]
+                assert a['pe']['resources']==b['pe']['resources'] and len(a['pe']['resources'])==129
+                assert a['dlls']==b['dlls'] and not any('pgort' in n.lower() for n in b['dlls'])
+                assert z['holdout'] and z['training']
+            assert q['product']['profile_name']!=q['harness']['profile_name']
+            assert q['runtime']['C']==q['runtime']['D'] and q['db']['status']=='PASS_PARITY_ONLY'
+            assert q['smoke']['signature_sha256']==compact.SIG and q['smoke']['ycc_cases']==48
+            for label in 'CD':assert sha((f/(label+'-variants.bin')).read_bytes())==compact.VARIANTS
+            h=q['harness'];builds={'C':{'sha256':h['reference']['sha256']},'D':{'sha256':h['optimized']['sha256']}}
+            full.historical(f/'regression',root/('truth-'+arch),builds,'CD')
+            size=q['size'];assert size=={'reference':q['product']['reference']['pe']['bytes'],'candidate':q['product']['optimized']['pe']['bytes']}
+            assert size['reference']==adoption.QUALIFIED[arch]
+            assert q['size_pass']==(size['candidate']<=adoption.CAP[arch] and 10*size['candidate']<=11*size['reference'])
+            result['architectures'][arch]={'size':size,'size_pass':q['size_pass'],'product_pgc':len(q['product']['pgc']),'harness_pgc':len(q['harness']['pgc']),'historical':7,'repair':33,'profile_pipeline':'PASS'}
+        except Exception:result['errors'].append(arch+' '+traceback.format_exc())
+    result['status']='PASS_EXPERIMENT' if not result['errors'] else 'REVIEW'
+    result['decision']='TIMING_TRIAL_ELIGIBLE' if result['status']=='PASS_EXPERIMENT' and all(v['size_pass'] for v in result['architectures'].values()) else 'RETAIN_OR_REVIEW'
+    out.parent.mkdir(parents=True,exist_ok=True);save(out,result)
+    print('PGO pipeline cross '+json.dumps(result),flush=True)
+    assert result['status']=='PASS_EXPERIMENT'
+if __name__=='__main__':
+    if len(sys.argv)==4 and sys.argv[1]=='--cross':cross(Path(sys.argv[2]),Path(sys.argv[3]))
+    else:
+        p=argparse.ArgumentParser();p.add_argument('--out',type=Path,required=True);p.add_argument('--arch',choices=('x64','ARM64'),required=True);p.add_argument('--name',required=True);p.add_argument('--prior',type=Path,required=True)
+        a=p.parse_args();native(a.out,a.arch,a.name,a.prior)
