@@ -1,12 +1,12 @@
 """P1.4c3a: establish actual separate product and Batch-harness PGO profiles."""
-import argparse,json,os,re,random,shutil,struct,subprocess,sys,traceback
+import argparse,json,os,re,random,shutil,struct,subprocess,sys,traceback,tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from PIL import Image
 import P14LtcgAdoption as adoption
 import P14StableCpp23Trial as trial
 import P14SignatureCacheArmCompact as compact
 import P14Cpp23CacheFullRegression as full
-import P122RuntimeBaseline as gui
 import WindowsNativeBatchRegression as batch
 from P14DebugQualification import run,smoke
 from P13OfflineTailTrial import db_gate
@@ -45,11 +45,45 @@ def tracked_objects(folder):
 def commands(folder,out,mode):
     logs=list(folder.rglob('link.command.1.tlog'));assert logs
     text='\n'.join(p.read_bytes().decode('utf-16' if p.read_bytes().startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig') for p in logs)
-    (out/'link-'+mode+'.txt').write_text(text,encoding='utf-8')
+    (out/('link-'+mode+'.txt')).write_text(text,encoding='utf-8')
     assert re.search(r'(?i)(?<!\S)/LTCG(?!\S)',text)
+    assert mode in ('reference','instrument','optimized')
     assert ('/GENPROFILE:' in text.upper())==(mode=='instrument')
     assert ('/USEPROFILE:' in text.upper())==(mode=='optimized')
     return text
+def preflight():
+    root=Path(__file__).resolve().parents[1]
+    source=gate(root)
+    raw=(root/trial.FILE).read_bytes()
+    assert sha(raw)==source['new_project']
+    ns={'m':'http://schemas.microsoft.com/developer/msbuild/2003'}
+    with tempfile.TemporaryDirectory(prefix='pgo preflight ') as tmp:
+        folder=Path(tmp);logs=folder/'obj';logs.mkdir();dest=folder/'reports';dest.mkdir()
+        pgd=folder/'profile data.pgd'
+        for mode,flag in (('reference',''),('instrument','/GENPROFILE:EXACT,PGD="'+str(pgd)+'"'),('optimized','/USEPROFILE:PGD="'+str(pgd)+'"')):
+            expected=raw if mode=='reference' else patch(raw,mode,pgd)
+            xml=ET.fromstring(expected)
+            groups=xml.findall('m:ItemDefinitionGroup',ns)
+            modern=[g for g in groups if any(('Release|'+a+"'") in g.attrib.get('Condition','') for a in ('x64','ARM64'))]
+            assert len(modern)==2
+            for g in modern:
+                assert g.findtext('m:ClCompile/m:WholeProgramOptimization',namespaces=ns)=='true'
+                assert g.findtext('m:Link/m:LinkTimeCodeGeneration',namespaces=ns)=='UseLinkTimeCodeGeneration'
+                opts=g.findtext('m:Link/m:AdditionalOptions',default='',namespaces=ns)
+                assert opts==(flag+' %(AdditionalOptions)' if flag else '')
+            for g in groups:
+                if g not in modern:
+                    assert not any('/GENPROFILE:' in (e.text or '') or '/USEPROFILE:' in (e.text or '') for e in g.iter())
+            text='^OBJECT.OBJ\n/LTCG /OUT:product.exe '+flag+'\n'
+            (logs/'link.command.1.tlog').write_text(text,encoding='utf-16')
+            assert commands(logs,dest,mode)==text
+            assert (dest/('link-'+mode+'.txt')).read_text(encoding='utf-8')==text
+        for text,mode in (('/LTCG /USEPROFILE:PGD=a.pgd','instrument'),('/LTCG /GENPROFILE:EXACT','reference'),('/GENPROFILE:EXACT','instrument')):
+            (logs/'link.command.1.tlog').write_text(text,encoding='utf-8')
+            try:commands(logs,dest,mode)
+            except AssertionError:pass
+            else:raise AssertionError('wrong linker mode accepted')
+    print('PGO preflight PASS: XML flags, UTF-16 logs, three negative cases, frozen source',flush=True)
 def install_profiler(exe,arch,out):
     imports=trial.imports(exe,out)
     names=[n for n in imports if re.fullmatch(r'pgort[\w.-]*\.dll',n,re.I)]
@@ -66,6 +100,7 @@ def install_profiler(exe,arch,out):
     return copied
 def product_work(exe,root,out,workers,count):
     import winreg
+    import P122RuntimeBaseline as gui
     assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
     out.mkdir(parents=True)
     work=out/'isolated';work.mkdir()
@@ -124,6 +159,11 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
     os.environ['VCPROFILE_PATH']=str(profiles)
     cmd=['msbuild',str(project),'/nologo','/m','/p:Configuration=Release','/p:Platform='+arch,'/verbosity:minimal']
     result={'profile_name':pgd.name,'builds':{}}
+    def checkpoint(stage,**extra):
+        result.update(stage=stage,**extra)
+        save(out/'pipeline-progress.json',result)
+        print('PGO pipeline stage '+json.dumps({'image':exe.name,'stage':stage}),flush=True)
+    checkpoint('REFERENCE_BUILD')
     try:
         project.write_bytes(raw)
         run(cmd+['/t:Rebuild'],root,out/'reference-build.log')
@@ -132,7 +172,9 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
         ref=out/'reference';ref.mkdir();old=ref/exe.name;shutil.copyfile(exe,old)
         a=trial.detailed_pe(old);dlls=trial.imports(old,ref)
         compiler=trial.capture(obj,'candidate','Release',out/'reference-compiler')
+        checkpoint('REFERENCE_BUILT',reference_size=a['bytes'])
         reference_check=check(old,out/'reference-check')
+        checkpoint('REFERENCE_CHECK_PASS')
         # Rebuild once for instrumentation. Reuse exactly the /GL objects for
         # optimized link; any object mutation blocks feasibility.
         project.write_bytes(patch(raw,'instrument',pgd))
@@ -142,6 +184,7 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
         initial=fileinfo(pgd);objects=tracked_objects(obj)
         ci=trial.capture(obj,'candidate','Release',out/'instrument-compiler')
         compact.same(compiler,ci,'Release')
+        checkpoint('INSTRUMENTED',initial_pgd=initial,objects=len(objects))
         inst=out/'instrument';inst.mkdir()
         copied=install_profiler(exe,arch,inst)
         try:training=train(exe,out/'training')
@@ -150,9 +193,11 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
         pgcs=sorted(set(profiles.rglob('*.pgc'))|set(out.rglob('*.pgc'))|set(exe.parent.glob('*.pgc')))
         assert pgcs and all(p.stat().st_size>0 for p in pgcs)
         pgc_manifest={str(p):fileinfo(p) for p in pgcs}
+        checkpoint('TRAINED',pgc=pgc_manifest)
         run(['pgomgr','/merge',*map(str,pgcs),str(pgd)],root,out/'merge.log')
         merged=fileinfo(pgd);assert merged!=initial
         run(['pgomgr','/detail',str(pgd)],root,out/'profile-detail.log')
+        checkpoint('MERGED',merged_pgd=merged)
         # Avoid automatic second merge of PGCs by retaining a copy under
         # a non-profile extension after the explicit merge.
         evidence=out/'merged-pgc';evidence.mkdir()
@@ -162,6 +207,7 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
         run(cmd+['/t:Link'],root,out/'optimized-link.log')
         assert exe.is_file() and tracked_objects(obj)==objects
         commands(obj,out,'optimized')
+        checkpoint('OPTIMIZED_LINK')
         log=(out/'optimized-link.log').read_text(encoding='utf-8',errors='replace')
         assert not re.search(r'(?i)LNK(?:1268|1257|1269|1270|1271|1272|1273|1274|1275)|profile.*(?:ignored|not found|mismatch|out of date|invalid)',log),log[-8000:]
         opt=out/'optimized';opt.mkdir();new=opt/exe.name;shutil.copyfile(exe,new)
@@ -174,6 +220,7 @@ def pipeline(root,project,raw,exe,obj,out,arch,train,check):
                       optimized={'pe':b,'dlls':newdlls,'sha256':sha(new.read_bytes())},
                       initial_pgd=initial,merged_pgd=merged,pgc=pgc_manifest,objects=len(objects),
                       training=training,holdout=reference_check,objects_unchanged=True,compiler_unchanged=True)
+        checkpoint('PASS')
         save(out/'pipeline.json',result)
         return old,new,result
     finally:
@@ -260,7 +307,8 @@ def cross(root,out):
     print('PGO pipeline cross '+json.dumps(result),flush=True)
     assert result['status']=='PASS_EXPERIMENT'
 if __name__=='__main__':
-    if len(sys.argv)==4 and sys.argv[1]=='--cross':cross(Path(sys.argv[2]),Path(sys.argv[3]))
+    if sys.argv[1:]==['--preflight']:preflight()
+    elif len(sys.argv)==4 and sys.argv[1]=='--cross':cross(Path(sys.argv[2]),Path(sys.argv[3]))
     else:
         p=argparse.ArgumentParser();p.add_argument('--out',type=Path,required=True);p.add_argument('--arch',choices=('x64','ARM64'),required=True);p.add_argument('--name',required=True);p.add_argument('--prior',type=Path,required=True)
         a=p.parse_args();native(a.out,a.arch,a.name,a.prior)

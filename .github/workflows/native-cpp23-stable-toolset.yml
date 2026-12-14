@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c3a PGO profile pipeline
+name: 1.8.6.9 P1.4c3a1 PGO pipeline preflight
 on:
   push:
-    branches: ['P1.4c3a_PGO_Profile_Pipeline']
+    branches: ['P1.4c3a1_PGO_Pipeline_Preflight']
   workflow_dispatch:
 permissions:
   contents: read
@@ -53,6 +53,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
           python -W error -m py_compile tests/P14PgoPipeline.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid PGO trial' }
+          python tests/P14PgoPipeline.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'PGO preflight failed' }
           pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
           python tests/P14PgoPipeline.py --out _pgo_report --arch ${{ matrix.arch }} --name ${{ matrix.name }} --prior _prior
@@ -62,10 +64,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3a-pgo-${{ matrix.arch }}
+          name: p14c3a1-pgo-${{ matrix.arch }}
           path: |
             _pgo_report/pgo.json
             _pgo_report/**/pipeline.json
+            _pgo_report/**/pipeline-progress.json
             _pgo_report/**/*.log
             _pgo_report/**/link-*.txt
             _pgo_report/**/commands.json
@@ -90,13 +93,14 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
+      - run: python tests/P14PgoPipeline.py --preflight
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3a-pgo-x64
+          name: p14c3a1-pgo-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3a-pgo-ARM64
+          name: p14c3a1-pgo-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -120,6 +124,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3a-pgo-cross
+          name: p14c3a1-pgo-cross
           path: _cross_report/
           if-no-files-found: warn
