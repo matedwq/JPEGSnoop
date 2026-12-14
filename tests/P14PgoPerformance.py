@@ -17,9 +17,9 @@ SIZES={'x64':(4591616,4528128),'ARM64':(5405184,5159936)}
 MODES=((False,1),(False,4),(True,4))
 GUI_MODES=(1,128)
 def load(p):return pgo.load(p)
-def qualified(folder,verdict,arch):
+def qualified(folder,verdict,arch,verdict_name='comparison.json'):
     source=pgo.gate(ROOT)
-    v=load(verdict/'comparison.json');q=load(folder/'pgo.json')
+    v=load(verdict/verdict_name);q=load(folder/'pgo.json')
     assert v['status']=='PASS_EXPERIMENT' and v['decision']=='TIMING_TRIAL_ELIGIBLE' and not v['errors']
     assert v['source']==q['source']==source and q['architecture']==arch and q['status']=='PASS_EXPERIMENT'
     row=v['architectures'][arch]
@@ -82,12 +82,12 @@ def gui_check(o,truth,workers):
     assert o['evidence']['exports']==truth['exports']
     assert o['evidence']['status']=='PASS' and o['evidence']['worker_line']==f'Batch workers: requested {workers}, started {workers}, input files 128'
     assert 0<o['seconds']<=180 and o['wall_seconds']>=o['seconds']
-def native(folder,verdict,prior,out,arch):
+def native(folder,verdict,prior,out,arch,qualification=qualified,runs=RUNS,gui_runner=None):
     out=out.resolve();out.mkdir(parents=True)
-    q,images,hashes=qualified(folder,verdict,arch)
+    q,images,hashes=qualification(folder,verdict,arch)
     oracle=xt if arch=='x64' else at
     oracle.checked_prior(prior,arch)
-    result={'status':'RUNNING','architecture':arch,'source':q['source'],'qualified_run':RUNS[arch],
+    result={'status':'RUNNING','architecture':arch,'source':q['source'],'qualified_run':runs[arch],
             'hashes':hashes,'host':platform.platform()}
     save(out/'performance.json',result)
     exes=images['harness']
@@ -118,31 +118,34 @@ def native(folder,verdict,prior,out,arch):
             mixed_check(o,truth,workers);return o
         z=balanced(out/'mixed'/name,4,observe)
         print('PGO mixed '+json.dumps({'mode':name,'ratio':z['candidate_over_reference'],'status':z['status']}),flush=True)
-    truth=q['product']['training']['w128-n128']
-    for workers in GUI_MODES:
-        def observe(label,dest):
-            start=time.perf_counter()
-            with contextlib.redirect_stdout(sys.stdout):
-                evidence=pgo.product_work(images['product'][label],ROOT,dest,workers,128)
-            wall=time.perf_counter()-start
-            details=load(dest/'gui-evidence.json')['stress_batch_'+str(workers)]
-            o={'seconds':details['observed_completion_seconds'],'wall_seconds':wall,'evidence':evidence}
-            gui_check(o,truth,workers);return o
-        z=balanced(out/'gui'/str(workers),1,observe)
-        print('PGO GUI '+json.dumps({'workers':workers,'ratio':z['candidate_over_reference'],'status':z['status']}),flush=True)
-    assert qualified(folder,verdict,arch)[2]==hashes
+    if gui_runner is not None:
+        gui_runner(q,images,out,arch)
+    else:
+        truth=q['product']['training']['w128-n128']
+        for workers in GUI_MODES:
+            def observe(label,dest):
+                start=time.perf_counter()
+                with contextlib.redirect_stdout(sys.stdout):
+                    evidence=pgo.product_work(images['product'][label],ROOT,dest,workers,128)
+                wall=time.perf_counter()-start
+                details=load(dest/'gui-evidence.json')['stress_batch_'+str(workers)]
+                o={'seconds':details['observed_completion_seconds'],'wall_seconds':wall,'evidence':evidence}
+                gui_check(o,truth,workers);return o
+            z=balanced(out/'gui'/str(workers),1,observe)
+            print('PGO GUI '+json.dumps({'workers':workers,'ratio':z['candidate_over_reference'],'status':z['status']}),flush=True)
+    assert qualification(folder,verdict,arch)[2]==hashes
     result['status']='PASS_EXPERIMENT';save(out/'performance.json',result)
-def cross(root,out):
+def cross(root,out,qualification=qualified,runs=RUNS,gui_replay=None,gui_total=144):
     source=pgo.gate(ROOT)
     result={'status':'REVIEW','source':source,'architectures':{},'errors':[],
             'batch_invocations':0,'signature_invocations':0,'mixed_invocations':0,'gui_invocations':0}
     for arch in ('x64','ARM64'):
         try:
             folder=root/('qualified-'+arch);f=root/arch;prior=root/('prior-'+arch)
-            q,images,hashes=qualified(folder,root/'verdict',arch)
+            q,images,hashes=qualification(folder,root/'verdict',arch)
             n=load(f/'performance.json')
             assert n['status']=='PASS_EXPERIMENT' and n['source']==source and n['architecture']==arch
-            assert n['qualified_run']==RUNS[arch] and n['hashes']==hashes
+            assert n['qualified_run']==runs[arch] and n['hashes']==hashes
             assert n['affinity']['signature']==n['affinity']['original'] & -n['affinity']['original']
             oracle=xt if arch=='x64' else at
             truth=oracle.checked_prior(prior,arch);t=load(f/'timing-control.json')
@@ -169,7 +172,8 @@ def cross(root,out):
             gui={}
             for w in GUI_MODES:
                 s=load(f/'gui'/str(w)/'timing.json')
-                gui[str(w)]=replay_balanced(s,1,lambda o:gui_check(o,q['product']['training']['w128-n128'],w))
+                gui[str(w)]=(gui_replay(s,q,w,arch) if gui_replay is not None else
+                             replay_balanced(s,1,lambda o:gui_check(o,q['product']['training']['w128-n128'],w)))
                 result['gui_invocations']+=s['invocations']
             all_cases=list(cases.values())+list(sig.values())+list(mixed.values())+list(gui.values())
             speedpass=all(c['status']=='PASS' for c in all_cases)
@@ -179,7 +183,7 @@ def cross(root,out):
                 'speed_pass':speedpass,'benefit_batch':benefit,'eligible':sizepass and speedpass and (benefit or size['candidate']<size['reference'])}
         except Exception:result['errors'].append(arch+' '+traceback.format_exc())
     totals=(result['batch_invocations'],result['signature_invocations'],result['mixed_invocations'],result['gui_invocations'])
-    result['status']='PASS_EXPERIMENT' if not result['errors'] and totals==(4248,1352,864,144) else 'REVIEW'
+    result['status']='PASS_EXPERIMENT' if not result['errors'] and totals==(4248,1352,864,gui_total) else 'REVIEW'
     result['decision']='INTEGRATION_TRIAL_ELIGIBLE' if result['status']=='PASS_EXPERIMENT' and all(v['eligible'] for v in result['architectures'].values()) else 'RETAIN_OR_REVIEW'
     out.parent.mkdir(parents=True,exist_ok=True);save(out,result)
     print('PGO performance cross '+json.dumps(result),flush=True)

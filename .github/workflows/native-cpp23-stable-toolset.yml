@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c3d1 PGO artifact evidence qualification
+name: 1.8.6.9 P1.4c3d2 fresh Release PGO performance
 on:
   push:
-    branches: ['P1.4c3d1_PGO_Artifact_Evidence']
+    branches: ['P1.4c3d2_PGO_Release_Performance']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,19 +15,19 @@ jobs:
           - os: windows-2025-vs2026
             arch: x64
             python_arch: x64
-            msvc: amd64
-            name: JPEGsnoop-1.8.6.8
+            qualified_run: 49323085681
+            qualified_name: p14c3d1-pgo-x64
             prior_run: 49087432374
             prior_name: p14b2a-cpp23-x64
           - os: windows-11-arm
             arch: ARM64
             python_arch: arm64
-            msvc: arm64
-            name: JPEGsnoop-1.8.6.8-ARM64
+            qualified_run: 49323085681
+            qualified_name: p14c3d1-pgo-ARM64
             prior_run: 49004137911
             prior_name: p14a6-trial-ARM64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,105 +37,45 @@ jobs:
         with:
           python-version: '3.13'
           architecture: ${{ matrix.python_arch }}
-      - uses: ilammy/msvc-dev-cmd@v1
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
         with:
-          arch: ${{ matrix.msvc }}
+          run-id: ${{ matrix.qualified_run }}
+          github-token: ${{ github.token }}
+          name: ${{ matrix.qualified_name }}
+          path: _qualified
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49323085681
+          github-token: ${{ github.token }}
+          name: p14c3d1-pgo-cross
+          path: _verdict
       - uses: actions/download-artifact@v4
         with:
           run-id: ${{ matrix.prior_run }}
           github-token: ${{ github.token }}
           name: ${{ matrix.prior_name }}
           path: _prior
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49290371732
-          github-token: ${{ github.token }}
-          name: p14c3c2-gui-cross
-          path: _admission
-      - name: Native Release driver PGO and explicit LTCG
+      - name: Compare exact qualified images without rebuild
         shell: pwsh
         run: |
-          python -m pip install Pillow==11.3.0
-          if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
-          python -W error -m py_compile tests/P14PgoPipeline.py Build_1_8_6_9_PGO.py tests/P14PgoReleaseIntegration.py
-          if ($LASTEXITCODE -ne 0) { throw 'Invalid PGO trial' }
-          New-Item -ItemType Directory -Force _pgo_report | Out-Null
-          python tests/P14PgoPipeline.py --preflight 2>&1 | Tee-Object -FilePath _pgo_report/preflight.log
-          if ($LASTEXITCODE -ne 0) { throw 'PGO preflight failed' }
-          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
-          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          python Build_1_8_6_9_PGO.py --mode LTCG --arch ${{ matrix.arch }} --out _ltcg_report --admission _admission
-          if ($LASTEXITCODE -ne 0) { throw 'Explicit LTCG Release driver failed' }
-          python Build_1_8_6_9_PGO.py --mode PGO --qualify --out _pgo_report --arch ${{ matrix.arch }} --prior _prior --admission _admission
-          if ($LASTEXITCODE -ne 0) { throw 'PGO pipeline incomplete' }
+          python -W error -m py_compile tests/P14PgoReleasePerformance.py tests/P14PgoPerformance.py
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid timing script' }
+          python tests/P14PgoReleasePerformance.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Timing preflight failed' }
+          python tests/P14PgoReleasePerformance.py --qualified _qualified --verdict _verdict --prior _prior --out _perf --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete performance evidence' }
           git diff --exit-code -- JPEGsnoop.vcxproj source
           if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed' }
-          # Fail before upload if any required GUI observation is absent.
-          $sessions = @('reference-check/w1-n2','reference-check/w1-n8','training/w1-n8','training/w4-n8','training/w128-n128','optimized-check/w1-n2','optimized-check/w1-n8')
-          foreach ($session in $sessions) {
-            foreach ($file in @('batch-observation.json','gui-evidence.json')) {
-              $path = Join-Path "_pgo_report/product/$session" $file
-              if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) { throw "Missing required evidence: $path" }
-              Get-FileHash -Algorithm SHA256 -LiteralPath $path | Format-List
-            }
-          }
-          foreach ($session in @('w1-n2','w1-n8')) {
-            foreach ($file in @('batch-observation.json','gui-evidence.json')) {
-              $path = Join-Path "_ltcg_report/check/$session" $file
-              if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) { throw "Missing LTCG evidence: $path" }
-            }
-          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3d1-pgo-${{ matrix.arch }}
+          name: p14c3d2-performance-${{ matrix.arch }}
           path: |
-            _pgo_report/preflight.log
-            _pgo_report/pgo.json
-            _pgo_report/release-build.json
-            _pgo_report/release/*.exe
-            _pgo_report/**/pipeline.json
-            _pgo_report/**/pipeline-progress.json
-            _pgo_report/**/*.log
-            _pgo_report/**/link-*.txt
-            _pgo_report/**/optimized.rsp
-            _pgo_report/**/relink-invocation.json
-            _pgo_report/**/objects-before.json
-            _pgo_report/**/objects-after.json
-            _pgo_report/**/commands.json
-            _pgo_report/**/imports.txt
-            _pgo_report/**/gui-evidence.json
-            _pgo_report/**/batch-observation.json
-            _pgo_report/**/*.pgd
-            _pgo_report/**/*.pgd.evidence
-            _pgo_report/**/*.pgc.evidence
-            _pgo_report/*-variants.bin
-            _pgo_report/regression/
-            _pgo_report/train-input/
-            _pgo_report/holdout-input/
-            _pgo_report/product/reference/*.exe
-            _pgo_report/product/optimized/*.exe
-            _pgo_report/harness/reference/*.exe
-            _pgo_report/harness/optimized/*.exe
+            _perf/performance.json
+            _perf/timing-control.json
+            _perf/**/timing.json
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: p14c3d1-ltcg-${{ matrix.arch }}
-          path: |
-            _ltcg_report/release-build.json
-            _ltcg_report/release/*.exe
-            _ltcg_report/**/*.log
-            _ltcg_report/**/link-*.txt
-            _ltcg_report/**/gui-evidence.json
-            _ltcg_report/**/batch-observation.json
-            _ltcg_report/**/imports.txt
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
-        with:
-          name: p14c3d1-release-${{ matrix.arch }}
-          path: _pgo_report/release/*.exe
-          if-no-files-found: error
   cross_arch:
     needs: native
     if: ${{ !cancelled() }}
@@ -150,63 +90,49 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
-      - run: python tests/P14PgoPipeline.py --preflight
+      - run: python tests/P14PgoReleasePerformance.py --preflight
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3d1-pgo-x64
+          name: p14c3d2-performance-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3d1-pgo-ARM64
+          name: p14c3d2-performance-ARM64
           path: _cross/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49323085681
+          github-token: ${{ github.token }}
+          name: p14c3d1-pgo-x64
+          path: _cross/qualified-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49323085681
+          github-token: ${{ github.token }}
+          name: p14c3d1-pgo-ARM64
+          path: _cross/qualified-ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49323085681
+          github-token: ${{ github.token }}
+          name: p14c3d1-pgo-cross
+          path: _cross/verdict
       - uses: actions/download-artifact@v4
         with:
           run-id: 49087432374
           github-token: ${{ github.token }}
           name: p14b2a-cpp23-x64
-          path: _cross/truth-x64
+          path: _cross/prior-x64
       - uses: actions/download-artifact@v4
         with:
           run-id: 49004137911
           github-token: ${{ github.token }}
           name: p14a6-trial-ARM64
-          path: _cross/truth-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49248689578
-          github-token: ${{ github.token }}
-          name: p14c2a-adoption-cross
-          path: _cross/prior
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49262811217
-          github-token: ${{ github.token }}
-          name: p14c3a7-pgo-cross
-          path: _cross/qualified-pgo
-      - uses: actions/download-artifact@v4
-        with:
-          name: p14c3d1-ltcg-x64
-          path: _cross/ltcg-x64
-      - uses: actions/download-artifact@v4
-        with:
-          name: p14c3d1-ltcg-ARM64
-          path: _cross/ltcg-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49290371732
-          github-token: ${{ github.token }}
-          name: p14c3c2-gui-cross
-          path: _cross/admission
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49266287681
-          github-token: ${{ github.token }}
-          name: p14c3b-pgo-cross
-          path: _cross/retained-expanded
-      - run: python tests/P14PgoReleaseIntegration.py _cross _cross_report/comparison.json
+          path: _cross/prior-ARM64
+      - run: python tests/P14PgoReleasePerformance.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3d1-pgo-cross
+          name: p14c3d2-performance-cross
           path: _cross_report/
           if-no-files-found: warn
