@@ -1,7 +1,7 @@
-name: 1.8.6.9 P1.4c3d Release PGO integration trial
+name: 1.8.6.9 P1.4c3d1 PGO artifact evidence qualification
 on:
   push:
-    branches: ['P1.4c3d_PGO_Release_Integration']
+    branches: ['P1.4c3d1_PGO_Artifact_Evidence']
   workflow_dispatch:
 permissions:
   contents: read
@@ -70,10 +70,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PGO pipeline incomplete' }
           git diff --exit-code -- JPEGsnoop.vcxproj source
           if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed' }
+          # Fail before upload if any required GUI observation is absent.
+          $sessions = @('reference-check/w1-n2','reference-check/w1-n8','training/w1-n8','training/w4-n8','training/w128-n128','optimized-check/w1-n2','optimized-check/w1-n8')
+          foreach ($session in $sessions) {
+            foreach ($file in @('batch-observation.json','gui-evidence.json')) {
+              $path = Join-Path "_pgo_report/product/$session" $file
+              if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) { throw "Missing required evidence: $path" }
+              Get-FileHash -Algorithm SHA256 -LiteralPath $path | Format-List
+            }
+          }
+          foreach ($session in @('w1-n2','w1-n8')) {
+            foreach ($file in @('batch-observation.json','gui-evidence.json')) {
+              $path = Join-Path "_ltcg_report/check/$session" $file
+              if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) { throw "Missing LTCG evidence: $path" }
+            }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3d-pgo-${{ matrix.arch }}
+          name: p14c3d1-pgo-${{ matrix.arch }}
           path: |
             _pgo_report/preflight.log
             _pgo_report/pgo.json
@@ -90,6 +105,7 @@ jobs:
             _pgo_report/**/commands.json
             _pgo_report/**/imports.txt
             _pgo_report/**/gui-evidence.json
+            _pgo_report/**/batch-observation.json
             _pgo_report/**/*.pgd
             _pgo_report/**/*.pgd.evidence
             _pgo_report/**/*.pgc.evidence
@@ -105,7 +121,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3d-ltcg-${{ matrix.arch }}
+          name: p14c3d1-ltcg-${{ matrix.arch }}
           path: |
             _ltcg_report/release-build.json
             _ltcg_report/release/*.exe
@@ -117,7 +133,7 @@ jobs:
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
-          name: p14c3d-release-${{ matrix.arch }}
+          name: p14c3d1-release-${{ matrix.arch }}
           path: _pgo_report/release/*.exe
           if-no-files-found: error
   cross_arch:
@@ -137,11 +153,11 @@ jobs:
       - run: python tests/P14PgoPipeline.py --preflight
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3d-pgo-x64
+          name: p14c3d1-pgo-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3d-pgo-ARM64
+          name: p14c3d1-pgo-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -169,11 +185,11 @@ jobs:
           path: _cross/qualified-pgo
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3d-ltcg-x64
+          name: p14c3d1-ltcg-x64
           path: _cross/ltcg-x64
       - uses: actions/download-artifact@v4
         with:
-          name: p14c3d-ltcg-ARM64
+          name: p14c3d1-ltcg-ARM64
           path: _cross/ltcg-ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -191,6 +207,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3d-pgo-cross
+          name: p14c3d1-pgo-cross
           path: _cross_report/
           if-no-files-found: warn
