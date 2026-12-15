@@ -1,7 +1,7 @@
-name: 1.8.6.9 P2.2d2 DB001 exact malformed Registry fixture and retained ARM64 replay
+name: 1.8.6.9 P2.2e native MD5 legacy build exclusion
 on:
   push:
-    branches: ['P2.2d2_DB001_Exact_Registry_Fixture']
+    branches: ['P2.2e_MD5_Legacy_Exclusion']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,8 +19,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
-      - run: python -W error -m py_compile tests/P22Db001Retry.py
-      - run: python tests/P22Db001Retry.py --source-oracle
+      - run: python -W error -m py_compile tests/P22Md5Exclusion.py
+      - run: python tests/P22Md5Exclusion.py --source-oracle
   native:
     needs: source_oracle
     strategy:
@@ -31,6 +31,10 @@ jobs:
             arch: x64
             python_arch: x64
             msvc: amd64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -94,8 +98,8 @@ jobs:
           github-token: ${{ github.token }}
           name: p22b-native-md5-${{ matrix.arch }}
           path: md5-${{ matrix.arch }}
-      - run: python -W error -m py_compile tests/P22Db001Retry.py
-      - run: python tests/P22Db001Retry.py --source-oracle
+      - run: python -W error -m py_compile tests/P22Md5Exclusion.py
+      - run: python tests/P22Md5Exclusion.py --source-oracle
       - uses: actions/download-artifact@v4
         with:
           run-id: 49514467402
@@ -108,16 +112,22 @@ jobs:
           github-token: ${{ github.token }}
           name: p22c3-md5-integration-x64
           path: _db-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49519598829
+          github-token: ${{ github.token }}
+          name: p22d2-db001-cross
+          path: _db-fixed
       - shell: pwsh
         run: |
           pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          python tests/P22Db001Retry.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
+          python tests/P22Md5Exclusion.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
           if ($LASTEXITCODE -ne 0) { throw 'MD5 integration trial failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p22d2-db001-${{ matrix.arch }}
+          name: p22e-md5-exclusion-${{ matrix.arch }}
           path: |
             _pgo_report/product-qualification.json
             _pgo_report/md5-check/proof.json
@@ -157,26 +167,18 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p22d2-db001-x64
+          name: p22e-md5-exclusion-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49516750845
-          github-token: ${{ github.token }}
-          name: p22d-db001-ARM64
+          name: p22e-md5-exclusion-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49516750845
+          run-id: 49519598829
           github-token: ${{ github.token }}
-          name: p22d-db001-x64
-          path: _cross/failed-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49518415404
-          github-token: ${{ github.token }}
-          name: p22d1-db001-x64
-          path: _cross/failed-retry-x64
+          name: p22d2-db001-cross
+          path: _cross/_db-fixed
       - uses: actions/download-artifact@v4
         with:
           run-id: 49323085681
@@ -261,10 +263,10 @@ jobs:
           github-token: ${{ github.token }}
           name: p22c3-md5-integration-x64
           path: _cross/_db-x64
-      - run: python tests/P22Db001Retry.py --cross _cross _cross_report/comparison.json
+      - run: python tests/P22Md5Exclusion.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p22d2-db001-cross
+          name: p22e-md5-exclusion-cross
           path: _cross_report/
           if-no-files-found: warn

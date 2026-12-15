@@ -359,7 +359,6 @@
     <ClCompile Include="source\JPEGsnoopViewImg.cpp" />
     <ClCompile Include="source\LookupDlg.cpp" />
     <ClCompile Include="source\MainFrm.cpp" />
-    <ClCompile Include="source\Md5.cpp" />
     <ClCompile Include="source\NoteDlg.cpp" />
     <ClCompile Include="source\OffsetDlg.cpp" />
     <ClCompile Include="source\OverlayBufDlg.cpp" />
@@ -419,7 +418,7 @@
     <ClInclude Include="source\JPEGsnoopViewImg.h" />
     <ClInclude Include="source\LookupDlg.h" />
     <ClInclude Include="source\MainFrm.h" />
-    <ClInclude Include="source\Md5.h" />
+    <ClInclude Include="source\NativeMd5.h" />
     <ClInclude Include="source\NoteDlg.h" />
     <ClInclude Include="source\OffsetDlg.h" />
     <ClInclude Include="source\OverlayBufDlg.h" />

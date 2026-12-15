@@ -140,9 +140,6 @@
     <ClCompile Include="source\MainFrm.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="source\Md5.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="source\NoteDlg.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -300,7 +297,7 @@
     <ClInclude Include="source\MainFrm.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="source\Md5.h">
+    <ClInclude Include="source\NativeMd5.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="source\NoteDlg.h">
