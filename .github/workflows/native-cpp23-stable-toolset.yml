@@ -1,7 +1,7 @@
-name: 1.8.6.9 P2.2d DB001 explicit validity and strict persistence
+name: 1.8.6.9 P2.2d1 DB001 AMD64 Registry control and retained ARM64 replay
 on:
   push:
-    branches: ['P2.2d_DB001_Persistence']
+    branches: ['P2.2d1_DB001_AMD64_Registry_Control']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,8 +19,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
-      - run: python -W error -m py_compile tests/P22Db001.py
-      - run: python tests/P22Db001.py --source-oracle
+      - run: python -W error -m py_compile tests/P22Db001Retry.py
+      - run: python tests/P22Db001Retry.py --source-oracle
   native:
     needs: source_oracle
     strategy:
@@ -31,10 +31,6 @@ jobs:
             arch: x64
             python_arch: x64
             msvc: amd64
-          - os: windows-11-arm
-            arch: ARM64
-            python_arch: arm64
-            msvc: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -98,8 +94,8 @@ jobs:
           github-token: ${{ github.token }}
           name: p22b-native-md5-${{ matrix.arch }}
           path: md5-${{ matrix.arch }}
-      - run: python -W error -m py_compile tests/P22Db001.py
-      - run: python tests/P22Db001.py --source-oracle
+      - run: python -W error -m py_compile tests/P22Db001Retry.py
+      - run: python tests/P22Db001Retry.py --source-oracle
       - uses: actions/download-artifact@v4
         with:
           run-id: 49514467402
@@ -116,12 +112,12 @@ jobs:
         run: |
           pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          python tests/P22Db001.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
+          python tests/P22Db001Retry.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
           if ($LASTEXITCODE -ne 0) { throw 'MD5 integration trial failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p22d-db001-${{ matrix.arch }}
+          name: p22d1-db001-${{ matrix.arch }}
           path: |
             _pgo_report/product-qualification.json
             _pgo_report/md5-check/proof.json
@@ -129,6 +125,7 @@ jobs:
             _pgo_report/md5-check/fixture.txt
             _pgo_report/md5-check/imports.txt
             _pgo_report/md5-check/*.log
+            _pgo_report/registry-checks/**/NativeRegistryTest.cpp
             _pgo_report/registry-checks/**/registry.log
             _pgo_report/registry-checks/**/stderr.log
             _pgo_report/registry-checks/**/proof.json
@@ -160,12 +157,20 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p22d-db001-x64
+          name: p22d1-db001-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49516750845
+          github-token: ${{ github.token }}
           name: p22d-db001-ARM64
           path: _cross/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49516750845
+          github-token: ${{ github.token }}
+          name: p22d-db001-x64
+          path: _cross/failed-x64
       - uses: actions/download-artifact@v4
         with:
           run-id: 49323085681
@@ -250,10 +255,10 @@ jobs:
           github-token: ${{ github.token }}
           name: p22c3-md5-integration-x64
           path: _cross/_db-x64
-      - run: python tests/P22Db001.py --cross _cross _cross_report/comparison.json
+      - run: python tests/P22Db001Retry.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p22d-db001-cross
+          name: p22d1-db001-cross
           path: _cross_report/
           if-no-files-found: warn
