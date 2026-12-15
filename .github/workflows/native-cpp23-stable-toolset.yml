@@ -1,7 +1,7 @@
-name: 1.8.6.9 P2.1c3a legacy Registry build exclusion
+name: 1.8.6.9 P2.1c3b1 compact Registry storage and exact qualification
 on:
   push:
-    branches: ['P2.1c3a_Registry_Legacy_Exclusion']
+    branches: ['P2.1c3b1_Registry_Compact_Storage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -53,19 +53,42 @@ jobs:
           github-token: ${{ github.token }}
           name: p21c2c-performance-cross
           path: _timing
-      - run: python -W error -m py_compile tests/P21RegistryExclusion.py
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49479455812
+          github-token: ${{ github.token }}
+          name: p21c3a-exclusion-cross
+          path: _exclusion
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49453321055
+          github-token: ${{ github.token }}
+          name: p21b-registry-${{ matrix.arch }}
+          path: old-service-${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49459651876
+          github-token: ${{ github.token }}
+          name: p21c1a-registry-${{ matrix.arch }}
+          path: old-integration-${{ matrix.arch }}
+      - run: python -W error -m py_compile tests/P21RegistryCompact.py
       - shell: pwsh
         run: |
           pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          python tests/P21RegistryExclusion.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
+          python tests/P21RegistryCompact.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
           if ($LASTEXITCODE -ne 0) { throw 'Registry product trial failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c3a-exclusion-${{ matrix.arch }}
+          name: p21c3b1-compact-${{ matrix.arch }}
           path: |
             _pgo_report/product-qualification.json
+            _pgo_report/registry-checks/**/registry.log
+            _pgo_report/registry-checks/**/stderr.log
+            _pgo_report/registry-checks/**/proof.json
+            _pgo_report/registry-checks/**/imports.txt
+            _pgo_report/registry-checks/**/*.vcxproj
             _pgo_report/product/
             _pgo_report/harness/
             _pgo_report/*-variants.bin
@@ -92,11 +115,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p21c3a-exclusion-x64
+          name: p21c3b1-compact-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p21c3a-exclusion-ARM64
+          name: p21c3b1-compact-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -122,10 +145,40 @@ jobs:
           github-token: ${{ github.token }}
           name: p21c2c-performance-cross
           path: _cross/_timing
-      - run: python tests/P21RegistryExclusion.py --cross _cross _cross_report/comparison.json
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49479455812
+          github-token: ${{ github.token }}
+          name: p21c3a-exclusion-cross
+          path: _cross/_exclusion
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49453321055
+          github-token: ${{ github.token }}
+          name: p21b-registry-x64
+          path: _cross/old-service-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49453321055
+          github-token: ${{ github.token }}
+          name: p21b-registry-ARM64
+          path: _cross/old-service-ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49459651876
+          github-token: ${{ github.token }}
+          name: p21c1a-registry-x64
+          path: _cross/old-integration-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49459651876
+          github-token: ${{ github.token }}
+          name: p21c1a-registry-ARM64
+          path: _cross/old-integration-ARM64
+      - run: python tests/P21RegistryCompact.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c3a-exclusion-cross
+          name: p21c3b1-compact-cross
           path: _cross_report/
           if-no-files-found: warn

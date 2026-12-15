@@ -26,8 +26,9 @@
 namespace {
 std::wstring RegistryAddress(const CString& key)
 {
-    CString full = CString(REG_KEY_PATH) + key;
-    return std::wstring(full.GetString(), full.GetLength());
+    std::wstring full(REG_KEY_PATH);
+    full.append(key.GetString(), key.GetLength());
+    return full;
 }
 LSTATUS ReadConfigDword(const CString& key, DWORD& value)
 {
