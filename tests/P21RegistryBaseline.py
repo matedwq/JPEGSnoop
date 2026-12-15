@@ -50,7 +50,7 @@ def native(out,arch):
     # Same v145/stdcpp23/static runtime as product, no production or PGO changes.
     files=[ROOT/'tests/P21RegistryBaseline.cpp',ROOT/'source/Registry.cpp',ROOT/'source/SnoopConfig.cpp']
     paths=''.join('<ClCompile Include="'+escape(str(p))+'"/>' for p in files)
-    project=f'''<?xml version="1.0" encoding="utf-8"?>
+    project=rf'''<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
 <ItemGroup Label="ProjectConfigurations"><ProjectConfiguration Include="Release|{arch}"><Configuration>Release</Configuration><Platform>{arch}</Platform></ProjectConfiguration></ItemGroup>
 <PropertyGroup Label="Globals"><ProjectGuid>{{1F5A0C77-80C0-4860-94E3-20E95CF7C256}}</ProjectGuid><WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion></PropertyGroup>
