@@ -1,33 +1,15 @@
-name: 1.8.6.9 P1.4c3d2 fresh Release PGO performance
+name: 1.8.6.9 P1.4c3d3 final AMD64 mixed timing control
 on:
   push:
-    branches: ['P1.4c3d2_PGO_Release_Performance']
+    branches: ['P1.4c3d3_AMD64_Final_Mixed_Control']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
   native:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025-vs2026
-            arch: x64
-            python_arch: x64
-            qualified_run: 49323085681
-            qualified_name: p14c3d1-pgo-x64
-            prior_run: 49087432374
-            prior_name: p14b2a-cpp23-x64
-          - os: windows-11-arm
-            arch: ARM64
-            python_arch: arm64
-            qualified_run: 49323085681
-            qualified_name: p14c3d1-pgo-ARM64
-            prior_run: 49004137911
-            prior_name: p14a6-trial-ARM64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,13 +18,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-          architecture: ${{ matrix.python_arch }}
+          architecture: x64
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          run-id: ${{ matrix.qualified_run }}
+          run-id: 49323085681
           github-token: ${{ github.token }}
-          name: ${{ matrix.qualified_name }}
+          name: p14c3d1-pgo-x64
           path: _qualified
       - uses: actions/download-artifact@v4
         with:
@@ -52,28 +34,28 @@ jobs:
           path: _verdict
       - uses: actions/download-artifact@v4
         with:
-          run-id: ${{ matrix.prior_run }}
+          run-id: 49328418542
           github-token: ${{ github.token }}
-          name: ${{ matrix.prior_name }}
-          path: _prior
-      - name: Compare exact qualified images without rebuild
+          name: p14c3d2-performance-cross
+          path: _previous
+      - name: Fixed final three-mode AMD64 mixed control without rebuild
         shell: pwsh
         run: |
-          python -W error -m py_compile tests/P14PgoReleasePerformance.py tests/P14PgoPerformance.py
+          if ($env:RUNNER_ARCH -ne 'X64') { throw 'Native AMD64 required' }
+          python -W error -m py_compile tests/P14PgoReleaseMixedFinal.py
           if ($LASTEXITCODE -ne 0) { throw 'Invalid timing script' }
-          python tests/P14PgoReleasePerformance.py --preflight
+          python tests/P14PgoReleaseMixedFinal.py --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Timing preflight failed' }
-          python tests/P14PgoReleasePerformance.py --qualified _qualified --verdict _verdict --prior _prior --out _perf --arch ${{ matrix.arch }}
-          if ($LASTEXITCODE -ne 0) { throw 'Incomplete performance evidence' }
+          python tests/P14PgoReleaseMixedFinal.py --qualified _qualified --verdict _verdict --previous _previous --out _perf
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete mixed evidence' }
           git diff --exit-code -- JPEGsnoop.vcxproj source
           if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3d2-performance-${{ matrix.arch }}
+          name: p14c3d3-mixed-x64
           path: |
-            _perf/performance.json
-            _perf/timing-control.json
+            _perf/mixed-control.json
             _perf/**/timing.json
           if-no-files-found: warn
   cross_arch:
@@ -90,13 +72,27 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
-      - run: python tests/P14PgoReleasePerformance.py --preflight
+      - run: python tests/P14PgoReleaseMixedFinal.py --preflight
       - uses: actions/download-artifact@v4
         with:
+          name: p14c3d3-mixed-x64
+          path: _cross/final-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49328418542
+          github-token: ${{ github.token }}
+          name: p14c3d2-performance-cross
+          path: _cross/previous-verdict
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49328418542
+          github-token: ${{ github.token }}
           name: p14c3d2-performance-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49328418542
+          github-token: ${{ github.token }}
           name: p14c3d2-performance-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
@@ -129,10 +125,10 @@ jobs:
           github-token: ${{ github.token }}
           name: p14a6-trial-ARM64
           path: _cross/prior-ARM64
-      - run: python tests/P14PgoReleasePerformance.py --cross _cross _cross_report/comparison.json
+      - run: python tests/P14PgoReleaseMixedFinal.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p14c3d2-performance-cross
+          name: p14c3d3-mixed-cross
           path: _cross_report/
           if-no-files-found: warn
