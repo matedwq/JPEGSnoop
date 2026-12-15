@@ -220,6 +220,54 @@ struct ActualPidl final {
     }
 };
 
+std::string utf16_hex(std::wstring_view text) {
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    for (wchar_t unit : text) {
+        const auto value = static_cast<unsigned>(static_cast<unsigned short>(unit));
+        if (!result.empty()) result += ' ';
+        result += hex[(value >> 12) & 15]; result += hex[(value >> 8) & 15];
+        result += hex[(value >> 4) & 15]; result += hex[value & 15];
+    }
+    return result;
+}
+
+void diagnose_native_path(const char* label, const std::wstring& path) {
+    std::cerr << "PIDL_DIAGNOSTIC " << label << " units=" << path.size()
+              << " utf16=" << utf16_hex(path) << '\n';
+    std::wstring long_path(32768, L'\0');
+    SetLastError(ERROR_SUCCESS);
+    const DWORD length = GetLongPathNameW(path.c_str(), long_path.data(), static_cast<DWORD>(long_path.size()));
+    const DWORD long_error = GetLastError();
+    const bool long_complete = length > 0 && length < long_path.size();
+    std::cerr << "PIDL_DIAGNOSTIC " << label << " GetLongPathNameW_length=" << length
+              << " error=" << long_error << " complete=" << long_complete
+              << " utf16=" << (long_complete ? utf16_hex(std::wstring_view(long_path.data(), length)) : "") << '\n';
+
+    SetLastError(ERROR_SUCCESS);
+    HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    const DWORD open_error = GetLastError();
+    if (handle == INVALID_HANDLE_VALUE) {
+        std::cerr << "PIDL_DIAGNOSTIC " << label << " directory_open=0 error=" << open_error << '\n';
+        return;
+    }
+    BY_HANDLE_FILE_INFORMATION identity{};
+    SetLastError(ERROR_SUCCESS);
+    const BOOL identified = GetFileInformationByHandle(handle, &identity);
+    const DWORD identity_error = GetLastError();
+    SetLastError(ERROR_SUCCESS);
+    const BOOL closed = CloseHandle(handle);
+    const DWORD close_error = GetLastError();
+    std::cerr << "PIDL_DIAGNOSTIC " << label << " directory_open=1 open_error=" << open_error
+              << " identity_ok=" << identified << " identity_error=" << identity_error
+              << " volume_serial=" << identity.dwVolumeSerialNumber
+              << " file_index_high=" << identity.nFileIndexHigh << " file_index_low=" << identity.nFileIndexLow
+              << " attributes=" << identity.dwFileAttributes
+              << " handle_closed=" << closed << " close_error=" << close_error << '\n';
+}
+
 template<class Function>
 void run_case(const char* name, Function&& test) {
     test();
@@ -413,7 +461,15 @@ void tests() {
         std::wstring output = unchanged;
         CHECK(shell::browse_database(nullptr, database_title, output, f.backend()) == shell::FolderStatus::selected);
         CHECK(f.browsed == 1 && f.decoded == 1 && f.freed == 1 && f.value == nullptr);
-        CHECK(CompareStringOrdinal(directory.path().c_str(), -1, output.c_str(), -1, TRUE) == CSTR_EQUAL);
+        SetLastError(ERROR_SUCCESS);
+        const int comparison = CompareStringOrdinal(directory.path().c_str(), -1, output.c_str(), -1, TRUE);
+        const DWORD comparison_error = GetLastError();
+        if (comparison != CSTR_EQUAL) {
+            std::cerr << "PIDL_DIAGNOSTIC CompareStringOrdinal=" << comparison << " error=" << comparison_error << '\n';
+            diagnose_native_path("expected", directory.path());
+            diagnose_native_path("actual", output);
+        }
+        CHECK(comparison == CSTR_EQUAL);
         CHECK(output.ends_with(L"_\u0422\u0435\u0441\u0442 \u6570\u636e \u00e9"));
         directory.remove();
     });
