@@ -1,12 +1,26 @@
-name: 1.8.6.9 P2.2g native MD5 final qualification
+name: 1.8.6.9 P2.3a Shell and Links baseline
 on:
   push:
-    branches: ['P2.2g_MD5_Final_Qualification']
+    branches: ['P2.3a_Shell_Links_Baseline']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
+  source_oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - run: python -W error -m py_compile tests/P23ShellLinksBaseline.py
+      - run: python tests/P23ShellLinksBaseline.py --source-oracle
   native:
     strategy:
       fail-fast: false
@@ -15,21 +29,11 @@ jobs:
           - os: windows-2025-vs2026
             arch: x64
             python_arch: x64
-            qualified_run: 49486143881
-            qualified_name: p21c3b2a-pgo-x64
-            prior_run: 49087432374
-            prior_name: p14b2a-cpp23-x64
-            msvc: amd64
           - os: windows-11-arm
             arch: ARM64
             python_arch: arm64
-            qualified_run: 49482378211
-            qualified_name: p21c3b2-pgo-ARM64
-            prior_run: 49004137911
-            prior_name: p14a6-trial-ARM64
-            msvc: arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 100
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,141 +43,36 @@ jobs:
         with:
           python-version: '3.13'
           architecture: ${{ matrix.python_arch }}
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.msvc }}
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          run-id: ${{ matrix.qualified_run }}
+          run-id: 49553552414
           github-token: ${{ github.token }}
-          name: ${{ matrix.qualified_name }}
-          path: _inputs/registry-${{ matrix.arch }}
+          name: p22g-md5-final-cross
+          path: _inputs/md5-verdict
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49523442812
+          run-id: 49553552414
           github-token: ${{ github.token }}
-          name: p22f1-md5-pgo-${{ matrix.arch }}
-          path: _inputs/qualified-${{ matrix.arch }}
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49523442812
-          github-token: ${{ github.token }}
-          name: p22f1-md5-pgo-cross
-          path: _inputs/verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: ${{ matrix.prior_run }}
-          github-token: ${{ github.token }}
-          name: ${{ matrix.prior_name }}
-          path: _inputs/prior-${{ matrix.arch }}
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49323085681
-          github-token: ${{ github.token }}
-          name: p14c3d1-pgo-${{ matrix.arch }}
-          path: _inputs/p1-${{ matrix.arch }}
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49460163165
-          github-token: ${{ github.token }}
-          name: p21c1b-registry-cross
-          path: _inputs/settings
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49521366573
-          github-token: ${{ github.token }}
-          name: p22e-md5-exclusion-cross
-          path: _inputs/ltcg-verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49479455812
-          github-token: ${{ github.token }}
-          name: p21c3a-exclusion-cross
-          path: _inputs/_exclusion
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49506640079
-          github-token: ${{ github.token }}
-          name: p21c3c1-final-cross
-          path: _inputs/registry-adoption
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49510227866
-          github-token: ${{ github.token }}
-          name: p22b-native-md5-cross
-          path: _inputs/_md5
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49514467402
-          github-token: ${{ github.token }}
-          name: p22c3-md5-integration-cross
-          path: _inputs/_db-verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49514467402
-          github-token: ${{ github.token }}
-          name: p22c3-md5-integration-x64
-          path: _inputs/_db-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49519598829
-          github-token: ${{ github.token }}
-          name: p22d2-db001-cross
-          path: _inputs/_db-fixed
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49545622657
-          github-token: ${{ github.token }}
-          name: p22f2b-md5-control-cross
-          path: _inputs/adoption-verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49453321055
-          github-token: ${{ github.token }}
-          name: p21b-registry-${{ matrix.arch }}
-          path: _inputs/old-service-${{ matrix.arch }}
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49459651876
-          github-token: ${{ github.token }}
-          name: p21c1a-registry-${{ matrix.arch }}
-          path: _inputs/old-integration-${{ matrix.arch }}
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49510227866
-          github-token: ${{ github.token }}
-          name: p22b-native-md5-${{ matrix.arch }}
+          name: p22g-md5-final-${{ matrix.arch }}
           path: _inputs/md5-${{ matrix.arch }}
-      - name: Qualify exact adopted PGO binaries without rebuild
+      - name: Exercise exact adopted binary without rebuilding
         shell: pwsh
         run: |
-          python -W error -m py_compile tests/P22Md5FinalQualification.py
-          if ($LASTEXITCODE -ne 0) { throw 'Invalid qualification script' }
-          python tests/P22Md5FinalQualification.py --preflight
-          if ($LASTEXITCODE -ne 0) { throw 'Qualification preflight failed' }
-          python tests/P22Md5FinalQualification.py --inputs _inputs --out _pgo_report --arch ${{ matrix.arch }}
-          if ($LASTEXITCODE -ne 0) { throw 'Native qualification failed' }
+          python tests/P23ShellLinksBaseline.py --inputs _inputs --out _shell --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Shell baseline incomplete' }
           git diff --exit-code -- JPEGsnoop.vcxproj source
           if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p22g-md5-final-${{ matrix.arch }}
+          name: p23a-shell-baseline-${{ matrix.arch }}
           path: |
-            _pgo_report/final.json
-            _pgo_report/adopted/
-            _pgo_report/registry-checks/
-            _pgo_report/md5-check/
-            _pgo_report/db-candidate/
-            _pgo_report/runtime-D/
-            _pgo_report/**/batch-observation.json
-            _pgo_report/**/gui-evidence.json
-            _pgo_report/D-variants.bin
-            _pgo_report/regression/
+            _shell/native.json
+            _shell/gui/gui.json
           if-no-files-found: warn
   cross_arch:
-    needs: native
+    needs: [source_oracle, native]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -186,193 +85,36 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
-      - run: python tests/P22Md5FinalQualification.py --preflight
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49526779903
+          run-id: 49553552414
           github-token: ${{ github.token }}
-          name: p22f2-md5-performance-x64
-          path: _cross/x64
+          name: p22g-md5-final-cross
+          path: _cross/md5-verdict
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49526779903
+          run-id: 49553552414
           github-token: ${{ github.token }}
-          name: p22f2-md5-performance-ARM64
-          path: _cross/ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49486143881
-          github-token: ${{ github.token }}
-          name: p21c3b2a-pgo-x64
-          path: _cross/registry-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49523442812
-          github-token: ${{ github.token }}
-          name: p22f1-md5-pgo-x64
-          path: _cross/qualified-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49482378211
-          github-token: ${{ github.token }}
-          name: p21c3b2-pgo-ARM64
-          path: _cross/registry-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49523442812
-          github-token: ${{ github.token }}
-          name: p22f1-md5-pgo-ARM64
-          path: _cross/qualified-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49523442812
-          github-token: ${{ github.token }}
-          name: p22f1-md5-pgo-cross
-          path: _cross/verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49087432374
-          github-token: ${{ github.token }}
-          name: p14b2a-cpp23-x64
-          path: _cross/prior-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49004137911
-          github-token: ${{ github.token }}
-          name: p14a6-trial-ARM64
-          path: _cross/prior-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49323085681
-          github-token: ${{ github.token }}
-          name: p14c3d1-pgo-x64
-          path: _cross/p1-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49323085681
-          github-token: ${{ github.token }}
-          name: p14c3d1-pgo-ARM64
-          path: _cross/p1-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49460163165
-          github-token: ${{ github.token }}
-          name: p21c1b-registry-cross
-          path: _cross/settings
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49521366573
-          github-token: ${{ github.token }}
-          name: p22e-md5-exclusion-cross
-          path: _cross/ltcg-verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49479455812
-          github-token: ${{ github.token }}
-          name: p21c3a-exclusion-cross
-          path: _cross/_exclusion
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49506640079
-          github-token: ${{ github.token }}
-          name: p21c3c1-final-cross
-          path: _cross/registry-adoption
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49510227866
-          github-token: ${{ github.token }}
-          name: p22b-native-md5-cross
-          path: _cross/_md5
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49514467402
-          github-token: ${{ github.token }}
-          name: p22c3-md5-integration-cross
-          path: _cross/_db-verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49514467402
-          github-token: ${{ github.token }}
-          name: p22c3-md5-integration-x64
-          path: _cross/_db-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49519598829
-          github-token: ${{ github.token }}
-          name: p22d2-db001-cross
-          path: _cross/_db-fixed
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49526779903
-          github-token: ${{ github.token }}
-          name: p22f2-md5-performance-cross
-          path: _cross/previous-verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49545622657
-          github-token: ${{ github.token }}
-          name: p22f2b-md5-control-ARM64
-          path: _cross/final-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49544609150
-          github-token: ${{ github.token }}
-          name: p22f2a-md5-control-ARM64
-          path: _cross/failed-control
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49545622657
-          github-token: ${{ github.token }}
-          name: p22f2b-md5-control-cross
-          path: _cross/adoption-verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49453321055
-          github-token: ${{ github.token }}
-          name: p21b-registry-x64
-          path: _cross/old-service-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49459651876
-          github-token: ${{ github.token }}
-          name: p21c1a-registry-x64
-          path: _cross/old-integration-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49510227866
-          github-token: ${{ github.token }}
-          name: p22b-native-md5-x64
+          name: p22g-md5-final-x64
           path: _cross/md5-x64
       - uses: actions/download-artifact@v4
         with:
-          name: p22g-md5-final-x64
-          path: _cross/qualification-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49453321055
+          run-id: 49553552414
           github-token: ${{ github.token }}
-          name: p21b-registry-ARM64
-          path: _cross/old-service-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49459651876
-          github-token: ${{ github.token }}
-          name: p21c1a-registry-ARM64
-          path: _cross/old-integration-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49510227866
-          github-token: ${{ github.token }}
-          name: p22b-native-md5-ARM64
+          name: p22g-md5-final-ARM64
           path: _cross/md5-ARM64
       - uses: actions/download-artifact@v4
         with:
-          name: p22g-md5-final-ARM64
-          path: _cross/qualification-ARM64
-      - run: python tests/P22Md5FinalQualification.py --cross _cross _cross_report/comparison.json
+          name: p23a-shell-baseline-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p23a-shell-baseline-ARM64
+          path: _cross/ARM64
+      - run: python tests/P23ShellLinksBaseline.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p22g-md5-final-cross
+          name: p23a-shell-baseline-cross
           path: _cross_report/
           if-no-files-found: warn
