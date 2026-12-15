@@ -1,0 +1,115 @@
+name: 1.8.6.9 P3.5 native application configuration
+on:
+  push:
+    branches: [P3.5_Native_Configuration]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build native archive and run explicit dependencies under UBSan
+        run: |
+          python -W error -m py_compile tests/P35NativeConfiguration.py
+          python tests/P35NativeConfiguration.py --out _p35 --sanitize
+          cmake -S source/native_app -B _p35_cmake -DCMAKE_BUILD_TYPE=Release > _p35/cmake-configure.log
+          cmake --build _p35_cmake --parallel 2 > _p35/cmake-build.log
+          git diff --exit-code -- source tests .github/workflows/native-configuration.yml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p35-native-configuration-linux
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            _p35
+            !_p35/native/objects/**
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            python: x64
+            developer: amd64
+          - runner: windows-11-arm
+            arch: ARM64
+            python: arm64
+            developer: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Compare actual frozen MFC and native configuration
+        shell: pwsh
+        run: |
+          python tests/P35NativeConfiguration.py --out _p35 --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Native configuration qualification failed' }
+          git diff --exit-code -- source tests .github/workflows/native-configuration.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Qualification sources changed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p35-native-configuration-${{ matrix.arch }}
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            _p35
+            !_p35/native/objects/**
+            !_p35/legacy/objects/**
+  exact_replay:
+    needs: [portable, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p35-native-configuration-linux
+          path: _evidence/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: p35-native-configuration-x64
+          path: _evidence/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p35-native-configuration-ARM64
+          path: _evidence/ARM64
+      - name: Replay complete raw settings streams and actual binaries
+        run: python tests/P35NativeConfiguration.py --cross _evidence/linux _evidence/x64 _evidence/ARM64 --out _evidence/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p35-native-configuration-cross
+          path: _evidence/comparison.json
+          if-no-files-found: error

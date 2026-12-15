@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64"><Configuration>Release</Configuration><Platform>ARM64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals"><ProjectGuid>{BEDDF2B3-AB46-48BE-9F87-652E4583626C}</ProjectGuid><WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType><PlatformToolset>v145</PlatformToolset>
+    <UseDebugLibraries>false</UseDebugLibraries><CharacterSet>Unicode</CharacterSet><UseOfMfc>false</UseOfMfc><UseOfAtl>false</UseOfAtl>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup><OutDir>$(MSBuildThisFileDirectory)build\$(Platform)\</OutDir><IntDir>$(OutDir)obj\</IntDir><TargetName>JpegsnoopNativeConfiguration</TargetName></PropertyGroup>
+  <ItemDefinitionGroup><ClCompile>
+    <LanguageStandard>stdcpp23</LanguageStandard><RuntimeLibrary>MultiThreaded</RuntimeLibrary><ExceptionHandling>Sync</ExceptionHandling>
+    <PrecompiledHeader>NotUsing</PrecompiledHeader><PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    <Optimization>MaxSpeed</Optimization><FunctionLevelLinking>true</FunctionLevelLinking><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError>
+    <AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus /showIncludes %(AdditionalOptions)</AdditionalOptions>
+  </ClCompile></ItemDefinitionGroup>
+  <ItemGroup><ClCompile Include="Configuration.cpp" /><ClCompile Include="Win32Configuration.cpp" /></ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

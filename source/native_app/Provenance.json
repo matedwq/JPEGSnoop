@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "original_commit": "a3b71686340c479512bf4e1a47ba5fc873fcc6d7",
+  "status": "PROSPECTIVE_NATIVE_CONFIGURATION_GATE",
+  "original_files": {
+    "SnoopConfig.cpp": {
+      "bytes": 23853,
+      "sha256": "dd2140cd6208f5890e48f18c20b93c1c4deb17e040b5adff53d8d908ef56b56a"
+    },
+    "SnoopConfig.h": {
+      "bytes": 6189,
+      "sha256": "4b96663ac013bd919930561ed03ed2a05bbfbbaa8f9884b0569403b186ec233c"
+    }
+  },
+  "outputs": {
+    "Configuration.cpp": {
+      "bytes": 12864,
+      "sha256": "813a1b77076eae5432c251a1c16de031e48a60621d7cf7d06f2d08dfefbfd3d2"
+    },
+    "Configuration.h": {
+      "bytes": 6623,
+      "sha256": "9b8c5eb321539539640cea3e7a5471ce0866a534f2996ab3fe323a830063419e"
+    },
+    "Win32Configuration.cpp": {
+      "bytes": 3457,
+      "sha256": "4a9327a932838863030982d3e74b9547b642b0705bfbb422be4093679c0dbc79"
+    },
+    "Win32Configuration.h": {
+      "bytes": 663,
+      "sha256": "9f63bf72f1eb5991e8d5226f9c0ab01c2f348822b5e56502c81df339f80cf785"
+    }
+  },
+  "adaptations": [
+    "Use standard wide strings and fixed 32-bit settings types; retain all field names, values, Registry keys and migration rules.",
+    "Replace implicit per-process storage/date/folder operations with owned typed callbacks.",
+    "Keep supported Windows environment selection in a separate native service module.",
+    "Bound directory text instead of retaining an unsafe fixed-size stack copy.",
+    "Preserve no-op UseDefaults, immediate coach reset and release denied-write behavior."
+  ],
+  "qualification_limits": [
+    "No whole-product adoption or pixel-parity claim.",
+    "Default-directory failure warning is pending frontend qualification."
+  ]
+}
