@@ -92,10 +92,17 @@ def verify_result(q,old,arch,folder):
     assert q['size']=={'reference':adoption.QUALIFIED[arch],'candidate':q['builds']['product']['file']['bytes'],'p1_pgo':PGO[arch],'cap':min(adoption.CAP[arch],PGO[arch]*11//10)}
     assert q['size_pass']==size_gate(q['size']['candidate'],arch)
     assert q['runtime']['C']==q['runtime']['D']==old['runtime']['C']
-    assert q['db']['status']=='PASS_PARITY_ONLY' and q['db']['reference']==q['db']['candidate']==old['db']['reference']
-    assert q['product_check']['C']==q['product_check']['D']==old['product']['holdout']
-    assert q['harness_check']['C']==q['harness_check']['D']==old['harness']['holdout']
-    assert q['smoke']==old['smoke']
+    assert q['db']['status']=='PASS_PARITY_ONLY' and q['db']['reference']==q['db']['candidate'], 'DB candidate/reference parity'
+    assert q['db']['reference']==old['db']['reference'], 'DB historical exact replay (including DB-001 state)'
+    assert q['db']['db001_status']==old['db']['db001_status']
+    for phase in ('reference','candidate'):
+        for name,key in (('local-db-search-added-analysis.txt','search-added'),('local-db-search-restored-analysis.txt','search-restored')):
+            f=folder/('db-'+phase)/name
+            actual={'sha256':sha(f.read_bytes()),'length':f.stat().st_size}
+            assert actual==q['db'][phase]['local']['observations'][key]==old['db']['reference']['local']['observations'][key],(phase,key,actual)
+    assert q['product_check']['C']==q['product_check']['D']==old['product']['holdout'], 'GUI Batch historical parity'
+    assert q['harness_check']['C']==q['harness_check']['D']==old['harness']['holdout'], 'Mixed harness historical parity'
+    assert q['smoke']==old['smoke'], 'Historical signature/YCC/Batch smoke parity'
     for label in 'CD':
         assert pgo.fileinfo(folder/(label+'-variants.bin'))['sha256']==compact.VARIANTS
         assert (folder/(label+'-variants.bin')).stat().st_size==compact.cache.QUERY_COUNT
@@ -108,7 +115,11 @@ def verify_result(q,old,arch,folder):
 def native(out,arch,prior,verdict):
     assert os.name=='nt' and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
     assert os.environ.get('RUNNER_ARCH','').upper()==arch.upper() and not os.environ.get('VCPROFILE_PATH')
-    out=out.resolve();prior=prior.resolve();verdict=verdict.resolve();out.mkdir(parents=True)
+    out=out.resolve();prior=prior.resolve();verdict=verdict.resolve()
+    # The legacy report includes the absolute source JPEG path. Preserve the
+    # historical work directory exactly, not a normalization or ignored field.
+    assert out==ROOT/'_pgo_report',('DB oracle path must match P1',str(out))
+    out.mkdir(parents=True)
     source=gate(verdict);old,ref=reference(prior,arch)
     result={'status':'RUNNING','architecture':arch,'source':source,'reference_run':RUN,'reference_hashes':REF[arch],'builds':{},'audit':audit()}
     save(out/'product-qualification.json',result)
@@ -145,6 +156,15 @@ def native(out,arch,prior,verdict):
     products={'C':ref['product'],'D':product};exes={'C':ref['harness'],'D':harness}
     result['runtime']={k:trial.runtime(e,ROOT,out/('runtime-'+k)) for k,e in products.items()}
     result['db']=pgo.db_gate(products['C'],products['D'],ROOT,out,arch)
+    save(out/'product-qualification.json',result)
+    # Persist and verify the exact report bytes rather than silently allowing
+    # a different path or historical DB-001 outcome.
+    for phase in ('reference','candidate'):
+        for name,key in (('local-db-search-added-analysis.txt','search-added'),('local-db-search-restored-analysis.txt','search-restored')):
+            f=out/('db-'+phase)/name
+            actual={'sha256':sha(f.read_bytes()),'length':f.stat().st_size}
+            assert actual==result['db'][phase]['local']['observations'][key]==old['db']['reference']['local']['observations'][key],(phase,key,actual)
+    print('Registry DB exact oracle '+json.dumps({'arch':arch,'db001_status':result['db']['db001_status'],'exact_historical_report_hashes':True}),flush=True)
     result['product_check']={k:pgo.product_check(e,ROOT,out/('product-check-'+k)) for k,e in products.items()}
     result['harness_check']={k:pgo.harness_work(e,prior/'holdout-input',out/('harness-check-'+k)) for k,e in exes.items()}
     result['smoke']=pgo.smoke({'reference':exes['C'],'candidate':exes['D']},out/'smoke')
@@ -159,8 +179,17 @@ def native(out,arch,prior,verdict):
         subprocess.run([sys.executable,str(ROOT/'tests'/script),*map(str,common+extra)],cwd=ROOT,check=True)
     full.historical(reg,prior/'regression',{k:{'sha256':sha(e.read_bytes())} for k,e in exes.items()},'CD')
     assert gate(verdict)==source
+    # Retain the full assembled evidence even if any final assertion fails.
+    result['status']='REVIEW_FINAL'
+    save(out/'product-qualification.json',result)
     result['status']='PASS_LTCG_TRIAL'
-    verify_result(result,old,arch,out)
+    try:
+        verify_result(result,old,arch,out)
+    except Exception:
+        result['status']='FAIL_FINAL'
+        result['verification_error']=__import__('traceback').format_exc()
+        save(out/'product-qualification.json',result)
+        raise
     save(out/'product-qualification.json',result)
     print('P2.1c2a native '+json.dumps({'arch':arch,'size':result['size'],'size_pass':result['size_pass'],'audit':result['audit']}),flush=True)
 def cross(root,out):

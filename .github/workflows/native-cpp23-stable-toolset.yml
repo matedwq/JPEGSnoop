@@ -1,7 +1,7 @@
-name: 1.8.6.9 P2.1c2a registry product LTCG qualification
+name: 1.8.6.9 P2.1c2a1 registry product exact historical oracle
 on:
   push:
-    branches: ['P2.1c2a_Registry_Product_Qualification']
+    branches: ['P2.1c2a1_Registry_Product_Exact_Oracle']
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,23 +52,23 @@ jobs:
         run: |
           pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          python tests/P21RegistryProductQualification.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _product
+          python tests/P21RegistryProductQualification.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
           if ($LASTEXITCODE -ne 0) { throw 'Registry product trial failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c2a-product-${{ matrix.arch }}
+          name: p21c2a1-product-${{ matrix.arch }}
           path: |
-            _product/product-qualification.json
-            _product/product/
-            _product/harness/
-            _product/*-variants.bin
-            _product/regression/
-            _product/**/batch-observation.json
-            _product/**/gui-evidence.json
-            _product/db-reference/
-            _product/db-candidate/
-            _product/**/*.log
+            _pgo_report/product-qualification.json
+            _pgo_report/product/
+            _pgo_report/harness/
+            _pgo_report/*-variants.bin
+            _pgo_report/regression/
+            _pgo_report/**/batch-observation.json
+            _pgo_report/**/gui-evidence.json
+            _pgo_report/db-reference/
+            _pgo_report/db-candidate/
+            _pgo_report/**/*.log
           if-no-files-found: warn
   cross_arch:
     needs: native
@@ -86,11 +86,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p21c2a-product-x64
+          name: p21c2a1-product-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p21c2a-product-ARM64
+          name: p21c2a1-product-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -114,6 +114,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c2a-product-cross
+          name: p21c2a1-product-cross
           path: _cross_report/
           if-no-files-found: warn
