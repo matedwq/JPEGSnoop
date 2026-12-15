@@ -194,7 +194,7 @@ def cases():
          dict(minimum_value=19, maximum_value=20, minimum_unit=0, maximum_unit=3)),
     ):
         add('video-' + name, 'video-range', actions, close='error-cancel', model=model,
-            error='Please enter a positive integer.')
+            error='Enter a positive integer.')
     assert len(rows) == 22 and len({row['name'] for row in rows}) == len(rows)
     return rows
 
@@ -461,8 +461,8 @@ def run_case(exe, product, folder, case):
             own(error)
             assert not g.enabled(window)
             messages = [text(child) for child in g.collect(g.enumchild, error) if g.txt(g.klass, child).lower() == 'static']
-            assert case['error'] in messages, ('validation text', case['name'], messages)
             snapshot(error, 'validation')
+            assert case['error'] in messages, ('validation text', case['name'], messages)
             # A system MessageBox can expose its sole OK button as IDCANCEL
             # (observed on both actual MFC hosts), despite DM_GETDEFID=IDOK.
             # Route dismissal through the owned observed button; its complete
@@ -583,7 +583,7 @@ def verify(out):
                 assert validation['tab_order'] == [buttons[0]['id']]
                 assert validation['default_button'] == 0x534b0001
                 assert case['error'] in [row['text'] for row in validation['children'] if row['class'].lower() == 'static']
-                if case['error'] == 'Please enter a positive integer.':
+                if case['error'] == 'Enter a positive integer.':
                     cid = 1158 if case['name'] == 'video-max-nonnumeric' else 1157
                     after = observed['snapshots']['after-validation']
                     assert after['focus_id'] == cid

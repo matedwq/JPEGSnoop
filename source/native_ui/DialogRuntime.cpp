@@ -163,7 +163,7 @@ bool get_unsigned(HWND dialog, int id, std::uint32_t& value, const wchar_t* capt
         value = static_cast<std::uint32_t>(parsed);
         return true;
     }
-    MessageBoxW(dialog, L"Please enter a positive integer.", caption, MB_OK | MB_ICONEXCLAMATION);
+    MessageBoxW(dialog, L"Enter a positive integer.", caption, MB_OK | MB_ICONEXCLAMATION);
     SetFocus(item);
     SendMessageW(item, EM_SETSEL, 0, -1);
     return false;
