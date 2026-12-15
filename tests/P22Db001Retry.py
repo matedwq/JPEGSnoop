@@ -350,6 +350,11 @@ def cross(root,out):
     assert pgo.fileinfo(f/'stderr.log')==FAILED_STDERR
     assert b'line 102:' in (f/'stderr.log').read_bytes()
     assert not (root/'failed-x64/product-qualification.json').exists()
+    retry=root/'failed-retry-x64'
+    diagnostic=(retry/'registry-checks/service/stderr.log').read_bytes()
+    assert b'malformed_strings input_bytes=2 input_hex=4100 read_status=0 result_chars=1 result_units=0041' in diagnostic
+    assert b'stored_bytes=4 stored_hex=41000000' in diagnostic
+    assert not (retry/'product-qualification.json').exists()
     arm=root/'ARM64'
     assert pgo.fileinfo(arm/'product-qualification.json')==RETAINED_ARM
     a=pgo.load(arm/'product-qualification.json')
@@ -377,6 +382,10 @@ def cross(root,out):
     result['previous_failed_registry_log']=FAILED_LOG
     result['previous_failed_registry_stderr']=FAILED_STDERR
     result['fresh_native_architectures']=['x64']
+    result['previous_retry_run']=49518415404
+    result['previous_retry_artifact']=16869015272
+    result['previous_retry_stderr']=pgo.fileinfo(retry/'registry-checks/service/stderr.log')
+    result['amd64_fixture_policy']='Exact NtSetValueKey test-only write, verified raw bytes, strict rejection plus valid positive control'
     out.parent.mkdir(parents=True,exist_ok=True);save(out,result)
     print('P2.2d1 DB001 cross '+json.dumps(result),flush=True)
 
@@ -392,25 +401,44 @@ def service_test(out,prior,arch):
     source=out/'NativeRegistryTest.cpp'
     old_source=(ROOT/'tests/P21NativeRegistryTest.cpp').read_text(encoding='utf-8-sig')
     assert old_source.count('#include "P21NativeRegistry.h"')==1
-    # Keep original malformed-value gate; print diagnostic only if it fails.
-    anchor='        CHECK(reg::read_string(root,p,s)==ERROR_INVALID_DATA&&s==L"unchanged");'
-    assert old_source.count(anchor)==1
-    diagnostic=r'''        const auto rc=reg::read_string(root,p,s);
-        if(rc!=ERROR_INVALID_DATA || s!=L"unchanged"){
-            std::cerr<<"malformed_strings input_bytes="<<b.size()<<" input_hex=";
-            for(auto x:b) std::cerr<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(x);
-            std::cerr<<std::dec<<" read_status="<<rc<<" result_chars="<<s.size()<<" result_units=";
-            for(auto x:s) std::cerr<<std::hex<<std::setw(4)<<std::setfill('0')<<unsigned(x);
-            std::cerr<<std::dec<<'\n';
-            try {
-                auto actual=raw_read(root,p,REG_SZ);
-                std::cerr<<"stored_bytes="<<actual.size()<<" stored_hex=";
-                for(auto x:actual) std::cerr<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(x);
-                std::cerr<<std::dec<<'\n';
-            } catch(const std::exception& e){std::cerr<<"raw_read: "<<e.what()<<'\n';}
-        }
-        CHECK(rc==ERROR_INVALID_DATA&&s==L"unchanged");'''
-    old_source=old_source.replace(anchor,diagnostic)
+    # Preserve historical source and stdout; construct exact malformed values in the generated test only.
+    include='#include <sddl.h>'
+    assert old_source.count(include)==1
+    old_source=old_source.replace(include,include+'\n#include <winternl.h>')
+    original=r'''    for(auto b:{std::vector<BYTE>{},std::vector<BYTE>{65},std::vector<BYTE>{65,0},std::vector<BYTE>{65,0,0,0,66,0,0,0}}){
+        raw_write(root,p,REG_SZ,b);
+        CHECK(reg::read_string(root,p,s)==ERROR_INVALID_DATA&&s==L"unchanged");
+    }'''
+    exact=r'''    // Test-only exact writer: bypass RegSetValueExW's optional SZ terminator
+    // insertion. Verify actual stored bytes before judging read_string.
+    auto split=p.find_last_of(L'\\');
+    CHECK(split!=std::wstring::npos);
+    reg::Key exact_key;
+    CHECK(RegOpenKeyExW(root,p.substr(0,split).c_str(),0,KEY_SET_VALUE,exact_key.receive())==ERROR_SUCCESS);
+    auto value_name=p.substr(split+1);
+    UNICODE_STRING name{};
+    name.Length=static_cast<USHORT>(value_name.size()*sizeof(wchar_t));
+    name.MaximumLength=static_cast<USHORT>(name.Length+sizeof(wchar_t));
+    name.Buffer=value_name.data();
+    using SetExact=LONG (NTAPI*)(HANDLE,PUNICODE_STRING,ULONG,ULONG,PVOID,ULONG);
+    const auto module=GetModuleHandleW(L"ntdll.dll");
+    CHECK(module!=nullptr);
+    const auto set_exact=reinterpret_cast<SetExact>(GetProcAddress(module,"NtSetValueKey"));
+    CHECK(set_exact!=nullptr);
+    for(auto b:{std::vector<BYTE>{},std::vector<BYTE>{65},std::vector<BYTE>{65,0},std::vector<BYTE>{65,0,0,0,66,0,0,0}}){
+        BYTE empty=0;
+        CHECK(set_exact(exact_key.get(),&name,0,REG_SZ,b.empty()?&empty:b.data(),static_cast<ULONG>(b.size()))==0);
+        const auto stored=raw_read(root,p,REG_SZ);
+        CHECK(stored==b);
+        CHECK(reg::read_string(root,p,s)==ERROR_INVALID_DATA&&s==L"unchanged");
+    }
+    // Positive control: the exact normalized bytes seen in the failed run.
+    raw_write(root,p,REG_SZ,{65,0,0,0});
+    CHECK(raw_read(root,p,REG_SZ)==std::vector<BYTE>({65,0,0,0}));
+    CHECK(reg::read_string(root,p,s)==ERROR_SUCCESS&&s==L"A");
+    s=L"unchanged";'''
+    assert old_source.count(original)==1
+    old_source=old_source.replace(original,exact)
     source.write_text(old_source.replace('#include "P21NativeRegistry.h"','#include "'+(ROOT/'source/NativeRegistry.h').as_posix()+'"'),encoding='utf-8-sig')
     file=escape(str(source))
     project=rf'''<?xml version="1.0" encoding="utf-8"?>
@@ -437,7 +465,7 @@ def service_test(out,prior,arch):
     assert run.returncode==0,run.stderr
     info=service.verify_log((out/'registry.log').read_text(encoding='ascii'),fixture)
     assert pgo.fileinfo(out/'registry.log')==SERVICE_LOG and not run.stderr
-    save(out/'proof.json',{'log':pgo.fileinfo(out/'registry.log'),'schema':info,'exe':pgo.fileinfo(exe),'imports':pgo.fileinfo(out/'imports.txt')})
+    save(out/'proof.json',{'log':pgo.fileinfo(out/'registry.log'),'schema':info,'exe':pgo.fileinfo(exe),'imports':pgo.fileinfo(out/'imports.txt'),'exact_fixture_source':pgo.fileinfo(source)})
 
 def integration_test(out,prior,arch):
     out.mkdir(parents=True)
@@ -485,6 +513,11 @@ def check_registry(folder,root,arch):
             fixture=(oracle/'fixture.txt').read_text(encoding='ascii')
             assert pgo.load(f/'proof.json')['schema']==service.verify_log((f/'registry.log').read_text(encoding='ascii'),fixture)
             assert pgo.load(f/'proof.json')['imports']==pgo.fileinfo(f/'imports.txt')
+            if arch=='x64':
+                generated=f/'NativeRegistryTest.cpp'
+                assert pgo.load(f/'proof.json')['exact_fixture_source']==pgo.fileinfo(generated)
+                code=generated.read_text(encoding='utf-8-sig')
+                assert all(x in code for x in ('NtSetValueKey','CHECK(stored==b)','CHECK(reg::read_string(root,p,s)==ERROR_INVALID_DATA&&s==L"unchanged")','CHECK(reg::read_string(root,p,s)==ERROR_SUCCESS&&s==L"A")'))
             assert not any(x in (f/'imports.txt').read_text().lower() for x in ('mfc','atl','vcruntime','msvcp','pgort'))
         else:
             assert pgo.load(f/'proof.json')['schema']==integration.verify_log((f/'registry.log').read_text(encoding='ascii'))
