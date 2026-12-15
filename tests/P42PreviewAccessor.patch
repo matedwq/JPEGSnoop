@@ -1,0 +1,54 @@
+--- a/source/native_forensic/ScanDecoder.h
++++ b/source/native_forensic/ScanDecoder.h
+@@ -30,6 +30,7 @@
+ 
+ 
+ #pragma once
++#include "PreviewSnapshot.h"
+ 
+ #include "Context.h"
+ 
+@@ -299,6 +300,43 @@
+ 
+ 	bool		IsPreviewReady();
+ 
++    // UI owner thread only; spans expire on the next decoder/channel mutation.
++    PreviewSnapshot GetPreviewSnapshot() const noexcept {
++        PreviewSnapshot value;
++        value.imageReady = m_bDibTempReady;
++        value.imageIsJpeg = m_bPreviewIsJpeg;
++        value.histogramsEnabled = m_bHistEn;
++        value.histogramRgbReady = m_bDibHistRgbReady;
++        value.histogramYReady = m_bDibHistYReady;
++        value.decodeAc = m_bDecodeScanAc;
++        value.mcuGrid = m_bViewOverlaysMcuGrid;
++        value.mode = m_nPreviewMode;
++        value.zoomMode = m_nZoomMode;
++        value.zoom = m_nZoom;
++        if (m_bDibTempReady) {
++            value.image = PreviewRaster::Borrow(m_pDibTemp);
++            value.imageBase = m_rectImgBase;
++        }
++        if (m_bDibHistRgbReady) {
++            value.histogramRgb = PreviewRaster::Borrow(m_pDibHistRgb);
++            value.histogramRgbBase = m_rectHistBase;
++        }
++        if (m_bDibHistYReady) {
++            value.histogramY = PreviewRaster::Borrow(m_pDibHistY);
++            value.histogramYBase = m_rectHistYBase;
++        }
++        if (m_bImgDetailsSet) {
++            value.validWidth = m_nDimX;
++            value.validHeight = m_nDimY;
++        }
++        value.mcuWidth = m_nMcuWidth;
++        value.mcuHeight = m_nMcuHeight;
++        value.mcuColumns = m_nMcuXMax;
++        value.mcuRows = m_nMcuYMax;
++        return value;
++    }
++
++
+ 	// Config
+ 	void		SetImageDimensions(unsigned nWidth,unsigned nHeight);
+ 	void		SetImageDetails(unsigned nDimX,unsigned nDimY,unsigned nCompsSOF,unsigned nCompsSOS,bool bRstEn,unsigned nRstInterval);

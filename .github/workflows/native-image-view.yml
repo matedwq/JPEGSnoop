@@ -1,0 +1,116 @@
+name: 1.8.6.9 P4.2 native image view
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [P4.2_Native_Image_View]
+
+permissions:
+  contents: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - run: python tests/P42NativeImageView.py --self-test
+      - name: Qualify native model under non-recovering UBSan
+        run: python tests/P42NativeImageView.py --out _p42 --sanitize
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p42-native-image-portable
+          include-hidden-files: true
+          if-no-files-found: error
+          path: _p42
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            architecture: x64
+            python: x64
+            developer: amd64
+          - runner: windows-11-arm
+            architecture: ARM64
+            python: arm64
+            developer: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Compare actual MFC drawing and view with native Win32
+        shell: pwsh
+        run: |
+          python tests/P42NativeImageView.py --out _p42 --arch ${{ matrix.architecture }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p42-native-image-${{ matrix.architecture }}
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            _p42
+            !_p42/native/NativeForensic/objects/**
+            !_p42/native/NativeImageView/objects/**
+            !_p42/legacy/build/obj/**
+            !_p42/model/*.obj
+            !_p42/native/cli.obj
+
+  exact_replay:
+    needs: [portable, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: p42-native-image-portable
+          path: _p42_replay/portable
+      - uses: actions/download-artifact@v4
+        with:
+          name: p42-native-image-x64
+          path: _p42_replay/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p42-native-image-ARM64
+          path: _p42_replay/ARM64
+      - name: Replay complete raw source, image, input and PE evidence
+        run: python tests/P42NativeImageView.py --cross _p42_replay/portable _p42_replay/x64 _p42_replay/ARM64 --out _p42_replay/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p42-native-image-cross
+          if-no-files-found: error
+          path: _p42_replay/comparison.json
