@@ -1,0 +1,116 @@
+name: 1.8.6.9 P3.4 Native Signature Database
+on:
+  push:
+    branches: ['P3.4_Native_Signature_Database']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Preserve source bytes for cross-platform fingerprints
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Exercise database format, persistence and bounded parsing with UBSan
+        run: python -B tests/P34SignatureDatabase.py --out _signature_database --sanitize
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p34-signature-database-portable
+          path: |
+            _signature_database/**
+          if-no-files-found: warn
+  native:
+    needs: portable
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Preserve source bytes for cross-platform fingerprints
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Compare actual frozen MFC DbSigs and native database
+        shell: pwsh
+        run: |
+          python -B tests/P34SignatureDatabase.py --arch ${{ matrix.arch }} --out _signature_database
+          if ($LASTEXITCODE -ne 0) { throw 'Native signature database qualification incomplete' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p34-signature-database-${{ matrix.arch }}
+          path: |
+            _signature_database/**
+            !_signature_database/*/obj/**
+            !_signature_database/**/*.obj
+            !_signature_database/**/*.pdb
+            !_signature_database/**/*.ilk
+          if-no-files-found: warn
+  cross_arch:
+    needs: [portable, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Preserve source bytes for cross-platform fingerprints
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p34-signature-database-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p34-signature-database-ARM64
+          path: _cross/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p34-signature-database-portable
+          path: _cross/portable
+      - name: Independently regenerate all table, database and raw state records
+        run: python -B tests/P34SignatureDatabase.py --cross _cross --out _signature_database_cross
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p34-signature-database-cross
+          path: _signature_database_cross/
+          if-no-files-found: warn
