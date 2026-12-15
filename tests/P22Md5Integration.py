@@ -30,6 +30,34 @@ CHANGED={'source/NativeRegistry.h','source/SnoopConfig.cpp'}
 MD5_CHANGED={'source/NativeMd5.h','source/JfifDecode.cpp'}
 MD5_RUN=49510227866
 MD5_VERDICT={'bytes':3591,'sha256':'ff2bd39b942f93c1414c851b5e68c65da6118f5d346c43da1489c1d264a2b585'}
+def source_oracle():
+    # Compare original raw bytes; legacy JfifDecode.cpp is not UTF-8.
+    before_raw=git('show',PIN+':source/JfifDecode.cpp')
+    actual_raw=git('show','HEAD:source/JfifDecode.cpp')
+    before=before_raw.replace(b'\r\n',b'\n')
+    actual=actual_raw.replace(b'\r\n',b'\n')
+    include=b'// Preserve the Windows/MFC macros outside the portable MD5 header.\n#pragma push_macro("min")\n#pragma push_macro("max")\n#undef min\n#undef max\n#include "NativeMd5.h"\n#pragma pop_macro("max")\n#pragma pop_macro("min")'
+    pairs=((b'#include "Md5.h"',include,1),(b'MD5_CTX',b'jpeg_md5::Context',2),
+        (b'MD5Init(&sMd5, 0);',b'jpeg_md5::init(sMd5);',2),
+        (b'MD5Update(&sMd5, pHashIn, nLenHashIn);',b'jpeg_md5::update(sMd5, pHashIn, nLenHashIn);',2),
+        (b'MD5Final(&sMd5);',b'jpeg_md5::finish(sMd5);',2))
+    expected=before
+    for a,b,n in pairs:
+        assert expected.count(a)==n
+        expected=expected.replace(a,b)
+    if actual!=expected:
+        offset=next((i for i,(x,y) in enumerate(zip(actual,expected)) if x!=y),min(len(actual),len(expected)))
+        raise AssertionError({'offset':offset,'actual_bytes':len(actual),'expected_bytes':len(expected),
+            'actual_hex':actual[max(0,offset-16):offset+32].hex(),
+            'expected_hex':expected[max(0,offset-16):offset+32].hex(),
+            'actual_sha256':sha(actual),'expected_sha256':sha(expected)})
+    assert bytes(x for x in before if x>=128)==bytes(x for x in actual if x>=128)
+    print('MD5 source byte oracle '+json.dumps({'original_raw_bytes':len(before_raw),'candidate_raw_bytes':len(actual_raw),
+        'original_crlf':before_raw.count(b'\r\n'),'candidate_crlf':actual_raw.count(b'\r\n'),
+        'original_sha256':sha(before_raw),'candidate_sha256':sha(actual_raw),'canonical_sha256':sha(actual),
+        'exact_canonical_match':True,'non_ascii_bytes_preserved':True}),flush=True)
+    assert expected.count(b'jpeg_md5::finish(sMd5);')==2
+
 def gate(verdict):
     assert set(git('diff','--name-only',COMPACT_BASE,'HEAD','--',*PRODUCTION_PATHS).decode().splitlines())==CHANGED|MD5_CHANGED
     assert set(git('diff','--name-only',PIN,'HEAD','--',*PRODUCTION_PATHS).decode().splitlines())==MD5_CHANGED
@@ -66,19 +94,7 @@ def gate(verdict):
         raw=git('show','HEAD:'+path)
         assert (ROOT/path).read_bytes().replace(b'\r\n',b'\n')==raw.replace(b'\r\n',b'\n')
         rows[path]=sha(raw)
-    # Compare original raw bytes; legacy JfifDecode.cpp is not UTF-8.
-    before=git('show',PIN+':source/JfifDecode.cpp')
-    include=b'// Preserve the Windows/MFC macros outside the portable MD5 header.\r\n#pragma push_macro("min")\r\n#pragma push_macro("max")\r\n#undef min\r\n#undef max\r\n#include "NativeMd5.h"\r\n#pragma pop_macro("max")\r\n#pragma pop_macro("min")'
-    pairs=((b'#include "Md5.h"',include,1),(b'MD5_CTX',b'jpeg_md5::Context',2),
-        (b'MD5Init(&sMd5, 0);',b'jpeg_md5::init(sMd5);',2),
-        (b'MD5Update(&sMd5, pHashIn, nLenHashIn);',b'jpeg_md5::update(sMd5, pHashIn, nLenHashIn);',2),
-        (b'MD5Final(&sMd5);',b'jpeg_md5::finish(sMd5);',2))
-    expected=before
-    for a,b,n in pairs:
-        assert expected.count(a)==n
-        expected=expected.replace(a,b)
-    assert git('show','HEAD:source/JfifDecode.cpp')==expected
-    assert expected.count(b'jpeg_md5::finish(sMd5);')==2
+    source_oracle()
     return {'pin':COMPACT_BASE,'baseline':BASE,'blobs':rows,'project':projects['JPEGsnoop.vcxproj'],
         'settings_run':SETTINGS_RUN,'settings_verdict':pgo.fileinfo(verdict/'comparison.json'),
         'projects':projects,'exclusion_run':EXCLUSION_RUN,'exclusion_verdict':pgo.fileinfo(ex),'md5_run':MD5_RUN,'md5_verdict':MD5_VERDICT}
@@ -398,7 +414,8 @@ def check_core(out,root,arch):
     assert not any(x in (out/'imports.txt').read_text(errors='replace').lower() for x in ('mfc','atl.dll','vcruntime','msvcp','pgort'))
 
 if __name__=='__main__':
-    if len(sys.argv)==4 and sys.argv[1]=='--cross':cross(Path(sys.argv[2]).resolve(),Path(sys.argv[3]))
+    if sys.argv[1:]==['--source-oracle']:source_oracle()
+    elif len(sys.argv)==4 and sys.argv[1]=='--cross':cross(Path(sys.argv[2]).resolve(),Path(sys.argv[3]))
     else:
         a=argparse.ArgumentParser()
         for k in ('out','prior','settings'):a.add_argument('--'+k,type=Path,required=True)
