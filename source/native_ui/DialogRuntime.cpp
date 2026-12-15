@@ -103,7 +103,9 @@ INT_PTR CALLBACK Session::procedure(HWND window, UINT message, WPARAM wparam, LP
 
 void Session::message(const wchar_t* text) const
 {
-    MessageBoxW(window_, text, context_.application_caption, MB_OK);
+    // The original AfxMessageBox(..., MB_OK) adds this warning icon. Keep
+    // the actual legacy appearance observed on both qualification hosts.
+    MessageBoxW(window_, text, context_.application_caption, MB_OK | MB_ICONEXCLAMATION);
 }
 
 HWND control(HWND dialog, int id)

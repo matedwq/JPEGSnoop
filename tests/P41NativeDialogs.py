@@ -463,7 +463,14 @@ def run_case(exe, product, folder, case):
             messages = [text(child) for child in g.collect(g.enumchild, error) if g.txt(g.klass, child).lower() == 'static']
             assert case['error'] in messages, ('validation text', case['name'], messages)
             snapshot(error, 'validation')
-            press(error, 1)
+            # A system MessageBox can expose its sole OK button as IDCANCEL
+            # (observed on both actual MFC hosts), despite DM_GETDEFID=IDOK.
+            # Route dismissal through the owned observed button; its complete
+            # ID, focus, default-button, styles and pixels remain in comparison.
+            buttons = [child for child in g.collect(g.enumchild, error)
+                       if g.txt(g.klass, child).lower() == 'button' and g.visible(child) and g.enabled(child)]
+            assert len(buttons) == 1 and text(own(buttons[0])) == 'OK'
+            press(error, g.controlid(buttons[0]))
             g.wait(lambda: not find('JPEGsnoop') and g.enabled(window), 'validation dismissed', 15)
             snapshot(window, 'after-validation')
             press(window, 2)
@@ -512,6 +519,7 @@ def verify(out):
     out = Path(out)
     report = json.loads((out / 'p41-report.json').read_text(encoding='utf-8'))
     assert report['schema'] == SCHEMA and report['scope'] == SCOPE and report['status'] == 'PASS'
+    assert report['case_failures'] == []
     assert report['files'] == inventory(out), 'evidence inventory changed'
     assert report['source'] == source_gate() and report['cases'] == CASES
     assert report['resource_product'] == info(out / 'resource-product.exe') == RESOURCE_PRODUCTS[report['arch']]
@@ -568,7 +576,11 @@ def verify(out):
                 assert controls[1161]['selection'] == [0, 0] and controls[1161]['first_line'] == 0
             if case['error']:
                 validation = observed['snapshots']['validation']
-                assert validation['title'] == 'JPEGsnoop' and validation['focus_id'] == 1
+                buttons = [row for row in validation['children'] if row['class'].lower() == 'button']
+                assert len(buttons) == 1 and buttons[0]['text'] == 'OK'
+                assert buttons[0]['visible'] and buttons[0]['enabled']
+                assert validation['title'] == 'JPEGsnoop' and validation['focus_id'] == buttons[0]['id']
+                assert validation['tab_order'] == [buttons[0]['id']]
                 assert validation['default_button'] == 0x534b0001
                 assert case['error'] in [row['text'] for row in validation['children'] if row['class'].lower() == 'static']
                 if case['error'] == 'Please enter a positive integer.':
@@ -616,11 +628,20 @@ def native(out, arch, product, product_sha):
         snapshot = out / 'legacy-source'
         report['legacy_snapshot'] = frozen_sources(snapshot)
         executables, report['native_imports'] = build(out, arch, snapshot)
+        failures = []
         for case in CASES:
             observed = []
             for mode in ('legacy', 'native'):
-                observed.append(run_case(executables[mode], out / 'resource-product.exe', out / mode / 'cases' / case['name'], case))
-            assert observed[0] == observed[1], ('exact legacy/native observation differs', case['name'])
+                try:
+                    observed.append(run_case(executables[mode], out / 'resource-product.exe', out / mode / 'cases' / case['name'], case))
+                except Exception:
+                    # Each process is disposed by run_case before the next
+                    # independent case. Keep all evidence, then fail the gate.
+                    failures.append({'case': case['name'], 'lane': mode, 'error': traceback.format_exc()})
+            if len(observed) == 2 and observed[0] != observed[1]:
+                failures.append({'case': case['name'], 'error': 'exact legacy/native observation differs'})
+        report['case_failures'] = failures
+        assert not failures, ('native dialog qualification failures', failures)
         report['status'] = 'PASS'
     except Exception:
         report['status'] = 'FAIL'
