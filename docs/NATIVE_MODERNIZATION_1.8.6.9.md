@@ -1115,3 +1115,23 @@ collisions/failure and actual concurrent admission ceilings 1/2/4/128. Portable
 GCC C++23 UBSan execution passed locally; native AMD64/ARM64 qualification is
 now required. Existing application sources and the main product project are
 unchanged by this slice. Legacy forensic core and frontend migration remain.
+
+## P3.1b: native colored analysis log qualification
+
+This isolated branch adds standard-library colored report storage with explicit
+borrowed synchronous delivery, independent of MFC, ATL and the GUI. Six exact
+colors, UTF-16 code units (including embedded NUL), one appended newline,
+30000 buffered lines plus one colored sentinel without a newline, buffering
+switches and attach/detach/reset semantics preserve the original contract.
+The standalone runner generates 60065 operations and 15 snapshots using an
+independent Python oracle. Local non-recovering UBSan and exact binary replay
+passed a 3329366-byte stream, SHA256
+918de6760505148cae05d47a9243eeef4596292f3cd40b419e7f8ff5e8fa2dc5.
+
+Windows qualification builds the unchanged original DocLog against real MFC,
+the pure native log, and an isolated candidate bridge. It does not substitute
+fake CString/array/document implementations. Only a typed test document sink
+observes delivery. The bridge is generated in a private fixture; production
+DocLog and the exact CStdioFile writer body are not changed on this branch.
+AMD64/ARM64 native execution and independent cross replay are TESTING.
+A passing scoped log test does not close the full native forensic core or UI.

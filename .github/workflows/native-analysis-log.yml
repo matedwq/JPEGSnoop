@@ -1,0 +1,107 @@
+name: 1.8.6.9 P3.1b Native Analysis Log
+on:
+  push:
+    branches: ['P3.1b_Native_Analysis_Log']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Exercise native colored log with UBSan
+        run: python -B tests/P32NativeAnalysisLog.py --out _analysis_log --sanitize
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p32-analysis-log-portable
+          path: |
+            _analysis_log/**
+            !_analysis_log/patch-replay/**
+          if-no-files-found: warn
+  native:
+    needs: portable
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Compare original MFC, native log and isolated MFC bridge
+        shell: pwsh
+        run: |
+          python -B tests/P32NativeAnalysisLog.py --arch ${{ matrix.arch }} --out _analysis_log
+          if ($LASTEXITCODE -ne 0) { throw 'Native analysis log qualification incomplete' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p32-analysis-log-${{ matrix.arch }}
+          path: |
+            _analysis_log/**
+            !_analysis_log/patch-replay/**
+            !_analysis_log/*/obj/**
+            !_analysis_log/**/*.obj
+            !_analysis_log/**/*.pdb
+            !_analysis_log/**/*.ilk
+          if-no-files-found: warn
+  cross_arch:
+    needs: [portable, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p32-analysis-log-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p32-analysis-log-ARM64
+          path: _cross/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p32-analysis-log-portable
+          path: _cross/portable
+      - name: Independently regenerate and replay every raw log record
+        run: python -B tests/P32NativeAnalysisLog.py --cross _cross --out _analysis_log_cross
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p32-analysis-log-cross
+          path: _analysis_log_cross/
+          if-no-files-found: warn
