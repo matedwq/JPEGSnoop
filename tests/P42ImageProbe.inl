@@ -476,7 +476,7 @@ public:
         Require(okay && ::GetCapture() != window_, "P42 real >16-bit thumb tracking and release");
         Bytes trace;
         trace.Name("P42T0001"); trace.Name("wide-thumb");
-        for (const auto value : {width, bar.rcScrollBar.bottom - bar.rcScrollBar.top,
+        for (const auto value : std::array<LONG, 6>{width, bar.rcScrollBar.bottom - bar.rcScrollBar.top,
                 begin.x - bar.rcScrollBar.left, begin.y - bar.rcScrollBar.top,
                 end.x - bar.rcScrollBar.left, end.y - bar.rcScrollBar.top}) trace.I32(value);
         trace.I32(fullTrack.load()); trace.I32(::GetScrollPos(window_, SB_HORZ));
