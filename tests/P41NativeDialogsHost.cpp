@@ -140,6 +140,13 @@ private:
 
 LRESULT CALLBACK owner_procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
+    // Test-only completion barrier for PrintWindow. GdiFlush in the Python
+    // reader flushes only that caller's batch; WM_PRINT draws on this UI
+    // thread. Complete its queued drawing before the reader accesses the DIB.
+    if (message == WM_APP + 0x541) {
+        if (wparam != GetCurrentThreadId() || lparam != 0) return 0;
+        return GdiFlush() ? 1 : 0;
+    }
     return DefWindowProcW(window, message, wparam, lparam);
 }
 

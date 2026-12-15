@@ -65,6 +65,8 @@ NUMERIC_ORACLE = (
 CAPTURE_IDLE_SECONDS = .35
 CAPTURE_INTERVAL_SECONDS = .15
 CAPTURE_SAMPLES = 3
+GDI_FLUSH_MESSAGE = 0x8000 + 0x541
+GDI_COMPLETION = {'all_windows_on_owner_thread': True, 'owner_thread_gdi_flush': 1, 'reader_thread_gdi_flush': True}
 
 
 def sha(raw):
@@ -416,8 +418,17 @@ def run_case(exe, product, folder, case):
                 old = g.select(dc, bitmap)
                 assert old and old != C.c_void_p(-1).value
                 C.memset(bits, 0, width * height * 4)
-                assert g.printwindow(window, dc, 0) and g.flush()
-                return Image.frombytes('RGB', (width, height), C.string_at(bits, width * height * 4), 'raw', 'BGRX').tobytes()
+                ui_thread = g.pidof(own(owner), None)
+                assert ui_thread and {g.pidof(own(item), None) for item in [window] + g.collect(g.enumchild, window)} == {ui_thread}
+                assert g.printwindow(window, dc, 0)
+                # PrintWindow sends WM_PRINT to the application thread. Flush
+                # that thread's batch before directly reading shared DIB bits;
+                # GdiFlush in this reader cannot complete another thread's GDI.
+                completion = {'all_windows_on_owner_thread': True,
+                              'owner_thread_gdi_flush': g.message(owner, GDI_FLUSH_MESSAGE, ui_thread, 0),
+                              'reader_thread_gdi_flush': bool(g.flush())}
+                assert completion == GDI_COMPLETION, ('GDI completion barrier failed', completion)
+                return Image.frombytes('RGB', (width, height), C.string_at(bits, width * height * 4), 'raw', 'BGRX').tobytes(), completion
             finally:
                 if old and old != C.c_void_p(-1).value:
                     g.select(dc, old)
@@ -435,13 +446,13 @@ def run_case(exe, product, folder, case):
             if index:
                 time.sleep(CAPTURE_INTERVAL_SECONDS)
             before = current_state()
-            raw = pixels()
+            raw, completion = pixels()
             after = current_state()
             filename = name + extension
             (folder / filename).write_bytes(raw)
             frames.append(raw)
             trace['samples'].append({'index': index, 'file': filename, 'raw': info(folder / filename),
-                                     'metadata_before': before, 'metadata_after': after})
+                                     'metadata_before': before, 'metadata_after': after, 'gdi_completion': completion})
         save(folder / (name + '.samples.json'), trace)
         Image.frombytes('RGB', (width, height), raw).save(folder / (name + '.png'))
         metadata['raw'] = info(folder / (name + '.rgb'))
@@ -640,6 +651,7 @@ def verify(out):
                     sample = trace['samples'][index]
                     assert sample['index'] == index and sample['file'] == name + extension
                     assert sample['metadata_before'] == sample['metadata_after'] == state
+                    assert sample['gdi_completion'] == GDI_COMPLETION
                     assert sample['raw'] == info(folder / sample['file']) == metadata['raw']
                     assert (folder / sample['file']).read_bytes() == raw
                 with Image.open(folder / (name + '.png')) as image:
