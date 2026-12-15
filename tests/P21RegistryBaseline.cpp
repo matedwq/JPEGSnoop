@@ -1,0 +1,185 @@
+// P2.1a: observe actual legacy CSnoopConfig / CReg* on an isolated HKCU.
+// GPL-2.0-or-later; test code for JPEGsnoop. No production files modified.
+#include "stdafx.h"
+#include "SnoopConfig.h"
+#include "Registry.h"
+#include <sddl.h>
+#include <iostream>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+#include <vector>
+#include <string>
+#include <cstring>
+#include <limits>
+CWinApp theApp;
+#define CHECK(x) do { if (!(x)) throw std::runtime_error("line "+std::to_string(__LINE__)+": "+#x); } while(false)
+static constexpr wchar_t Prefix[]=L"Software\\ImpulseAdventure\\JPEGsnoop\\";
+static constexpr wchar_t Product[]=L"Software\\ImpulseAdventure\\JPEGsnoop";
+struct Key {
+    HKEY h=nullptr;
+    Key()=default;
+    Key(const Key&)=delete;
+    Key& operator=(const Key&)=delete;
+    ~Key(){if(h) RegCloseKey(h);}
+};
+static std::wstring full(const wchar_t* k){return std::wstring(Prefix)+k;}
+static std::pair<std::wstring,std::wstring> split(const wchar_t* k){
+    auto f=full(k);auto p=f.find_last_of(L'\\');
+    return {f.substr(0,p),f.substr(p+1)};
+}
+static void create(HKEY root,const std::wstring& path,Key& k){
+    CHECK(RegCreateKeyExW(root,path.c_str(),0,nullptr,REG_OPTION_NON_VOLATILE,KEY_ALL_ACCESS,nullptr,&k.h,nullptr)==ERROR_SUCCESS);
+}
+static void put(HKEY root,const wchar_t* k,DWORD type,const void* data,DWORD size){
+    auto [path,name]=split(k);Key key;create(root,path,key);
+    CHECK(RegSetValueExW(key.h,name.c_str(),0,type,static_cast<const BYTE*>(data),size)==ERROR_SUCCESS);
+}
+static void num(HKEY root,const wchar_t* k,DWORD n){put(root,k,REG_DWORD,&n,sizeof(n));}
+static void str(HKEY root,const wchar_t* k,const wchar_t* v){
+    put(root,k,REG_SZ,v,static_cast<DWORD>((wcslen(v)+1)*sizeof(wchar_t)));
+}
+struct Value{DWORD type;std::vector<BYTE> data;};
+static Value get(HKEY root,const wchar_t* k){
+    auto [path,name]=split(k);Key key;
+    CHECK(RegOpenKeyExW(root,path.c_str(),0,KEY_QUERY_VALUE,&key.h)==ERROR_SUCCESS);
+    DWORD type=0,n=0;CHECK(RegQueryValueExW(key.h,name.c_str(),nullptr,&type,nullptr,&n)==ERROR_SUCCESS);
+    Value v{type,std::vector<BYTE>(n)};
+    CHECK(RegQueryValueExW(key.h,name.c_str(),nullptr,&v.type,v.data.data(),&n)==ERROR_SUCCESS);
+    CHECK(n==v.data.size());return v;
+}
+static void absent(HKEY root,const wchar_t* k){
+    auto [path,name]=split(k);Key key;
+    auto rc=RegOpenKeyExW(root,path.c_str(),0,KEY_QUERY_VALUE,&key.h);
+    if(rc==ERROR_FILE_NOT_FOUND)return;
+    CHECK(rc==ERROR_SUCCESS);
+    CHECK(RegQueryValueExW(key.h,name.c_str(),nullptr,nullptr,nullptr,nullptr)==ERROR_FILE_NOT_FOUND);
+}
+static std::string hex(const void* data,size_t n){
+    auto p=static_cast<const BYTE*>(data);std::ostringstream out;
+    out<<std::hex<<std::setfill('0');
+    for(size_t i=0;i<n;++i)out<<std::setw(2)<<static_cast<unsigned>(p[i]);
+    return out.str();
+}
+static void verify_num(HKEY root,const wchar_t* k,DWORD n){
+    auto v=get(root,k);CHECK(v.type==REG_DWORD && v.data.size()==sizeof(n));
+    CHECK(memcmp(v.data.data(),&n,sizeof(n))==0);
+    std::cout<<hex(k,wcslen(k)*2)<<" DWORD "<<hex(v.data.data(),v.data.size())<<"\n";
+}
+static void verify_str(HKEY root,const wchar_t* k,const CString& s){
+    auto v=get(root,k);auto n=(static_cast<size_t>(s.GetLength())+1)*sizeof(wchar_t);
+    CHECK(v.type==REG_SZ && v.data.size()==n);
+    CHECK(memcmp(v.data.data(),s.GetString(),n)==0);
+    std::cout<<hex(k,wcslen(k)*2)<<" SZ "<<hex(v.data.data(),v.data.size())<<"\n";
+}
+static void store_verify(HKEY root,CSnoopConfig& c,const char* label){
+    std::cout<<"CASE "<<label<<"\n";
+    c.Dirty(true);c.RegistryStore();CHECK(!c.bDirty);
+#define FIELD_Str(k,v) verify_str(root,k,c.v);
+#define FIELD_Bool(k,v) verify_num(root,k,c.v?1:0);
+#define FIELD_Uint(k,v) verify_num(root,k,c.v);
+#include "P21RegistrySchema.inl"
+#undef FIELD_Str
+#undef FIELD_Bool
+#undef FIELD_Uint
+    CSnoopConfig copy;copy.RegistryLoad();
+#define FIELD_Str(k,v) CHECK(copy.v==c.v);
+#define FIELD_Bool(k,v) CHECK(copy.v==c.v);
+#define FIELD_Uint(k,v) CHECK(copy.v==c.v);
+#include "P21RegistrySchema.inl"
+#undef FIELD_Str
+#undef FIELD_Bool
+#undef FIELD_Uint
+}
+static void reset(HKEY root){
+    auto rc=RegDeleteTreeW(root,Product);
+    CHECK(rc==ERROR_SUCCESS||rc==ERROR_FILE_NOT_FOUND);
+    // Seed only the environment-dependent DB directory and date. No real
+    // profile or file system lookup is needed for deterministic schema cases.
+    str(root,L"General\\UserDbPath",L"C:\\isolated\\db");
+    str(root,L"General\\UpdateLastChk",L"20000102");
+}
+static void defaults(const CSnoopConfig& c){
+    CHECK(c.nBatchWorkers==1 && c.nBatchExportLimitMb==200);
+    CHECK(c.nBatchMinExportValue==2048 && c.nBatchMinExportUnit==0);
+    CHECK(c.nBatchMaxExportValue==200 && c.nBatchMaxExportUnit==2);
+    CHECK(c.nBatchVideoMinValue==2048 && c.nBatchVideoMinUnit==0);
+    CHECK(c.nBatchVideoMaxValue==20 && c.nBatchVideoMaxUnit==3);
+    CHECK(!c.bBatchAutoRepair && c.strBatchRecoverFormats==L"*");
+    CHECK(c.strBatchLastInput==L"C:\\" && c.strBatchLastOutput==L"C:\\");
+    CHECK(c.strBatchExtensions==L".jpg,.jpeg");
+    CHECK(c.nUpdateAutoDays==14 && !c.bUpdateAuto && !c.bDbSubmitNet);
+    CHECK(c.bSigSearch && c.bDecodeScanImg && c.bExifHideUnknown && !c.bEulaAccepted);
+    CHECK(c.nErrMaxDecodeScan==20 && c.bCoachReprocessAuto && c.bCoachDecodeIdct);
+}
+static void cases(HKEY root){
+    reset(root);
+    {CSnoopConfig c;c.RegistryLoad();defaults(c);store_verify(root,c,"defaults");}
+    reset(root);
+    {num(root,L"General\\BatchWorkers",4);num(root,L"General\\BatchJpegExportLimitMb",731);
+     CSnoopConfig c;c.RegistryLoad();CHECK(c.nBatchWorkers==1 && c.nBatchExportLimitMb==731 && c.nBatchMaxExportValue==731);
+     store_verify(root,c,"legacy_limit");verify_num(root,L"General\\BatchWorkers",4);verify_num(root,L"General\\BatchJpegExportLimitMb",731);}
+    reset(root);
+    {num(root,L"General\\BatchJpegExportLimitMb",731);num(root,L"General\\BatchExportLimitMb",0);
+     num(root,L"General\\BatchMaxExportValue",333);num(root,L"General\\BatchMaxExportUnit",3);
+     num(root,L"General\\BatchWorkersV2",128);num(root,L"General\\BatchAutoRepair",7);
+     CSnoopConfig c;c.RegistryLoad();CHECK(c.nBatchExportLimitMb==0 && c.nBatchMaxExportValue==333 && c.nBatchMaxExportUnit==3);
+     CHECK(c.nBatchWorkers==128 && c.bBatchAutoRepair);store_verify(root,c,"new_override");}
+    for(DWORD workers: {0u,129u,0xffffffffu}){
+        reset(root);num(root,L"General\\BatchWorkersV2",workers);
+        num(root,L"General\\BatchExportLimitMb",1048577);
+        for(auto k:{L"General\\BatchMinExportUnit",L"General\\BatchMaxExportUnit",L"General\\BatchVideoMinUnit",L"General\\BatchVideoMaxUnit"})num(root,k,4);
+        CSnoopConfig c;c.RegistryLoad();defaults(c);
+        auto label=std::string("invalid_")+std::to_string(workers);store_verify(root,c,label.c_str());
+    }
+    reset(root);
+    {str(root,L"General\\BatchLastInput",L"C:\\\u041f\u0440\u0438\u043c\u0435\u0440\\\u4e2d\u6587\\\U0001F4F7");
+     str(root,L"General\\BatchLastOutput",L"D:\\\u049a\u0430\u0437\u0430\u049b");
+     str(root,L"General\\BatchExtensions",L"");num(root,L"General\\EulaAccepted",999);
+     num(root,L"Report\\ErrMaxDecodeScan",0xffffffffu);
+     num(root,L"General\\UpdateAuto",1);num(root,L"General\\DbSubmitNet",1);
+     CSnoopConfig c;c.RegistryLoad();CHECK(c.strBatchLastInput==L"C:\\\u041f\u0440\u0438\u043c\u0435\u0440\\\u4e2d\u6587\\\U0001F4F7");
+     CHECK(c.strBatchExtensions==L".jpg,.jpeg" && !c.bEulaAccepted && c.nErrMaxDecodeScan==0xffffffffu);
+     CHECK(c.bUpdateAuto && c.bDbSubmitNet);store_verify(root,c,"unicode_sentinels");}
+    reset(root);
+    {CSnoopConfig c;c.RegistryLoad();c.Dirty(false);c.RegistryStore();absent(root,L"General\\BatchWorkersV2");
+     c.nBatchWorkers=17;c.Dirty(true);c.RegistryStore();verify_num(root,L"General\\BatchWorkersV2",17);
+     c.nBatchWorkers=4;c.Dirty(false);c.RegistryStore();verify_num(root,L"General\\BatchWorkersV2",17);
+     std::cout<<"PASS dirty_skip\n";}
+    reset(root);
+    {num(root,L"General\\Probe",42);CRegDWORD cached(CString(full(L"General\\Probe").c_str()),999,FALSE);
+     CRegDWORD forced(CString(full(L"General\\Probe").c_str()),999,TRUE);
+     CHECK(static_cast<DWORD>(cached)==42 && static_cast<DWORD>(forced)==42);
+     num(root,L"General\\Probe",43);CHECK(static_cast<DWORD>(cached)==42 && static_cast<DWORD>(forced)==43);
+     CHECK(cached.read()==43);forced=44;verify_num(root,L"General\\Probe",44);
+     CSnoopConfig c;unsigned missing=123;c.RegistryLoadUint(L"General\\NotPresent",999,missing);CHECK(missing==123);
+     std::cout<<"PASS cache_force_missing\n";}
+    reset(root);
+    {num(root,L"Denied\\Probe",42);Key key;create(root,full(L"Denied"),key);
+     PSECURITY_DESCRIPTOR sd=nullptr;
+     CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(D;;0x3;;;WD)(A;;KA;;;WD)",SDDL_REVISION_1,&sd,nullptr));
+     CHECK(RegSetKeySecurity(key.h,DACL_SECURITY_INFORMATION,sd)==ERROR_SUCCESS);LocalFree(sd);
+     // The already-open key remains usable for verification and restoration.
+     Key probe;CHECK(RegOpenKeyExW(root,full(L"Denied").c_str(),0,KEY_QUERY_VALUE,&probe.h)==ERROR_ACCESS_DENIED);
+     CSnoopConfig c;unsigned n=123;c.RegistryLoadUint(L"Denied\\Probe",999,n);CHECK(n==123);
+     c.RegistryStoreUint(L"Denied\\Probe",77);
+     DWORD v=0,sz=sizeof(v),type=0;
+     CHECK(RegQueryValueExW(key.h,L"Probe",nullptr,&type,reinterpret_cast<BYTE*>(&v),&sz)==ERROR_SUCCESS && v==42);
+     sd=nullptr;CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KA;;;WD)",SDDL_REVISION_1,&sd,nullptr));
+     CHECK(RegSetKeySecurity(key.h,DACL_SECURITY_INFORMATION,sd)==ERROR_SUCCESS);LocalFree(sd);
+     std::cout<<"PASS access_denied\n";}
+}
+int wmain(){
+    try{
+        CHECK(AfxWinInit(GetModuleHandleW(nullptr),nullptr,GetCommandLineW(),0));
+        auto path=std::wstring(L"Software\\JPEGsnoop-P21-Test-")+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+        Key root;create(HKEY_CURRENT_USER,path,root);
+        CHECK(RegOverridePredefKey(HKEY_CURRENT_USER,root.h)==ERROR_SUCCESS);
+        try{cases(root.h);}
+        catch(...){RegOverridePredefKey(HKEY_CURRENT_USER,nullptr);RegDeleteTreeW(HKEY_CURRENT_USER,path.c_str());throw;}
+        CHECK(RegOverridePredefKey(HKEY_CURRENT_USER,nullptr)==ERROR_SUCCESS);
+        CHECK(RegDeleteTreeW(HKEY_CURRENT_USER,path.c_str())==ERROR_SUCCESS);
+        std::cout<<"PASS isolated_cleanup\nPASS registry_baseline\n";
+        return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
+}
