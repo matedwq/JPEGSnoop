@@ -1087,3 +1087,31 @@ Local independent cross replay exactly matches CI comparison.json: 24,894 bytes,
 SHA-256 `8ab540f695314a00b34f5b5f358736076a5319cbf11066a5571dcec85c2872a0`.
 Decision: `NATIVE_BITMAP_INTEGRATION_TRIAL_ELIGIBLE`. P2.4a CLOSED PASS.
 Product integration, real preview/export and size/performance remain pending.
+
+
+## P3.1a - independent recovery library foundation
+
+Parallel work does not close or skip remaining P2 product gates. This limited
+P3.1 slice creates an actual native static library from the unchanged production
+JpegCarver, PngRecovery, TiffDngRecovery and UnifiedSignatureScanner modules,
+plus their existing isolated x64 AVX2 unit. A standalone CLI and contract tests
+link that archive. The project explicitly disables MFC/ATL/PCH, uses C++23
+and static CRT; actual archive directives and executable imports are checked.
+WIC is still a permitted independent validation dependency here, not a claim
+that all decoders are already native.
+
+The new typed boundary supplies read-only input with 64-bit ranges, immutable
+recovery options, explicit format selection, safe no-overwrite export plans,
+structured stage/committed-output observations and cancellation between the
+existing scanner/carver calls. WorkerBudget admits 1..128 concurrent callers;
+RunFile is synchronous and creates no hidden worker threads. This is not the
+full Batch supervisor and cannot cancel in the middle of unchanged carvers.
+
+Nine integration groups compare original-call/indexed/exhaustive routes,
+known extracted bytes, source immutability, exclusive publication, bounds,
+cancellation and Unicode/astral paths. Ten native contract cases check reader
+ownership, stale lengths, overflow, sparse offsets beyond 4 GiB, safe export
+collisions/failure and actual concurrent admission ceilings 1/2/4/128. Portable
+GCC C++23 UBSan execution passed locally; native AMD64/ARM64 qualification is
+now required. Existing application sources and the main product project are
+unchanged by this slice. Legacy forensic core and frontend migration remain.
