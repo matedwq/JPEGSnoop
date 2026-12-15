@@ -1030,3 +1030,37 @@ claim full visual qualification. Frozen prior test scripts and verdicts are
 unchanged. Linux cross replay reopens native artifacts and checks raw evidence.
 
 Status: IMPLEMENTED, native product qualification pending.
+
+
+### P2.3c first native run and functional dispatch correction
+
+Run 49573771248 at eaaa526e: AMD64 full functional qualification PASS, product
+4591104 bytes SHA256 2280f59259ad6aa3c9c62f6ad74741f10895be2c79c5b1bd095d85bd3296eacd,
+18 folder cases, all retained DB/recovery/GUI stress gates. ARM64 built both
+images and passed the Shell production contract, but stopped on the adopted
+MD5 reference (folder-C), before candidate GUI execution: timeout opening the
+source folder picker on the seventh case, after six successful cases. The
+failure snapshot contains the live Batch dialog and unchanged fields, with no
+Shell picker or application error dialog. This does not prove a candidate
+regression, nor establish the exact activation/reentrancy cause.
+
+Both artifact ZIPs were independently downloaded, size/hash checked and
+unpacked. AMD64 artifact16896868021:38113222B SHA256
+feecd1c1106178e91a786a5cbe856655b0042969e94c1482ed1bec0c4ce537a3.
+ARM64 artifact16897581309:4320447B SHA256
+c965a2ef3c74ec3d906ac2c8d09427af2dc59095c54e27737415eb1b47dc6dbc.
+
+Microsoft documents BM_CLICK failure for inactive dialogs:
+https://learn.microsoft.com/en-us/windows/win32/controls/bm-click . The old
+helper checked disappearance/enabled state, which do not prove activation.
+This functional handler gate now posts one WM_COMMAND/BN_CLICKED notification
+using the actual owned/enabled control HWND and identifier, as documented at
+https://learn.microsoft.com/en-us/windows/win32/controls/bn-clicked . No action
+is retried, no field/outcome assertion is removed, and no external input is
+injected. All 18 exact outcomes, database persistence, cleanup and ownership
+gates remain. Physical mouse/keyboard routing remains a distinct P4/P7 gate;
+this is not a claim that direct notifications qualify physical input.
+
+Source admission additionally binds both qualification script blobs. Production
+blobs, resources, native service and historical checks remain unchanged. Fresh
+AMD64/ARM64 product qualification required; first failed evidence retained.

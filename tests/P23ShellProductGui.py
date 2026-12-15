@@ -25,13 +25,15 @@ CASES = (tuple('batch-' + key + '-cancel' for key in KEYS)
     'settings-db-cancel', 'settings-db-accept', 'settings-dialog-cancel',
     'settings-save-persist', 'settings-reopen', 'settings-restart')
 SCOPE = '18 actual product folder/Settings cases, 8 bounded remote selections, 2 clean processes; no external link activation.'
+DISPATCH = 'One owned, enabled button WM_COMMAND/BN_CLICKED notification per action; physical input routing is a separate gate.'
 
 
 def verify(report):
     """Independent Linux-compatible replay of every normalized functional observation."""
     assert set(report) == {'status', 'cases', 'observations', 'process_exits',
-                           'remote_selections', 'visual_evidence', 'fixture', 'scope'}
+                           'remote_selections', 'visual_evidence', 'fixture', 'scope', 'dispatch'}
     assert report['status'] == 'PASS' and report['scope'] == SCOPE
+    assert report['dispatch'] == DISPATCH
     assert report['cases'] == dict.fromkeys(CASES, 'PASS')
     assert report['process_exits'] == [0, 0] and report['remote_selections'] == 8
     assert report['visual_evidence'] == 'visual.json'
@@ -168,9 +170,15 @@ def run(exe, out, root):
         return owned(matches[0])
 
     def click(hwnd, cid):
+        owned(hwnd)
         button = control(hwnd, cid, 'Button')
-        assert g.enabled(button), ('disabled button', cid)
-        assert g.post(button, 0x00F5, 0, 0), 'BM_CLICK failed'
+        assert g.enabled(hwnd) and g.enabled(button), ('disabled button or dialog', cid)
+        # Functional command-handler qualification, not physical input routing.
+        # BM_CLICK is documented to fail on inactive dialogs. An ownerless
+        # picker can close without reactivating its launching Batch dialog.
+        # Post exactly one normal BN_CLICKED notification with the actual
+        # owned control HWND. Never retry an action or bypass outcome checks.
+        assert g.post(hwnd, 0x0111, cid, button), 'BN_CLICKED notification failed'
 
     def text(hwnd, cid):
         return g.child_text(control(hwnd, cid, 'Edit'))
@@ -485,6 +493,7 @@ def run(exe, out, root):
         assert set(report['cases']) == set(CASES) and all(v == 'PASS' for v in report['cases'].values())
         report['status'] = 'PASS'
         report['scope'] = SCOPE
+        report['dispatch'] = DISPATCH
         verify(report)
         return report
     except BaseException:
