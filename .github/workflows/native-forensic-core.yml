@@ -1,0 +1,113 @@
+name: 1.8.6.9 P3.4 independent forensic core
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [P3.4_Native_Forensic_Core]
+
+permissions:
+  contents: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - run: python -W error -m py_compile tests/P34NativeForensic.py
+      - name: Build actual archive and execute non-recovering UBSan
+        run: python tests/P34NativeForensic.py --out _p34 --sanitize
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p34-native-forensic-linux
+          if-no-files-found: error
+          path: |
+            _p34
+            !_p34/native/objects/**
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            architecture: x64
+            python: x64
+            developer: amd64
+          - runner: windows-11-arm
+            architecture: ARM64
+            python: arm64
+            developer: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Compare actual frozen MFC and native forensic implementations
+        shell: pwsh
+        run: |
+          python tests/P34NativeForensic.py --out _p34 --arch ${{ matrix.architecture }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p34-native-forensic-${{ matrix.architecture }}
+          if-no-files-found: error
+          path: |
+            _p34
+            !_p34/native/objects/**
+            !_p34/legacy/build/obj/**
+
+  exact_replay:
+    needs: [portable, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: p34-native-forensic-linux
+          path: _p34_replay/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: p34-native-forensic-x64
+          path: _p34_replay/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p34-native-forensic-ARM64
+          path: _p34_replay/ARM64
+      - name: Verify actual archives, frozen sources and complete raw parity
+        run: python tests/P34NativeForensic.py --cross _p34_replay/linux _p34_replay/x64 _p34_replay/ARM64 --out _p34_replay/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p34-native-forensic-cross
+          if-no-files-found: error
+          path: _p34_replay/comparison.json

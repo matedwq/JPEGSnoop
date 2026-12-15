@@ -1,0 +1,397 @@
+void ScanDecoder::ViewOnDraw(CDC* pDC,Rect rectClient,Point ptScrolledPos,
+							CFont* pFont, Size &szNewScrollSize)
+{
+
+	unsigned	nBorderLeft		= 10;
+	unsigned	nBorderBottom	= 10;
+	unsigned	nTitleHeight	= 20;
+	unsigned	nTitleIndent    = 5;
+	unsigned	nTitleLowGap	= 3;
+
+	m_nPageWidth = 600;
+	m_nPageHeight = 10;	// Start with some margin
+
+
+	std::wstring strTmp;
+	std::wstring strRender;
+	int		nHeight;
+
+
+	unsigned nYPosImgTitle		= 0;
+	unsigned nYPosImg			= 0;
+	unsigned nYPosHistTitle		= 0;
+	unsigned nYPosHist			= 0;
+	unsigned nYPosHistYTitle	= 0;
+	unsigned nYPosHistY			= 0;	// Y position of Img & Histogram
+
+	Rect rectTmp;
+
+	// If we have displayed an image, make sure to allow for
+	// the additional space!
+
+	bool bImgDrawn = false;
+
+	CBrush	brGray(    RGB(128, 128, 128));
+	CBrush	brGrayLt1( RGB(210, 210, 210));
+	CBrush	brGrayLt2( RGB(240, 240, 240));
+	CBrush	brBlueLt(  RGB(240, 240, 255));
+	CPen	penRed(PS_DOT,1,RGB(255,0,0));
+
+
+	if (m_bDibTempReady) {
+
+		nYPosImgTitle = m_nPageHeight;
+		m_nPageHeight += nTitleHeight;	// Margin at top for title
+
+		m_rectImgReal.SetRect(0,0,
+			(int)(m_rectImgBase.right*m_nZoom),
+			(int)(m_rectImgBase.bottom*m_nZoom) );
+
+		nYPosImg = m_nPageHeight;
+		m_nPageHeight += m_rectImgReal.Height();
+		m_nPageHeight += nBorderBottom;	// Margin at bottom
+		bImgDrawn = true;
+
+		m_rectImgReal.OffsetRect(nBorderLeft,nYPosImg);
+
+		// Now create the shadow of the main image
+		rectTmp = m_rectImgReal;
+		rectTmp.OffsetRect(4,4);
+		pDC->FillRect(rectTmp,&brGrayLt1);
+		rectTmp.InflateRect(1,1,1,1);
+		pDC->FrameRect(rectTmp,&brGrayLt2);
+
+	}
+
+	if (m_bHistEn) {
+
+		if (m_bDibHistRgbReady) {
+
+			nYPosHistTitle = m_nPageHeight;
+			m_nPageHeight += nTitleHeight;	// Margin at top for title
+
+			m_rectHistReal = m_rectHistBase;
+
+			nYPosHist = m_nPageHeight;
+			m_nPageHeight += m_rectHistReal.Height();
+			m_nPageHeight += nBorderBottom;	// Margin at bottom
+			bImgDrawn = true;
+
+			m_rectHistReal.OffsetRect(nBorderLeft,nYPosHist);
+
+			// Create the border
+			rectTmp = m_rectHistReal;
+			rectTmp.InflateRect(1,1,1,1);
+			pDC->FrameRect(rectTmp,&brGray);
+		}
+
+		if (m_bDibHistYReady) {
+
+			nYPosHistYTitle = m_nPageHeight;
+			m_nPageHeight += nTitleHeight;	// Margin at top for title
+
+			m_rectHistYReal = m_rectHistYBase;
+
+			nYPosHistY = m_nPageHeight;
+			m_nPageHeight += m_rectHistYReal.Height();
+			m_nPageHeight += nBorderBottom;	// Margin at bottom
+			bImgDrawn = true;
+
+			m_rectHistYReal.OffsetRect(nBorderLeft,nYPosHistY);
+
+			// Create the border
+			rectTmp = m_rectHistYReal;
+			rectTmp.InflateRect(1,1,1,1);
+			pDC->FrameRect(rectTmp,&brGray);
+
+
+		}
+
+	}
+
+
+	// Find a starting line based on scrolling
+	// and current client size
+
+
+	Rect rectClientScrolled = rectClient;
+	rectClientScrolled.OffsetRect(ptScrolledPos);
+
+	// Change the font
+	CFont*	pOldFont;
+	pOldFont = pDC->SelectObject(pFont);
+
+	std::wstring strTitle;
+
+	// Draw the bitmap if ready
+	if (m_bDibTempReady) {
+
+		// Print label
+
+		if (!m_bPreviewIsJpeg) {
+			// For all non-JPEG images, report with simple title
+			strTitle = L"Image";
+		} else {
+			strTitle = L"Image (";
+			switch (m_nPreviewMode) {
+				case PREVIEW_RGB:	strTitle += L"RGB"; break;
+				case PREVIEW_YCC:	strTitle += L"YCC"; break;
+				case PREVIEW_R:		strTitle += L"R"; break;
+				case PREVIEW_G:		strTitle += L"G"; break;
+				case PREVIEW_B:		strTitle += L"B"; break;
+				case PREVIEW_Y:		strTitle += L"Y"; break;
+				case PREVIEW_CB:	strTitle += L"Cb"; break;
+				case PREVIEW_CR:	strTitle += L"Cr"; break;
+				default:			strTitle += L"???"; break;
+			}
+			if (m_bDecodeScanAc) {
+				strTitle += L", DC+AC)";
+			} else {
+				strTitle += L", DC)";
+			}
+		}
+
+
+		switch (m_nZoomMode) {
+			case PRV_ZOOM_12: strTitle += " @ 12.5% (1/8)"; break;
+			case PRV_ZOOM_25: strTitle += " @ 25% (1/4)"; break;
+			case PRV_ZOOM_50: strTitle += " @ 50% (1/2)"; break;
+			case PRV_ZOOM_100: strTitle += L" @ 100% (1:1)"; break;
+			case PRV_ZOOM_150: strTitle += L" @ 150% (3:2)"; break;
+			case PRV_ZOOM_200: strTitle += L" @ 200% (2:1)"; break;
+			case PRV_ZOOM_300: strTitle += L" @ 300% (3:1)"; break;
+			case PRV_ZOOM_400: strTitle += L" @ 400% (4:1)"; break;
+			case PRV_ZOOM_800: strTitle += L" @ 800% (8:1)"; break;
+			default: strTitle += L""; break;
+		}
+
+
+		// Calculate the title width
+		Rect rectCalc = Rect(0,0,0,0);
+		nHeight = pDC->DrawText(strTitle,-1,&rectCalc,
+			DT_CALCRECT | DT_TOP | DT_NOPREFIX | DT_SINGLELINE);
+		int nWidth = rectCalc.Width() + 2*nTitleIndent;
+
+		// Determine the title area (could be larger than the image
+		// if the image zoom is < 100% or sized small)
+
+		// Draw title background
+		rectTmp = Rect(m_rectImgReal.left,nYPosImgTitle,
+			NativeMax(m_rectImgReal.right,m_rectImgReal.left+nWidth),m_rectImgReal.top-nTitleLowGap);
+		pDC->FillRect(rectTmp,&brBlueLt);
+
+		// Draw the title
+		int	nBkMode = pDC->GetBkMode();
+		pDC->SetBkMode(TRANSPARENT);
+		rectTmp.OffsetRect(nTitleIndent,0);
+		nHeight = pDC->DrawText(strTitle,-1,&rectTmp,
+			DT_TOP | DT_NOPREFIX | DT_SINGLELINE);
+		pDC->SetBkMode(nBkMode);
+
+		// Draw image
+
+		// Assume that the temp image has already been generated!
+		// For speed purposes, we use m_pDibTemp only when we are
+		// in a mode other than RGB or YCC. In the RGB/YCC modes,
+		// we skip the CalcChannelPreview() step.
+
+		// TODO: Improve redraw time by only redrawing the currently visible
+		// region. Requires a different CopyDIB routine with a subset region.
+		// Needs to take into account zoom setting (eg. intersection between
+		// rectClient and m_rectImgReal).
+
+		// Use a common DIB instead of creating/swapping tmp / ycc and rgb.
+		// This way we can also have more flexibility in modifying RGB & YCC displays.
+		// Time calling CalcChannelPreview() seems small, so no real impact.
+
+		// Image member usage:
+		// m_pDibTemp:
+
+		m_pDibTemp.CopyDIB(pDC->GetSafeHdc(),m_rectImgReal.left,m_rectImgReal.top,m_nZoom);
+
+		// Now create overlays
+
+		// Only draw overlay (eg. actual image boundary overlay) if the values
+		// have been set properly. Note that PSD decode currently sets these
+		// values to zero.
+		if ((m_nDimX != 0) && (m_nDimY != 0)) {
+			CPen* pPen = pDC->SelectObject(&penRed);
+
+			// Draw boundary for end of valid data (inside partial MCU)
+			int nXZoomed = (int)(m_nDimX*m_nZoom);
+			int nYZoomed = (int)(m_nDimY*m_nZoom);
+
+			pDC->MoveTo(m_rectImgReal.left+nXZoomed,m_rectImgReal.top);
+			pDC->LineTo(m_rectImgReal.left+nXZoomed,m_rectImgReal.top+nYZoomed);
+
+			pDC->MoveTo(m_rectImgReal.left,m_rectImgReal.top+nYZoomed);
+			pDC->LineTo(m_rectImgReal.left+nXZoomed,m_rectImgReal.top+nYZoomed);
+
+			pDC->SelectObject(pPen);
+		}
+
+		// Before we frame the region, let's draw any remaining overlays
+
+		// Only draw the MCU overlay if zoom is > 100%, otherwise we will have
+		// replaced entire image with the boundary lines!
+		if ( m_bViewOverlaysMcuGrid && (m_nZoomMode >= PRV_ZOOM_25)) {
+			ViewMcuOverlay(pDC);
+		}
+
+		// Always draw the markers
+		ViewMcuMarkedOverlay(pDC);
+
+
+		// Final frame border
+		rectTmp = m_rectImgReal;
+		rectTmp.InflateRect(1,1,1,1);
+		pDC->FrameRect(rectTmp,&brGray);
+
+
+		// Preserve the image placement (for other functions, such as click detect)
+		m_nPreviewPosX = m_rectImgReal.left;
+		m_nPreviewPosY = m_rectImgReal.top;
+		m_nPreviewSizeX = m_rectImgReal.Width();
+		m_nPreviewSizeY = m_rectImgReal.Height();
+
+		// m_nPageWidth is already hardcoded above
+		assert(m_nPageWidth>=0);
+		m_nPageWidth = NativeMax((unsigned)m_nPageWidth, m_nPreviewPosX + m_nPreviewSizeX);
+
+
+	}
+
+	if (m_bHistEn) {
+
+		if (m_bDibHistRgbReady) {
+
+			// Draw title background
+			rectTmp = Rect(m_rectHistReal.left,nYPosHistTitle,
+				m_rectHistReal.right,m_rectHistReal.top-nTitleLowGap);
+			pDC->FillRect(rectTmp,&brBlueLt);
+
+			// Draw the title
+			int	nBkMode = pDC->GetBkMode();
+			pDC->SetBkMode(TRANSPARENT);
+			rectTmp.OffsetRect(nTitleIndent,0);
+			nHeight = pDC->DrawText(L"Histogram (RGB)",-1,&rectTmp,
+				DT_TOP | DT_NOPREFIX | DT_SINGLELINE);
+			pDC->SetBkMode(nBkMode);
+
+			// Draw image
+			m_pDibHistRgb.CopyDIB(pDC->GetSafeHdc(),m_rectHistReal.left,m_rectHistReal.top);
+		}
+
+		if (m_bDibHistYReady) {
+
+			// Draw title background
+			rectTmp = Rect(m_rectHistYReal.left,nYPosHistYTitle,
+				m_rectHistYReal.right,m_rectHistYReal.top-nTitleLowGap);
+			pDC->FillRect(rectTmp,&brBlueLt);
+
+			// Draw the title
+			int	nBkMode = pDC->GetBkMode();
+			pDC->SetBkMode(TRANSPARENT);
+			rectTmp.OffsetRect(nTitleIndent,0);
+			nHeight = pDC->DrawText(L"Histogram (Y)",-1,&rectTmp,
+				DT_TOP | DT_NOPREFIX | DT_SINGLELINE);
+			pDC->SetBkMode(nBkMode);
+
+			// Draw image
+			m_pDibHistY.CopyDIB(pDC->GetSafeHdc(),m_rectHistYReal.left,m_rectHistYReal.top);
+			//m_pDibHistY.CopyDIB(pDC,nBorderLeft,nYPosHistY);
+		}
+	}
+
+	// If no image has been drawn, indicate to user why!
+	if (!bImgDrawn) {
+		//ScrollRect.top = m_nPageHeight;	// FIXME:?
+
+		// Print label
+		//nHeight = pDC->DrawText(L"Image Decode disabled. Enable with [Options->Decode Scan Image]", -1,&ScrollRect,
+		//	DT_TOP | DT_NOPREFIX | DT_SINGLELINE);
+
+	}
+
+	// Restore the original font
+	pDC->SelectObject(pOldFont);
+
+	// Set scroll bars accordingly. We use the page dimensions here.
+	Size sizeTotal(m_nPageWidth+nBorderLeft,m_nPageHeight);
+
+	szNewScrollSize = sizeTotal;
+}
+
+void ScanDecoder::ViewMcuOverlay(CDC* pDC)
+{
+	// Now create overlays
+	unsigned nXZoomed,nYZoomed;
+
+	CPen	penDot(PS_DOT,1,RGB(32,32,32));
+
+	int			nBkModeOld = pDC->GetBkMode();
+	CPen*		pPenOld = pDC->SelectObject(&penDot);
+	pDC->SetBkMode(TRANSPARENT);
+
+	// Draw vertical lines
+	for (unsigned nMcuX=0;nMcuX<m_nMcuXMax;nMcuX++) {
+		nXZoomed = (int)(nMcuX*m_nMcuWidth*m_nZoom);
+		pDC->MoveTo(m_rectImgReal.left+nXZoomed,m_rectImgReal.top);
+		pDC->LineTo(m_rectImgReal.left+nXZoomed,m_rectImgReal.bottom);
+	}
+
+	for (unsigned nMcuY=0;nMcuY<m_nMcuYMax;nMcuY++) {
+		nYZoomed = (int)(nMcuY*m_nMcuHeight*m_nZoom);
+		pDC->MoveTo(m_rectImgReal.left,m_rectImgReal.top+nYZoomed);
+		pDC->LineTo(m_rectImgReal.right,m_rectImgReal.top+nYZoomed);
+	}
+
+	pDC->SelectObject(pPenOld);
+	pDC->SetBkMode(nBkModeOld);
+
+}
+
+void ScanDecoder::ViewMcuMarkedOverlay(CDC* pDC)
+{
+	pDC;	// Unreferenced param
+
+	// Now draw a simple MCU Marker overlay
+	Rect	my_rect;
+	CBrush	my_brush(RGB(255, 0, 255));
+	for (unsigned nMcuY=0;nMcuY<m_nMcuYMax;nMcuY++) {
+		for (unsigned nMcuX=0;nMcuX<m_nMcuXMax;nMcuX++) {
+			//unsigned nXY = nMcuY*m_nMcuXMax + nMcuX;
+			//unsigned nXZoomed = (unsigned)(nMcuX*m_nMcuWidth*m_nZoom);
+			//unsigned nYZoomed = (unsigned)(nMcuY*m_nMcuHeight*m_nZoom);
+
+			/*
+			// TODO: Implement an overlay function
+			if (m_bMarkedMcuMapEn && m_abMarkedMcuMap && m_abMarkedMcuMap[nXY]) {
+				// Note that drawing is an overlay, so we are dealing with real
+				// pixel coordinates, not preview image coords
+				my_rect = CRect(nXZoomed,nYZoomed,nXZoomed+(unsigned)(m_nMcuWidth*m_nZoom),
+					nYZoomed+(unsigned)(m_nMcuHeight*m_nZoom));
+				my_rect.OffsetRect(m_rectImgReal.left,m_rectImgReal.top);
+				pDC->FrameRect(my_rect,&my_brush);
+			}
+			*/
+
+		}
+	}
+
+}
+
+void ScanDecoder::ViewMarkerOverlay(CDC* pDC,unsigned nBlkX,unsigned nBlkY)
+{
+	Rect	my_rect;
+	CBrush	my_brush(RGB(255, 0, 255));
+
+	// Note that drawing is an overlay, so we are dealing with real
+	// pixel coordinates, not preview image coords
+	my_rect = Rect(	(unsigned)(m_nZoom*(nBlkX+0)),
+						(unsigned)(m_nZoom*(nBlkY+0)),
+						(unsigned)(m_nZoom*(nBlkX+1)),
+						(unsigned)(m_nZoom*(nBlkY+1)));
+	my_rect.OffsetRect(m_nPreviewPosX,m_nPreviewPosY);
+	pDC->FillRect(my_rect,&my_brush);
+}
