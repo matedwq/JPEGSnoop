@@ -33,6 +33,7 @@ jobs:
         with:
           name: p34-native-forensic-linux
           if-no-files-found: error
+          include-hidden-files: true
           path: |
             _p34
             !_p34/native/objects/**
@@ -74,6 +75,7 @@ jobs:
         with:
           name: p34-native-forensic-${{ matrix.architecture }}
           if-no-files-found: error
+          include-hidden-files: true
           path: |
             _p34
             !_p34/native/objects/**

@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(JpegsnoopNativeForensic LANGUAGES CXX)
 add_library(JpegsnoopNativeForensic STATIC
+    AnalysisSession.cpp
     General.cpp
     PsdDecoder.cpp
     DicomDecoder.cpp

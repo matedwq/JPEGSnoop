@@ -15,6 +15,7 @@
 #include "../source/native_forensic/ScanDecoder.h"
 #include "../source/native_forensic/SignatureDatabase.h"
 #include "../source/native_forensic/TiffExport.h"
+#include "../source/native_forensic/AnalysisSession.h"
 #include "../source/native_core/RandomAccess.h"
 #else
 #include "JfifDecode.h"
@@ -23,6 +24,7 @@
 #include "DocLog.h"
 #include "DbSigs.h"
 #include "FileTiff.h"
+#include "JPEGsnoopCore.h"
 #endif
 
 namespace p34 {
@@ -157,6 +159,72 @@ int RunTiffProbe(const wchar_t* output, unsigned width, unsigned height, unsigne
     return 0;
 }
 
+// Zero length is an application-owner admission case. The actual legacy owner
+// intentionally avoids WindowBuf::BufFileSet and ProcessFile for that input.
+// Exercise real owners here instead of calling the parser outside its contract.
+int RunEmptyAnalysisProbe(const wchar_t* input, const wchar_t* output, unsigned mode, unsigned offset
+#ifndef P34_NATIVE
+    , CDocLog& log
+#endif
+) {
+    p34::Bytes records;
+    records.Raw("P34F0001", 8);
+    records.U32(mode); records.U32(offset);
+#ifdef P34_NATIVE
+    namespace forensic = jpegsnoop::forensic;
+    forensic::DecodeOptions options;
+    p34::Configure(options, mode);
+    forensic::DecodeHost host;
+    auto database = std::make_unique<forensic::SignatureDatabase>();
+    auto session = std::make_unique<forensic::AnalysisSession>(options, *database, host);
+    if (!session->Analyze(input, offset) || session->Size() || session->IsOpen()) return 178;
+    auto& decoder = session->Decoder();
+    std::wstring hash, rotated, make, model, quality, software;
+    forensic::teDbAdd suggest{};
+    decoder.GetDecodeSummary(hash, rotated, make, model, quality, software, suggest);
+    records.U32(session->IsAnalyzed());
+    records.U32(decoder.GetPosEmbedStart()); records.U32(decoder.GetPosEmbedEnd());
+    for (const auto* text : {&hash, &rotated, &make, &model, &quality, &software}) records.Text(*text);
+    records.U32(static_cast<std::uint32_t>(suggest));
+    auto& log = session->Log();
+    records.U32(static_cast<std::uint32_t>(log.Count()));
+    for (std::size_t i = 0; i < log.Count(); ++i) {
+        const auto* line = log.Get(i); records.U32(line->color); records.Text(line->text);
+    }
+    p34::ImageRecords(records, session->Image(), mode);
+#else
+    // This actual frozen core owns the same historical invalid array-delete
+    // destructor; retain this reference-only object until process exit.
+    auto* session = new CJPEGsnoopCore;
+    if (!session->AnalyzeFile(input)) return 179;
+    CString hash, rotated, make, model, quality, software;
+    teDbAdd suggest{};
+    session->J_GetDecodeSummary(hash, rotated, make, model, quality, software, suggest);
+    records.U32(session->IsAnalyzed());
+    records.U32(session->J_GetPosEmbedStart()); records.U32(session->J_GetPosEmbedEnd());
+    for (const auto* text : {&hash, &rotated, &make, &model, &quality, &software})
+        records.Text({text->GetString(), static_cast<std::size_t>(text->GetLength())});
+    records.U32(static_cast<std::uint32_t>(suggest));
+    records.U32(log.GetNumLinesLocal());
+    for (unsigned i = 0; i < log.GetNumLinesLocal(); ++i) {
+        CString text; COLORREF color = 0;
+        if (!log.GetLineLogLocal(i, text, color)) return 173;
+        records.U32(color); records.Text({text.GetString(), static_cast<std::size_t>(text.GetLength())});
+    }
+    struct ImageObservation {
+        CJPEGsnoopCore& owner;
+        void GetImageSize(unsigned& w, unsigned& h) { owner.I_GetImageSize(w, h); }
+        bool IsPreviewReady() { return owner.I_IsPreviewReady(); }
+        void GetPixMapPtrs(short*& y, short*& cb, short*& cr) { owner.I_GetPixMapPtrs(y, cb, cr); }
+        void SetPreviewMode(unsigned mode) { owner.I_SetPreviewMode(mode); }
+        void GetBitmapPtr(unsigned char*& pixels) { owner.I_GetBitmapPtr(pixels); }
+    } image{*session};
+    p34::ImageRecords(records, image, mode);
+#endif
+    records.Save(output);
+    return 0;
+}
+
 int RunForensicProbe(const wchar_t* input, const wchar_t* output, unsigned mode, unsigned offset) {
     p34::Bytes records;
     records.Raw("P34F0001", 8);
@@ -179,7 +247,12 @@ int RunForensicProbe(const wchar_t* input, const wchar_t* output, unsigned mode,
     auto decoder = std::make_unique<forensic::JpegDecoder>(context, &log, buffer.get(), image.get());
     core::ReadOnlyFileReader file;
     core::IoError error{};
-    if (!file.Open({input, {}}, error) || !buffer->BufFileSet(&file)) return 171;
+    if (!file.Open({input, {}}, error)) return 171;
+    if (!file.Size()) {
+        file.Close();
+        return RunEmptyAnalysisProbe(input, output, mode, offset);
+    }
+    if (!buffer->BufFileSet(&file)) return 171;
     buffer->BufLoadWindow(0);
     decoder->ProcessFile();
     buffer->BufFileUnset();
@@ -218,6 +291,10 @@ int RunForensicProbe(const wchar_t* input, const wchar_t* output, unsigned mode,
     auto decoder = std::make_unique<CjfifDecode>(&log, buffer, image.get());
     CFile file;
     if (!file.Open(input, CFile::modeRead | CFile::shareDenyWrite)) return 172;
+    if (!file.GetLength()) {
+        file.Close();
+        return RunEmptyAnalysisProbe(input, output, mode, offset, log);
+    }
     buffer->BufFileSet(&file); buffer->BufLoadWindow(0);
     decoder->ProcessFile(&file);
     buffer->BufFileUnset(); file.Close();

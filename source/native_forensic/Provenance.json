@@ -168,5 +168,22 @@
     "Decoder subobjects and TIFF temporary arrays use unique ownership",
     "Original native JPEG AVX2 implementation and CPUID/OS-state guard retained",
     "Normalize insignificant trailing/indentation whitespace in owned port files; keep frozen signature table bytes intact"
-  ]
+  ],
+  "analysis_owner": {
+    "source": "source/JPEGsnoopCore.cpp",
+    "commit": "a3b71686340c479512bf4e1a47ba5fc873fcc6d7",
+    "source_bytes": 49184,
+    "source_sha256": "99153544a748a316a6fc008f11fd22f5eadce544c08868cc213094988d456c2a",
+    "scope": "Report framing and empty-input admission; broader owner adoption is not qualified by the component gate.",
+    "outputs": {
+      "AnalysisSession.h": {
+        "bytes": 2188,
+        "sha256": "b49025855ea481f7926776fdb332016e0f53c676851e1949c02da8a43539996a"
+      },
+      "AnalysisSession.cpp": {
+        "bytes": 2963,
+        "sha256": "22f6477eee7b7adc4d0b3b46015f011351fc48c18544f2696aa6fe44d20cab20"
+      }
+    }
+  }
 }

@@ -21,6 +21,7 @@
     <FloatingPointModel>Precise</FloatingPointModel><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus /showIncludes %(AdditionalOptions)</AdditionalOptions>
   </ClCompile></ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="AnalysisSession.cpp" />
     <ClCompile Include="General.cpp" />
     <ClCompile Include="PsdDecoder.cpp" />
     <ClCompile Include="DicomDecoder.cpp" />

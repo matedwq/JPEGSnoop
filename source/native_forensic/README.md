@@ -32,7 +32,9 @@ The prospective gate covers 89 forensic scenarios and 24 TIFF exports:
 
 * Baseline subsampling variants, progressive and gray JPEGs, non-MCU geometry,
   an embedded JPEG, a truncated JPEG, a comment segment, raw and PackBits PSD,
-  non-image and empty inputs, and the 48 adopted P1.4 YCC fixture definitions.
+  non-image input and the 48 adopted P1.4 YCC fixture definitions. The empty
+  input exercises the real legacy `CJPEGsnoopCore` and native `AnalysisSession`
+  owners, which deliberately do not bind or decode a zero-length file.
 * Complete serialized UTF-16 report lines and colors, six summary strings,
   extraction endpoints, decoder status, YCC planes and all eight full raster
   headers and pixel buffers; no byte or text masks.

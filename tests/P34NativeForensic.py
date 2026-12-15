@@ -28,7 +28,7 @@ PIN = 'a3b71686340c479512bf4e1a47ba5fc873fcc6d7'
 MACHINES = {'x64': 0x8664, 'ARM64': 0xaa64}
 NS = 'http://schemas.microsoft.com/developer/msbuild/2003'
 SOURCES = tuple('source/native_forensic/' + name + '.cpp' for name in (
-    'General', 'PsdDecoder', 'DicomDecoder', 'DicomTags', 'ScanDecoder',
+    'AnalysisSession', 'General', 'PsdDecoder', 'DicomDecoder', 'DicomTags', 'ScanDecoder',
     'JpegDecoder', 'SignatureDatabase', 'TiffExport', 'CpuFeatures')) + tuple(
     'source/native_core/' + name + '.cpp' for name in ('RandomAccess', 'ByteWindow', 'ReadOnlyInput'))
 SUPPORT = ('source/NativeMd5.h', 'source/SafeExport.h', 'source/LegacyDhtBounds.h',
@@ -424,8 +424,8 @@ def main():
             row = {}
             for kind, exe in executables.items():
                 record = out / 'records' / kind / f'{i:03}.bin'; record.parent.mkdir(parents=True, exist_ok=True)
-                cmd = [exe] + (['--forensic'] if kind == 'legacy' else []) + [out / 'fixtures' / case['input'], record, case['mode'], case['offset']]
-                run(cmd, record.with_suffix('.log'), 60)
+                cmd = [exe] + (['--forensic'] if kind == 'legacy' else []) + [case['input'], record, case['mode'], case['offset']]
+                run(cmd, record.with_suffix('.log'), 60, cwd=out/'fixtures')
                 row[kind] = info(record)
                 observation = check_record(record, case)
                 if 'observation' in row: assert row['observation'] == observation, (i, case, row['observation'], observation)
