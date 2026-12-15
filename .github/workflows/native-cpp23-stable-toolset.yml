@@ -1,7 +1,7 @@
-name: 1.8.6.9 P2.1c1 registry settings integration
+name: 1.8.6.9 P2.1c1a malformed registry value oracle
 on:
   push:
-    branches: ['P2.1c1_Registry_Settings_Integration']
+    branches: ['P2.1c1a_Registry_Malformed_Value_Oracle']
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c1-registry-${{ matrix.arch }}
+          name: p21c1a-registry-${{ matrix.arch }}
           path: |
             _registry/registry.log
             _registry/stderr.log
@@ -82,11 +82,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p21c1-registry-x64
+          name: p21c1a-registry-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p21c1-registry-ARM64
+          name: p21c1a-registry-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -116,6 +116,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c1-registry-cross
+          name: p21c1a-registry-cross
           path: _cross_report/
           if-no-files-found: warn

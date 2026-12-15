@@ -29,7 +29,10 @@ def verify_log(s):
     cases=['defaults','legacy_limit','legacy_equal','new_override','invalid_0','invalid_129','invalid_4294967295','unicode_sentinels']
     assert [l[5:] for l in lines if l.startswith('CASE ')]==cases
     assert [l for l in lines if l.startswith('PASS ')]==['PASS dirty_skip','PASS cache_force_missing','PASS missing_max_mib_pair','PASS explicit_equal_units','PASS zero_unlimited','PASS malformed_config','PASS access_denied','PASS isolated_cleanup','PASS registry_baseline']
-    assert [l for l in lines if l.startswith('OBS ')]==['OBS legacy_missing 1 731 731','OBS legacy_equal 1 731 731']
+    obs=[l for l in lines if l.startswith('OBS ')]
+    assert len(obs)==5 and obs[:2]==['OBS legacy_missing 1 731 731','OBS legacy_equal 1 731 731']
+    assert obs[2] in ('OBS short_string 4100 rejected','OBS short_string 41000000 normalized')
+    assert obs[3:]==['OBS embedded_nul 4100000042000000 rejected','OBS wrong_type 2a000000 rejected']
     rows=schema()
     expected=[(k.replace('\\\\','\\').encode('utf-16-le').hex(),'SZ' if t=='Str' else 'DWORD') for t,k,_ in rows]
     for case in cases:
@@ -42,7 +45,7 @@ def verify_log(s):
             if t=='SZ':data[:-2].decode('utf-16-le')
             actual.append((k,t))
         assert actual==expected
-    return {'cases':len(cases),'fields':len(rows),'stored_values':len(cases)*len(rows),'extra_checks':9,'legacy_migration_observations':2}
+    return {'cases':len(cases),'fields':len(rows),'stored_values':len(cases)*len(rows),'extra_checks':9,'legacy_migration_observations':2,'malformed_observations':3,'short_string':obs[2]}
 def native(out,arch,reference,verdict,service):
     assert os.name=='nt' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
     assert os.environ.get('RUNNER_ARCH','').upper()==arch.upper()
@@ -114,11 +117,16 @@ def cross(root,out):
         assert q['reference_log']==pgo.fileinfo(root/('legacy-'+arch)/'registry.log')
         compare_cases(old,log)
         results[arch]=q
-    assert (root/'x64/registry.log').read_bytes()==(root/'ARM64/registry.log').read_bytes()
+    # Only the documented OS normalization observation may differ. Verify
+    # raw bytes/status per lane first; all remaining observations must match.
+    def comparable(arch):
+        return [l for l in (root/arch/'registry.log').read_text(encoding='ascii').splitlines()
+                if not l.startswith('OBS short_string ')]
+    assert comparable('x64')==comparable('ARM64')
     out.parent.mkdir(parents=True,exist_ok=True)
     result={'status':'PASS','decision':'REGISTRY_SETTINGS_FUNCTIONAL_PASS','source':source,'architectures':results,'errors':[]}
     save(out,result)
-    print('P2.1a registry cross '+json.dumps(result),flush=True)
+    print('P2.1c1a registry cross '+json.dumps(result),flush=True)
 if __name__=='__main__':
     if sys.argv[1:]==['--preflight']:preflight()
     elif len(sys.argv)==4 and sys.argv[1]=='--cross':cross(Path(sys.argv[2]),Path(sys.argv[3]))

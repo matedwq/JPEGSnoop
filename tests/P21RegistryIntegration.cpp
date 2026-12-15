@@ -3,6 +3,7 @@
 #include "stdafx.h"
 #include "SnoopConfig.h"
 #include "Registry.h"
+#include "NativeRegistry.h"
 #include <sddl.h>
 #include <iostream>
 #include <iomanip>
@@ -189,9 +190,40 @@ static void cases(HKEY root){
     reset(root);
     {num(root,L"General\\BatchJpegExportLimitMb",731);str(root,L"General\\BatchMaxExportValue",L"invalid");
      num(root,L"General\\BatchMaxExportUnit",3);
-     const BYTE malformed[]={65,0};put(root,L"General\\BatchExtensions",REG_SZ,malformed,2);
+     // RegSetValueExW may normalize the supplied string. Determine actual
+     // stored bytes before judging the service, not just the input buffer.
+     const wchar_t* field=L"General\\BatchExtensions";
+     const wchar_t unterminated[]={L'A',L'B',L'\0'};
+     put(root,field,REG_SZ,unterminated,sizeof(wchar_t));
+     auto raw=get(root,field);CHECK(raw.type==REG_SZ);
+     auto bytes=hex(raw.data.data(),raw.data.size());
+     CHECK(bytes=="4100"||bytes=="41000000");
+     std::wstring observed=L"unchanged";
+     auto status=jpeg_registry::read_string(HKEY_CURRENT_USER,full(field),observed);
      CSnoopConfig c;c.RegistryLoad();CHECK(c.nBatchMaxExportValue==731&&c.nBatchMaxExportUnit==2);
-     CHECK(c.strBatchExtensions==L".jpg,.jpeg");}
+     if(bytes=="4100"){
+         CHECK(status==ERROR_INVALID_DATA&&observed==L"unchanged"&&c.strBatchExtensions==L".jpg,.jpeg");
+         std::cout<<"OBS short_string 4100 rejected\n";
+     }else{
+         CHECK(status==ERROR_SUCCESS&&observed==L"A"&&c.strBatchExtensions==L"A");
+         std::cout<<"OBS short_string 41000000 normalized\n";
+     }
+     // Independently verify malformed data remains malformed in storage.
+     const wchar_t embedded[]={L'A',L'\0',L'B',L'\0'};
+     put(root,field,REG_SZ,embedded,sizeof(embedded));
+     raw=get(root,field);CHECK(raw.type==REG_SZ&&hex(raw.data.data(),raw.data.size())=="4100000042000000");
+     observed=L"unchanged";
+     CHECK(jpeg_registry::read_string(HKEY_CURRENT_USER,full(field),observed)==ERROR_INVALID_DATA&&observed==L"unchanged");
+     CSnoopConfig invalid;invalid.RegistryLoad();
+     CHECK(invalid.strBatchExtensions==L".jpg,.jpeg");
+     CHECK(invalid.nBatchMaxExportValue==731&&invalid.nBatchMaxExportUnit==2);
+     std::cout<<"OBS embedded_nul 4100000042000000 rejected\n";
+     num(root,field,42);
+     raw=get(root,field);CHECK(raw.type==REG_DWORD&&hex(raw.data.data(),raw.data.size())=="2a000000");
+     observed=L"unchanged";
+     CHECK(jpeg_registry::read_string(HKEY_CURRENT_USER,full(field),observed)==ERROR_DATATYPE_MISMATCH&&observed==L"unchanged");
+     CSnoopConfig wrongType;wrongType.RegistryLoad();CHECK(wrongType.strBatchExtensions==L".jpg,.jpeg");
+     std::cout<<"OBS wrong_type 2a000000 rejected\n";}
     std::cout<<"PASS malformed_config\n";
     reset(root);
     {num(root,L"Denied\\Probe",42);Key key;create(root,full(L"Denied"),key);
