@@ -363,7 +363,6 @@
     <ClCompile Include="source\NoteDlg.cpp" />
     <ClCompile Include="source\OffsetDlg.cpp" />
     <ClCompile Include="source\OverlayBufDlg.cpp" />
-    <ClCompile Include="source\Registry.cpp" />
     <ClCompile Include="source\SettingsDlg.cpp" />
     <ClCompile Include="source\SnoopConfig.cpp" />
     <ClCompile Include="source\stdafx.cpp">
@@ -424,7 +423,7 @@
     <ClInclude Include="source\NoteDlg.h" />
     <ClInclude Include="source\OffsetDlg.h" />
     <ClInclude Include="source\OverlayBufDlg.h" />
-    <ClInclude Include="source\Registry.h" />
+    <ClInclude Include="source\NativeRegistry.h" />
     <ClInclude Include="source\Resource.h" />
     <ClInclude Include="source\SettingsDlg.h" />
     <ClInclude Include="source\snoop.h" />

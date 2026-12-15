@@ -1,7 +1,7 @@
-name: 1.8.6.9 P2.1c2c matched Registry PGO performance
+name: 1.8.6.9 P2.1c3a legacy Registry build exclusion
 on:
   push:
-    branches: ['P2.1c2c_Registry_PGO_Performance']
+    branches: ['P2.1c3a_Registry_Legacy_Exclusion']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,84 +15,66 @@ jobs:
           - os: windows-2025-vs2026
             arch: x64
             python_arch: x64
-            qualified_run: 49463845928
-            qualified_name: p21c2b-pgo-x64
-            prior_run: 49087432374
-            prior_name: p14b2a-cpp23-x64
+            msvc: amd64
           - os: windows-11-arm
             arch: ARM64
             python_arch: arm64
-            qualified_run: 49463845928
-            qualified_name: p21c2b-pgo-ARM64
-            prior_run: 49004137911
-            prior_name: p14a6-trial-ARM64
+            msvc: arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
           architecture: ${{ matrix.python_arch }}
-      - run: python -m pip install Pillow==11.3.0
-      - uses: actions/download-artifact@v4
+      - uses: ilammy/msvc-dev-cmd@v1
         with:
-          run-id: ${{ matrix.qualified_run }}
-          github-token: ${{ github.token }}
-          name: ${{ matrix.qualified_name }}
-          path: _inputs/qualified-${{ matrix.arch }}
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49463845928
-          github-token: ${{ github.token }}
-          name: p21c2b-pgo-cross
-          path: _inputs/verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: ${{ matrix.prior_run }}
-          github-token: ${{ github.token }}
-          name: ${{ matrix.prior_name }}
-          path: _inputs/prior-${{ matrix.arch }}
+          arch: ${{ matrix.msvc }}
       - uses: actions/download-artifact@v4
         with:
           run-id: 49323085681
           github-token: ${{ github.token }}
           name: p14c3d1-pgo-${{ matrix.arch }}
-          path: _inputs/p1-${{ matrix.arch }}
+          path: _p1
       - uses: actions/download-artifact@v4
         with:
           run-id: 49460163165
           github-token: ${{ github.token }}
           name: p21c1b-registry-cross
-          path: _inputs/settings
+          path: _settings
+      - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49462299990
+          run-id: 49465768667
           github-token: ${{ github.token }}
-          name: p21c2a1-product-cross
-          path: _inputs/ltcg-verdict
-      - name: Compare exact qualified PGO images without rebuild
-        shell: pwsh
+          name: p21c2c-performance-cross
+          path: _timing
+      - run: python -W error -m py_compile tests/P21RegistryExclusion.py
+      - shell: pwsh
         run: |
-          python -W error -m py_compile tests/P21RegistryPerformance.py tests/P14PgoPerformance.py
-          if ($LASTEXITCODE -ne 0) { throw 'Invalid timing script' }
-          python tests/P21RegistryPerformance.py --preflight
-          if ($LASTEXITCODE -ne 0) { throw 'Timing preflight failed' }
-          python tests/P21RegistryPerformance.py --inputs _inputs --out _perf --arch ${{ matrix.arch }}
-          if ($LASTEXITCODE -ne 0) { throw 'Incomplete performance evidence' }
-          git diff --exit-code -- JPEGsnoop.vcxproj source
-          if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed' }
+          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
+          python tests/P21RegistryExclusion.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
+          if ($LASTEXITCODE -ne 0) { throw 'Registry product trial failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c2c-performance-${{ matrix.arch }}
+          name: p21c3a-exclusion-${{ matrix.arch }}
           path: |
-            _perf/performance.json
-            _perf/timing-control.json
-            _perf/**/timing.json
+            _pgo_report/product-qualification.json
+            _pgo_report/product/
+            _pgo_report/harness/
+            _pgo_report/*-variants.bin
+            _pgo_report/regression/
+            _pgo_report/**/batch-observation.json
+            _pgo_report/**/gui-evidence.json
+            _pgo_report/db-reference/
+            _pgo_report/db-candidate/
+            _pgo_report/**/*.log
           if-no-files-found: warn
   cross_arch:
     needs: native
@@ -102,51 +84,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
-      - run: python tests/P21RegistryPerformance.py --preflight
       - uses: actions/download-artifact@v4
         with:
-          name: p21c2c-performance-x64
+          name: p21c3a-exclusion-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p21c2c-performance-ARM64
+          name: p21c3a-exclusion-ARM64
           path: _cross/ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49463845928
-          github-token: ${{ github.token }}
-          name: p21c2b-pgo-x64
-          path: _cross/qualified-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49463845928
-          github-token: ${{ github.token }}
-          name: p21c2b-pgo-ARM64
-          path: _cross/qualified-ARM64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49463845928
-          github-token: ${{ github.token }}
-          name: p21c2b-pgo-cross
-          path: _cross/verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49087432374
-          github-token: ${{ github.token }}
-          name: p14b2a-cpp23-x64
-          path: _cross/prior-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49004137911
-          github-token: ${{ github.token }}
-          name: p14a6-trial-ARM64
-          path: _cross/prior-ARM64
       - uses: actions/download-artifact@v4
         with:
           run-id: 49323085681
@@ -167,14 +118,14 @@ jobs:
           path: _cross/settings
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49462299990
+          run-id: 49465768667
           github-token: ${{ github.token }}
-          name: p21c2a1-product-cross
-          path: _cross/ltcg-verdict
-      - run: python tests/P21RegistryPerformance.py --cross _cross _cross_report/comparison.json
+          name: p21c2c-performance-cross
+          path: _cross/_timing
+      - run: python tests/P21RegistryExclusion.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c2c-performance-cross
+          name: p21c3a-exclusion-cross
           path: _cross_report/
           if-no-files-found: warn

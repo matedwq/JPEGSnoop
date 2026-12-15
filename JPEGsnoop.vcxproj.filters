@@ -152,9 +152,6 @@
     <ClCompile Include="source\OverlayBufDlg.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="source\Registry.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="source\SettingsDlg.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -315,7 +312,7 @@
     <ClInclude Include="source\OverlayBufDlg.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="source\Registry.h">
+    <ClInclude Include="source\NativeRegistry.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="source\SettingsDlg.h">
