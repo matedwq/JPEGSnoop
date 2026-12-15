@@ -1228,3 +1228,23 @@ This functional integration trial does not by itself adopt an executable,
 close the complete P3/P4/P5 roadmap, or establish new timing/PGO acceptance.
 Fresh profiles and matched timing use the combined final P2 source after this
 trial passes. A failed or incomplete check remains visible and blocks closure.
+
+### P2.4b first native run and deterministic splitter setup
+
+Run49581372932 at84ffcc3de763e57b0d250cf5ad2302d2ab7e9f49 passed the source
+oracle and built both native architecture products/harnesses and service tests.
+Both jobs stopped in the new Bitmap GUI harness on the already accepted old
+MD5 EXE, before its first capture or any candidate GUI run: requested1000x2100
+frame was clamped by Windows to1000x788, leaving an image client980x333,
+below the required430-pixel height for complete800% rendering. The original
+x64 artifact was downloaded, size/SHA verified and its failure report read.
+This is not product visual-parity evidence and the run remains FAIL.
+
+The prospective test-only correction moves the actual owned MFC splitter bar
+through addressed mouse messages after the first Open, verifies thread capture
+and release, and records exact before/after geometry and drag points. It targets
+480 pixels of image height; the existing430-pixel minimum, all25 complete pane
+captures, independent crops and all frozen export/pixel requirements remain
+unchanged. Both lanes must reproduce the same real layout. No product source or
+resource changes are introduced by this correction. A fresh native run is
+required; no existing failed result is reclassified as PASS.

@@ -235,6 +235,18 @@ def verify(out):
     assert report['settings_before']['zoom'] in [label for _, label, _ in ZOOMS]
     assert report['settings_before']['grid'] is False
     assert report['settings_before']['scan'] == SCAN_DEFAULT
+    setup = report['geometry_setup']
+    assert setup['method'] == 'addressed_splitter_drag' and setup['target_image_height'] == 480
+    for phase in ('before', 'after'):
+        observed = setup[phase]
+        assert set(observed) == {'frame', 'splitter', 'splitter_client', 'upper', 'image', 'image_client'}
+        for coordinates in observed.values():
+            assert len(coordinates) == 4 and all(type(v) is int for v in coordinates)
+            assert coordinates[2] > coordinates[0] and coordinates[3] > coordinates[1]
+        assert observed['splitter_client'][:2] == observed['image_client'][:2] == [0, 0]
+    for point in (setup['drag_start'], setup['drag_end']):
+        assert len(point) == 2 and all(type(v) is int and 0 <= v < 32768 for v in point)
+    assert setup['after']['image_client'][2] >= 620 and setup['after']['image_client'][3] >= 430
     expected_inputs = {
         'p122-fixture.jpg': JPEG_SHA, 'merged-raw.psd': sha(psd_bytes(False)),
         'merged-packbits.psd': sha(psd_bytes(True)), 'db/JPEGsnoop_db.dat': DB_SHA,
@@ -288,6 +300,8 @@ def verify(out):
         assert 48 <= geometry['dpi'] <= 768
         assert len(geometry['window']) == 4 and geometry['window'][2] > geometry['window'][0]
         assert geometry['window'][3] > geometry['window'][1]
+        assert geometry['client'] == setup['after']['image_client']
+        assert geometry['window'] == setup['after']['image']
         raw = safe_file(out, 'captures/' + name + '.rgb').read_bytes()
         repeat = safe_file(out, 'captures/' + name + '.repeat.rgb').read_bytes()
         assert len(raw) == width * height * 3 and raw == repeat, ('unstable pixels', name)
@@ -349,7 +363,7 @@ def compare(reference, candidate):
     br = json.loads((right / REPORT).read_text(encoding='utf-8'))
     assert ar['executable']['machine'] == br['executable']['machine']
     for field in ('fixture_path', 'inputs_before', 'inputs_after', 'settings_before', 'settings_after',
-                  'commands', 'process_exit', 'cleanup', 'exports'):
+                  'geometry_setup', 'commands', 'process_exit', 'cleanup', 'exports'):
         assert ar[field] == br[field], ('functional field differs', field)
     for name in CAPTURES:
         # Sampling attempts describe settling time, not the captured view.
@@ -401,6 +415,14 @@ def run(exe, out, root):
     close_key = g.api(advapi, 'RegCloseKey', W.LONG, W.HKEY)
     redraw = g.api(g.U, 'RedrawWindow', W.BOOL, W.HWND, C.c_void_p, W.HANDLE, W.UINT)
     scroll_pos = g.api(g.U, 'GetScrollPos', C.c_int, W.HWND, C.c_int)
+    screen_to_client = g.api(g.U, 'ScreenToClient', W.BOOL, W.HWND, C.POINTER(W.POINT))
+
+    class GuiInfo(C.Structure):
+        _fields_ = [('size', W.DWORD), ('flags', W.DWORD), ('active', W.HWND),
+                    ('focus', W.HWND), ('capture', W.HWND), ('menu_owner', W.HWND),
+                    ('move_size', W.HWND), ('caret', W.HWND), ('caret_rect', W.RECT)]
+
+    gui_info = g.api(g.U, 'GetGUIThreadInfo', W.BOOL, W.DWORD, C.POINTER(GuiInfo))
 
     def own(hwnd):
         assert proc is not None and proc.poll() is None, ('product exited', None if proc is None else proc.returncode)
@@ -502,6 +524,68 @@ def run(exe, out, root):
         children = [w for w in g.collect(g.enumchild, own(frame)) if g.visible(w) and g.controlid(w) == 0xE910]
         assert len(children) == 1, ('image splitter pane count', len(children))
         return own(children[0])
+
+    def prepare_image_geometry():
+        # Hosted Windows can clamp even a programmatic frame resize to the
+        # desktop's maximum tracking size. Use the product's real splitter
+        # interaction, then independently measure the resulting image client.
+        image_window = pane()
+        splitter = own(g.parentwindow(image_window))
+        assert g.controlid(splitter) == 0xE900 and g.parentwindow(splitter) == frame
+        uppers = [w for w in g.collect(g.enumchild, splitter)
+                  if g.parentwindow(w) == splitter and g.controlid(w) == 0xE900 and g.visible(w)]
+        assert len(uppers) == 1, ('upper splitter pane count', len(uppers))
+        upper = own(uppers[0])
+
+        def measured():
+            return {'frame': g.coords(g.rect, own(frame)), 'splitter': g.coords(g.rect, own(splitter)),
+                    'splitter_client': g.coords(g.client, splitter), 'upper': g.coords(g.rect, own(upper)),
+                    'image': g.coords(g.rect, own(image_window)), 'image_client': g.coords(g.client, image_window)}
+
+        before = measured()
+        setup = {'method': 'addressed_splitter_drag', 'target_image_height': 480, 'before': before}
+        report['geometry_setup'] = setup
+        top, bottom = before['upper'], before['image']
+        assert 2 <= bottom[1] - top[3] <= 32, ('splitter bar gap', top, bottom)
+        start_x = (max(top[0], bottom[0]) + min(top[2], bottom[2])) // 2
+        start_y = (top[3] + bottom[1]) // 2
+        end_y = start_y - (setup['target_image_height'] - before['image_client'][3])
+        assert top[1] + 64 <= end_y < bottom[3] - 430, ('insufficient splitter height', before, end_y)
+
+        def point(x, y):
+            value = W.POINT(x, y)
+            assert screen_to_client(splitter, C.byref(value))
+            assert 0 <= value.x < 32768 and 0 <= value.y < 32768
+            return [value.x, value.y]
+
+        start, end = point(start_x, start_y), point(start_x, end_y)
+        setup.update({'drag_start': start, 'drag_end': end})
+        thread = g.pidof(splitter, None)
+        assert thread
+
+        def captured():
+            info = GuiInfo()
+            info.size = C.sizeof(info)
+            assert gui_info(thread, C.byref(info)), ('splitter thread state', C.get_last_error())
+            return info.capture
+
+        lparam = lambda value: value[0] | (value[1] << 16)
+        assert not captured(), 'unexpected mouse capture before splitter setup'
+        try:
+            # Posting avoids waiting inside a possible MFC tracking loop.
+            # Every input message addresses the verified owned splitter.
+            assert g.post(own(splitter), 0x0201, 1, lparam(start))  # WM_LBUTTONDOWN
+            g.wait(lambda: captured() == splitter, 'real splitter capture', 10)
+            assert g.post(own(splitter), 0x0200, 1, lparam(end))  # WM_MOUSEMOVE
+            assert g.post(own(splitter), 0x0202, 0, lparam(end))  # WM_LBUTTONUP
+            g.wait(lambda: captured() != splitter, 'splitter drag completed', 10)
+            g.message(frame, 0)
+        finally:
+            if proc.poll() is None and g.iswindow(splitter) and captured() == splitter:
+                g.post(splitter, 0x001F, 0, 0)  # WM_CANCELMODE, only our outstanding drag
+        setup['after'] = measured()
+        client = setup['after']['image_client']
+        assert client[:2] == [0, 0] and 620 <= client[2] <= 4096 and 430 <= client[3] <= 4096, ('prepared image client dimensions', setup)
 
     def capture_once(window):
         own(window)
@@ -641,6 +725,7 @@ def run(exe, out, root):
         assert g.move(frame, None, 40, 40, 1000, 2100, 0x0004 | 0x0010)
         g.message(frame, 0)
         open_image(root / 'p122-fixture.jpg', 'jpeg-opened', first=True)
+        prepare_image_geometry()
         report['settings_before'] = state()
         assert report['settings_before']['scan'] == SCAN_DEFAULT and not report['settings_before']['grid']
         select('Image Zoom', '100 %')
