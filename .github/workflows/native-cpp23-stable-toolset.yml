@@ -1,7 +1,7 @@
-name: 1.8.6.9 P2.3a Shell and Links baseline
+name: 1.8.6.9 P2.3b Native Shell and Links service
 on:
   push:
-    branches: ['P2.3a_Shell_Links_Baseline']
+    branches: ['P2.3b_Native_Shell_Links_Service']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,9 +19,10 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
-      - run: python -W error -m py_compile tests/P23ShellLinksBaseline.py
-      - run: python tests/P23ShellLinksBaseline.py --source-oracle
+      - run: python -W error -m py_compile tests/P23NativeShell.py
+      - run: python tests/P23NativeShell.py --source-oracle
   native:
+    needs: source_oracle
     strategy:
       fail-fast: false
       matrix:
@@ -29,52 +30,12 @@ jobs:
           - os: windows-2025-vs2026
             arch: x64
             python_arch: x64
+            msvc: amd64
           - os: windows-11-arm
             arch: ARM64
             python_arch: arm64
+            msvc: arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-          architecture: ${{ matrix.python_arch }}
-      - run: python -m pip install Pillow==11.3.0
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49553552414
-          github-token: ${{ github.token }}
-          name: p22g-md5-final-cross
-          path: _inputs/md5-verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49553552414
-          github-token: ${{ github.token }}
-          name: p22g-md5-final-${{ matrix.arch }}
-          path: _inputs/md5-${{ matrix.arch }}
-      - name: Exercise exact adopted binary without rebuilding
-        shell: pwsh
-        run: |
-          python tests/P23ShellLinksBaseline.py --inputs _inputs --out _shell --arch ${{ matrix.arch }}
-          if ($LASTEXITCODE -ne 0) { throw 'Shell baseline incomplete' }
-          git diff --exit-code -- JPEGsnoop.vcxproj source
-          if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed' }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: p23a-shell-baseline-${{ matrix.arch }}
-          path: |
-            _shell/native.json
-            _shell/gui/gui.json
-          if-no-files-found: warn
-  cross_arch:
-    needs: [source_oracle, native]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -84,37 +45,91 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49553552414
+          run-id: 49564382470
           github-token: ${{ github.token }}
-          name: p22g-md5-final-cross
-          path: _cross/md5-verdict
+          name: p23a-shell-baseline-cross
+          path: _inputs/verdict
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49553552414
+          run-id: 49564382470
           github-token: ${{ github.token }}
-          name: p22g-md5-final-x64
-          path: _cross/md5-x64
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49553552414
-          github-token: ${{ github.token }}
-          name: p22g-md5-final-ARM64
-          path: _cross/md5-ARM64
-      - uses: actions/download-artifact@v4
-        with:
           name: p23a-shell-baseline-x64
-          path: _cross/x64
+          path: _inputs/baseline-x64
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49564382470
+          github-token: ${{ github.token }}
           name: p23a-shell-baseline-ARM64
-          path: _cross/ARM64
-      - run: python tests/P23ShellLinksBaseline.py --cross _cross _cross_report/comparison.json
+          path: _inputs/baseline-ARM64
+      - name: Build and qualify standalone native service
+        shell: pwsh
+        run: |
+          python tests/P23NativeShell.py --inputs _inputs --out _native --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Native Shell service incomplete' }
+          git diff --exit-code -- JPEGsnoop.vcxproj source
+          if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: p23b-native-shell-${{ matrix.arch }}
+          path: |
+            _native/native.json
+            _native/NativeShellTest.exe
+            _native/NativeShellTest.vcxproj
+            _native/*.log
+            _native/*.stderr
+            _native/gui/
+          if-no-files-found: warn
+  cross_arch:
+    needs: [source_oracle, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49564382470
+          github-token: ${{ github.token }}
           name: p23a-shell-baseline-cross
+          path: _cross/verdict
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49564382470
+          github-token: ${{ github.token }}
+          name: p23a-shell-baseline-x64
+          path: _cross/baseline-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49564382470
+          github-token: ${{ github.token }}
+          name: p23a-shell-baseline-ARM64
+          path: _cross/baseline-ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p23b-native-shell-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p23b-native-shell-ARM64
+          path: _cross/ARM64
+      - run: python tests/P23NativeShell.py --cross _cross _cross_report/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p23b-native-shell-cross
           path: _cross_report/
           if-no-files-found: warn
