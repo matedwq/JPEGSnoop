@@ -1030,3 +1030,32 @@ claim full visual qualification. Frozen prior test scripts and verdicts are
 unchanged. Linux cross replay reopens native artifacts and checks raw evidence.
 
 Status: IMPLEMENTED, native product qualification pending.
+
+
+## P2.4a - isolated native bitmap foundation, parallel qualification
+
+The user authorized autonomous continuation through P8. While P2.3c product
+qualification runs, this independent trial leaves all production blobs exactly
+at `eaaa526e11afb61d914ee118371401a8daa85917`. It does not adopt Shell early.
+
+Live CDIB consumers allocate 32-bpp bottom-up BI_RGB preview/histogram buffers.
+The native RAII service preserves 40-byte header, BGRX layout, zero initialization,
+48-byte allocation overhead and 512 MiB cap; checked size arithmetic rejects
+overflow. Rendering borrows HDC, preserves all nine float UI scale calculations,
+restores map mode and retains the old COLORONCOLOR destination-DC side effect.
+Move/reset ownership and malformed dimensions/scales receive separate checks.
+
+The same test source builds twice: actual frozen source/Dib.cpp with static MFC,
+and native candidate without MFC/ATL. Fourteen common case groups emit 39 exact
+records of headers/pixels/rendered surfaces/GDI state; six additional native
+groups exercise bounds and ownership. Full legacy/native streams and both
+architectures must match byte-for-byte. Independent RGB truth checks orientation,
+integer scaling, clipping, backgrounds and synthetic RGB8/RGB16 export layout.
+The synthetic consumers are not a claim about real product TIFF exports.
+Integration must also adapt DecodePs CDIB pointer parameters, preserve actual
+product preview/export behavior, and prove old Dib.obj exclusion.
+
+The Python cross replay checks schema/order/bounds/ground truth and rejects
+truncated, reordered, duplicated or fake zeroed evidence. This is standalone
+qualification only; production integration, size/performance and final UI gates
+remain required. Native AMD64/ARM64 CI pending.

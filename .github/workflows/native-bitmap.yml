@@ -1,0 +1,95 @@
+name: 1.8.6.9 P2.4a Native Bitmap service
+on:
+  push:
+    branches: ['P2.4a_Native_Bitmap_Service']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source_oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -W error -m py_compile tests/P24NativeBitmap.py
+      - run: python tests/P24NativeBitmap.py --source-only
+  native:
+    needs: source_oracle
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Compare actual legacy and native bitmap services
+        shell: pwsh
+        run: |
+          python tests/P24NativeBitmap.py --arch ${{ matrix.arch }} --out _bitmap
+          if ($LASTEXITCODE -ne 0) { throw 'Native Bitmap qualification incomplete' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p24a-native-bitmap-${{ matrix.arch }}
+          path: |
+            _bitmap/report.json
+            _bitmap/*/*.exe
+            _bitmap/*/*.bin
+            _bitmap/*/*.txt
+            _bitmap/*/*.log
+            _bitmap/*/*.stderr
+            _bitmap/*/*.vcxproj
+          if-no-files-found: warn
+  cross_arch:
+    needs: [source_oracle, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p24a-native-bitmap-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p24a-native-bitmap-ARM64
+          path: _cross/ARM64
+      - run: python tests/P24NativeBitmap.py --cross _cross --out _cross_report/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p24a-native-bitmap-cross
+          path: _cross_report/
+          if-no-files-found: warn
