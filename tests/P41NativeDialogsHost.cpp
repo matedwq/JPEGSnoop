@@ -18,6 +18,7 @@
 #include <tchar.h>
 #include "snoop.h"
 #include "native_ui/Dialogs.h"
+#include "P41UiCapture.h"
 #include <array>
 #include <cstdio>
 #include <stdexcept>
@@ -140,6 +141,14 @@ private:
 
 LRESULT CALLBACK owner_procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
+    if (message == WM_NCCREATE) {
+        const auto* creation = reinterpret_cast<const CREATESTRUCTW*>(lparam);
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(creation->lpCreateParams));
+    }
+    if (message == jpeg_ui_capture::request_message) {
+        const auto* directory = reinterpret_cast<const std::filesystem::path*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        return directory ? jpeg_ui_capture::Request(reinterpret_cast<HWND>(wparam), *directory, lparam) : 0;
+    }
     // Test-only completion barrier for PrintWindow. GdiFlush in the Python
     // reader flushes only that caller's batch; WM_PRINT draws on this UI
     // thread. Complete its queued drawing before the reader accesses the DIB.
@@ -147,12 +156,14 @@ LRESULT CALLBACK owner_procedure(HWND window, UINT message, WPARAM wparam, LPARA
         if (wparam != GetCurrentThreadId() || lparam != 0) return 0;
         return GdiFlush() ? 1 : 0;
     }
+    if (message == WM_NCDESTROY) SetWindowLongPtrW(window, GWLP_USERDATA, 0);
     return DefWindowProcW(window, message, wparam, lparam);
 }
 
 class Owner {
 public:
-    explicit Owner(HINSTANCE instance) : instance_(instance)
+    Owner(HINSTANCE instance, const std::filesystem::path& capture_directory)
+        : instance_(instance), capture_directory_(capture_directory)
     {
         WNDCLASSEXW cls{};
         cls.cbSize = sizeof(cls);
@@ -163,7 +174,7 @@ public:
         cls.lpszClassName = owner_class;
         require(RegisterClassExW(&cls) != 0, "RegisterClassExW owner");
         window_ = CreateWindowExW(WS_EX_APPWINDOW, owner_class, owner_title, WS_OVERLAPPEDWINDOW,
-                                 80, 40, 900, 650, nullptr, nullptr, instance, nullptr);
+                                 80, 40, 900, 650, nullptr, nullptr, instance, &capture_directory_);
         if (!window_) {
             UnregisterClassW(owner_class, instance_);
             throw std::runtime_error("CreateWindowExW owner");
@@ -182,6 +193,7 @@ public:
 private:
     HINSTANCE instance_;
     HWND window_ = nullptr;
+    std::filesystem::path capture_directory_;
 };
 
 #ifdef P41_LEGACY
@@ -322,11 +334,14 @@ int wmain(int argc, wchar_t** argv)
 #ifndef P41_LEGACY
         if (argc == 2 && std::wstring_view(argv[1]) == L"--contract") return contract();
 #endif
-        require(argc == 6 || argc == 7, "usage: --resource PRODUCT --dialog NAME --show [--seeded]");
+        require(argc >= 6 && argc <= 9, "usage: --resource PRODUCT --dialog NAME --show [--capture-dir DIR] [--seeded]");
         require(std::wstring_view(argv[1]) == L"--resource" && std::wstring_view(argv[3]) == L"--dialog" &&
                 std::wstring_view(argv[5]) == L"--show", "unexpected arguments");
-        const bool seeded = argc == 7;
-        require(!seeded || std::wstring_view(argv[6]) == L"--seeded", "unexpected seed option");
+        const bool capture = argc >= 8;
+        require(!capture || std::wstring_view(argv[6]) == L"--capture-dir", "unexpected capture option");
+        const int seed_index = capture ? 8 : 6;
+        const bool seeded = argc == seed_index + 1;
+        require(!seeded || std::wstring_view(argv[seed_index]) == L"--seeded", "unexpected seed option");
         const auto instance = GetModuleHandleW(nullptr);
 #ifdef P41_LEGACY
         require(AfxWinInit(instance, nullptr, GetCommandLineW(), SW_SHOWNORMAL) != FALSE, "AfxWinInit");
@@ -334,7 +349,7 @@ int wmain(int argc, wchar_t** argv)
         INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_WIN95_CLASSES};
         require(InitCommonControlsEx(&controls) != FALSE, "InitCommonControlsEx");
         Resources resources(argv[2]);
-        Owner owner(instance);
+        Owner owner(instance, capture ? std::filesystem::path(argv[7]) : std::filesystem::path{});
         const jpeg_ui::DialogContext context{resources.get(), owner.get()};
         const auto [result, model] = show(argv[4], seeded, context);
         JsonObject output;
