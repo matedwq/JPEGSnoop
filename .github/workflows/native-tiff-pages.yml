@@ -1,0 +1,129 @@
+name: 1.8.6.9 P5.2 native TIFF all-page validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [P5.2_Native_Tiff_Pages]
+
+permissions:
+  contents: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Verify frozen foundation and selected-IFD provenance
+        run: |
+          python -m py_compile tests/P52TiffPages.py
+          python -c "import sys;sys.path.insert(0,'tests');import P52TiffPages as p;p.sources()"
+      - name: Execute scalar TIFF graph under non-recovering UBSan
+        run: python tests/P52TiffPages.py run --out _p52_linux/scalar --arch x64 --scalar --sanitize
+      - name: Execute automatic x64 and compare exact page observations
+        run: |
+          python tests/P52TiffPages.py run --out _p52_linux/automatic --arch x64
+          python tests/P52TiffPages.py compare _p52_linux/scalar _p52_linux/automatic --out _p52_linux/local-parity.json
+      - name: Build independent TIFF-page CMake archive recipe
+        run: |
+          cmake -S source/native_codecs/tiff_pages -B _p52_cmake -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF > _p52_linux/cmake-configure.log
+          cmake --build _p52_cmake --parallel 4 > _p52_linux/cmake-build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p52-native-tiff-linux
+          if-no-files-found: error
+          path: |
+            _p52_linux
+            !_p52_linux/**/obj/**
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            architecture: x64
+            python: x64
+            developer: amd64
+            mode: automatic
+            flags: ''
+          - runner: windows-2025-vs2026
+            architecture: x64
+            python: x64
+            developer: amd64
+            mode: scalar
+            flags: --scalar
+          - runner: windows-11-arm
+            architecture: ARM64
+            python: arm64
+            developer: arm64
+            mode: scalar
+            flags: --scalar
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Build and execute native all-page TIFF archive
+        shell: pwsh
+        run: |
+          python tests/P52TiffPages.py run --out _p52_native --arch ${{ matrix.architecture }} ${{ matrix.flags }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p52-native-tiff-${{ matrix.architecture }}-${{ matrix.mode }}
+          if-no-files-found: error
+          path: |
+            _p52_native
+            !_p52_native/obj/**
+
+  exact-replay:
+    needs: [portable, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p52-native-tiff-linux
+          path: _p52_replay/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: p52-native-tiff-x64-automatic
+          path: _p52_replay/x64-automatic
+      - uses: actions/download-artifact@v4
+        with:
+          name: p52-native-tiff-x64-scalar
+          path: _p52_replay/x64-scalar
+      - uses: actions/download-artifact@v4
+        with:
+          name: p52-native-tiff-ARM64-scalar
+          path: _p52_replay/ARM64-scalar
+      - name: Independently replay reports, PE machines/imports and all-page parity
+        run: |
+          python tests/P52TiffPages.py compare _p52_replay/linux/scalar _p52_replay/linux/automatic _p52_replay/x64-automatic _p52_replay/x64-scalar _p52_replay/ARM64-scalar --out _p52_replay/parity.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p52-native-tiff-exact-replay
+          if-no-files-found: error
+          path: _p52_replay/parity.json
