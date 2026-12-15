@@ -34,9 +34,9 @@ def save(path, value):
     Path(path).write_text(json.dumps(value, ensure_ascii=True, indent=2) + '\n', encoding='utf-8')
 
 
-def close_brace(text, start):
-    """Bound a source function, ignoring braces inside comments and literals."""
-    assert text[start] == '{'
+def close_brace(text, start, opening='{', closing='}'):
+    """Bound a source region, ignoring delimiters in comments and literals."""
+    assert text[start] == opening
     level, state, pos = 0, '', start
     while pos < len(text):
         ch = text[pos]
@@ -61,9 +61,9 @@ def close_brace(text, start):
             continue
         elif ch in ('"', "'"):
             state = ch
-        elif ch == '{':
+        elif ch == opening:
             level += 1
-        elif ch == '}':
+        elif ch == closing:
             level -= 1
             if level == 0:
                 return pos + 1
@@ -80,49 +80,70 @@ def installed_source(out):
     except UnicodeDecodeError:
         text = raw.decode('cp1252')
         encoding = 'cp1252'
-    functions = []
-    names = []
-    for match in re.finditer(r'\b(_AfxSimpleScanf|DDX_TextWithFormat|DDX_Text)\s*\(', text):
+    # Discover the actual UINT wrapper and its locally defined text/scan
+    # helpers. Current MFC need not contain historical helper names at all.
+    uncommented = re.sub(r'//[^\n]*|/\*.*?\*/', lambda m: re.sub(r'[^\n]', ' ', m.group()), text, flags=re.S)
+    definitions = []
+    for match in re.finditer(r'\b([A-Za-z_]\w*)\s*\(', uncommented):
         start = text.rfind('\n', 0, match.start()) + 1
-        end = text.find(')', match.end())
-        assert end != -1
-        following = re.match(r'\s*\{', text[end + 1:])
-        if not following or not re.search(r'\b(?:void|BOOL|bool)\b', text[start:match.start()]):
+        if not re.search(r'\b(?:void|BOOL|bool|int|UINT|long|DWORD|LONGLONG|ULONGLONG)\b', uncommented[start:match.start()]):
+            continue
+        end = close_brace(text, match.end() - 1, '(', ')')
+        following = re.match(r'\s*\{', uncommented[end:])
+        if not following:
             continue
         name = match.group(1)
-        signature = text[start:end + 1]
-        if name == 'DDX_Text' and not re.search(r'\bUINT\s*&', signature):
-            continue
-        brace = end + 1 + following.end() - 1
+        signature = text[start:end]
+        brace = end + following.end() - 1
         stop = close_brace(text, brace)
         body = text[start:stop]
+        code = uncommented[brace + 1:stop - 1]
+        called = sorted(set(re.findall(r'\b([A-Za-z_]\w*)\s*\(', code)))
+        definitions.append({'name': name, 'signature': signature, 'body': body, 'code': code, 'called': called})
+    selected = {i for i, row in enumerate(definitions) if row['name'] == 'DDX_Text' and re.search(r'\bUINT\s*&', row['signature'])}
+    assert selected, 'installed UINT DDX_Text definition not found'
+    while True:
+        called = {name for i in selected for name in definitions[i]['called']}
+        extra = {i for i, row in enumerate(definitions) if row['name'] in called and re.search(r'(?:Text|Scanf|Scan)', row['name'])
+                 and (row['name'] != 'DDX_Text' or re.search(r'\b(?:BYTE|short|int|UINT|long|LONGLONG|ULONGLONG|DWORD)\s*&', row['signature']))}
+        if extra <= selected:
+            break
+        selected |= extra
+    functions = []
+    for index in sorted(selected):
+        row = definitions[index]
+        name, signature, body, code, called = (row[k] for k in ('name', 'signature', 'body', 'code', 'called'))
         # Publish lexical contract evidence, never the Microsoft function
         # bodies. Runtime observations below remain the behavioral oracle.
-        called = sorted(set(re.findall(r'\b([A-Za-z_]\w*)\s*\(', body)))
-        literals = re.findall(r'(?:L)?"((?:\\.|[^"\\])*)"', body)
-        array_extents = re.findall(r'\b(?:TCHAR|WCHAR|wchar_t|char)\s+\w+\s*\[\s*(\d+)\s*\]', body)
+        literals = re.findall(r'(?:L)?"((?:\\.|[^"\\])*)"', code)
+        array_extents = re.findall(r'\b(?:TCHAR|WCHAR|wchar_t|char)\s+\w+\s*\[\s*(\d+)\s*\]', code)
         functions.append({
             'name': name,
             'signature': ' '.join(signature.split()),
             'sha256_utf8': hashlib.sha256(body.encode('utf-8')).hexdigest(),
             'bytes_utf8': len(body.encode('utf-8')),
-            'crt_parser_identifiers': [v for v in called if re.search(r'(?:scanf|stol|stoul|sto[ui]*64|sto[ul]*ll)', v, re.I)],
+            'called_identifiers': called,
+            'crt_parser_identifiers': [v for v in called if re.search(r'(?:scanf|(?:str|cst|tcst)o[ul]*l|sto[ui]*64)', v, re.I)],
+            'input_read_identifiers': [v for v in called if re.search(r'Get(?:DlgItem|Window)Text', v)],
             'whitespace_helper_identifiers': [v for v in called if re.search(r'(?:space|cspn|sspn)', v, re.I)],
             'format_literals': [v for v in literals if '%' in v],
             'whitespace_literals': [v for v in literals if v and not v.replace(' ', '').replace('\\t', '').replace('\\r', '').replace('\\n', '')],
-            'text_buffer_elements': [int(v) for v in array_extents],
-            'mentions_errno': bool(re.search(r'\berrno\b', body)),
-            'mentions_ERANGE': bool(re.search(r'\bERANGE\b', body)),
-            'mentions_int64': bool(re.search(r'\b(?:__int64|int64_t|uint64_t)\b|long\s+long', body)),
-            'mentions_uint32': bool(re.search(r'\b(?:UINT|DWORD|uint32_t)\b|unsigned\s+int', body)),
-            'mentions_end_pointer': bool(re.search(r'\b\w*[Ee]nd\w*\b', body)),
-            'mentions_numeric_limits': bool(re.search(r'\b(?:INT_MAX|UINT_MAX|ULONG_MAX|LLONG_MAX|ULLONG_MAX|numeric_limits)\b', body)),
+            'declared_text_buffer_elements': [int(v) for v in array_extents],
+            'mentions_dynamic_CString': bool(re.search(r'\bCString\b', code)),
+            'mentions_errno': bool(re.search(r'\berrno\b', code)),
+            'mentions_ERANGE': bool(re.search(r'\bERANGE\b', code)),
+            'mentions_int64': bool(re.search(r'\b(?:__int64|int64_t|uint64_t)\b|long\s+long', code)),
+            'mentions_uint32': bool(re.search(r'\b(?:UINT|DWORD|uint32_t)\b|unsigned\s+int', code)),
+            'mentions_end_pointer': bool(re.search(r'\b\w*[Ee]nd\w*\b', code)),
+            'mentions_numeric_limits': bool(re.search(r'\b(?:INT_MAX|UINT_MAX|ULONG_MAX|LLONG_MAX|ULLONG_MAX|numeric_limits)\b', code)),
             'uses_countof': any(v in called for v in ('_countof', '_countof_helper', 'ARRAYSIZE')),
         })
-        names.append(name)
-    assert set(names) == {'_AfxSimpleScanf', 'DDX_TextWithFormat', 'DDX_Text'}, names
+    names = [row['name'] for row in functions]
     facts = out / 'installed-mfc-integer-ddx-facts.json'
-    save(facts, {'scope': 'Lexical contract facts and fingerprints only; no source bodies.', 'functions': functions})
+    save(facts, {'scope': 'Lexical contract facts and fingerprints only; no source bodies.', 'root': 'UINT DDX_Text',
+                 'historical_helpers_defined': [name for name in ('_AfxSimpleScanf', 'DDX_TextWithFormat')
+                                                if any(row['name'] == name for row in definitions)],
+                 'functions': functions})
     return {'source_file': str(source), 'source': info(source), 'encoding': encoding, 'functions': names,
             'facts': info(facts), 'compiler_version': os.environ.get('VCToolsVersion')}
 

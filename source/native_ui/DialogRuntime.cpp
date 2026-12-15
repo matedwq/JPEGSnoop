@@ -1,9 +1,7 @@
 // JPEGsnoop native modal runtime, GPL-2.0-or-later.
 #include "DialogRuntime.h"
 #include <algorithm>
-#include <cerrno>
 #include <cwchar>
-#include <iterator>
 #include <new>
 #include <system_error>
 
@@ -151,15 +149,15 @@ void set_unsigned(HWND dialog, int id, std::uint32_t value)
 
 bool get_unsigned(HWND dialog, int id, std::uint32_t& value, const wchar_t* caption)
 {
-    // MFC DDX_Text(UINT&) obtains a bounded 32-WCHAR numeric edit buffer.
+    // The actual legacy UINT exchange accepts a signed decimal prefix and
+    // trailing text. A 64-bit unsigned overflow saturates before the result
+    // narrows modulo 2^32. This contract was observed through the original
+    // dialog on both architectures, including inputs longer than 31 WCHARs.
     const auto item = control(dialog, id);
-    wchar_t buffer[32]{};
-    GetWindowTextW(item, buffer, static_cast<int>(std::size(buffer)));
+    const auto text = get_text(dialog, id);
     wchar_t* end = nullptr;
-    errno = 0;
-    const auto parsed = std::wcstoul(buffer, &end, 10);
-    if (end != buffer && *end == L'\0' && errno != ERANGE) {
-        static_assert(sizeof(parsed) == sizeof(std::uint32_t));
+    const auto parsed = std::wcstoull(text.c_str(), &end, 10);
+    if (end != text.c_str()) {
         value = static_cast<std::uint32_t>(parsed);
         return true;
     }

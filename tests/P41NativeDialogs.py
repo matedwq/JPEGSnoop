@@ -51,6 +51,20 @@ RESOURCE_PRODUCTS = {
 JPEG_IDS = (1052, 1053, 1077, 1081, 1078, 1122)
 TIFF_IDS = (1115, 1113, 1114)
 FILENAME = 'C:\\P41 fixture Ж\\image 图像.tif'
+# Actual original UINT DDX observations on both architectures, run 49597309112.
+# None means numeric validation failed without changing the original value.
+NUMERIC_ORACLE = (
+    ('', None), ('invalid', None), ('0', 0), ('17', 17), ('+17', 17), ('-1', 0xffffffff),
+    ('4294967295', 0xffffffff), ('4294967296', 0), ('4294967297', 1),
+    ('18446744073709551615', 0xffffffff), ('18446744073709551616', 0xffffffff),
+    (' 17', 17), ('17 ', 17), ('\t17\t', 17), ('17garbage', 17), ('17\n', 17), ('0x10', 0),
+    ('000000000000000000000000000000017', 17), ('0000000000000000000000000000000017', 17),
+    ('99999999999999999999999999999999999', 0xffffffff), ('-4294967296', 0),
+    ('-18446744073709551615', 1), ('\v17', 17), ('17\v', 17),
+)
+CAPTURE_IDLE_SECONDS = .35
+CAPTURE_INTERVAL_SECONDS = .15
+CAPTURE_SAMPLES = 3
 
 
 def sha(raw):
@@ -189,13 +203,21 @@ def cases():
     for name, actions, model in (
         ('min-empty', [text(1157, '')], video_model()),
         ('min-nonnumeric', [text(1157, 'invalid')], video_model()),
-        ('min-overflow', [text(1157, '4294967296')], video_model()),
+        ('min-overflow', [text(1157, '4294967296')],
+         dict(minimum_value=0, maximum_value=20, minimum_unit=0, maximum_unit=3)),
         ('max-nonnumeric', [text(1157, '19'), text(1158, 'invalid')],
          dict(minimum_value=19, maximum_value=20, minimum_unit=0, maximum_unit=3)),
     ):
-        add('video-' + name, 'video-range', actions, close='error-cancel', model=model,
-            error='Enter a positive integer.')
-    assert len(rows) == 22 and len({row['name'] for row in rows}) == len(rows)
+        accepted = name == 'min-overflow'
+        add('video-' + name, 'video-range', actions, close='ok' if accepted else 'error-cancel', model=model,
+            error=None if accepted else 'Enter a positive integer.')
+    for index, (value, parsed) in enumerate(NUMERIC_ORACLE):
+        accepted = parsed is not None
+        add(f'video-numeric-{index:02d}', 'video-range', [text(1157, value), text(1158, '0')],
+            close='ok' if accepted else 'error-cancel',
+            model=dict(minimum_value=parsed, maximum_value=0, minimum_unit=0, maximum_unit=3) if accepted else video_model(),
+            error=None if accepted else 'Enter a positive integer.')
+    assert len(rows) == 46 and len({row['name'] for row in rows}) == len(rows)
     return rows
 
 
@@ -352,29 +374,32 @@ def run_case(exe, product, folder, case):
         # Observe the actual focus, edit selections and default button before
         # capture. Do not move focus to settle a caret: that could conceal a
         # DDX-selection or default-button mismatch between the two hosts.
-        children = []
-        for child in g.collect(g.enumchild, window):
-            own(child)
-            row = {'id': g.controlid(child), 'class': g.txt(g.klass, child), 'text': text(child),
-                   'rect': g.coords(g.rect, child), 'client': g.coords(g.client, child),
-                   'visible': bool(g.visible(child)), 'enabled': bool(g.enabled(child)),
-                   'style': get_long(child, -16) & 0xffffffff, 'exstyle': get_long(child, -20) & 0xffffffff}
-            if row['class'].lower() == 'button':
-                row['check'] = g.message(child, 0xf0)
-            if row['class'].lower() == 'combobox':
-                current = g.message(child, 0x147)
-                row['selection'] = C.c_ssize_t(current).value
-                row['item_count'] = g.message(child, 0x146)
-            if row['class'].lower() == 'edit':
-                selection = g.message(child, 0xb0)
-                row['selection'] = [selection & 0xffff, (selection >> 16) & 0xffff]
-                row['first_line'] = g.message(child, 0xce)
-            children.append(row)
-        metadata = {'title': text(window), 'class': g.txt(g.klass, window), 'rect': g.coords(g.rect, window),
-                    'client': g.coords(g.client, window), 'dpi': g.dpi(window),
-                    'focus_id': g.controlid(focus(window)) if focus(window) else None,
-                    'tab_order': tabs(window), 'children': children,
-                    'default_button': g.message(window, 0x400)}  # DM_GETDEFID, complete result
+        def current_state():
+            children = []
+            for child in g.collect(g.enumchild, window):
+                own(child)
+                row = {'id': g.controlid(child), 'class': g.txt(g.klass, child), 'text': text(child),
+                       'rect': g.coords(g.rect, child), 'client': g.coords(g.client, child),
+                       'visible': bool(g.visible(child)), 'enabled': bool(g.enabled(child)),
+                       'style': get_long(child, -16) & 0xffffffff, 'exstyle': get_long(child, -20) & 0xffffffff}
+                if row['class'].lower() == 'button':
+                    row['check'] = g.message(child, 0xf0)
+                if row['class'].lower() == 'combobox':
+                    current = g.message(child, 0x147)
+                    row['selection'] = C.c_ssize_t(current).value
+                    row['item_count'] = g.message(child, 0x146)
+                if row['class'].lower() == 'edit':
+                    selection = g.message(child, 0xb0)
+                    row['selection'] = [selection & 0xffff, (selection >> 16) & 0xffff]
+                    row['first_line'] = g.message(child, 0xce)
+                children.append(row)
+            metadata = {'title': text(window), 'class': g.txt(g.klass, window), 'rect': g.coords(g.rect, window),
+                        'client': g.coords(g.client, window), 'dpi': g.dpi(window),
+                        'focus_id': g.controlid(focus(window)) if focus(window) else None,
+                        'tab_order': tabs(window), 'children': children,
+                        'default_button': g.message(window, 0x400)}  # DM_GETDEFID, complete result
+            return metadata
+        metadata = current_state()
         left, top, right, bottom = metadata['rect']
         width, height = right - left, bottom - top
         assert 80 <= width <= 2048 and 60 <= height <= 2048
@@ -399,23 +424,34 @@ def run_case(exe, product, folder, case):
                 if bitmap:
                     assert g.delete(bitmap)
                 assert g.deletedc(dc)
-        previous = None
-        for attempt in range(16):
+        # Fixed read-only readiness protocol, identical for both lanes. The
+        # old 80-ms pair once captured a focused edit as parent background.
+        # Do not retry based on reference pixels or move focus to fix paint.
+        trace = {'idle_seconds': CAPTURE_IDLE_SECONDS, 'interval_seconds': CAPTURE_INTERVAL_SECONDS,
+                 'metadata_before_idle': metadata.copy(), 'samples': []}
+        time.sleep(CAPTURE_IDLE_SECONDS)
+        frames = []
+        for index, extension in enumerate(('.sample-0.rgb', '.repeat.rgb', '.rgb')):
+            if index:
+                time.sleep(CAPTURE_INTERVAL_SECONDS)
+            before = current_state()
             raw = pixels()
-            if raw == previous:
-                break
-            previous = raw
-            time.sleep(.08)
-        else:
-            raise AssertionError(('dialog pixels did not settle', case['name'], name))
-        assert previous is not None
-        (folder / (name + '.rgb')).write_bytes(raw)
-        (folder / (name + '.repeat.rgb')).write_bytes(previous)
+            after = current_state()
+            filename = name + extension
+            (folder / filename).write_bytes(raw)
+            frames.append(raw)
+            trace['samples'].append({'index': index, 'file': filename, 'raw': info(folder / filename),
+                                     'metadata_before': before, 'metadata_after': after})
+        save(folder / (name + '.samples.json'), trace)
         Image.frombytes('RGB', (width, height), raw).save(folder / (name + '.png'))
         metadata['raw'] = info(folder / (name + '.rgb'))
-        metadata['stable_samples'] = 2
+        metadata['stable_samples'] = CAPTURE_SAMPLES
         observation['snapshots'][name] = metadata
         save(folder / 'observation.json', observation)
+        assert all(frame == frames[0] for frame in frames), ('dialog pixels did not settle', case['name'], name)
+        state = trace['metadata_before_idle']
+        assert all(sample['metadata_before'] == sample['metadata_after'] == state for sample in trace['samples']), (
+            'dialog state changed during read-only capture', case['name'], name)
 
     def press(window, cid):
         item = control(window, cid)
@@ -523,7 +559,7 @@ def verify(out):
     assert report['files'] == inventory(out), 'evidence inventory changed'
     assert report['source'] == source_gate() and report['cases'] == CASES
     assert report['resource_product'] == info(out / 'resource-product.exe') == RESOURCE_PRODUCTS[report['arch']]
-    assert len(report['files']) < 1500 and sum(value['bytes'] for value in report['files'].values()) < 512 * 1024 * 1024
+    assert len(report['files']) < 2500 and sum(value['bytes'] for value in report['files'].values()) < 512 * 1024 * 1024
     assert report['native_imports'] == shell.pe_imports(out / 'native/P41Dialogs.exe', report['arch'])
     expected_snapshot = {}
     listing = git('ls-tree', '-r', '-z', PIN, '--', 'source', 'third_party/libwebp/include', 'res/JPEGsnoop.manifest', 'LICENSE.txt')
@@ -592,10 +628,20 @@ def verify(out):
             for name, metadata in observed['snapshots'].items():
                 x, y, right, bottom = metadata['rect']
                 width, height = right - x, bottom - y
-                assert 80 <= width <= 2048 and 60 <= height <= 2048 and metadata['stable_samples'] == 2
+                assert 80 <= width <= 2048 and 60 <= height <= 2048 and metadata['stable_samples'] == CAPTURE_SAMPLES
                 raw = (folder / (name + '.rgb')).read_bytes()
                 assert len(raw) == width * height * 3 and raw == (folder / (name + '.repeat.rgb')).read_bytes()
                 assert metadata['raw'] == info(folder / (name + '.rgb'))
+                trace = json.loads((folder / (name + '.samples.json')).read_text(encoding='utf-8'))
+                assert trace['idle_seconds'] == CAPTURE_IDLE_SECONDS and trace['interval_seconds'] == CAPTURE_INTERVAL_SECONDS
+                state = {key: value for key, value in metadata.items() if key not in ('raw', 'stable_samples')}
+                assert trace['metadata_before_idle'] == state and len(trace['samples']) == CAPTURE_SAMPLES
+                for index, extension in enumerate(('.sample-0.rgb', '.repeat.rgb', '.rgb')):
+                    sample = trace['samples'][index]
+                    assert sample['index'] == index and sample['file'] == name + extension
+                    assert sample['metadata_before'] == sample['metadata_after'] == state
+                    assert sample['raw'] == info(folder / sample['file']) == metadata['raw']
+                    assert (folder / sample['file']).read_bytes() == raw
                 with Image.open(folder / (name + '.png')) as image:
                     image.load()
                     assert image.mode == 'RGB' and image.size == (width, height) and image.tobytes() == raw
@@ -603,12 +649,12 @@ def verify(out):
             pair.append(observed)
         assert pair[0] == pair[1], ('exact legacy/native observation differs', case['name'])
         for name in pair[0]['snapshots']:
-            for extension in ('.rgb', '.repeat.rgb', '.png'):
+            for extension in ('.rgb', '.repeat.rgb', '.sample-0.rgb', '.samples.json', '.png'):
                 relative = 'cases/' + case['name'] + '/' + name + extension
                 assert (out / 'legacy' / relative).read_bytes() == (out / 'native' / relative).read_bytes(), ('dialog pixels differ', case['name'], name)
     assert captures == sum(4 + (4 if row['error'] else 0) for row in CASES)
     return {'status': 'PASS', 'scope': SCOPE, 'dialogs': len(COHORT), 'cases': len(CASES),
-            'captured_dialogs': captures, 'raw_stable_images': captures * 2, 'comparison': 'EXACT'}
+            'captured_dialogs': captures, 'raw_stable_images': captures * CAPTURE_SAMPLES, 'comparison': 'EXACT'}
 
 
 def native(out, arch, product, product_sha):
@@ -691,7 +737,7 @@ def main():
     elif args.self_test:
         import P121UiResourceBaseline as resource
         resource.dialog_self_test()
-        assert len(CASES) == 22 and len(COHORT) == 4
+        assert len(CASES) == 46 and len(COHORT) == 4 and len(NUMERIC_ORACLE) == 24
         assert all(row['model'] is not None for row in CASES if row['dialog'] != 'about')
         result = {'scope': 'offline schema and resource parser checks only', 'cases': len(CASES), 'dialogs': len(COHORT)}
     elif args.verify:
