@@ -66,12 +66,19 @@ def gate(verdict):
         raw=git('show','HEAD:'+path)
         assert (ROOT/path).read_bytes().replace(b'\r\n',b'\n')==raw.replace(b'\r\n',b'\n')
         rows[path]=sha(raw)
-    # Exact call-site transformation, no signature construction or formatting changes.
-    before=git('show',PIN+':source/JfifDecode.cpp').decode('utf-8-sig').replace('\r\n','\n')
-    include='// Preserve the Windows/MFC macros outside the portable MD5 header.\n#pragma push_macro("min")\n#pragma push_macro("max")\n#undef min\n#undef max\n#include "NativeMd5.h"\n#pragma pop_macro("max")\n#pragma pop_macro("min")'
-    expected=before.replace('#include "Md5.h"',include).replace('MD5_CTX','jpeg_md5::Context').replace('MD5Init(&sMd5, 0);','jpeg_md5::init(sMd5);').replace('MD5Update(&sMd5, pHashIn, nLenHashIn);','jpeg_md5::update(sMd5, pHashIn, nLenHashIn);').replace('MD5Final(&sMd5);','jpeg_md5::finish(sMd5);')
-    assert git('show','HEAD:source/JfifDecode.cpp').decode('utf-8-sig').replace('\r\n','\n')==expected
-    assert expected.count('jpeg_md5::finish(sMd5);')==2
+    # Compare original raw bytes; legacy JfifDecode.cpp is not UTF-8.
+    before=git('show',PIN+':source/JfifDecode.cpp')
+    include=b'// Preserve the Windows/MFC macros outside the portable MD5 header.\r\n#pragma push_macro("min")\r\n#pragma push_macro("max")\r\n#undef min\r\n#undef max\r\n#include "NativeMd5.h"\r\n#pragma pop_macro("max")\r\n#pragma pop_macro("min")'
+    pairs=((b'#include "Md5.h"',include,1),(b'MD5_CTX',b'jpeg_md5::Context',2),
+        (b'MD5Init(&sMd5, 0);',b'jpeg_md5::init(sMd5);',2),
+        (b'MD5Update(&sMd5, pHashIn, nLenHashIn);',b'jpeg_md5::update(sMd5, pHashIn, nLenHashIn);',2),
+        (b'MD5Final(&sMd5);',b'jpeg_md5::finish(sMd5);',2))
+    expected=before
+    for a,b,n in pairs:
+        assert expected.count(a)==n
+        expected=expected.replace(a,b)
+    assert git('show','HEAD:source/JfifDecode.cpp')==expected
+    assert expected.count(b'jpeg_md5::finish(sMd5);')==2
     return {'pin':COMPACT_BASE,'baseline':BASE,'blobs':rows,'project':projects['JPEGsnoop.vcxproj'],
         'settings_run':SETTINGS_RUN,'settings_verdict':pgo.fileinfo(verdict/'comparison.json'),
         'projects':projects,'exclusion_run':EXCLUSION_RUN,'exclusion_verdict':pgo.fileinfo(ex),'md5_run':MD5_RUN,'md5_verdict':MD5_VERDICT}
