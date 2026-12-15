@@ -721,6 +721,7 @@ void CDbSigs::DatabaseExtraAdd(CString strExifMake,CString strExifModel,
 	}
 
 		// Now append it to the local database and resave
+		m_sSigListExtra[m_nSigListExtraNum].bValid      = true;
 		m_sSigListExtra[m_nSigListExtraNum].strXMake    = strExifMake;
 		m_sSigListExtra[m_nSigListExtraNum].strXModel   = strExifModel;
 		m_sSigListExtra[m_nSigListExtraNum].strUmQual   = strQual;

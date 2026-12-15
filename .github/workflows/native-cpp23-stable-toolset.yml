@@ -1,7 +1,7 @@
-name: 1.8.6.9 P2.2c3 native MD5 raw blob qualification
+name: 1.8.6.9 P2.2d DB001 explicit validity and strict persistence
 on:
   push:
-    branches: ['P2.2c3_MD5_Integration_Raw_Blob']
+    branches: ['P2.2d_DB001_Persistence']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,8 +19,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install Pillow==11.3.0
-      - run: python -W error -m py_compile tests/P22Md5Integration.py
-      - run: python tests/P22Md5Integration.py --source-oracle
+      - run: python -W error -m py_compile tests/P22Db001.py
+      - run: python tests/P22Db001.py --source-oracle
   native:
     needs: source_oracle
     strategy:
@@ -98,18 +98,30 @@ jobs:
           github-token: ${{ github.token }}
           name: p22b-native-md5-${{ matrix.arch }}
           path: md5-${{ matrix.arch }}
-      - run: python -W error -m py_compile tests/P22Md5Integration.py
-      - run: python tests/P22Md5Integration.py --source-oracle
+      - run: python -W error -m py_compile tests/P22Db001.py
+      - run: python tests/P22Db001.py --source-oracle
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49514467402
+          github-token: ${{ github.token }}
+          name: p22c3-md5-integration-cross
+          path: _db-verdict
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49514467402
+          github-token: ${{ github.token }}
+          name: p22c3-md5-integration-x64
+          path: _db-x64
       - shell: pwsh
         run: |
           pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          python tests/P22Md5Integration.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
+          python tests/P22Db001.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
           if ($LASTEXITCODE -ne 0) { throw 'MD5 integration trial failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p22c3-md5-integration-${{ matrix.arch }}
+          name: p22d-db001-${{ matrix.arch }}
           path: |
             _pgo_report/product-qualification.json
             _pgo_report/md5-check/proof.json
@@ -148,11 +160,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p22c3-md5-integration-x64
+          name: p22d-db001-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p22c3-md5-integration-ARM64
+          name: p22d-db001-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -226,10 +238,22 @@ jobs:
           github-token: ${{ github.token }}
           name: p22b-native-md5-ARM64
           path: _cross/md5-ARM64
-      - run: python tests/P22Md5Integration.py --cross _cross _cross_report/comparison.json
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49514467402
+          github-token: ${{ github.token }}
+          name: p22c3-md5-integration-cross
+          path: _cross/_db-verdict
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49514467402
+          github-token: ${{ github.token }}
+          name: p22c3-md5-integration-x64
+          path: _cross/_db-x64
+      - run: python tests/P22Db001.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p22c3-md5-integration-cross
+          name: p22d-db001-cross
           path: _cross_report/
           if-no-files-found: warn
