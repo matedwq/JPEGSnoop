@@ -27,8 +27,13 @@ void center_dialog(HWND dialog, HWND owner)
     if (owner && !IsIconic(owner) && !GetWindowRect(owner, &anchor)) fail(ERROR_INVALID_WINDOW_HANDLE);
     const LONG width = window.right - window.left;
     const LONG height = window.bottom - window.top;
-    LONG x = anchor.left + (anchor.right - anchor.left - width) / 2;
-    LONG y = anchor.top + (anchor.bottom - anchor.top - height) / 2;
+    // Match the original center-point calculation: divide the anchor center
+    // and dialog extent separately. Combining the divisions moves an odd-
+    // width dialog one pixel left (observed on both native architectures).
+    const auto center_x = (static_cast<std::int64_t>(anchor.left) + anchor.right) / 2;
+    const auto center_y = (static_cast<std::int64_t>(anchor.top) + anchor.bottom) / 2;
+    LONG x = static_cast<LONG>(center_x - width / 2);
+    LONG y = static_cast<LONG>(center_y - height / 2);
     x = std::max(info.rcWork.left, std::min(x, info.rcWork.right - width));
     y = std::max(info.rcWork.top, std::min(y, info.rcWork.bottom - height));
     if (!SetWindowPos(dialog, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
