@@ -1,0 +1,114 @@
+name: 1.8.6.9 P3.3 Native Byte Window
+on:
+  push:
+    branches: ['P3.3_Native_Byte_Window']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Preserve source bytes for cross-platform fingerprints
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Exercise parser bytes, ranges and ownership with UBSan
+        run: python -B tests/P33NativeByteWindow.py --out _byte_window --sanitize
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p33-byte-window-portable
+          path: |
+            _byte_window/**
+            !_byte_window/patch-replay/**
+          if-no-files-found: warn
+  native:
+    needs: portable
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Preserve source bytes for cross-platform fingerprints
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Compare real old MFC, native reader and isolated MFC bridge
+        shell: pwsh
+        run: |
+          python -B tests/P33NativeByteWindow.py --arch ${{ matrix.arch }} --out _byte_window
+          if ($LASTEXITCODE -ne 0) { throw 'Native byte window qualification incomplete' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p33-byte-window-${{ matrix.arch }}
+          path: |
+            _byte_window/**
+            !_byte_window/patch-replay/**
+            !_byte_window/*/obj/**
+            !_byte_window/**/*.obj
+            !_byte_window/**/*.pdb
+            !_byte_window/**/*.ilk
+          if-no-files-found: warn
+  cross_arch:
+    needs: [portable, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Preserve source bytes for cross-platform fingerprints
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p33-byte-window-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p33-byte-window-ARM64
+          path: _cross/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p33-byte-window-portable
+          path: _cross/portable
+      - name: Independently regenerate and replay every raw byte and state record
+        run: python -B tests/P33NativeByteWindow.py --cross _cross --out _byte_window_cross
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p33-byte-window-cross
+          path: _byte_window_cross/
+          if-no-files-found: warn

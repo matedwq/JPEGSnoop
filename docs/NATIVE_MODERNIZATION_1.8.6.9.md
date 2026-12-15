@@ -1151,3 +1151,10 @@ The workflow now scopes core.autocrlf=false through Git process configuration
 before checkout on every lane. Native/header/test logic and strict raw-hash
 replay remain unchanged. A fresh full run must verify uniform committed bytes
 and repeat the native comparisons before this stage is closed.
+
+
+## P3.2 AnalysisLog independent qualification and P3.3 byte-window trial
+
+P3.2 bounded native log qualification is PASS at 58c93c7a6a52e4fe6ca5787ebe4e75ecbdd8d355, Actions run 49585183160. Windows AMD64 and native ARM64 each executed actual old MFC, native and isolated MFC bridge implementations; Linux executed the native implementation under non-recovering UBSan. All 60,065 operations and 15 snapshots match the independently generated 3,329,366-byte record stream, SHA-256 918de6760505148cae05d47a9243eeef4596292f3cd40b419e7f8ff5e8fa2dc5. Root downloaded all four artifacts and checked ZIP sizes and GitHub SHA-256 digests; independent raw replay regenerated the CI comparison byte for byte: 3,224 bytes, SHA-256 3d76b42a5994bb959bb76521ffea1daad0ceb7b2871733d7d7c06dd2ed166f40. This does not close the complete core or apply its frontend bridge to the product. The earlier cross-source CRLF failure remains recorded; the successful run preserves checkout bytes and leaves exact source fingerprints unchanged.
+
+P3.3 introduces a standard C++23 RandomAccessReader and NativeWindow, retaining qualified ReadOnlyInput, cache/search/overlay/text behavior and explicit 64-bit physical views with 32-bit parser offsets. No CFile/CString replacement facade is introduced. The independent portable UBSan oracle passes 71 exact common records (136,358 bytes, SHA-256 24d3da92ce56440e52b19b22a0cbc748db6e53fa015aa9ef8dee41511936f7c5) and nine native edge groups plus their summary, including a real sparse input above 4 GiB and Unicode path. Native Windows and the isolated actual MFC bridge are TESTING. The old oracle object is intentionally kept until process exit to avoid executing its existing scalar-delete-of-array defect; native and bridge RAII destructors execute. The source production WindowBuf remains unchanged.
