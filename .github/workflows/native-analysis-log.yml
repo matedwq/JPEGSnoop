@@ -6,6 +6,12 @@ on:
 permissions:
   contents: read
   actions: read
+env:
+  # Keep the exact committed bytes identical on Windows and Linux. The
+  # independent replay binds raw source hashes and does not normalize them.
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
 jobs:
   portable:
     runs-on: ubuntu-24.04

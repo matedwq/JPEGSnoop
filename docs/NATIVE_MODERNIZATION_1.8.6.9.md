@@ -1135,3 +1135,19 @@ observes delivery. The bridge is generated in a private fixture; production
 DocLog and the exact CStdioFile writer body are not changed on this branch.
 AMD64/ARM64 native execution and independent cross replay are TESTING.
 A passing scoped log test does not close the full native forensic core or UI.
+
+### P3.1b first native evidence and checkout-byte correction
+
+Run49583781659 at2d5aaf7b81cfe57fa36058dd3df7c40c21f209a4 passed Linux UBSan
+and real Windows AMD64/ARM64 original/native/bridge execution. Cross replay
+correctly rejected different raw trial source fingerprints. All three artifact
+ZIP sizes/SHA256 were independently checked; each Windows fingerprint equals
+exactly the committed file with LF converted to CRLF by checkout, while Linux
+retains exact Git bytes. All executed variants produced the same3329366-byte
+oracle stream SHA256918de6760505148cae05d47a9243eeef4596292f3cd40b419e7f8ff5e8fa2dc5.
+No unexplained source difference was found. The prior cross result remains FAIL.
+
+The workflow now scopes core.autocrlf=false through Git process configuration
+before checkout on every lane. Native/header/test logic and strict raw-hash
+replay remain unchanged. A fresh full run must verify uniform committed bytes
+and repeat the native comparisons before this stage is closed.
