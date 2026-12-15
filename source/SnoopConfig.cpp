@@ -19,7 +19,25 @@
 #include "StdAfx.h"
 #include ".\snoopconfig.h"
 #include "snoop.h"
-#include "Registry.h"
+#include "NativeRegistry.h"
+#include <Shlwapi.h>
+
+// CString remains only at the existing UI/configuration boundary.
+namespace {
+std::wstring RegistryAddress(const CString& key)
+{
+    CString full = CString(REG_KEY_PATH) + key;
+    return std::wstring(full.GetString(), full.GetLength());
+}
+LSTATUS ReadConfigDword(const CString& key, DWORD& value)
+{
+    return jpeg_registry::read_dword(HKEY_CURRENT_USER, RegistryAddress(key), value);
+}
+LSTATUS ReadConfigString(const CString& key, std::wstring& value)
+{
+    return jpeg_registry::read_string(HKEY_CURRENT_USER, RegistryAddress(key), value);
+}
+}
 
 //#include <shlobj.h>    // for SHGetFolderPath
 
@@ -164,52 +182,20 @@ void CSnoopConfig::Dirty(bool mode)
 // Fetch all configuration values from the registry
 void CSnoopConfig::RegistryLoad()
 {
-	CString		strKeyPath;
-	CString		strField;
-	CString		strKeyFull;
+    std::wstring value;
+    if (ReadConfigString(_T("General\\UserDbPath"), value) != ERROR_SUCCESS || value == L"???") {
+        strDbDir = GetDefaultDbDir();
+        bDirty = true;
+    } else {
+        strDbDir = value.c_str();
+    }
 
-	strKeyPath = REG_KEY_PATH;
-
-	/////////////
-
-	strField = _T("General\\UserDbPath");
-	strKeyFull = strKeyPath + strField;
-	CRegString regUserDbPath(strKeyFull,_T("???"),TRUE,HKEY_CURRENT_USER);
-
-	// Try to load the registry entry
-	if ((CString)regUserDbPath == _T("???")) {
-		// None specified, so determine a suitable default
-		strDbDir = GetDefaultDbDir();
-		bDirty = true;
-
-	} else {
-		// Specified, so store in App Config struct
-		strDbDir = regUserDbPath;
-	}
-
-
-
-	//////////////////
-
-	CString strCurDate;
-	CTime tmeToday = CTime::GetCurrentTime();
-	strCurDate = tmeToday.Format(_T("%Y%m%d"));
-
-	strField = _T("General\\UpdateLastChk");
-	strKeyFull = strKeyPath + strField;
-	CRegString regUpdateLastChk(strKeyFull,_T("???"),TRUE,HKEY_CURRENT_USER);
-
-	// Try to load the registry entry
-	if ((CString)regUpdateLastChk == _T("???")) {
-		// None specified, so determine a suitable default
-		strUpdateLastChk = strCurDate;
-		bDirty = true;
-	} else {
-		// Specified, so store in App Config struct
-		strUpdateLastChk = regUpdateLastChk;
-	}
-
-	//////////////////
+    if (ReadConfigString(_T("General\\UpdateLastChk"), value) != ERROR_SUCCESS || value == L"???") {
+        strUpdateLastChk = CTime::GetCurrentTime().Format(_T("%Y%m%d"));
+        bDirty = true;
+    } else {
+        strUpdateLastChk = value.c_str();
+    }
 
 //	RegistryLoadStr( _T("General\\UserDbPath"),     "???", strDbDir);
 	RegistryLoadBool(_T("General\\UpdateAuto"),     999,   bUpdateAuto);
@@ -250,8 +236,16 @@ void CSnoopConfig::RegistryLoad()
 	// so switching a display unit never silently multiplies an old setting.
 	RegistryLoadUint(_T("General\\BatchMinExportValue"), 2048, nBatchMinExportValue);
 	RegistryLoadUint(_T("General\\BatchMinExportUnit"), 0, nBatchMinExportUnit);
-	RegistryLoadUint(_T("General\\BatchMaxExportValue"), nBatchExportLimitMb, nBatchMaxExportValue);
-	RegistryLoadUint(_T("General\\BatchMaxExportUnit"), 2, nBatchMaxExportUnit);
+    // A missing/invalid maximum inherits the legacy MiB value as a pair.
+    // A present value, including zero or the legacy value itself, is explicit.
+    DWORD maxValue = 0;
+    nBatchMaxExportUnit = 2;
+    if (ReadConfigDword(_T("General\\BatchMaxExportValue"), maxValue) == ERROR_SUCCESS) {
+        nBatchMaxExportValue = maxValue;
+        RegistryLoadUint(_T("General\\BatchMaxExportUnit"), 2, nBatchMaxExportUnit);
+    } else {
+        nBatchMaxExportValue = nBatchExportLimitMb;
+    }
 	if (nBatchMinExportUnit > 3) nBatchMinExportUnit = 0;
 	if (nBatchMaxExportUnit > 3) nBatchMaxExportUnit = 2;
     RegistryLoadUint(_T("General\\BatchVideoMinValue"),2048,nBatchVideoMinValue);
@@ -345,17 +339,9 @@ void CSnoopConfig::RegistryStore()
 //
 void CSnoopConfig::RegistryLoadStr(CString strKey,CString strDefault,CString &strSetting)
 {
-	CString strKeyPath = REG_KEY_PATH;
-	CString strKeyFull = strKeyPath + strKey;
-	CRegString reg(strKeyFull,strDefault,TRUE,HKEY_CURRENT_USER);
-
-	// Try to load the registry entry
-	if (reg == strDefault) {
-		// None specified, so leave default from constructor
-	} else {
-		// Specified, so store in App Config struct
-		strSetting = reg;
-	}
+    std::wstring value;
+    if (ReadConfigString(strKey, value) == ERROR_SUCCESS && value != strDefault.GetString())
+        strSetting = value.c_str();
 }
 
 // Load a boolean from the registry
@@ -369,17 +355,9 @@ void CSnoopConfig::RegistryLoadStr(CString strKey,CString strDefault,CString &st
 //
 void CSnoopConfig::RegistryLoadBool(CString strKey,unsigned nDefault,bool &bSetting)
 {
-	CString strKeyPath = REG_KEY_PATH;
-	CString strKeyFull = strKeyPath + strKey;
-	CRegDWORD reg(strKeyFull,nDefault,TRUE,HKEY_CURRENT_USER);
-
-	// Try to load the registry entry
-	if (reg == nDefault) {
-		// None specified, so leave default from constructor
-	} else {
-		// Specified, so store in App Config struct
-		bSetting = (reg>=1)?true:false;
-	}
+    DWORD value = 0;
+    if (ReadConfigDword(strKey, value) == ERROR_SUCCESS && value != nDefault)
+        bSetting = value != 0;
 }
 
 // Load an UINT32 from the registry
@@ -393,17 +371,9 @@ void CSnoopConfig::RegistryLoadBool(CString strKey,unsigned nDefault,bool &bSett
 //
 void CSnoopConfig::RegistryLoadUint(CString strKey,unsigned nDefault,unsigned &nSetting)
 {
-	CString strKeyPath = REG_KEY_PATH;
-	CString strKeyFull = strKeyPath + strKey;
-	CRegDWORD reg(strKeyFull,nDefault,TRUE,HKEY_CURRENT_USER);
-
-	// Try to load the registry entry
-	if (reg == nDefault) {
-		// None specified, so leave default from constructor
-	} else {
-		// Specified, so store in App Config struct
-		nSetting = reg;
-	}
+    DWORD value = 0;
+    if (ReadConfigDword(strKey, value) == ERROR_SUCCESS && value != nDefault)
+        nSetting = value;
 }
 
 // Store an UINT32 to the registry
@@ -414,12 +384,9 @@ void CSnoopConfig::RegistryLoadUint(CString strKey,unsigned nDefault,unsigned &n
 //
 void CSnoopConfig::RegistryStoreUint(CString strKey,unsigned nSetting)
 {
-	CString strKeyPath = REG_KEY_PATH;
-	CString strKeyFull = strKeyPath + strKey;
-	CRegDWORD regWr(strKeyFull,999,TRUE,HKEY_CURRENT_USER);
-	regWr = nSetting;
-	CRegDWORD regRd(strKeyFull,999,TRUE,HKEY_CURRENT_USER);
-	ASSERT(regRd == nSetting);
+    const auto rc = jpeg_registry::write_dword(HKEY_CURRENT_USER, RegistryAddress(strKey), nSetting);
+    ASSERT(rc == ERROR_SUCCESS);
+    (void)rc;
 }
 
 // Store a boolean to the registry
@@ -441,12 +408,10 @@ void CSnoopConfig::RegistryStoreBool(CString strKey,bool bSetting)
 //
 void CSnoopConfig::RegistryStoreStr(CString strKey,CString strSetting)
 {
-	CString strKeyPath = REG_KEY_PATH;
-	CString strKeyFull = strKeyPath + strKey;
-	CRegString regWr(strKeyFull,_T("???"),TRUE,HKEY_CURRENT_USER);
-	regWr = strSetting;
-	CRegString regRd(strKeyFull,_T("???"),TRUE,HKEY_CURRENT_USER);
-	ASSERT(regRd == strSetting);
+    const auto rc = jpeg_registry::write_string(HKEY_CURRENT_USER, RegistryAddress(strKey),
+        std::wstring_view(strSetting.GetString(), strSetting.GetLength()));
+    ASSERT(rc == ERROR_SUCCESS);
+    (void)rc;
 }
 
 
