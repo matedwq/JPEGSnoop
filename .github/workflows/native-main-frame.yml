@@ -1,0 +1,57 @@
+name: 1.8.6.9 P4.3 native main frame reference
+on:
+  push:
+    branches: [P4.3_Native_Main_Frame]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49553552414
+          github-token: ${{ github.token }}
+          name: p22g-md5-final-${{ matrix.arch }}
+          path: _inputs/md5
+      - name: Observe actual frame metrics and native-control state
+        shell: pwsh
+        run: |
+          $frameProducts = @(Get-ChildItem -LiteralPath _inputs/md5/adopted/product -Filter *.exe -File)
+          if ($frameProducts.Count -ne 1) { throw 'Expected one adopted product EXE' }
+          python tests/P43MainFrameFacts.py --exe $frameProducts[0].FullName --arch ${{ matrix.arch }} --out _p43_reference
+          if ($LASTEXITCODE -ne 0) { throw 'Frame reference observation incomplete' }
+          git diff --exit-code -- source tests .github/workflows/native-main-frame.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Reference source changed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p43-main-frame-reference-${{ matrix.arch }}
+          path: _p43_reference
+          if-no-files-found: error
