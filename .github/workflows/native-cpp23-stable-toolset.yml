@@ -1,7 +1,7 @@
-name: 1.8.6.9 P2.2b native C++23 MD5 core
+name: 1.8.6.9 P2.2c native MD5 integration and full LTCG qualification
 on:
   push:
-    branches: ['P2.2b_Native_MD5_Core']
+    branches: ['P2.2c_Native_MD5_Integration']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
             python_arch: arm64
             msvc: arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,32 +34,87 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.msvc }}
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49323085681
+          github-token: ${{ github.token }}
+          name: p14c3d1-pgo-${{ matrix.arch }}
+          path: _p1
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49460163165
+          github-token: ${{ github.token }}
+          name: p21c1b-registry-cross
+          path: _settings
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49509207119
+          run-id: 49465768667
           github-token: ${{ github.token }}
-          name: p22a-md5-cross
-          path: _inputs/verdict
+          name: p21c2c-performance-cross
+          path: _timing
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49509207119
+          run-id: 49479455812
           github-token: ${{ github.token }}
-          name: p22a-md5-${{ matrix.arch }}
-          path: _inputs/old-${{ matrix.arch }}
-      - run: python -W error -m py_compile tests/P22NativeMd5.py
-      - run: python tests/P22NativeMd5.py --inputs _inputs --out _native --arch ${{ matrix.arch }}
+          name: p21c3a-exclusion-cross
+          path: _exclusion
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49453321055
+          github-token: ${{ github.token }}
+          name: p21b-registry-${{ matrix.arch }}
+          path: old-service-${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49459651876
+          github-token: ${{ github.token }}
+          name: p21c1a-registry-${{ matrix.arch }}
+          path: old-integration-${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49510227866
+          github-token: ${{ github.token }}
+          name: p22b-native-md5-cross
+          path: _md5
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49510227866
+          github-token: ${{ github.token }}
+          name: p22b-native-md5-${{ matrix.arch }}
+          path: md5-${{ matrix.arch }}
+      - run: python -W error -m py_compile tests/P22Md5Integration.py
+      - shell: pwsh
+        run: |
+          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
+          python tests/P22Md5Integration.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
+          if ($LASTEXITCODE -ne 0) { throw 'Registry product trial failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p22b-native-md5-${{ matrix.arch }}
+          name: p22c-md5-integration-${{ matrix.arch }}
           path: |
-            _native/native.json
-            _native/Md5Native.exe
-            _native/Md5Native.vcxproj
-            _native/*.log
-            _native/fixture.txt
-            _native/imports.txt
+            _pgo_report/product-qualification.json
+            _pgo_report/md5-check/proof.json
+            _pgo_report/md5-check/Md5Native.exe
+            _pgo_report/md5-check/fixture.txt
+            _pgo_report/md5-check/imports.txt
+            _pgo_report/md5-check/*.log
+            _pgo_report/registry-checks/**/registry.log
+            _pgo_report/registry-checks/**/stderr.log
+            _pgo_report/registry-checks/**/proof.json
+            _pgo_report/registry-checks/**/imports.txt
+            _pgo_report/registry-checks/**/*.vcxproj
+            _pgo_report/product/
+            _pgo_report/harness/
+            _pgo_report/*-variants.bin
+            _pgo_report/regression/
+            _pgo_report/**/batch-observation.json
+            _pgo_report/**/gui-evidence.json
+            _pgo_report/db-reference/
+            _pgo_report/db-candidate/
+            _pgo_report/**/*.log
           if-no-files-found: warn
   cross_arch:
     needs: native
@@ -77,34 +132,88 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p22b-native-md5-x64
+          name: p22c-md5-integration-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p22b-native-md5-ARM64
+          name: p22c-md5-integration-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49509207119
+          run-id: 49323085681
           github-token: ${{ github.token }}
-          name: p22a-md5-cross
-          path: _cross/verdict
+          name: p14c3d1-pgo-x64
+          path: _cross/p1-x64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49509207119
+          run-id: 49323085681
           github-token: ${{ github.token }}
-          name: p22a-md5-x64
-          path: _cross/old-x64
+          name: p14c3d1-pgo-ARM64
+          path: _cross/p1-ARM64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49509207119
+          run-id: 49460163165
           github-token: ${{ github.token }}
-          name: p22a-md5-ARM64
-          path: _cross/old-ARM64
-      - run: python tests/P22NativeMd5.py --cross _cross _cross_report/comparison.json
+          name: p21c1b-registry-cross
+          path: _cross/settings
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49465768667
+          github-token: ${{ github.token }}
+          name: p21c2c-performance-cross
+          path: _cross/_timing
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49479455812
+          github-token: ${{ github.token }}
+          name: p21c3a-exclusion-cross
+          path: _cross/_exclusion
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49453321055
+          github-token: ${{ github.token }}
+          name: p21b-registry-x64
+          path: _cross/old-service-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49453321055
+          github-token: ${{ github.token }}
+          name: p21b-registry-ARM64
+          path: _cross/old-service-ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49459651876
+          github-token: ${{ github.token }}
+          name: p21c1a-registry-x64
+          path: _cross/old-integration-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49459651876
+          github-token: ${{ github.token }}
+          name: p21c1a-registry-ARM64
+          path: _cross/old-integration-ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49510227866
+          github-token: ${{ github.token }}
+          name: p22b-native-md5-cross
+          path: _cross/_md5
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49510227866
+          github-token: ${{ github.token }}
+          name: p22b-native-md5-x64
+          path: _cross/md5-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49510227866
+          github-token: ${{ github.token }}
+          name: p22b-native-md5-ARM64
+          path: _cross/md5-ARM64
+      - run: python tests/P22Md5Integration.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p22b-native-md5-cross
+          name: p22c-md5-integration-cross
           path: _cross_report/
           if-no-files-found: warn
