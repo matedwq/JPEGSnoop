@@ -1,126 +1,13 @@
-name: 1.8.6.9 P2.1c3b2a compact Registry AMD64 PGO retry
+name: 1.8.6.9 P2.1c3b2b retained Compact PGO cross replay
 on:
   push:
-    branches: ['P2.1c3b2a_Compact_PGO_AMD64_Retry']
+    branches: ['P2.1c3b2b_Compact_PGO_Cross_Replay']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025-vs2026
-            arch: x64
-            python_arch: x64
-            msvc: amd64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-          architecture: ${{ matrix.python_arch }}
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.msvc }}
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49323085681
-          github-token: ${{ github.token }}
-          name: p14c3d1-pgo-${{ matrix.arch }}
-          path: _p1
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49460163165
-          github-token: ${{ github.token }}
-          name: p21c1b-registry-cross
-          path: _settings
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49480926725
-          github-token: ${{ github.token }}
-          name: p21c3b1-compact-${{ matrix.arch }}
-          path: _ltcg
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49480926725
-          github-token: ${{ github.token }}
-          name: p21c3b1-compact-cross
-          path: _verdict
-      - run: python -m pip install Pillow==11.3.0
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49479455812
-          github-token: ${{ github.token }}
-          name: p21c3a-exclusion-cross
-          path: _exclusion
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49465768667
-          github-token: ${{ github.token }}
-          name: p21c2c-performance-cross
-          path: _timing
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49453321055
-          github-token: ${{ github.token }}
-          name: p21b-registry-${{ matrix.arch }}
-          path: old-service-${{ matrix.arch }}
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49459651876
-          github-token: ${{ github.token }}
-          name: p21c1a-registry-${{ matrix.arch }}
-          path: old-integration-${{ matrix.arch }}
-      - run: python -W error -m py_compile tests/P21RegistryCompactPGO.py
-      - shell: pwsh
-        run: |
-          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
-          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          python tests/P21RegistryCompactPGO.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --ltcg _ltcg --verdict _verdict --out _pgo_report
-          if ($LASTEXITCODE -ne 0) { throw 'Registry product trial failed' }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: p21c3b2a-pgo-${{ matrix.arch }}
-          path: |
-            _pgo_report/pgo.json
-            _pgo_report/**/pipeline.json
-            _pgo_report/**/pipeline-progress.json
-            _pgo_report/**/*.log
-            _pgo_report/**/link-*.txt
-            _pgo_report/**/optimized.rsp
-            _pgo_report/**/relink-invocation.json
-            _pgo_report/**/objects-before.json
-            _pgo_report/**/objects-after.json
-            _pgo_report/**/commands.json
-            _pgo_report/**/imports.txt
-            _pgo_report/**/gui-evidence.json
-            _pgo_report/**/batch-observation.json
-            _pgo_report/**/*.pgd
-            _pgo_report/**/*.pgd.evidence
-            _pgo_report/**/*.pgc.evidence
-            _pgo_report/*-variants.bin
-            _pgo_report/regression/
-            _pgo_report/train-input/
-            _pgo_report/holdout-input/
-            _pgo_report/product/reference/*.exe
-            _pgo_report/product/optimized/*.exe
-            _pgo_report/harness/reference/*.exe
-            _pgo_report/harness/optimized/*.exe
-            _pgo_report/db-reference/
-            _pgo_report/db-candidate/
-          if-no-files-found: warn
   cross_arch:
-    needs: native
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -134,6 +21,8 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49486143881
+          github-token: ${{ github.token }}
           name: p21c3b2a-pgo-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
@@ -226,11 +115,11 @@ jobs:
           github-token: ${{ github.token }}
           name: p21c1a-registry-ARM64
           path: _cross/old-integration-ARM64
-      - run: python -W error -m py_compile tests/P21RegistryCompactPGORetry.py
-      - run: python tests/P21RegistryCompactPGORetry.py --cross _cross _cross_report/comparison.json
+      - run: python -W error -m py_compile tests/P21RegistryCompactPGOCrossReplay.py
+      - run: python tests/P21RegistryCompactPGOCrossReplay.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c3b2a-pgo-cross
+          name: p21c3b2b-pgo-cross
           path: _cross_report/
           if-no-files-found: warn
