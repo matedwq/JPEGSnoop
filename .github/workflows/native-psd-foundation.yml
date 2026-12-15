@@ -1,0 +1,141 @@
+name: 1.8.6.9 P5.3 native PSD and PSB merged raster
+on:
+  push:
+    branches: ['P5.3_Native_Psd_Foundation']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Verify immutable foundation, inflater extraction and fixture provenance
+        run: |
+          python -W error -m py_compile tests/P53NativePsd.py tests/P53PsdOracle.py
+          python tests/P53NativePsd.py sources
+      - name: Execute native PSD and PSB under non-recovering UBSan
+        run: python tests/P53NativePsd.py run --out _p53_linux --arch x64 --sanitize --jobs 4
+      - name: Build the standalone native PSD CMake archive
+        run: |
+          cmake -S source/native_codecs/psd -B _p53_cmake -DCMAKE_BUILD_TYPE=Release > _p53_linux/cmake-configure.log
+          cmake --build _p53_cmake --parallel 4 > _p53_linux/cmake-build.log
+          git diff --exit-code -- source tests .github/workflows/native-psd-foundation.yml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p53-native-psd-linux
+          path: |
+            _p53_linux/report.json
+            _p53_linux/adapter.json
+            _p53_linux/oracle.json
+            _p53_linux/commands.json
+            _p53_linux/compiler.txt
+            _p53_linux/logs/
+            _p53_linux/fixtures/
+            _p53_linux/bin/
+            _p53_linux/*.a
+            _p53_linux/*.log
+          if-no-files-found: error
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Build and execute the native PSD library and independent pixel oracle
+        shell: pwsh
+        run: |
+          python tests/P53NativePsd.py run --out _p53_native --arch ${{ matrix.arch }} --jobs 4
+          if ($LASTEXITCODE -ne 0) { throw 'Native PSD qualification failed' }
+          git diff --exit-code -- source tests .github/workflows/native-psd-foundation.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Qualification sources changed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p53-native-psd-${{ matrix.arch }}
+          path: |
+            _p53_native/report.json
+            _p53_native/adapter.json
+            _p53_native/oracle.json
+            _p53_native/commands.json
+            _p53_native/compiler.txt
+            _p53_native/logs/
+            _p53_native/fixtures/
+            _p53_native/bin/*.exe
+            _p53_native/*.lib
+          if-no-files-found: error
+  exact-replay:
+    needs: [portable, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p53-native-psd-linux
+          path: _evidence/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: p53-native-psd-x64
+          path: _evidence/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p53-native-psd-ARM64
+          path: _evidence/ARM64
+      - name: Replay exact samples, every pixel, raw logs, PE machines and imports
+        run: |
+          python tests/P53NativePsd.py compare _evidence/linux _evidence/x64 _evidence/ARM64 --out _evidence/parity.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path('_evidence/parity.json').read_text())
+          assert result['status'] == 'PASS_EXACT_PSD_PARITY' and result['native_arm64_present']
+          assert len(result['configurations']) == 3
+          assert any(r['platform'] == 'Linux' and r['sanitizers'] == 'undefined (non-recovering)' for r in result['configurations'])
+          assert {r['architecture'] for r in result['configurations'] if r['platform'] == 'Windows'} == {'x64', 'ARM64'}
+          assert all(not r['avx2_objects'] for r in result['configurations'])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p53-native-psd-exact-replay
+          path: _evidence/parity.json
+          if-no-files-found: error
