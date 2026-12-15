@@ -1,15 +1,80 @@
-name: 1.8.6.9 P2.1c1b registry cross evidence replay
+name: 1.8.6.9 P2.1c2a registry product LTCG qualification
 on:
   push:
-    branches: ['P2.1c1b_Registry_Cross_Evidence']
+    branches: ['P2.1c2a_Registry_Product_Qualification']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49323085681
+          github-token: ${{ github.token }}
+          name: p14c3d1-pgo-${{ matrix.arch }}
+          path: _p1
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49460163165
+          github-token: ${{ github.token }}
+          name: p21c1b-registry-cross
+          path: _settings
+      - run: python -m pip install Pillow==11.3.0
+      - run: python -W error -m py_compile tests/P21RegistryProductQualification.py
+      - shell: pwsh
+        run: |
+          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
+          python tests/P21RegistryProductQualification.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _product
+          if ($LASTEXITCODE -ne 0) { throw 'Registry product trial failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p21c2a-product-${{ matrix.arch }}
+          path: |
+            _product/product-qualification.json
+            _product/product/
+            _product/harness/
+            _product/*-variants.bin
+            _product/regression/
+            _product/**/batch-observation.json
+            _product/**/gui-evidence.json
+            _product/db-reference/
+            _product/db-candidate/
+            _product/**/*.log
+          if-no-files-found: warn
   cross_arch:
+    needs: native
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,45 +86,34 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49459651876
-          github-token: ${{ github.token }}
-          name: p21c1a-registry-x64
+          name: p21c2a-product-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49459651876
-          github-token: ${{ github.token }}
-          name: p21c1a-registry-ARM64
+          name: p21c2a-product-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49448160936
+          run-id: 49323085681
           github-token: ${{ github.token }}
-          name: p21a1-registry-x64
-          path: _cross/legacy-x64
+          name: p14c3d1-pgo-x64
+          path: _cross/p1-x64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49448160936
+          run-id: 49323085681
           github-token: ${{ github.token }}
-          name: p21a1-registry-ARM64
-          path: _cross/legacy-ARM64
+          name: p14c3d1-pgo-ARM64
+          path: _cross/p1-ARM64
       - uses: actions/download-artifact@v4
         with:
-          run-id: 49448160936
+          run-id: 49460163165
           github-token: ${{ github.token }}
-          name: p21a1-registry-cross
-          path: _cross/verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49453321055
-          github-token: ${{ github.token }}
-          name: p21b-registry-cross
-          path: _cross/service
-      - run: python -W error -m py_compile tests/P21RegistryIntegration.py
-      - run: python tests/P21RegistryIntegration.py --cross _cross _cross_report/comparison.json
+          name: p21c1b-registry-cross
+          path: _cross/settings
+      - run: python tests/P21RegistryProductQualification.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c1b-registry-cross
+          name: p21c2a-product-cross
           path: _cross_report/
           if-no-files-found: warn
