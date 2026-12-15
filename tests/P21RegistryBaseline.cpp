@@ -117,8 +117,18 @@ static void cases(HKEY root){
     {CSnoopConfig c;c.RegistryLoad();defaults(c);store_verify(root,c,"defaults");}
     reset(root);
     {num(root,L"General\\BatchWorkers",4);num(root,L"General\\BatchJpegExportLimitMb",731);
-     CSnoopConfig c;c.RegistryLoad();CHECK(c.nBatchWorkers==1 && c.nBatchExportLimitMb==731 && c.nBatchMaxExportValue==731);
+     CSnoopConfig c;c.RegistryLoad();
+     std::cout<<"OBS legacy_missing "<<c.nBatchWorkers<<" "<<c.nBatchExportLimitMb<<" "<<c.nBatchMaxExportValue<<"\n";
+     CHECK(c.nBatchWorkers==1 && c.nBatchExportLimitMb==731 && c.nBatchMaxExportValue==200);
+     absent(root,L"General\\BatchMaxExportValue");
      store_verify(root,c,"legacy_limit");verify_num(root,L"General\\BatchWorkers",4);verify_num(root,L"General\\BatchJpegExportLimitMb",731);}
+    reset(root);
+    {num(root,L"General\\BatchJpegExportLimitMb",731);num(root,L"General\\BatchMaxExportValue",731);
+     CSnoopConfig c;c.RegistryLoad();
+     std::cout<<"OBS legacy_equal "<<c.nBatchWorkers<<" "<<c.nBatchExportLimitMb<<" "<<c.nBatchMaxExportValue<<"\n";
+     CHECK(c.nBatchWorkers==1 && c.nBatchExportLimitMb==731 && c.nBatchMaxExportValue==200);
+     verify_num(root,L"General\\BatchMaxExportValue",731);
+     store_verify(root,c,"legacy_equal");}
     reset(root);
     {num(root,L"General\\BatchJpegExportLimitMb",731);num(root,L"General\\BatchExportLimitMb",0);
      num(root,L"General\\BatchMaxExportValue",333);num(root,L"General\\BatchMaxExportUnit",3);

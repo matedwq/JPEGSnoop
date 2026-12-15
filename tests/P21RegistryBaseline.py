@@ -25,9 +25,10 @@ def preflight():
     print('P2.1a 36 exact RegistryStore fields, frozen source PASS',flush=True)
 def verify_log(s):
     lines=s.splitlines()
-    cases=['defaults','legacy_limit','new_override','invalid_0','invalid_129','invalid_4294967295','unicode_sentinels']
+    cases=['defaults','legacy_limit','legacy_equal','new_override','invalid_0','invalid_129','invalid_4294967295','unicode_sentinels']
     assert [l[5:] for l in lines if l.startswith('CASE ')]==cases
     assert [l for l in lines if l.startswith('PASS ')]==['PASS dirty_skip','PASS cache_force_missing','PASS access_denied','PASS isolated_cleanup','PASS registry_baseline']
+    assert [l for l in lines if l.startswith('OBS ')]==['OBS legacy_missing 1 731 200','OBS legacy_equal 1 731 200']
     rows=schema()
     expected=[(k.replace('\\\\','\\').encode('utf-16-le').hex(),'SZ' if t=='Str' else 'DWORD') for t,k,_ in rows]
     for case in cases:
@@ -40,7 +41,7 @@ def verify_log(s):
             if t=='SZ':data[:-2].decode('utf-16-le')
             actual.append((k,t))
         assert actual==expected
-    return {'cases':len(cases),'fields':len(rows),'stored_values':len(cases)*len(rows),'extra_checks':5}
+    return {'cases':len(cases),'fields':len(rows),'stored_values':len(cases)*len(rows),'extra_checks':5,'legacy_migration_observations':2}
 def native(out,arch):
     assert os.name=='nt' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
     assert os.environ.get('RUNNER_ARCH','').upper()==arch.upper()
