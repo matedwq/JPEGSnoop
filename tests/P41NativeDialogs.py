@@ -32,7 +32,7 @@ SCOPE = ('Four resource dialogs only: About, JPEG export, TIFF export, Video Ran
 LIBRARY = ('source/native_ui/Dialogs.h', 'source/native_ui/Dialogs.cpp',
            'source/native_ui/DialogRuntime.h', 'source/native_ui/DialogRuntime.cpp',
            'source/native_ui/NativeUi.vcxproj')
-TRIAL = LIBRARY + ('tests/P41NativeDialogsHost.cpp', 'tests/P41NativeDialogs.py')
+TRIAL = LIBRARY + ('tests/P41NativeDialogsHost.cpp', 'tests/P41NativeDialogs.py', 'tests/P41UiCapture.h')
 SUPPORT = ('tests/P121UiResourceBaseline.py', 'tests/P122RuntimeBaseline.py',
            'tests/P122CommandBaseline.py', 'tests/P23NativeShell.py')
 LEGACY_CPP = ('AboutDlg', 'ExportDlg', 'ExportTiffDlg', 'VideoRangeDlg')
@@ -65,8 +65,9 @@ NUMERIC_ORACLE = (
 CAPTURE_IDLE_SECONDS = .35
 CAPTURE_INTERVAL_SECONDS = .15
 CAPTURE_SAMPLES = 3
-GDI_FLUSH_MESSAGE = 0x8000 + 0x541
-GDI_COMPLETION = {'all_windows_on_owner_thread': True, 'owner_thread_gdi_flush': 1, 'reader_thread_gdi_flush': True}
+GDI_CAPTURE_MESSAGE = 0x8000 + 0x542
+GDI_COMPLETION = {'all_windows_on_owner_thread': True, 'captured_on_owner_thread': True,
+                  'child_threads_verified': True, 'gdi_flushed_before_read': True, 'capture_reply': 1}
 
 
 def sha(raw):
@@ -81,6 +82,52 @@ def info(path):
 def save(path, value):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(value, indent=2, ensure_ascii=True) + '\n', encoding='utf-8')
+
+
+def decode_capture_record(data, width, height):
+    assert 0 < width <= 4096 and 0 < height <= 4096
+    assert len(data) == 20 + width * height * 3 and data[:8] == b'P41RGB01', 'invalid native capture record'
+    assert struct.unpack_from('<III', data, 8) == (width, height, 7), 'native capture dimensions/completion'
+    return data[20:]
+
+
+def capture_from_owner(g, owner, window, folder, sequence, width, height):
+    assert 0 <= sequence < 1000000
+    ui_thread = g.pidof(owner, None)
+    assert ui_thread and {g.pidof(item, None) for item in [window] + g.collect(g.enumchild, window)} == {ui_thread}
+    file = folder / f'p41-ui-{sequence:06d}.bin'
+    assert not file.exists(), 'capture destination already exists'
+    reply = g.message(owner, GDI_CAPTURE_MESSAGE, window, sequence)
+    assert reply == 1, ('native GUI-thread capture failed', reply)
+    assert file.stat().st_size == 20 + width * height * 3
+    raw = decode_capture_record(file.read_bytes(), width, height)
+    completion = {'all_windows_on_owner_thread': True, 'captured_on_owner_thread': True,
+                  'child_threads_verified': True, 'gdi_flushed_before_read': True, 'capture_reply': reply}
+    record = {'sequence': sequence, 'file': file.name, 'record': info(file)}
+    return raw, completion, record
+
+
+def verify_capture_record(folder, sample, sequence, width, height, raw):
+    filename = f'p41-ui-{sequence:06d}.bin'
+    file = safe_file(folder, filename)
+    assert sample['capture_record'] == {'sequence': sequence, 'file': filename, 'record': info(file)}
+    assert sample['gdi_completion'] == GDI_COMPLETION
+    assert decode_capture_record(file.read_bytes(), width, height) == raw
+
+
+def capture_record_self_test():
+    pixels = bytes((0, 17, 255, 254, 33, 1))
+    record = b'P41RGB01' + struct.pack('<III', 2, 1, 7) + pixels
+    assert decode_capture_record(record, 2, 1) == pixels
+    malformed = (b'BADMAGIC' + record[8:], record[:-1], record + b'\0',
+                 record[:16] + struct.pack('<I', 3) + record[20:])
+    for data in malformed:
+        try:
+            decode_capture_record(data, 2, 1)
+        except AssertionError:
+            continue
+        raise AssertionError('malformed native capture record accepted')
+    return 5
 
 
 def inventory(root):
@@ -314,12 +361,13 @@ def run_case(exe, product, folder, case):
     from PIL import Image
 
     folder.mkdir(parents=True)
-    command = [str(exe), '--resource', str(product), '--dialog', case['dialog'], '--show']
+    command = [str(exe), '--resource', str(product), '--dialog', case['dialog'], '--show', '--capture-dir', str(folder)]
     if case['seeded']:
         command.append('--seeded')
     process = subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                creationflags=subprocess.CREATE_NO_WINDOW)
     observation = {'case': case, 'snapshots': {}, 'actions': []}
+    capture_sequence = 0
     get_next = g.api(g.U, 'GetNextDlgTabItem', W.HWND, W.HWND, W.HWND, W.BOOL)
     get_long = g.api(g.U, 'GetWindowLongPtrW', C.c_ssize_t, W.HWND, C.c_int)
     get_window = g.api(g.U, 'GetWindow', W.HWND, W.HWND, W.UINT)
@@ -406,35 +454,11 @@ def run_case(exe, product, folder, case):
         width, height = right - left, bottom - top
         assert 80 <= width <= 2048 and 60 <= height <= 2048
         def pixels():
+            nonlocal capture_sequence
             assert redraw(window, None, None, 0x185)
-            dc = g.compatible(None)
-            assert dc
-            bitmap = old = None
-            try:
-                bits = C.c_void_p()
-                bi = g.BI(C.sizeof(g.BI), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
-                bitmap = g.dib(dc, C.byref(bi), 0, C.byref(bits), None, 0)
-                assert bitmap and bits.value
-                old = g.select(dc, bitmap)
-                assert old and old != C.c_void_p(-1).value
-                C.memset(bits, 0, width * height * 4)
-                ui_thread = g.pidof(own(owner), None)
-                assert ui_thread and {g.pidof(own(item), None) for item in [window] + g.collect(g.enumchild, window)} == {ui_thread}
-                assert g.printwindow(window, dc, 0)
-                # PrintWindow sends WM_PRINT to the application thread. Flush
-                # that thread's batch before directly reading shared DIB bits;
-                # GdiFlush in this reader cannot complete another thread's GDI.
-                completion = {'all_windows_on_owner_thread': True,
-                              'owner_thread_gdi_flush': g.message(owner, GDI_FLUSH_MESSAGE, ui_thread, 0),
-                              'reader_thread_gdi_flush': bool(g.flush())}
-                assert completion == GDI_COMPLETION, ('GDI completion barrier failed', completion)
-                return Image.frombytes('RGB', (width, height), C.string_at(bits, width * height * 4), 'raw', 'BGRX').tobytes(), completion
-            finally:
-                if old and old != C.c_void_p(-1).value:
-                    g.select(dc, old)
-                if bitmap:
-                    assert g.delete(bitmap)
-                assert g.deletedc(dc)
+            result = capture_from_owner(g, own(owner), own(window), folder, capture_sequence, width, height)
+            capture_sequence += 1
+            return result
         # Fixed read-only readiness protocol, identical for both lanes. The
         # old 80-ms pair once captured a focused edit as parent background.
         # Do not retry based on reference pixels or move focus to fix paint.
@@ -446,13 +470,13 @@ def run_case(exe, product, folder, case):
             if index:
                 time.sleep(CAPTURE_INTERVAL_SECONDS)
             before = current_state()
-            raw, completion = pixels()
+            raw, completion, capture_record = pixels()
             after = current_state()
             filename = name + extension
             (folder / filename).write_bytes(raw)
             frames.append(raw)
             trace['samples'].append({'index': index, 'file': filename, 'raw': info(folder / filename),
-                                     'metadata_before': before, 'metadata_after': after, 'gdi_completion': completion})
+                                     'metadata_before': before, 'metadata_after': after, 'gdi_completion': completion, 'capture_record': capture_record})
         save(folder / (name + '.samples.json'), trace)
         Image.frombytes('RGB', (width, height), raw).save(folder / (name + '.png'))
         metadata['raw'] = info(folder / (name + '.rgb'))
@@ -636,6 +660,7 @@ def verify(out):
                     assert after['focus_id'] == cid
                     edit = next(row for row in after['children'] if row['id'] == cid)
                     assert edit['selection'] == [0, len(edit['text'])]
+            capture_sequence = 0
             for name, metadata in observed['snapshots'].items():
                 x, y, right, bottom = metadata['rect']
                 width, height = right - x, bottom - y
@@ -652,12 +677,15 @@ def verify(out):
                     assert sample['index'] == index and sample['file'] == name + extension
                     assert sample['metadata_before'] == sample['metadata_after'] == state
                     assert sample['gdi_completion'] == GDI_COMPLETION
+                    verify_capture_record(folder, sample, capture_sequence, width, height, raw)
+                    capture_sequence += 1
                     assert sample['raw'] == info(folder / sample['file']) == metadata['raw']
                     assert (folder / sample['file']).read_bytes() == raw
                 with Image.open(folder / (name + '.png')) as image:
                     image.load()
                     assert image.mode == 'RGB' and image.size == (width, height) and image.tobytes() == raw
                 captures += 1
+            assert {p.name for p in folder.glob('p41-ui-*.bin')} == {f'p41-ui-{i:06d}.bin' for i in range(capture_sequence)}
             pair.append(observed)
         assert pair[0] == pair[1], ('exact legacy/native observation differs', case['name'])
         for name in pair[0]['snapshots']:
@@ -749,6 +777,7 @@ def main():
     elif args.self_test:
         import P121UiResourceBaseline as resource
         resource.dialog_self_test()
+        assert capture_record_self_test() == 5
         assert len(CASES) == 46 and len(COHORT) == 4 and len(NUMERIC_ORACLE) == 24
         assert all(row['model'] is not None for row in CASES if row['dialog'] != 'about')
         result = {'scope': 'offline schema and resource parser checks only', 'cases': len(CASES), 'dialogs': len(COHORT)}

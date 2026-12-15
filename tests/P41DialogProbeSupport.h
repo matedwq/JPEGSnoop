@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include "P41UiCapture.h"
 
 namespace p41_probe {
 
@@ -108,7 +109,8 @@ private:
 
 class Owner {
 public:
-    explicit Owner(HINSTANCE instance) : instance_(instance) {
+    Owner(HINSTANCE instance, const std::filesystem::path& capture_directory)
+        : instance_(instance), capture_directory_(capture_directory) {
         WNDCLASSEXW cls{};
         cls.cbSize = sizeof(cls);
         cls.lpfnWndProc = procedure;
@@ -118,7 +120,7 @@ public:
         cls.lpszClassName = class_name;
         require(RegisterClassExW(&cls) != 0, "owner class");
         window_ = CreateWindowExW(WS_EX_APPWINDOW, class_name, L"P41 original resource owner", WS_OVERLAPPEDWINDOW,
-                                 80, 40, 900, 650, nullptr, nullptr, instance, nullptr);
+                                 80, 40, 900, 650, nullptr, nullptr, instance, &capture_directory_);
         if (!window_) {
             UnregisterClassW(class_name, instance);
             throw std::runtime_error("owner window");
@@ -133,17 +135,27 @@ public:
     HWND get() const noexcept { return window_; }
 private:
     static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+        if (message == WM_NCCREATE) {
+            const auto* creation = reinterpret_cast<const CREATESTRUCTW*>(lparam);
+            SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(creation->lpCreateParams));
+        }
+        if (message == jpeg_ui_capture::request_message) {
+            const auto* directory = reinterpret_cast<const std::filesystem::path*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+            return directory ? jpeg_ui_capture::Request(reinterpret_cast<HWND>(wparam), *directory, lparam) : 0;
+        }
         // Same test-only UI-thread completion barrier as the first cohort.
         // It completes queued GDI drawing without changing dialog state.
         if (message == WM_APP + 0x541) {
             if (wparam != GetCurrentThreadId() || lparam != 0) return 0;
             return GdiFlush() ? 1 : 0;
         }
+        if (message == WM_NCDESTROY) SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         return DefWindowProcW(window, message, wparam, lparam);
     }
     static constexpr wchar_t class_name[] = L"P41OriginalResourceOwner";
     HINSTANCE instance_;
     HWND window_ = nullptr;
+    std::filesystem::path capture_directory_;
 };
 
 } // namespace p41_probe

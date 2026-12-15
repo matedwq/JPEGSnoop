@@ -266,7 +266,7 @@ int RunP41MoreDialogs(int argc, wchar_t** argv)
         p41_probe::Apartment apartment;
 #endif
         p41_probe::Resources resources(argv[3]);
-        p41_probe::Owner owner(GetModuleHandleW(nullptr));
+        p41_probe::Owner owner(GetModuleHandleW(nullptr), std::filesystem::path(argv[4]).parent_path());
         const jpeg_ui::DialogContext context{resources.get(), owner.get()};
         CoreObservation core;
         const auto [result, model] = show(argv[2], std::wstring_view(argv[5]) == L"seeded", context, core);

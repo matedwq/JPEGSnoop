@@ -41,7 +41,7 @@ NS = 'http://schemas.microsoft.com/developer/msbuild/2003'
 MORE_LIBRARY = ('source/native_ui/MoreDialogs.h', 'source/native_ui/MoreDialogs.cpp',
                 'source/native_ui/MoreDialogs.vcxproj')
 TRIAL = first.LIBRARY + MORE_LIBRARY + ('tests/P41DialogProbeSupport.h', 'tests/P41MoreDialogsHost.cpp',
-                                      'tests/P41MoreDialogs.py', 'tests/P41NativeDialogs.py')
+                                      'tests/P41MoreDialogs.py', 'tests/P41NativeDialogs.py', 'tests/P41UiCapture.h')
 SUPPORT = first.SUPPORT + ('tests/Generate_Windows_Native_Batch.py', 'tests/WindowsNativeBatchEntry.inl',
                           'tests/WindowsNativeBatchDriver.inl', 'tests/VideoDialogsNative.inl')
 COHORT = {'settings': (103, 'JPEGsnoop Configuration'), 'offset': (133, 'Starting File Offset'),
@@ -356,6 +356,7 @@ class Probe:
         self.g, self.W = g, W
         self.process, self.folder, self.observation = process, folder, observation
         self.owner = None
+        self.capture_sequence = 0
         self.get_next = g.api(g.U, 'GetNextDlgTabItem', W.HWND, W.HWND, W.HWND, W.BOOL)
         self.get_long = g.api(g.U, 'GetWindowLongPtrW', C.c_ssize_t, W.HWND, C.c_int)
         self.get_window = g.api(g.U, 'GetWindow', W.HWND, W.HWND, W.UINT)
@@ -455,31 +456,10 @@ class Probe:
 
         def pixels():
             assert self.redraw(window, None, None, 0x185)
-            dc = g.compatible(None)
-            assert dc
-            bitmap = old = None
-            try:
-                bits = C.c_void_p()
-                bi = g.BI(C.sizeof(g.BI), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
-                bitmap = g.dib(dc, C.byref(bi), 0, C.byref(bits), None, 0)
-                assert bitmap and bits.value
-                old = g.select(dc, bitmap)
-                assert old and old != C.c_void_p(-1).value
-                C.memset(bits, 0, width * height * 4)
-                ui_thread = g.pidof(self.own(self.owner), None)
-                assert ui_thread and {g.pidof(self.own(item), None) for item in [window] + g.collect(g.enumchild, window)} == {ui_thread}
-                assert g.printwindow(window, dc, 0)
-                completion = {'all_windows_on_owner_thread': True,
-                              'owner_thread_gdi_flush': g.message(self.owner, first.GDI_FLUSH_MESSAGE, ui_thread, 0),
-                              'reader_thread_gdi_flush': bool(g.flush())}
-                assert completion == first.GDI_COMPLETION, ('GDI completion barrier failed', completion)
-                return Image.frombytes('RGB', (width, height), C.string_at(bits, width * height * 4), 'raw', 'BGRX').tobytes(), completion
-            finally:
-                if old and old != C.c_void_p(-1).value:
-                    g.select(dc, old)
-                if bitmap:
-                    assert g.delete(bitmap)
-                assert g.deletedc(dc)
+            result = first.capture_from_owner(g, self.own(self.owner), self.own(window), self.folder,
+                                              self.capture_sequence, width, height)
+            self.capture_sequence += 1
+            return result
 
         trace = {'idle_seconds': first.CAPTURE_IDLE_SECONDS, 'interval_seconds': first.CAPTURE_INTERVAL_SECONDS,
                  'metadata_before_idle': metadata.copy(), 'samples': []}
@@ -489,13 +469,13 @@ class Probe:
             if index:
                 time.sleep(first.CAPTURE_INTERVAL_SECONDS)
             before = current_state()
-            raw, completion = pixels()
+            raw, completion, capture_record = pixels()
             after = current_state()
             filename = name + extension
             (self.folder / filename).write_bytes(raw)
             frames.append(raw)
             trace['samples'].append({'index': index, 'file': filename, 'raw': info(self.folder / filename),
-                                     'metadata_before': before, 'metadata_after': after, 'gdi_completion': completion})
+                                     'metadata_before': before, 'metadata_after': after, 'gdi_completion': completion, 'capture_record': capture_record})
         save(self.folder / (name + '.samples.json'), trace)
         Image.frombytes('RGB', (width, height), raw).save(self.folder / (name + '.png'))
         metadata['raw'] = info(self.folder / (name + '.rgb'))
@@ -866,6 +846,7 @@ def verify(out):
             validate_observation(observed, case, report['environment'])
             assert not (folder / 'host.stdout').read_bytes() and not (folder / 'host.stderr').read_bytes()
             assert observed['result'] == json.loads((folder / 'host-result.json').read_text(encoding='utf-8'))
+            capture_sequence = 0
             for name, metadata in observed['snapshots'].items():
                 left, top, right, bottom = metadata['rect']
                 width, height = right - left, bottom - top
@@ -882,12 +863,15 @@ def verify(out):
                     assert sample['index'] == index and sample['file'] == name + extension
                     assert sample['metadata_before'] == sample['metadata_after'] == state
                     assert sample['gdi_completion'] == first.GDI_COMPLETION
+                    first.verify_capture_record(folder, sample, capture_sequence, width, height, raw)
+                    capture_sequence += 1
                     assert sample['raw'] == info(folder / sample['file']) == metadata['raw']
                     assert (folder / sample['file']).read_bytes() == raw
                 with Image.open(folder / (name + '.png')) as image:
                     image.load()
                     assert image.mode == 'RGB' and image.size == (width, height) and image.tobytes() == raw
                 captures += 1
+            assert {p.name for p in folder.glob('p41-ui-*.bin')} == {f'p41-ui-{i:06d}.bin' for i in range(capture_sequence)}
             pair.append(observed)
         assert pair[0] == pair[1], ('exact legacy/native state differs', case['name'])
         for name in snapshot_names(case):
