@@ -312,6 +312,9 @@
     <ClInclude Include="source\NativeRegistry.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="source\NativeShell.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="source\SettingsDlg.h">
       <Filter>Header Files</Filter>
     </ClInclude>

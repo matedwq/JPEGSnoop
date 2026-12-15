@@ -25,11 +25,29 @@
 #include "FormatSelectDlg.h"
 #include "VideoRangeDlg.h"
 #include "ExportSizeRange.h"
+#include "NativeShell.h"
 
+#include <new>
 #include <string>
 #include <vector>
 
 namespace {
+
+// Translate allocation failure at the existing MFC UI boundary.
+CString BrowseBatchDirectory(LPCWSTR title, const CString& initial)
+{
+	try {
+		std::wstring selected;
+		if (jpeg_shell::browse_batch(title,
+			std::wstring_view(initial.GetString(), static_cast<std::size_t>(initial.GetLength())),
+			selected) == jpeg_shell::FolderStatus::selected) {
+			return CString(selected.data(), static_cast<int>(selected.size()));
+		}
+	} catch (const std::bad_alloc&) {
+		AfxThrowMemoryException();
+	}
+	return CString();
+}
 
 // Resolve existing directory junctions (including an existing ancestor of a
 // not-yet-created output directory). A lexical path comparison alone is not
@@ -183,15 +201,10 @@ void CBatchDlg::OnBnClickedRepairExisting()
 
 void CBatchDlg::OnBnClickedBtnDirSrcBrowse()
 {
-	CFolderDialog	myFolderDlg(NULL);
-	LPCITEMIDLIST	myItemIdList;
-	CString			strPath;
 	// Save fields first
 	UpdateData(true);
 	// Now request new path
-	myFolderDlg.SetStartPath(m_strDirSrc);
-	myItemIdList = myFolderDlg.BrowseForFolder(_T("Select input image folder"),0,0,false);
-	strPath = myFolderDlg.GetPathName(myItemIdList);
+	const CString strPath = BrowseBatchDirectory(L"Select input image folder", m_strDirSrc);
 	if (!strPath.IsEmpty()) {
 		m_strDirSrc = strPath;
 		// Also default the output log directory to same as input
@@ -203,15 +216,10 @@ void CBatchDlg::OnBnClickedBtnDirSrcBrowse()
 
 void CBatchDlg::OnBnClickedBtnDirDstBrowse()
 {
-	CFolderDialog	myFolderDlg(NULL);
-	LPCITEMIDLIST	myItemIdList;
-	CString			strPath;
 	// Save fields first
 	UpdateData(true);
 	// Now request new path
-	myFolderDlg.SetStartPath(m_strDirDst);
-	myItemIdList = myFolderDlg.BrowseForFolder(_T("Select output log folder"),0,0,false);
-	strPath = myFolderDlg.GetPathName(myItemIdList);
+	const CString strPath = BrowseBatchDirectory(L"Select output log folder", m_strDirDst);
 	if (!strPath.IsEmpty()) {
 		m_strDirDst = strPath;
 		UpdateData(false);
@@ -220,11 +228,8 @@ void CBatchDlg::OnBnClickedBtnDirDstBrowse()
 
 void CBatchDlg::OnBnClickedBtnDirExtractBrowse()
 {
-	CFolderDialog folder(NULL);
 	UpdateData(TRUE);
-	folder.SetStartPath(m_strDirExtract);
-	LPCITEMIDLIST selected = folder.BrowseForFolder(_T("Select extracted image destination"), 0, 0, false);
-	CString path = folder.GetPathName(selected);
+	const CString path = BrowseBatchDirectory(L"Select extracted image destination", m_strDirExtract);
 	if (!path.IsEmpty()) {
 		m_strDirExtract = path;
 		UpdateData(FALSE);

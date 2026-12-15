@@ -423,6 +423,7 @@
     <ClInclude Include="source\OffsetDlg.h" />
     <ClInclude Include="source\OverlayBufDlg.h" />
     <ClInclude Include="source\NativeRegistry.h" />
+    <ClInclude Include="source\NativeShell.h" />
     <ClInclude Include="source\Resource.h" />
     <ClInclude Include="source\SettingsDlg.h" />
     <ClInclude Include="source\snoop.h" />

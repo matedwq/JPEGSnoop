@@ -999,3 +999,34 @@ Independently downloaded/unpacked all successful artifacts: x64 16894542816 ZIP1
 Test-only x64/ARM64 executables338432/328192B SHA54b528b051a20a2b132c1b284f0e2406bb6c77283867a198c0cfa4c44d3e2227/f794ff5861e82e47f680f85ae190cc50255b53eda5a757d467f8e83d748e77ad. Imports only kernel32.dll, ole32.dll, shell32.dll and user32.dll; no MFC/ATL or dynamic C++ runtime in these standalone executables. These are qualification tools, not replacement JPEGsnoop releases. Product remains the adopted MD5 PGO4528640/5159424B, unchanged.
 
 P2.3b CLOSED PASS. Next planned stage P2.3c integrates the exact tested service into the three Batch selectors and Settings, preserves source-to-log field synchronization and the two dialog presets, and qualifies actual product behavior. Settings accept/navigation, long-path behavior, full visual/DPI/focus parity and later exclusion/LTCG/PGO/timing/final gates remain explicit work. Main and release unchanged. This result-recording commit changes documentation only; tested service, tests, workflow and production blobs remain exactly those of e7617a2d.
+
+
+## P2.3c - native Shell integration in the actual product (implementation)
+
+Starting from P2.3b evidence head `fdf49c4c36a1736bb17557274a4aace03c1d878a`,
+copy the exact qualified service body into `source/NativeShell.h`. Only its
+provenance comment changes. Batch input/log/export folder handlers and the
+Settings database folder handler use it through explicit-length CString
+adapters; allocation failures retain the MFC memory exception contract. Source
+selection still defaults the log folder to the selected source folder. Settings
+keeps its owner, filesystem-only flag and absence of an initial callback.
+
+The original Shell wrappers remain compiled in this slice. Exclusion, fresh
+PGO/size/timing qualification, and final full UI/DPI qualification are separate
+required gates. No Stable or complete P2.3 verdict is implied.
+
+Prospective qualification pins the exact adopted P2.2g product/harness artifacts
+from run `49553552414` and the P2.3b service verdict from `49569212932`. It rebuilds
+the original 20-case Shell oracle against the production header, then builds
+the actual Release product and generated Batch harness on native AMD64/ARM64.
+It checks the 129 exact resources, actual PE imports, C++23/static CRT/LTCG and
+continued Registry/Md5 object exclusion. Behavioral gates include 18 actual
+product folder cases (arbitrary selection/cancel/database save/reopen/restart),
+exact DB001 persistence/report hashes, historical extraction/repair, YCC, full
+signature variants, mixed-format holdout, and actual GUI Batch 128-worker stress.
+Reference/candidate share fixture paths so path differences cannot be hidden.
+Raw visual captures are retained without masks/tolerances; this slice does not
+claim full visual qualification. Frozen prior test scripts and verdicts are
+unchanged. Linux cross replay reopens native artifacts and checks raw evidence.
+
+Status: IMPLEMENTED, native product qualification pending.

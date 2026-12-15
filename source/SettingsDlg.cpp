@@ -24,9 +24,10 @@
 #include "SettingsDlg.h"
 #include ".\settingsdlg.h"
 
-#include "FolderDlg.h"
+#include "NativeShell.h"
 #include "JPEGsnoop.h"
 #include "SnoopConfig.h"
+#include <new>
 
 
 // CSettingsDlg dialog
@@ -76,40 +77,17 @@ void CSettingsDlg::OnBnClickedDbDirBrowse()
 
 CString CSettingsDlg::SelectFolder(const CString& strMessage)
 {
-	CString Result;
-	
-	BROWSEINFO BrowseInfo;
-	memset(&BrowseInfo, 0, sizeof(BrowseInfo));
-	
-	TCHAR szBuffer[MAX_PATH];
-
-	szBuffer[0] = '\0';	// Start as null-terminated
-	
-	BrowseInfo.hwndOwner      = m_hWnd;
-	BrowseInfo.pszDisplayName = szBuffer;
-	BrowseInfo.lpszTitle      = strMessage;
-	BrowseInfo.ulFlags        = BIF_RETURNONLYFSDIRS;
-	
-	// Throw display dialog
-	LPITEMIDLIST pList = SHBrowseForFolder(&BrowseInfo);
-	ASSERT(_tcslen(szBuffer) < sizeof(szBuffer));
-	
-	if (pList != NULL)
-	{
-		// Convert from MIDLISt to real string path
-		SHGetPathFromIDList(pList, szBuffer);
-		Result = szBuffer;
-		
-		// Global pointer to the shell's IMalloc interface.  
-		LPMALLOC pMalloc; 
-		
-		// Get the shell's allocator and free the PIDL returned by
-		// SHBrowseForFolder.
-		if (SUCCEEDED(SHGetMalloc(&pMalloc))) 
-			pMalloc->Free(pList);
+	try {
+		std::wstring selected;
+		if (jpeg_shell::browse_database(m_hWnd,
+			std::wstring_view(strMessage.GetString(), static_cast<std::size_t>(strMessage.GetLength())),
+			selected) == jpeg_shell::FolderStatus::selected) {
+			return CString(selected.data(), static_cast<int>(selected.size()));
+		}
+	} catch (const std::bad_alloc&) {
+		AfxThrowMemoryException();
 	}
-	
-	return Result;
+	return CString();
 }
 
 LPITEMIDLIST CSettingsDlg::ConvertPathToLpItemIdList(const char *pszPath)
