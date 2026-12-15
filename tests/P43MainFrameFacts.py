@@ -60,6 +60,9 @@ def observe(exe, out, arch):
     get_long = g.api(g.U, 'GetWindowLongPtrW', C.c_ssize_t, W.HWND, C.c_int)
     parent = g.api(g.U, 'GetParent', W.HWND, W.HWND)
     get_object = g.api(g.G, 'GetObjectW', C.c_int, W.HANDLE, C.c_int, C.c_void_p)
+    client_to_screen = g.api(g.U, 'ClientToScreen', W.BOOL, W.HWND, C.POINTER(W.POINT))
+    system_color = g.api(g.U, 'GetSysColor', W.DWORD, C.c_int)
+    system_metric = g.api(g.U, 'GetSystemMetrics', C.c_int, C.c_int)
 
     def remote(hwnd, message, wparam, size, initial=b''):
         assert message >= 0x400 and 0 < size <= 16384 and len(initial) <= size
@@ -82,6 +85,9 @@ def observe(exe, out, arch):
                'visible': bool(g.visible(hwnd)), 'enabled': bool(g.enabled(hwnd)),
                'parent_id': g.controlid(parent(hwnd)) if parent(hwnd) else None,
                'dialog_code': g.message(hwnd, 0x87)}
+        origin = W.POINT()
+        assert client_to_screen(hwnd, C.byref(origin))
+        row['client_origin'] = [origin.x, origin.y]
         font = g.message(hwnd, 0x31)
         if font:
             logfont = C.create_string_buffer(92)
@@ -96,7 +102,8 @@ def observe(exe, out, arch):
             count = g.message(hwnd, 0x400 + 24)
             assert 0 < count < 64
             row['toolbar'] = {'button_size': g.message(hwnd, 0x400 + 58), 'padding': g.message(hwnd, 0x400 + 86),
-                              'style': g.message(hwnd, 0x400 + 57), 'rows': g.message(hwnd, 0x400 + 40), 'buttons': []}
+                              'style': g.message(hwnd, 0x400 + 57), 'rows': g.message(hwnd, 0x400 + 40),
+                              'extended_style': g.message(hwnd, 0x400 + 85), 'version': g.message(hwnd, 0x2000 + 8), 'buttons': []}
             for index in range(count):
                 ok, raw = remote(hwnd, 0x400 + 23, index, 32); assert ok
                 image, command, state, style, data, string = struct.unpack('<iiBB6xQQ', raw)
@@ -140,6 +147,8 @@ def observe(exe, out, arch):
         report['states'][name] = state; save(out/'report.json', report)
 
     try:
+        report['system_colors'] = {str(i): system_color(i) for i in range(31)}
+        report['system_metrics'] = {str(i): system_metric(i) for i in (0, 1, 2, 3, 4, 5, 6, 15, 28, 29, 32, 33, 49, 50, 83, 84, 92)}
         report['database_fixture'] = g.seed_database(root, db)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG): created = True
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG + r'\General') as key:
