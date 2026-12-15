@@ -318,6 +318,14 @@ void Common(const fs::path& input, const fs::path& output) {
     std::array<std::uint8_t, 1> ff{0xff};
     const bool last = window.BufSearchX(eof - 2, ff.data(), 1, true, found);
     records.Numbers("searchx_last_byte", {last, found, window.GetBufOk()});
+    Offset uninitialized;
+    const bool written = window.BufSearch(63, 0x01234567, 4, true, uninitialized);
+    Require(written, "search assigns output on success");
+    records.Numbers("search_uninitialized_output", {written, uninitialized});
+    Offset uninitializedX;
+    const bool writtenX = window.BufSearchX(2047, sequence.data(), 5, true, uninitializedX);
+    Require(writtenX, "searchx assigns output on success");
+    records.Numbers("searchx_uninitialized_output", {writtenX, uninitializedX});
     records.Write(output);
     Pass("byte_window_common");
 }

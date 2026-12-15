@@ -167,6 +167,8 @@ def expected_records(data: bytes) -> list[tuple[str, bytes]]:
     nums("searchx_backward_sequence", 1, 2054)
     nums("searchx_legacy_tail_stop", 0, 0x12345678, 1)
     nums("searchx_last_byte", 1, eof - 1, 1)
+    nums("search_uninitialized_output", 1, 64)
+    nums("searchx_uninitialized_output", 1, 2050)
     assert len({key for key, _ in result}) == len(result)
     return result
 
@@ -433,9 +435,9 @@ CString CwindowBuf::BufReadUniStr2(unsigned long position, unsigned count)
 { return NativeAllocation([&] { return ToCString(m_native.BufReadUniStr2(position, count)); }); }
 
 bool CwindowBuf::BufSearch(unsigned long start, unsigned value, unsigned length, bool forward, unsigned long& found)
-{ auto at = static_cast<NativeWindow::Offset>(found); const bool ok = m_native.BufSearch(start, value, length, forward, at); found = at; return ok; }
+{ NativeWindow::Offset at = 0; const bool ok = m_native.BufSearch(start, value, length, forward, at); found = at; return ok; }
 bool CwindowBuf::BufSearchX(unsigned long start, BYTE* value, unsigned length, bool forward, unsigned long& found)
-{ auto at = static_cast<NativeWindow::Offset>(found); const bool ok = m_native.BufSearchX(start, value, length, forward, at); found = at; return ok; }
+{ NativeWindow::Offset at = 0; const bool ok = m_native.BufSearchX(start, value, length, forward, at); if (ok) found = at; return ok; }
 bool CwindowBuf::OverlayAlloc(unsigned index)
 { return NativeAllocation([&] { return m_native.OverlayAlloc(index); }); }
 bool CwindowBuf::OverlayInstall(unsigned index, BYTE* data, unsigned length, unsigned begin,
