@@ -46,7 +46,6 @@ protected:
 private:
 	afx_msg void	OnBnClickedDbDirBrowse();
 	CString			SelectFolder(const CString& strMessage);
-	LPITEMIDLIST	ConvertPathToLpItemIdList(const char *pszPath);
 	afx_msg void	OnBnClickedDbDirDefault();
 	afx_msg void	OnBnClickedCoachReset();
 

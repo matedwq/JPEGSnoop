@@ -38,7 +38,7 @@
 #include "DocLog.h"
 #include "WindowBuf.h"
 #include "afxwin.h"
-#include "Dib.h"
+#include "NativeBitmap.h"
 
 #include <map>
 
@@ -507,15 +507,15 @@ private:
 
 public: // FIXME (workaround)
 	bool				m_bDibTempReady;
-	CDIB				m_pDibTemp;				// Temporary version for display
+	jpeg_bitmap::Dib32				m_pDibTemp;				// Temporary version for display
 	bool				m_bPreviewIsJpeg;		// Is the preview image from decoded JPEG?
 private:
 
 	bool				m_bDibHistRgbReady;
-	CDIB				m_pDibHistRgb;
+	jpeg_bitmap::Dib32				m_pDibHistRgb;
 
 	bool				m_bDibHistYReady;
-	CDIB				m_pDibHistY;
+	jpeg_bitmap::Dib32				m_pDibHistY;
 
 	bool				m_bDetailVlc;
 	unsigned			m_nDetailVlcX;

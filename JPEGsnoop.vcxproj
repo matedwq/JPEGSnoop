@@ -295,15 +295,12 @@
     <ClCompile Include="source\DecodeDicom.cpp" />
     <ClCompile Include="source\DecodeDicomTags.cpp" />
     <ClCompile Include="source\DecodePs.cpp" />
-    <ClCompile Include="source\Dib.cpp" />
     <ClCompile Include="source\DocLog.cpp" />
     <ClCompile Include="source\ExportDlg.cpp" />
     <ClCompile Include="source\ExportTiffDlg.cpp" />
     <ClCompile Include="source\FormatSelectDlg.cpp" />
     <ClCompile Include="source\FileTiff.cpp" />
-    <ClCompile Include="source\FolderDlg.cpp" />
     <ClCompile Include="source\General.cpp" />
-    <ClCompile Include="source\HyperlinkStatic.cpp" />
     <ClCompile Include="source\ImgDecode.cpp" />
     <ClCompile Include="source\JpegCarver.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -384,7 +381,7 @@
     <ClInclude Include="source\DecodeDetailDlg.h" />
     <ClInclude Include="source\DecodeDicom.h" />
     <ClInclude Include="source\DecodePs.h" />
-    <ClInclude Include="source\Dib.h" />
+    <ClInclude Include="source\NativeBitmap.h" />
     <ClInclude Include="source\DocLog.h" />
     <ClInclude Include="source\ExportDlg.h" />
     <ClInclude Include="source\ExportTiffDlg.h" />

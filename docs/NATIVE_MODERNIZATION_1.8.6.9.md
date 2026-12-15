@@ -1115,3 +1115,116 @@ collisions/failure and actual concurrent admission ceilings 1/2/4/128. Portable
 GCC C++23 UBSan execution passed locally; native AMD64/ARM64 qualification is
 now required. Existing application sources and the main product project are
 unchanged by this slice. Legacy forensic core and frontend migration remain.
+
+
+### P2.3c first native run and functional dispatch correction
+
+Run 49573771248 at eaaa526e: AMD64 full functional qualification PASS, product
+4591104 bytes SHA256 2280f59259ad6aa3c9c62f6ad74741f10895be2c79c5b1bd095d85bd3296eacd,
+18 folder cases, all retained DB/recovery/GUI stress gates. ARM64 built both
+images and passed the Shell production contract, but stopped on the adopted
+MD5 reference (folder-C), before candidate GUI execution: timeout opening the
+source folder picker on the seventh case, after six successful cases. The
+failure snapshot contains the live Batch dialog and unchanged fields, with no
+Shell picker or application error dialog. This does not prove a candidate
+regression, nor establish the exact activation/reentrancy cause.
+
+Both artifact ZIPs were independently downloaded, size/hash checked and
+unpacked. AMD64 artifact16896868021:38113222B SHA256
+feecd1c1106178e91a786a5cbe856655b0042969e94c1482ed1bec0c4ce537a3.
+ARM64 artifact16897581309:4320447B SHA256
+c965a2ef3c74ec3d906ac2c8d09427af2dc59095c54e27737415eb1b47dc6dbc.
+
+Microsoft documents BM_CLICK failure for inactive dialogs:
+https://learn.microsoft.com/en-us/windows/win32/controls/bm-click . The old
+helper checked disappearance/enabled state, which do not prove activation.
+This functional handler gate now posts one WM_COMMAND/BN_CLICKED notification
+using the actual owned/enabled control HWND and identifier, as documented at
+https://learn.microsoft.com/en-us/windows/win32/controls/bn-clicked . No action
+is retried, no field/outcome assertion is removed, and no external input is
+injected. All 18 exact outcomes, database persistence, cleanup and ownership
+gates remain. Physical mouse/keyboard routing remains a distinct P4/P7 gate;
+this is not a claim that direct notifications qualify physical input.
+
+Source admission additionally binds both qualification script blobs. Production
+blobs, resources, native service and historical checks remain unchanged. Fresh
+AMD64/ARM64 product qualification required; first failed evidence retained.
+
+
+### P2.3c completed product qualification
+
+Run [49576444592](https://github.com/matedwq/JPEGSnoop/actions/runs/49576444592),
+commit `31d09702f26aced7fb662fcb7a5d9ce42fbb6aaf`: all four jobs PASS
+(source 152655707505, AMD64 152655936368, ARM64 152655936281, cross 152660245721).
+Each architecture passed 20 production-header contract groups, 18 exact product
+folder/Settings outcomes, strict fixed DB001, 7 historical extraction and 33
+repair cases, 48 YCC cases, 33,470 signature variants and GUI Batch stress
+with 128 inputs/256 exports. All 129 resources and complete import tables
+match the accepted reference; Registry/Md5 objects remain excluded.
+
+| Image | AMD64 bytes / SHA-256 | ARM64 bytes / SHA-256 |
+| --- | --- | --- |
+| Product LTCG | 4591104 / 7ada420f4edda5550398a74a44b7e303396f80326e4af34c72d1cb1e654dafd3 | 5402624 / fafe3e35f5382518056523aab8d529bf419008ec9ff9690552fbe11bcb8ee2e8 |
+| Harness LTCG | 4764160 / 4b39fed4bb07a5b67b83d2114fb1b58dd5f31729fb3a9cd86e7517009b831839 | 5551616 / e58cd8c4980c53bdb567fae6e8f96abba3a3187d575cee142161aef544fb4e41 |
+
+Both native artifacts and cross evidence were downloaded, ZIP size/SHA checked
+and unpacked. AMD64 artifact 16898723322: 38112094 bytes, SHA-256
+c9d69ed3184ccc7f8d34803ffda2e54ccfdfddb916f42f8f24ebd505b46fc9fd.
+ARM64 artifact 16897897638: 38165864 bytes, SHA-256
+de5e170fe99c3d0099e154484ab43a5a4f38e2e73bed3781014c9713f94f481b.
+Cross artifact 16897329559: 1441 bytes, SHA-256
+a0487ebc11d21bdbcf5de48316bf3504e19592ea73f57987bc9bfcc4b9f89e26.
+Independent local replay reopens the actual PE files, raw compiler/link evidence,
+logs and reports; comparison.json matches CI byte-for-byte: 3107 bytes, SHA-256
+6aa7eb7baa1222cd94a7bfb988da48af0d58214572ec61e697dc60d64bead6f4.
+
+Decision `NATIVE_SHELL_PRODUCT_INTEGRATION_QUALIFIED`; P2.3c CLOSED PASS.
+This is functional LTCG integration, not PGO adoption or complete P2.3 closure.
+Legacy Shell exclusion, new profile/timing qualification, and full final
+physical-input/visual/DPI gates remain explicit requirements.
+
+## 2026-12-15: explicit pixel identity requirement and P2.4b integration trial
+
+The user's latest instruction requires the replacement interface to remain
+bit-for-bit visually identical to the original while becoming lighter and using
+lossless resource compression. This supersedes the older P4.2 language allowing
+clock/version/animation masks. The acceptance policy now requires identical
+Windows/theme/DPI/window geometry/input/state, settled captures, and equality
+of every pixel in the declared complete UI surface. A changing or unsettled
+surface is unresolved evidence, never a masked PASS. Version display follows
+the separately authorized release version; comparisons must use matching
+version labels before release resource stamping, with the stamped delta audited.
+All other visible text, icons, colors, spacing, control geometry and states remain
+unchanged. Lossy image encoding, tolerance thresholds, and hiding differing
+regions are not permitted. Pixel checks do not substitute for keyboard/mouse,
+accessibility, focus, scrolling, printing, or persistence behavior checks.
+
+P2.4b is now TESTING on P2.4b_Native_Services_Integration. Parent source is
+`dc0715a397e1619c63a12817fae0139127eb25ea`. The exact qualified Native Bitmap
+service is connected to three existing preview/histogram members, six PSD
+parameter declarations/definitions, and three borrowed HDC drawing calls.
+Legacy Dib.cpp, FolderDlg.cpp and HyperlinkStatic.cpp leave both product and
+harness compile inventories. Their source files and attribution remain intact.
+Unused Shell includes and the uncalled Settings ConvertPath helper are removed.
+No resource, decoder algorithm, menu, visible text or persisted setting changes.
+The already qualified P2.3c functional notification helper is carried forward
+byte-for-byte from 31d09702f26aced7fb662fcb7a5d9ce42fbb6aaf.
+
+Prospective qualification pins the P2.3c and P2.4a verdicts and the accepted P2.2g
+product/harness. It checks actual compiled and linked exclusion of all five
+replaced legacy components, complete PE imports (including WINSPOOL.DRV), the
+129 unchanged resource records, and cumulative/immediate size caps. The native
+Bitmap oracle is rebuilt against the production header; all 39 binary records
+must equal the frozen 777590-byte stream. Actual old/new products are compared
+on 25 complete image-pane states, with two stable raw RGB captures per state,
+8 channels, 9 zooms, MCU grid, RGB/Y histograms, full/DC IDCT restoration, and
+raw/PackBits PSD merged images. Six actual JPEG/TIFF output files retain their
+frozen hashes; RGB16 strip values must equal RGB8 values shifted by eight bits.
+The private unused PSD selected-layer path is not claimed as runtime coverage.
+The full existing Shell 18-action, DB001, extraction, signature, YCC and
+128-input/256-export stress qualification remains required.
+
+This functional integration trial does not by itself adopt an executable,
+close the complete P3/P4/P5 roadmap, or establish new timing/PGO acceptance.
+Fresh profiles and matched timing use the combined final P2 source after this
+trial passes. A failed or incomplete check remains visible and blocks closure.

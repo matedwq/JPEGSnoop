@@ -83,7 +83,9 @@ def source_gate():
     return {'pin': PIN, 'production_tree_sha256': digest, 'production_blobs': len(current),
             'changed_production': PRODUCTION, 'unchanged_production': len(old) - 4,
             'qualified_service_commit': SERVICE_PIN, 'qualified_service_run': SERVICE_RUN,
-            'qualified_service_verdict': SERVICE_VERDICT}
+            'qualified_service_verdict': SERVICE_VERDICT,
+            'qualification_blobs': {p: hashlib.sha256(baseline.git('show', 'HEAD:' + p)).hexdigest()
+                                    for p in ('tests/P23ShellIntegration.py', 'tests/P23ShellProductGui.py')}}
 
 
 def reference(root, arch):

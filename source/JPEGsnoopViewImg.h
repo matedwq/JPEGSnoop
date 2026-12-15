@@ -28,7 +28,6 @@
 #pragma once
 
 #include "JPEGsnoopDoc.h"
-#include "Dib.h"
 #include "snoop.h"
 
 // CJPEGsnoopViewImg view

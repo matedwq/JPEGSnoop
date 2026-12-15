@@ -5526,7 +5526,7 @@ void CimgDecode::ViewOnDraw(CDC* pDC,CRect rectClient,CPoint ptScrolledPos,
 		// Image member usage:
 		// m_pDibTemp:
 
-		m_pDibTemp.CopyDIB(pDC,m_rectImgReal.left,m_rectImgReal.top,m_nZoom);
+		m_pDibTemp.CopyDIB(pDC->GetSafeHdc(),m_rectImgReal.left,m_rectImgReal.top,m_nZoom);
 
 		// Now create overlays
 
@@ -5598,7 +5598,7 @@ void CimgDecode::ViewOnDraw(CDC* pDC,CRect rectClient,CPoint ptScrolledPos,
 			pDC->SetBkMode(nBkMode);
 
 			// Draw image
-			m_pDibHistRgb.CopyDIB(pDC,m_rectHistReal.left,m_rectHistReal.top);
+			m_pDibHistRgb.CopyDIB(pDC->GetSafeHdc(),m_rectHistReal.left,m_rectHistReal.top);
 		}
 
 		if (m_bDibHistYReady) {
@@ -5617,7 +5617,7 @@ void CimgDecode::ViewOnDraw(CDC* pDC,CRect rectClient,CPoint ptScrolledPos,
 			pDC->SetBkMode(nBkMode);
 
 			// Draw image
-			m_pDibHistY.CopyDIB(pDC,m_rectHistYReal.left,m_rectHistYReal.top);
+			m_pDibHistY.CopyDIB(pDC->GetSafeHdc(),m_rectHistYReal.left,m_rectHistYReal.top);
 			//m_pDibHistY.CopyDIB(pDC,nBorderLeft,nYPosHistY);
 		}
 	}

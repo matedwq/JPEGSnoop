@@ -38,7 +38,6 @@
 #include "DbManageDlg.h"
 #include "TermsDlg.h"
 #include "NoteDlg.h"
-#include "HyperlinkStatic.h"
 
 #include "afxinet.h"			// For internet
 #include "io.h"					// For _open_osfhandle

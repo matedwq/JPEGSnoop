@@ -31,7 +31,6 @@
 
 #include "JPEGsnoopCore.h"
 
-#include "FolderDlg.h"
 #include "BatchDlg.h"
 
 

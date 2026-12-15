@@ -85,7 +85,7 @@ BYTE CDecodePs::Buf(unsigned long offset,bool bClean=false)
 
 // Determine if the file is a Photoshop PSD
 // If so, parse the headers. Generally want to start at start of file (nPos=0).
-bool CDecodePs::DecodePsd(unsigned long nPos,CDIB* pDibTemp,unsigned &nWidth,unsigned &nHeight)
+bool CDecodePs::DecodePsd(unsigned long nPos,jpeg_bitmap::Dib32* pDibTemp,unsigned &nWidth,unsigned &nHeight)
 {
 	CString			strTmp;
 
@@ -1230,7 +1230,7 @@ void CDecodePs::PhotoshopParseColorModeSection(unsigned long &nPos,unsigned nInd
 // OUTPUT:
 // - nPos		= File position after reading the block
 //
-bool CDecodePs::PhotoshopParseLayerMaskInfo(unsigned long &nPos,unsigned nIndent,CDIB* pDibTemp)
+bool CDecodePs::PhotoshopParseLayerMaskInfo(unsigned long &nPos,unsigned nIndent,jpeg_bitmap::Dib32* pDibTemp)
 {
 	CString		strVal;
 	bool		bDecOk = true;
@@ -1275,7 +1275,7 @@ bool CDecodePs::PhotoshopParseLayerMaskInfo(unsigned long &nPos,unsigned nIndent
 // OUTPUT:
 // - nPos		= File position after reading the block
 //
-bool CDecodePs::PhotoshopParseLayerInfo(unsigned long &nPos,unsigned nIndent,CDIB* pDibTemp)
+bool CDecodePs::PhotoshopParseLayerInfo(unsigned long &nPos,unsigned nIndent,jpeg_bitmap::Dib32* pDibTemp)
 {
 	CString		strVal;
 	bool		bDecOk = true;

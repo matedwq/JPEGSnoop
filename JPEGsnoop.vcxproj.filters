@@ -45,9 +45,6 @@
     <ClCompile Include="source\DecodePs.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="source\Dib.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="source\DocLog.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -60,13 +57,7 @@
     <ClCompile Include="source\FileTiff.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="source\FolderDlg.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="source\General.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="source\HyperlinkStatic.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="source\ImgDecode.cpp">
@@ -195,7 +186,7 @@
     <ClInclude Include="source\DecodePs.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="source\Dib.h">
+    <ClInclude Include="source\NativeBitmap.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="source\DocLog.h">

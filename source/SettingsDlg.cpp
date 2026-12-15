@@ -90,24 +90,6 @@ CString CSettingsDlg::SelectFolder(const CString& strMessage)
 	return CString();
 }
 
-LPITEMIDLIST CSettingsDlg::ConvertPathToLpItemIdList(const char *pszPath)
-{
-    LPITEMIDLIST  pidl = NULL;
-    LPSHELLFOLDER pDesktopFolder;
-    OLECHAR       olePath[MAX_PATH];
-    ULONG*        pchEaten = NULL;
-    ULONG         dwAttributes = 0;
-    HRESULT       hr;
-
-    if (SUCCEEDED(SHGetDesktopFolder(&pDesktopFolder)))
-    {
-        MultiByteToWideChar(CP_ACP, MB_PRECOMPOSED, pszPath, -1, olePath, MAX_PATH);
-        hr = pDesktopFolder->ParseDisplayName(NULL,NULL,olePath,pchEaten, &pidl,&dwAttributes);
-        pDesktopFolder->Release();
-    }
-    return pidl;
-}
-
 void CSettingsDlg::OnBnClickedDbDirDefault()
 {
 	CJPEGsnoopApp*	pApp;

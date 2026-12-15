@@ -1,0 +1,177 @@
+name: 1.8.6.9 P2.4b Native services product integration
+on:
+  push:
+    branches: ['P2.4b_Native_Services_Integration']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source_oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - run: python -W error -m py_compile tests/P24ProductIntegration.py tests/P23ShellProductGui.py tests/P24ProductBitmapGui.py
+      - run: python tests/P24ProductIntegration.py --source-oracle
+  native:
+    needs: source_oracle
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Restore qualified WebP build inputs
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49576444592
+          github-token: ${{ github.token }}
+          name: p23c-shell-product-cross
+          path: _inputs/shell-product-verdict
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49575149503
+          github-token: ${{ github.token }}
+          name: p24a-native-bitmap-cross
+          path: _inputs/bitmap-verdict
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49569212932
+          github-token: ${{ github.token }}
+          name: p23b-native-shell-cross
+          path: _inputs/shell-verdict
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49553552414
+          github-token: ${{ github.token }}
+          name: p22g-md5-final-${{ matrix.arch }}
+          path: _inputs/md5-${{ matrix.arch }}
+      - name: Qualify integrated product and recovery harness
+        shell: pwsh
+        run: |
+          python tests/P24ProductIntegration.py --inputs _inputs --out _pgo_report --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Native services product qualification incomplete' }
+          git diff --exit-code -- JPEGsnoop.vcxproj JPEGsnoop.vcxproj.filters source tests
+          if ($LASTEXITCODE -ne 0) { throw 'Production checkout changed during qualification' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p24b-services-product-${{ matrix.arch }}
+          path: |
+            _pgo_report/integration.json
+            _pgo_report/product/
+            _pgo_report/harness/
+            _pgo_report/shell-contract/*.exe
+            _pgo_report/shell-contract/*.cpp
+            _pgo_report/shell-contract/*.vcxproj
+            _pgo_report/shell-contract/*.json
+            _pgo_report/shell-contract/*.log
+            _pgo_report/shell-contract/*.stderr
+            _pgo_report/bitmap-contract/
+            !_pgo_report/bitmap-contract/**/obj/
+            _pgo_report/bitmap-C/
+            _pgo_report/bitmap-D/
+            _pgo_report/folder-C/
+            _pgo_report/folder-D/
+            _pgo_report/runtime-C/
+            _pgo_report/runtime-D/
+            _pgo_report/db-C/
+            _pgo_report/db-D/
+            _pgo_report/gui-C/
+            _pgo_report/gui-D/
+            _pgo_report/gui-stress-C/
+            _pgo_report/gui-stress-D/
+            _pgo_report/regression/
+            _pgo_report/*-variants.bin
+          if-no-files-found: warn
+  cross_arch:
+    needs: [source_oracle, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49576444592
+          github-token: ${{ github.token }}
+          name: p23c-shell-product-cross
+          path: _cross/shell-product-verdict
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49575149503
+          github-token: ${{ github.token }}
+          name: p24a-native-bitmap-cross
+          path: _cross/bitmap-verdict
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49569212932
+          github-token: ${{ github.token }}
+          name: p23b-native-shell-cross
+          path: _cross/shell-verdict
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49553552414
+          github-token: ${{ github.token }}
+          name: p22g-md5-final-x64
+          path: _cross/md5-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p24b-services-product-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49553552414
+          github-token: ${{ github.token }}
+          name: p22g-md5-final-ARM64
+          path: _cross/md5-ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p24b-services-product-ARM64
+          path: _cross/ARM64
+      - run: python tests/P24ProductIntegration.py --cross _cross _cross_report/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p24b-services-product-cross
+          path: _cross_report/
+          if-no-files-found: warn

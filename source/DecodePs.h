@@ -29,7 +29,7 @@
 #include "snoop.h"
 #include "SnoopConfig.h"
 
-#include "Dib.h"
+#include "NativeBitmap.h"
 
 //
 // Structure used for each IPTC field
@@ -138,7 +138,7 @@ public:
 
 	void			Reset();
 
-	bool			DecodePsd(unsigned long nPos,CDIB* pDibTemp,unsigned &nWidth,unsigned &nHeight);
+	bool			DecodePsd(unsigned long nPos,jpeg_bitmap::Dib32* pDibTemp,unsigned &nWidth,unsigned &nHeight);
 	bool			PhotoshopParseImageResourceBlock(unsigned long &nPos,unsigned nIndent);
 	
 private:
@@ -185,8 +185,8 @@ private:
 	void			PhotoshopParseLayerSelectId(unsigned long &nPos,unsigned nIndent);
 	void			PhotoshopParseJpegQuality(unsigned long &nPos,unsigned nIndent,unsigned long nPosEnd);
 
-	bool			PhotoshopParseLayerMaskInfo(unsigned long &nPos,unsigned nIndent,CDIB* pDibTemp);
-	bool			PhotoshopParseLayerInfo(unsigned long &nPos,unsigned nIndent,CDIB* pDibTemp);
+	bool			PhotoshopParseLayerMaskInfo(unsigned long &nPos,unsigned nIndent,jpeg_bitmap::Dib32* pDibTemp);
+	bool			PhotoshopParseLayerInfo(unsigned long &nPos,unsigned nIndent,jpeg_bitmap::Dib32* pDibTemp);
 	bool			PhotoshopParseLayerRecord(unsigned long &nPos,unsigned nIndent,tsLayerInfo* psLayerInfo);
 	bool			PhotoshopParseLayerMask(unsigned long &nPos,unsigned nIndent);
 	bool			PhotoshopParseLayerBlendingRanges(unsigned long &nPos,unsigned nIndent);
