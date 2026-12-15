@@ -1064,3 +1064,36 @@ this is not a claim that direct notifications qualify physical input.
 Source admission additionally binds both qualification script blobs. Production
 blobs, resources, native service and historical checks remain unchanged. Fresh
 AMD64/ARM64 product qualification required; first failed evidence retained.
+
+
+### P2.3c completed product qualification
+
+Run [49576444592](https://github.com/matedwq/JPEGSnoop/actions/runs/49576444592),
+commit `31d09702f26aced7fb662fcb7a5d9ce42fbb6aaf`: all four jobs PASS
+(source 152655707505, AMD64 152655936368, ARM64 152655936281, cross 152660245721).
+Each architecture passed 20 production-header contract groups, 18 exact product
+folder/Settings outcomes, strict fixed DB001, 7 historical extraction and 33
+repair cases, 48 YCC cases, 33,470 signature variants and GUI Batch stress
+with 128 inputs/256 exports. All 129 resources and complete import tables
+match the accepted reference; Registry/Md5 objects remain excluded.
+
+| Image | AMD64 bytes / SHA-256 | ARM64 bytes / SHA-256 |
+| --- | --- | --- |
+| Product LTCG | 4591104 / 7ada420f4edda5550398a74a44b7e303396f80326e4af34c72d1cb1e654dafd3 | 5402624 / fafe3e35f5382518056523aab8d529bf419008ec9ff9690552fbe11bcb8ee2e8 |
+| Harness LTCG | 4764160 / 4b39fed4bb07a5b67b83d2114fb1b58dd5f31729fb3a9cd86e7517009b831839 | 5551616 / e58cd8c4980c53bdb567fae6e8f96abba3a3187d575cee142161aef544fb4e41 |
+
+Both native artifacts and cross evidence were downloaded, ZIP size/SHA checked
+and unpacked. AMD64 artifact 16898723322: 38112094 bytes, SHA-256
+c9d69ed3184ccc7f8d34803ffda2e54ccfdfddb916f42f8f24ebd505b46fc9fd.
+ARM64 artifact 16897897638: 38165864 bytes, SHA-256
+de5e170fe99c3d0099e154484ab43a5a4f38e2e73bed3781014c9713f94f481b.
+Cross artifact 16897329559: 1441 bytes, SHA-256
+a0487ebc11d21bdbcf5de48316bf3504e19592ea73f57987bc9bfcc4b9f89e26.
+Independent local replay reopens the actual PE files, raw compiler/link evidence,
+logs and reports; comparison.json matches CI byte-for-byte: 3107 bytes, SHA-256
+6aa7eb7baa1222cd94a7bfb988da48af0d58214572ec61e697dc60d64bead6f4.
+
+Decision `NATIVE_SHELL_PRODUCT_INTEGRATION_QUALIFIED`; P2.3c CLOSED PASS.
+This is functional LTCG integration, not PGO adoption or complete P2.3 closure.
+Legacy Shell exclusion, new profile/timing qualification, and full final
+physical-input/visual/DPI gates remain explicit requirements.
