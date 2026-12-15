@@ -1,7 +1,7 @@
-name: 1.8.6.9 P2.1c2a1 registry product exact historical oracle
+name: 1.8.6.9 P2.1c2b fresh native Registry PGO
 on:
   push:
-    branches: ['P2.1c2a1_Registry_Product_Exact_Oracle']
+    branches: ['P2.1c2b_Registry_Fresh_PGO']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
             python_arch: arm64
             msvc: arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,29 +46,57 @@ jobs:
           github-token: ${{ github.token }}
           name: p21c1b-registry-cross
           path: _settings
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49462299990
+          github-token: ${{ github.token }}
+          name: p21c2a1-product-${{ matrix.arch }}
+          path: _ltcg
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49462299990
+          github-token: ${{ github.token }}
+          name: p21c2a1-product-cross
+          path: _verdict
       - run: python -m pip install Pillow==11.3.0
-      - run: python -W error -m py_compile tests/P21RegistryProductQualification.py
+      - run: python -W error -m py_compile tests/P21RegistryPGO.py
       - shell: pwsh
         run: |
           pwsh -NoProfile -NonInteractive -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'WebP restore failed' }
-          python tests/P21RegistryProductQualification.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --out _pgo_report
+          python tests/P21RegistryPGO.py --arch ${{ matrix.arch }} --prior _p1 --settings _settings --ltcg _ltcg --verdict _verdict --out _pgo_report
           if ($LASTEXITCODE -ne 0) { throw 'Registry product trial failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c2a1-product-${{ matrix.arch }}
+          name: p21c2b-pgo-${{ matrix.arch }}
           path: |
-            _pgo_report/product-qualification.json
-            _pgo_report/product/
-            _pgo_report/harness/
+            _pgo_report/pgo.json
+            _pgo_report/**/pipeline.json
+            _pgo_report/**/pipeline-progress.json
+            _pgo_report/**/*.log
+            _pgo_report/**/link-*.txt
+            _pgo_report/**/optimized.rsp
+            _pgo_report/**/relink-invocation.json
+            _pgo_report/**/objects-before.json
+            _pgo_report/**/objects-after.json
+            _pgo_report/**/commands.json
+            _pgo_report/**/imports.txt
+            _pgo_report/**/gui-evidence.json
+            _pgo_report/**/batch-observation.json
+            _pgo_report/**/*.pgd
+            _pgo_report/**/*.pgd.evidence
+            _pgo_report/**/*.pgc.evidence
             _pgo_report/*-variants.bin
             _pgo_report/regression/
-            _pgo_report/**/batch-observation.json
-            _pgo_report/**/gui-evidence.json
+            _pgo_report/train-input/
+            _pgo_report/holdout-input/
+            _pgo_report/product/reference/*.exe
+            _pgo_report/product/optimized/*.exe
+            _pgo_report/harness/reference/*.exe
+            _pgo_report/harness/optimized/*.exe
             _pgo_report/db-reference/
             _pgo_report/db-candidate/
-            _pgo_report/**/*.log
           if-no-files-found: warn
   cross_arch:
     needs: native
@@ -86,11 +114,11 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
-          name: p21c2a1-product-x64
+          name: p21c2b-pgo-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
-          name: p21c2a1-product-ARM64
+          name: p21c2b-pgo-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
         with:
@@ -110,10 +138,28 @@ jobs:
           github-token: ${{ github.token }}
           name: p21c1b-registry-cross
           path: _cross/settings
-      - run: python tests/P21RegistryProductQualification.py --cross _cross _cross_report/comparison.json
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49462299990
+          github-token: ${{ github.token }}
+          name: p21c2a1-product-x64
+          path: _cross/ltcg-x64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49462299990
+          github-token: ${{ github.token }}
+          name: p21c2a1-product-ARM64
+          path: _cross/ltcg-ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49462299990
+          github-token: ${{ github.token }}
+          name: p21c2a1-product-cross
+          path: _cross/verdict
+      - run: python tests/P21RegistryPGO.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c2a1-product-cross
+          name: p21c2b-pgo-cross
           path: _cross_report/
           if-no-files-found: warn
