@@ -1,74 +1,13 @@
-name: 1.8.6.9 P2.1c1a malformed registry value oracle
+name: 1.8.6.9 P2.1c1b registry cross evidence replay
 on:
   push:
-    branches: ['P2.1c1a_Registry_Malformed_Value_Oracle']
+    branches: ['P2.1c1b_Registry_Cross_Evidence']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025-vs2026
-            arch: x64
-            python_arch: x64
-            msvc: amd64
-          - os: windows-11-arm
-            arch: ARM64
-            python_arch: arm64
-            msvc: arm64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-          architecture: ${{ matrix.python_arch }}
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.msvc }}
-      - run: python -m pip install Pillow==11.3.0
-      - run: python -W error -m py_compile tests/P21RegistryIntegration.py
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49448160936
-          github-token: ${{ github.token }}
-          name: p21a1-registry-${{ matrix.arch }}
-          path: _legacy
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49448160936
-          github-token: ${{ github.token }}
-          name: p21a1-registry-cross
-          path: _verdict
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49453321055
-          github-token: ${{ github.token }}
-          name: p21b-registry-cross
-          path: _service
-      - run: python tests/P21RegistryIntegration.py --reference _legacy --verdict _verdict --service _service --arch ${{ matrix.arch }} --out _registry
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: p21c1a-registry-${{ matrix.arch }}
-          path: |
-            _registry/registry.log
-            _registry/stderr.log
-            _registry/build.log
-            _registry/report.json
-            _registry/RegistryBaseline.vcxproj
-          if-no-files-found: warn
   cross_arch:
-    needs: native
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -82,10 +21,14 @@ jobs:
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49459651876
+          github-token: ${{ github.token }}
           name: p21c1a-registry-x64
           path: _cross/x64
       - uses: actions/download-artifact@v4
         with:
+          run-id: 49459651876
+          github-token: ${{ github.token }}
           name: p21c1a-registry-ARM64
           path: _cross/ARM64
       - uses: actions/download-artifact@v4
@@ -112,10 +55,11 @@ jobs:
           github-token: ${{ github.token }}
           name: p21b-registry-cross
           path: _cross/service
+      - run: python -W error -m py_compile tests/P21RegistryIntegration.py
       - run: python tests/P21RegistryIntegration.py --cross _cross _cross_report/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p21c1a-registry-cross
+          name: p21c1b-registry-cross
           path: _cross_report/
           if-no-files-found: warn

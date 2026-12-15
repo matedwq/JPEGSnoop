@@ -105,11 +105,50 @@ def compare_cases(old,new):
                 assert case in ('legacy_limit','legacy_equal') and x==maxkey+' DWORD c8000000' and y==maxkey+' DWORD db020000',(case,x,y)
                 changes.append(case)
     assert changes==['legacy_limit','legacy_equal'],changes
+# Retain native reports unchanged. Their old gate hashed checkout bytes,
+# which may have CRLF on Windows and LF on Linux. Prove those exact native
+# bytes from the pinned Git blobs, rather than dropping source verification.
+NATIVE_RUN=49459651876
+NATIVE_COMMIT='f94321c6db5d2e77541e0daf26a62433d3c4cbb1'
+NATIVE_SHA={
+    'source/NativeRegistry.h':'149057ceebbd3a5ef9ce57f19bdaa494a368fa1b53331b65a5b1737bea79ecf5',
+    'source/SnoopConfig.cpp':'ed0ce10d01fa14ba3877324eabcd5d24998636f798dd44a0b156536af16cbd49',
+}
+NATIVE_LOG={'bytes':32173,'sha256':'e07382997e81a116bde41b115456317eb1d6530bfaf4b6523eeb1465765f0933'}
+NATIVE_HARNESS={
+    'x64':{'bytes':6520320,'sha256':'baab940ca1b51ca652dc99f72273e3fe65d01ecd83a11b5e298cadc1eda6d0a7'},
+    'ARM64':{'bytes':9302528,'sha256':'da73f5ef6e31a10a3c33d1b25006dce0bff9cb7e793c8cc51330348586454e2b'},
+}
+def source_evidence():
+    local=gate()
+    subprocess.run(['git','diff','--exit-code',NATIVE_COMMIT,'HEAD','--',*PRODUCTION_PATHS],cwd=ROOT,check=True)
+    def lf(b):
+        n=b.replace(b'\r\n',b'\n')
+        assert b'\r' not in n
+        return n
+    def sha(b):return hashlib.sha256(b).hexdigest()
+    proof={}
+    for p in local['changed']:
+        raw=subprocess.check_output(['git','show',NATIVE_COMMIT+':'+p],cwd=ROOT)
+        current=(ROOT/p).read_bytes()
+        canonical=lf(raw)
+        assert lf(current)==canonical,(p,'non-EOL difference')
+        assert sha(current)==local['sha256'][p]
+        crlf=canonical.replace(b'\n',b'\r\n')
+        assert sha(crlf)==NATIVE_SHA[p],(p,'native hash not reproduced',sha(crlf),NATIVE_SHA[p])
+        proof[p]={'git_blob_sha256':sha(raw),'canonical_lf_sha256':sha(canonical),
+                  'windows_crlf_sha256':sha(crlf),'checkout_sha256':sha(current)}
+    assert any(v['checkout_sha256']!=v['windows_crlf_sha256'] for v in proof.values()),'Expected Linux/Windows EOL distinction absent'
+    native={'baseline':PIN,'changed':local['changed'],'sha256':NATIVE_SHA}
+    return local,native,proof
 def cross(root,out):
-    source=gate();results={}
+    source,native_source,proof=source_evidence();results={}
     for arch in ('x64','ARM64'):
         f=root/arch;q=pgo.load(f/'report.json')
-        assert q['status']=='PASS' and q['arch']==arch and q['source']==source
+        assert q['status']=='PASS' and q['arch']==arch and q['source']==native_source
+        assert q['harness']==NATIVE_HARNESS[arch]
+        assert q['log']==NATIVE_LOG
+        assert not (f/'stderr.log').read_bytes()
         assert q['log']==pgo.fileinfo(f/'registry.log')
         log=(f/'registry.log').read_text(encoding='ascii')
         assert q['schema']==verify_log(log)
@@ -123,10 +162,11 @@ def cross(root,out):
         return [l for l in (root/arch/'registry.log').read_text(encoding='ascii').splitlines()
                 if not l.startswith('OBS short_string ')]
     assert comparable('x64')==comparable('ARM64')
+    assert (root/'x64/registry.log').read_bytes()==(root/'ARM64/registry.log').read_bytes()
     out.parent.mkdir(parents=True,exist_ok=True)
-    result={'status':'PASS','decision':'REGISTRY_SETTINGS_FUNCTIONAL_PASS','source':source,'architectures':results,'errors':[]}
+    result={'status':'PASS','decision':'REGISTRY_SETTINGS_FUNCTIONAL_PASS','source':source,'native_source':native_source,'native_run':NATIVE_RUN,'native_commit':NATIVE_COMMIT,'source_evidence':proof,'architectures':results,'errors':[]}
     save(out,result)
-    print('P2.1c1a registry cross '+json.dumps(result),flush=True)
+    print('P2.1c1b registry cross '+json.dumps(result),flush=True)
 if __name__=='__main__':
     if sys.argv[1:]==['--preflight']:preflight()
     elif len(sys.argv)==4 and sys.argv[1]=='--cross':cross(Path(sys.argv[2]),Path(sys.argv[3]))
