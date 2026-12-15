@@ -52,6 +52,11 @@ def source_oracle():
             'expected_hex':expected[max(0,offset-16):offset+32].hex(),
             'actual_sha256':sha(actual),'expected_sha256':sha(expected)})
     assert bytes(x for x in before if x>=128)==bytes(x for x in actual if x>=128)
+    assert len(before_raw)==263949 and len(actual_raw)==264206
+    assert git('rev-parse',PIN+':source/JfifDecode.cpp').strip()==b'bc30a113a1e4c8f6707ce0bfd900c55ad386faec'
+    assert git('rev-parse','HEAD:source/JfifDecode.cpp').strip()==b'cb0687ac3895e984de7ae8e8120101c0be110556'
+    assert actual_raw==before_raw.replace(b'#include "Md5.h"',include.replace(b'\n',b'\r\n')).replace(b'MD5_CTX',b'jpeg_md5::Context').replace(b'MD5Init(&sMd5, 0);',b'jpeg_md5::init(sMd5);').replace(b'MD5Update(&sMd5, pHashIn, nLenHashIn);',b'jpeg_md5::update(sMd5, pHashIn, nLenHashIn);').replace(b'MD5Final(&sMd5);',b'jpeg_md5::finish(sMd5);')
+    assert sha(actual)=='9979d7fd06a7b7de3bfdcf4a2344062a45ed4d52cbc3ca1677795e06640704d0'
     print('MD5 source byte oracle '+json.dumps({'original_raw_bytes':len(before_raw),'candidate_raw_bytes':len(actual_raw),
         'original_crlf':before_raw.count(b'\r\n'),'candidate_crlf':actual_raw.count(b'\r\n'),
         'original_sha256':sha(before_raw),'candidate_sha256':sha(actual_raw),'canonical_sha256':sha(actual),
