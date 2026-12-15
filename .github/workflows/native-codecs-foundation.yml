@@ -1,0 +1,169 @@
+name: 1.8.6.9 P5.1 independent native codec foundation
+on:
+  push:
+    branches: ['P5.1_Native_Codecs_Foundation']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  # The provenance gate checks exact original bytes, including line endings.
+  # Scope this Git setting to these processes; do not normalize source files.
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Verify exact imported source and Python syntax
+        run: |
+          python -W error -m py_compile tests/P51NativeCodecs.py tests/P51FoundationEvidence.py
+          python tests/P51NativeCodecs.py --provenance-only
+      - name: Execute scalar archive under non-recovering UBSan
+        run: |
+          python tests/P51NativeCodecs.py --arch x64 --scalar --sanitize --jobs 4 --out _p51_linux/scalar
+          python tests/P51FoundationEvidence.py _p51_linux/scalar
+      - name: Exercise real automatic AVX2 and exact scalar parity
+        run: |
+          python tests/P51NativeCodecs.py --arch x64 --jobs 4 --out _p51_linux/automatic
+          python tests/P51FoundationEvidence.py _p51_linux/automatic --require-avx2
+          python tests/P51FoundationEvidence.py _p51_linux/scalar _p51_linux/automatic --compare _p51_linux/local-parity.json
+      - name: Build the independent CMake archive recipe
+        run: |
+          cmake -S source/native_codecs -B _p51_cmake -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_TESTS=OFF -DJPEGSNOOP_CODEC_AVX2=OFF > _p51_linux/cmake-configure.log
+          cmake --build _p51_cmake --parallel 4 > _p51_linux/cmake-build.log
+          git diff --exit-code -- source tests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p51-native-codecs-linux
+          path: |
+            _p51_linux/**/report.json
+            _p51_linux/**/adapter.json
+            _p51_linux/**/evidence.json
+            _p51_linux/**/compiler.txt
+            _p51_linux/**/logs/
+            _p51_linux/**/bin/P51NativeCodecsTest
+            _p51_linux/**/bin/P51NativeCodecsCli
+            _p51_linux/**/libJpegsnoopNativeCodecs.a
+            _p51_linux/*.json
+            _p51_linux/*.log
+          if-no-files-found: error
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            mode: automatic
+            scalar_arg: ''
+            evidence_arg: '--require-avx2'
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            mode: scalar
+            scalar_arg: '--scalar'
+            evidence_arg: ''
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+            mode: scalar
+            scalar_arg: '--scalar'
+            evidence_arg: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Build and execute the native static codec library
+        shell: pwsh
+        run: |
+          python tests/P51NativeCodecs.py --arch ${{ matrix.arch }} ${{ matrix.scalar_arg }} --jobs 4 --out _p51_native
+          if ($LASTEXITCODE -ne 0) { throw 'Native codec foundation incomplete' }
+          python tests/P51FoundationEvidence.py _p51_native ${{ matrix.evidence_arg }}
+          if ($LASTEXITCODE -ne 0) { throw 'Native PE, runtime or raster evidence failed' }
+          git diff --exit-code -- source tests
+          if ($LASTEXITCODE -ne 0) { throw 'Source changed during codec qualification' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p51-native-codecs-${{ matrix.arch }}-${{ matrix.mode }}
+          path: |
+            _p51_native/report.json
+            _p51_native/adapter.json
+            _p51_native/evidence.json
+            _p51_native/compiler.txt
+            _p51_native/logs/
+            _p51_native/bin/*.exe
+            _p51_native/*.lib
+          if-no-files-found: error
+  exact-replay:
+    needs: [portable, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p51-native-codecs-linux
+          path: _evidence/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: p51-native-codecs-x64-automatic
+          path: _evidence/x64-automatic
+      - uses: actions/download-artifact@v4
+        with:
+          name: p51-native-codecs-x64-scalar
+          path: _evidence/x64-scalar
+      - uses: actions/download-artifact@v4
+        with:
+          name: p51-native-codecs-ARM64-scalar
+          path: _evidence/ARM64-scalar
+      - name: Independently replay raw reports and exact architecture parity
+        run: |
+          python tests/P51FoundationEvidence.py _evidence/linux/scalar _evidence/linux/automatic _evidence/x64-automatic _evidence/x64-scalar _evidence/ARM64-scalar --compare _evidence/parity.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path('_evidence/parity.json').read_text())
+          assert d['status']=='PASS_EXACT_FOUNDATION_PARITY' and d['native_arm64_present']
+          assert len(d['configurations'])==5
+          assert any(c['platform']=='Linux' and c['sanitizers']=='undefined (non-recovering)' for c in d['configurations'])
+          assert any(c['platform']=='Windows' and c['architecture']=='x64' and c['avx2_executed'] for c in d['configurations'])
+          assert any(c['platform']=='Windows' and c['architecture']=='ARM64' and not c['avx2_executed'] for c in d['configurations'])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p51-native-codecs-exact-replay
+          path: |
+            _evidence/parity.json
+            _evidence/**/evidence.json
+          if-no-files-found: error

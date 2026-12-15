@@ -1,0 +1,1002 @@
+{
+  "schema": 1,
+  "upstream_repository": "https://github.com/matedwq/Classic-Photo-Viewer-UI",
+  "upstream_commit": "a7a1686ba4ae2ded83943b6e7d5843cebe4f386cd328723a7e88f4b6e6199437",
+  "upstream_git_object_format": "sha256",
+  "license": "MIT; libwebp-derived probability tables and blend arithmetic BSD-3-Clause (notices copied verbatim)",
+  "original_author": "matedwq",
+  "selection": "Stable BMP, GIF, PNG/APNG/DEFLATE, JPEG, TIFF and WebP decoder/canvas dependency closure; no viewer UI, artwork, external runtime codec or OS codec API. asset_pack.hpp is only a shared byte-span/vector alias and 64MiB limit dependency; asset_pack.cpp is excluded.",
+  "production_cpp": [
+    "source/native_codecs/upstream/apng.cpp",
+    "source/native_codecs/upstream/apng_canvas.cpp",
+    "source/native_codecs/upstream/bmp.cpp",
+    "source/native_codecs/upstream/deflate.cpp",
+    "source/native_codecs/upstream/gif.cpp",
+    "source/native_codecs/upstream/gif_playback.cpp",
+    "source/native_codecs/upstream/jpeg.cpp",
+    "source/native_codecs/upstream/jpeg_color.cpp",
+    "source/native_codecs/upstream/jpeg_color_avx2.cpp",
+    "source/native_codecs/upstream/jpeg_idct.cpp",
+    "source/native_codecs/upstream/jpeg_idct_avx2.cpp",
+    "source/native_codecs/upstream/png.cpp",
+    "source/native_codecs/upstream/tiff.cpp",
+    "source/native_codecs/upstream/tiff_fax.cpp",
+    "source/native_codecs/upstream/tiff_lzw.cpp",
+    "source/native_codecs/upstream/tiff_packbits.cpp",
+    "source/native_codecs/upstream/tiff_predictor.cpp",
+    "source/native_codecs/upstream/webp_alpha.cpp",
+    "source/native_codecs/upstream/webp_animation.cpp",
+    "source/native_codecs/upstream/webp_canvas.cpp",
+    "source/native_codecs/upstream/webp_container.cpp",
+    "source/native_codecs/upstream/webp_lossless.cpp",
+    "source/native_codecs/upstream/webp_vp8.cpp",
+    "source/native_codecs/upstream/webp_vp8_color.cpp",
+    "source/native_codecs/upstream/webp_vp8_filter.cpp",
+    "source/native_codecs/upstream/webp_vp8_reconstruct.cpp",
+    "source/native_codecs/upstream/webp_vp8_residual.cpp"
+  ],
+  "upstream_tests": [
+    "tests/P51Upstream/apng_canvas_tests.cpp",
+    "tests/P51Upstream/apng_tests.cpp",
+    "tests/P51Upstream/bmp_tests.cpp",
+    "tests/P51Upstream/deflate_tests.cpp",
+    "tests/P51Upstream/gif_final_tests.cpp",
+    "tests/P51Upstream/gif_playback_tests.cpp",
+    "tests/P51Upstream/gif_tests.cpp",
+    "tests/P51Upstream/jpeg_cmyk_oracle.cpp",
+    "tests/P51Upstream/jpeg_cmyk_tests.cpp",
+    "tests/P51Upstream/jpeg_color_tests.cpp",
+    "tests/P51Upstream/jpeg_extended_tests.cpp",
+    "tests/P51Upstream/jpeg_final_tests.cpp",
+    "tests/P51Upstream/jpeg_idct_tests.cpp",
+    "tests/P51Upstream/jpeg_multiscan_tests.cpp",
+    "tests/P51Upstream/jpeg_progressive_tests.cpp",
+    "tests/P51Upstream/jpeg_tests.cpp",
+    "tests/P51Upstream/png_color_tests.cpp",
+    "tests/P51Upstream/png_tests.cpp",
+    "tests/P51Upstream/tiff_big_tests.cpp",
+    "tests/P51Upstream/tiff_fax_tests.cpp",
+    "tests/P51Upstream/tiff_lzw_tests.cpp",
+    "tests/P51Upstream/tiff_packbits_tests.cpp",
+    "tests/P51Upstream/tiff_predictor_tests.cpp",
+    "tests/P51Upstream/tiff_tests.cpp",
+    "tests/P51Upstream/webp_alpha_tests.cpp",
+    "tests/P51Upstream/webp_animation_tests.cpp",
+    "tests/P51Upstream/webp_canvas_tests.cpp",
+    "tests/P51Upstream/webp_container_tests.cpp",
+    "tests/P51Upstream/webp_lossless_tests.cpp",
+    "tests/P51Upstream/webp_vp8_color_tests.cpp",
+    "tests/P51Upstream/webp_vp8_filter_tests.cpp",
+    "tests/P51Upstream/webp_vp8_reconstruct_tests.cpp",
+    "tests/P51Upstream/webp_vp8_residual_tests.cpp",
+    "tests/P51Upstream/webp_vp8_tests.cpp"
+  ],
+  "files": [
+    {
+      "upstream_path": "src/apng.cpp",
+      "destination": "source/native_codecs/upstream/apng.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "d908fab7c84235a39f3268a10317c61f908574f0481d22ffa193ed6b065507ef",
+      "upstream_bytes": 7608,
+      "upstream_sha256": "d3e75bee5ea09a299df5032f61f44a59c5f955362a90028c2fdafefc9c84c397",
+      "local_sha256": "d3e75bee5ea09a299df5032f61f44a59c5f955362a90028c2fdafefc9c84c397",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/apng.hpp",
+      "destination": "source/native_codecs/upstream/apng.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "b4bf302239ce95615999a5a3e7a618666c5b91f2bf57e11a5150e7071a2c8048",
+      "upstream_bytes": 1032,
+      "upstream_sha256": "15622f762bed9c0dad67669317d8181306071beacf7b2e504e1fdae1f3cc6ccc",
+      "local_sha256": "15622f762bed9c0dad67669317d8181306071beacf7b2e504e1fdae1f3cc6ccc",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/apng_canvas.cpp",
+      "destination": "source/native_codecs/upstream/apng_canvas.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "1cff74c28f772256849b442a427a911c0079ce5a696bc4801a2a3d1241cade0d",
+      "upstream_bytes": 2551,
+      "upstream_sha256": "cd7ce6ebed5b135382d9b5dd5815aac768d5c11d822c2b4df6789f4f831f83e9",
+      "local_sha256": "cd7ce6ebed5b135382d9b5dd5815aac768d5c11d822c2b4df6789f4f831f83e9",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/apng_canvas.hpp",
+      "destination": "source/native_codecs/upstream/apng_canvas.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "5e5e6ccdd95cab900499c6953b66ef7ba895672498eae5d823ef38359836a95b",
+      "upstream_bytes": 588,
+      "upstream_sha256": "9c353ac9309694aaae0e1a6e5c83ed4a4aca6304190a442b1ba670c532314f54",
+      "local_sha256": "9c353ac9309694aaae0e1a6e5c83ed4a4aca6304190a442b1ba670c532314f54",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/asset_pack.hpp",
+      "destination": "source/native_codecs/upstream/asset_pack.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "88c01f7602ed50225e414b4c67674c88c67fcbf47c35c545f822d0cfbe61aab0",
+      "upstream_bytes": 708,
+      "upstream_sha256": "3a8f72cb2f3104f44817536c2f2ea3f3f2e643cb96699069867c96a81ddc36ed",
+      "local_sha256": "3a8f72cb2f3104f44817536c2f2ea3f3f2e643cb96699069867c96a81ddc36ed",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/bmp.cpp",
+      "destination": "source/native_codecs/upstream/bmp.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "f6d5497a82ccadb285fcc718a80fb9a79f8f86b8fb9535caf615215b442bbee7",
+      "upstream_bytes": 1641,
+      "upstream_sha256": "63896a85a17676f2244bb78bccb0b5edb951b23fc75a7f7f0769dfc534012934",
+      "local_sha256": "63896a85a17676f2244bb78bccb0b5edb951b23fc75a7f7f0769dfc534012934",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/bmp.hpp",
+      "destination": "source/native_codecs/upstream/bmp.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "df0e52059a1444b2ebe5e3486667d6223ea21bbefaea765d4c345abcdb7394c3",
+      "upstream_bytes": 346,
+      "upstream_sha256": "2f1cab5df9cb17553528e2f244014698c24f7a749c0ee089cc4ca291110a13eb",
+      "local_sha256": "2f1cab5df9cb17553528e2f244014698c24f7a749c0ee089cc4ca291110a13eb",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/build_architecture.hpp",
+      "destination": "source/native_codecs/upstream/build_architecture.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "8df27d87b9d272807d6f019e8b82749deb494e44819d004fb2ad8ef3dca9fcb1",
+      "upstream_bytes": 397,
+      "upstream_sha256": "d997e5c1876eca4af0a36c30f4927abc4ba4746b8bab3e21b3dfe3cad3962b8b",
+      "local_sha256": "f16369d93ed793cacd777482d6cda3a3f36177dd15b73dc6be4ea81c4a5a2826",
+      "patch": "source/native_codecs/patches/arm64-portability.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/build_architecture.hpp"
+    },
+    {
+      "upstream_path": "src/deflate.cpp",
+      "destination": "source/native_codecs/upstream/deflate.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "4d9b3a8deaea782099ac12036b4d2991220ad5ac6094f69a2bf282146c6054c8",
+      "upstream_bytes": 11899,
+      "upstream_sha256": "576aa05751e8bdfa678018a46f82e6e04442dec04c71c505334d1139b9907760",
+      "local_sha256": "576aa05751e8bdfa678018a46f82e6e04442dec04c71c505334d1139b9907760",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/deflate.hpp",
+      "destination": "source/native_codecs/upstream/deflate.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "0aad44bd85ccfd753a87fa54825e49b157a4eecfa7b0f6651c6ed1d823e1f72c",
+      "upstream_bytes": 447,
+      "upstream_sha256": "d1fb08519240b39be1b12acc3d0aa24305a2ad93983ef30b5b6a0582d1fe6d29",
+      "local_sha256": "d1fb08519240b39be1b12acc3d0aa24305a2ad93983ef30b5b6a0582d1fe6d29",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/gif.cpp",
+      "destination": "source/native_codecs/upstream/gif.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "85d00a4bbdc4b303c2211ff497e8c353d72c78b3bdf5239d617338055ed0c962",
+      "upstream_bytes": 6506,
+      "upstream_sha256": "0434165fd78441647fc5fb70235d257a4a2275ce4106a8de12201e104d237625",
+      "local_sha256": "0434165fd78441647fc5fb70235d257a4a2275ce4106a8de12201e104d237625",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/gif.hpp",
+      "destination": "source/native_codecs/upstream/gif.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "8e9ee2de6400c46853917beba848a8564d5c810ce93aa23717b5c9ca00e22444",
+      "upstream_bytes": 930,
+      "upstream_sha256": "742f6143ef10847df3cf029d53be4bbdd9877816a73e920399a14d245e1f461d",
+      "local_sha256": "742f6143ef10847df3cf029d53be4bbdd9877816a73e920399a14d245e1f461d",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/gif_playback.cpp",
+      "destination": "source/native_codecs/upstream/gif_playback.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "984f34ea22f310a3b719965ca10f0d4c71515cb7952770be62394951b5a5a6e6",
+      "upstream_bytes": 4059,
+      "upstream_sha256": "264d5b507e80c5986c77c46c78eefa6bf0a1e23aed7be0eed8828dd91c0fe287",
+      "local_sha256": "264d5b507e80c5986c77c46c78eefa6bf0a1e23aed7be0eed8828dd91c0fe287",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/gif_playback.hpp",
+      "destination": "source/native_codecs/upstream/gif_playback.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "3ed1d7b56189ab259667202ccfed60553aca07ab2878f24245e52a4e6301f0b1",
+      "upstream_bytes": 1026,
+      "upstream_sha256": "d3683617ab715bf24218e2dd2a6242627ec6e52e1049bded6c1aa002e2734dce",
+      "local_sha256": "d3683617ab715bf24218e2dd2a6242627ec6e52e1049bded6c1aa002e2734dce",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/jpeg.cpp",
+      "destination": "source/native_codecs/upstream/jpeg.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "a3aaf321b53a6ab16bab8e02b38d524f23a99117f349da4be82b9d92e481375f",
+      "upstream_bytes": 26145,
+      "upstream_sha256": "51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394",
+      "local_sha256": "51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/jpeg.hpp",
+      "destination": "source/native_codecs/upstream/jpeg.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "ccec0a943285cdbf669c665c5554fa6888bbe2724297e395099e5d1d673077ac",
+      "upstream_bytes": 649,
+      "upstream_sha256": "a66124552ace83edb7c2e5653f03e6e46a62d914a83d1006b1127e9da21b3cfd",
+      "local_sha256": "a66124552ace83edb7c2e5653f03e6e46a62d914a83d1006b1127e9da21b3cfd",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/jpeg_color.cpp",
+      "destination": "source/native_codecs/upstream/jpeg_color.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "88d565a5dcdd810472d16728e7b4c6cd8d7416bc5688d1c782f98341e7249944",
+      "upstream_bytes": 863,
+      "upstream_sha256": "94b23a6f97f343f2057eb4ebc27843d7a6ce5da1d573c2f1b386e934c562545f",
+      "local_sha256": "94b23a6f97f343f2057eb4ebc27843d7a6ce5da1d573c2f1b386e934c562545f",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/jpeg_color.hpp",
+      "destination": "source/native_codecs/upstream/jpeg_color.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "ed2f105b890a44aa093f59c2a950ae52516643aaf379e3f7b58210031fbe6f11",
+      "upstream_bytes": 652,
+      "upstream_sha256": "a7e39c3373f5f3eadfa698ff30c40cc524a6de6b7c8062182d27a159b83c9daf",
+      "local_sha256": "a7e39c3373f5f3eadfa698ff30c40cc524a6de6b7c8062182d27a159b83c9daf",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/jpeg_color_avx2.cpp",
+      "destination": "source/native_codecs/upstream/jpeg_color_avx2.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "d58c9b0e241eebfcaeeb5a9c25f5f0c80b91a857ac7a463e7026780465b5e3d6",
+      "upstream_bytes": 1796,
+      "upstream_sha256": "b48ce909936c8e52c3e8fa389ec47b5d62e19d6735bb2232440cba8384ac35f9",
+      "local_sha256": "b48ce909936c8e52c3e8fa389ec47b5d62e19d6735bb2232440cba8384ac35f9",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/jpeg_idct.cpp",
+      "destination": "source/native_codecs/upstream/jpeg_idct.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "6388e868fcddf572253b2dd0e434547a797f6cc365a53379720cd162e9abc31d",
+      "upstream_bytes": 2238,
+      "upstream_sha256": "4e2e437126218f1305d12efe81c04c71366959239276b1123c48219eba4a0db4",
+      "local_sha256": "c253aca2eeebcca1f2d54673261736bb3a74102a054792d6a13a0267f00591a2",
+      "patch": "source/native_codecs/patches/arm64-portability.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/jpeg_idct.cpp"
+    },
+    {
+      "upstream_path": "src/jpeg_idct.hpp",
+      "destination": "source/native_codecs/upstream/jpeg_idct.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "46c52cf1b21dec81dec70d26b39ea2b05f187af380bbd790ec7c534864563356",
+      "upstream_bytes": 533,
+      "upstream_sha256": "abc396da21556f4940072de4edd31f7416a12415298d67a79e68c52c9eb52cb6",
+      "local_sha256": "abc396da21556f4940072de4edd31f7416a12415298d67a79e68c52c9eb52cb6",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/jpeg_idct_avx2.cpp",
+      "destination": "source/native_codecs/upstream/jpeg_idct_avx2.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "20f3ddc24ce237bd221c09a5213453b26db883f0766007e4e28d9d66b923629e",
+      "upstream_bytes": 2190,
+      "upstream_sha256": "668b4b090b8ce89f1b6e07e771df8580c031c953c40ab0c9c5932479ce1d7091",
+      "local_sha256": "668b4b090b8ce89f1b6e07e771df8580c031c953c40ab0c9c5932479ce1d7091",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/png.cpp",
+      "destination": "source/native_codecs/upstream/png.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "a34549827294f50bf7c8ecc1ac07552b071e33dce5ff61c0779ac99980c56ffd",
+      "upstream_bytes": 7160,
+      "upstream_sha256": "d3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865",
+      "local_sha256": "d3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/png.hpp",
+      "destination": "source/native_codecs/upstream/png.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "92c16c76b5e5256bc51e5a6642203560a647b66bee52e4b95f6025871123c122",
+      "upstream_bytes": 268,
+      "upstream_sha256": "0b7fad74e331767db26a211c4a9100277e462938bebe99ef53a460f80398e150",
+      "local_sha256": "0b7fad74e331767db26a211c4a9100277e462938bebe99ef53a460f80398e150",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/tiff.cpp",
+      "destination": "source/native_codecs/upstream/tiff.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "b6e3b7d3b66beddea7d095be9c33c3fce63c968b0b6a730d83d84ce1973956af",
+      "upstream_bytes": 18172,
+      "upstream_sha256": "d6d9dc8b6014d819a4252b9b6d616d7e0a251c10ce4582a357c05f17c8f4dbfd",
+      "local_sha256": "d6d9dc8b6014d819a4252b9b6d616d7e0a251c10ce4582a357c05f17c8f4dbfd",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/tiff.hpp",
+      "destination": "source/native_codecs/upstream/tiff.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "b4cdd9fcadffa77ac728973e1f4dca991011a341999e0a931373509fbef5283e",
+      "upstream_bytes": 943,
+      "upstream_sha256": "8aadc534a12ef2e7d3684bc55ec88f2fd4dea536919cc003c606a9841eeb9c80",
+      "local_sha256": "8aadc534a12ef2e7d3684bc55ec88f2fd4dea536919cc003c606a9841eeb9c80",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/tiff_fax.cpp",
+      "destination": "source/native_codecs/upstream/tiff_fax.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "276448df0fc4a1a9d9116b50330bed67e6a525c0e3283037ece6ce45af7160ef",
+      "upstream_bytes": 11437,
+      "upstream_sha256": "3dbf5dc19f2d0b2f8697f6693117e52c5449e21e96d37d2ad38f11a2d8e2c847",
+      "local_sha256": "3dbf5dc19f2d0b2f8697f6693117e52c5449e21e96d37d2ad38f11a2d8e2c847",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/tiff_fax.hpp",
+      "destination": "source/native_codecs/upstream/tiff_fax.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "69295647453dbcc5094b04aabd93cbc4eec145abbec41927d8798bcddeb56dfc",
+      "upstream_bytes": 394,
+      "upstream_sha256": "6a86149baf60472d6cfd51a36f6252ae0a954640cf62541ff39b914ba03bec22",
+      "local_sha256": "6a86149baf60472d6cfd51a36f6252ae0a954640cf62541ff39b914ba03bec22",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/tiff_lzw.cpp",
+      "destination": "source/native_codecs/upstream/tiff_lzw.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "5af89f93e7e3bc954af582dccec43a55e789623d372d6490674cd3402b9c5b46",
+      "upstream_bytes": 2158,
+      "upstream_sha256": "01a02eea73f1896fc75a02c9b749a9f691788681befac42464d62fcaeaa240eb",
+      "local_sha256": "01a02eea73f1896fc75a02c9b749a9f691788681befac42464d62fcaeaa240eb",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/tiff_lzw.hpp",
+      "destination": "source/native_codecs/upstream/tiff_lzw.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "b34e5b883c70799c077e4ece90d362011cec3528b05b8d707e315e23783d67f8",
+      "upstream_bytes": 325,
+      "upstream_sha256": "898ae28398b045a5b20721a4f5ab57deda8b8476508a789cab41e73f4e118098",
+      "local_sha256": "898ae28398b045a5b20721a4f5ab57deda8b8476508a789cab41e73f4e118098",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/tiff_packbits.cpp",
+      "destination": "source/native_codecs/upstream/tiff_packbits.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "5f7c9b5fabf036ede5409079f1b9cf14cbdf10b5365e1d869e0bea9471bf2a95",
+      "upstream_bytes": 1265,
+      "upstream_sha256": "32142b9536c8ac193a39381ad80dc980a45cb0a5895883e96b8791441456f6c0",
+      "local_sha256": "32142b9536c8ac193a39381ad80dc980a45cb0a5895883e96b8791441456f6c0",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/tiff_packbits.hpp",
+      "destination": "source/native_codecs/upstream/tiff_packbits.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "652beae08cc71a734f9ccb3b37aaa3ee7c4d5df2500c306c25f1148eaee5a8a2",
+      "upstream_bytes": 363,
+      "upstream_sha256": "3744d4f304d356bc12aeee1417f72a660b0d378b36a5d20d76469d12d3e983a6",
+      "local_sha256": "3744d4f304d356bc12aeee1417f72a660b0d378b36a5d20d76469d12d3e983a6",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/tiff_predictor.cpp",
+      "destination": "source/native_codecs/upstream/tiff_predictor.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "ad60c999b4588bc55296f29d8870b018a1917b9ff05fd41d62ea15fd9805bcfd",
+      "upstream_bytes": 1226,
+      "upstream_sha256": "f0e5515af91771f8b6f779651cb9645f2c78781105bfa3292fe3abf1eff6788a",
+      "local_sha256": "f0e5515af91771f8b6f779651cb9645f2c78781105bfa3292fe3abf1eff6788a",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/tiff_predictor.hpp",
+      "destination": "source/native_codecs/upstream/tiff_predictor.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "f10a9fedd1a391da5d7377c2ead52d6434e9a2bc1b6068a76ce84b0701ae426f",
+      "upstream_bytes": 356,
+      "upstream_sha256": "ef8ec9e9415c991c8365cbb87131860f419447ec6d52b58c538da65b5d5e3e82",
+      "local_sha256": "ef8ec9e9415c991c8365cbb87131860f419447ec6d52b58c538da65b5d5e3e82",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_alpha.cpp",
+      "destination": "source/native_codecs/upstream/webp_alpha.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "deaf7b0ab03f5b77a76d7cac152e19dbbddb2e633f46110a06e825cd4fe09837",
+      "upstream_bytes": 2754,
+      "upstream_sha256": "338e80477dd1262efa7355897d7dcfad86c652c0b59776ef34c15117fb34af23",
+      "local_sha256": "338e80477dd1262efa7355897d7dcfad86c652c0b59776ef34c15117fb34af23",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_alpha.hpp",
+      "destination": "source/native_codecs/upstream/webp_alpha.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "ffe74c9928df908630653220f327ba7bb3dd930ca3e70e7e244bd629fed8a9ec",
+      "upstream_bytes": 506,
+      "upstream_sha256": "8e728556175b1f8add3a1116f977a63c6a79d92b629471443be39647a5fb857d",
+      "local_sha256": "8e728556175b1f8add3a1116f977a63c6a79d92b629471443be39647a5fb857d",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_animation.cpp",
+      "destination": "source/native_codecs/upstream/webp_animation.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "73250cce7ff7dfed79720e6b2e4d92f1278d7014c29b7e0c552a47ba7b6b6610",
+      "upstream_bytes": 1071,
+      "upstream_sha256": "596e207b2d0fef9143f10fc007df63aa373114ca9d01d746ff49a27ac031949d",
+      "local_sha256": "596e207b2d0fef9143f10fc007df63aa373114ca9d01d746ff49a27ac031949d",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_animation.hpp",
+      "destination": "source/native_codecs/upstream/webp_animation.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "499d4558e51ada04723f6d0eecfd950737052bb6c5b99b43a8e14ab614cf71fb",
+      "upstream_bytes": 772,
+      "upstream_sha256": "d3c46ca01a9245906fd3b116f66efef0241e698506a92e0737464527a35fa7be",
+      "local_sha256": "d3c46ca01a9245906fd3b116f66efef0241e698506a92e0737464527a35fa7be",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_canvas.cpp",
+      "destination": "source/native_codecs/upstream/webp_canvas.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "efe386416eeef42849b887a14b6bafa3b0e82e0084494c074a40df630fa7432a",
+      "upstream_bytes": 2878,
+      "upstream_sha256": "d90a6db261c28e8b7f40861ae3129da16174e40f26990553d0f80ca157634032",
+      "local_sha256": "d90a6db261c28e8b7f40861ae3129da16174e40f26990553d0f80ca157634032",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_canvas.hpp",
+      "destination": "source/native_codecs/upstream/webp_canvas.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "85f292bcec38c7139dbf874a5858b6a258d2f8bac792248c53654f731212be38",
+      "upstream_bytes": 540,
+      "upstream_sha256": "38c770bc6d9ba030273509a0fdcb4bd8495d3f6c730110fd206476a04e8a4704",
+      "local_sha256": "38c770bc6d9ba030273509a0fdcb4bd8495d3f6c730110fd206476a04e8a4704",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_container.cpp",
+      "destination": "source/native_codecs/upstream/webp_container.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "757d1258b8b004e2540b77f7e4c0e76cbf3875d79fec21cbe1f90496b98d800d",
+      "upstream_bytes": 7018,
+      "upstream_sha256": "f9d480bf31ae131068124112094f95915b616aaa5b1172ab1ffb4abb07316f7d",
+      "local_sha256": "f9d480bf31ae131068124112094f95915b616aaa5b1172ab1ffb4abb07316f7d",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_container.hpp",
+      "destination": "source/native_codecs/upstream/webp_container.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "6df20824c3d81c88c628b5b41eac7ce8032f6b64fa75ec157ad76624bf0c79fd",
+      "upstream_bytes": 1054,
+      "upstream_sha256": "61b1600cfa9dd75d5979c18a47506ccb8d0856835b9344715157323f467bbaf5",
+      "local_sha256": "61b1600cfa9dd75d5979c18a47506ccb8d0856835b9344715157323f467bbaf5",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_lossless.cpp",
+      "destination": "source/native_codecs/upstream/webp_lossless.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "83cf4a3f7226a54878af9a9fc581a981d56b9d715b1b2b37290258c033d028df",
+      "upstream_bytes": 14813,
+      "upstream_sha256": "989ced8fb208f3777589f1e69cf38f19d9a8dce9a3a46626c3da5796ffa3ee18",
+      "local_sha256": "989ced8fb208f3777589f1e69cf38f19d9a8dce9a3a46626c3da5796ffa3ee18",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_lossless.hpp",
+      "destination": "source/native_codecs/upstream/webp_lossless.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "ece1142944ac3e786c061f30a49f69d3f9f8dac5b4524840377e501d5f975aff",
+      "upstream_bytes": 524,
+      "upstream_sha256": "c0a364315e447681de1f2f8dc7cd458a99192031aa3fac600a3df16edcb87b60",
+      "local_sha256": "c0a364315e447681de1f2f8dc7cd458a99192031aa3fac600a3df16edcb87b60",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_vp8.cpp",
+      "destination": "source/native_codecs/upstream/webp_vp8.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "e90c44cd7d5670c548d2616e31e9edd0ebe8d4a1282a87699361df76562a33f5",
+      "upstream_bytes": 6981,
+      "upstream_sha256": "367ea29d52d040f2c5ee29ecb59ba70cdc274e6d1c3724960a8f9320e91f2498",
+      "local_sha256": "367ea29d52d040f2c5ee29ecb59ba70cdc274e6d1c3724960a8f9320e91f2498",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_vp8.hpp",
+      "destination": "source/native_codecs/upstream/webp_vp8.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "362aeab31456705492798b6e844860e9157b7f0927b8ba23355171c4ef99b567",
+      "upstream_bytes": 3857,
+      "upstream_sha256": "ada3a588cad530ba99b2855bc929335305a4652a36d2a84aa502a01fcb199902",
+      "local_sha256": "ada3a588cad530ba99b2855bc929335305a4652a36d2a84aa502a01fcb199902",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_vp8_color.cpp",
+      "destination": "source/native_codecs/upstream/webp_vp8_color.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "fec133e0ef69a8094223d796ab858024df786dc32423da6d44d6f97f9bc30d68",
+      "upstream_bytes": 2206,
+      "upstream_sha256": "7f990803739c50beabdce674f835d3d59e43de773d65d4f0b5577e6f519612b9",
+      "local_sha256": "7f990803739c50beabdce674f835d3d59e43de773d65d4f0b5577e6f519612b9",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_vp8_filter.cpp",
+      "destination": "source/native_codecs/upstream/webp_vp8_filter.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "99f394fbe38fb5c3e25449d8c369c95a36fc40fbb998e07b0af45ee7d28b6780",
+      "upstream_bytes": 5571,
+      "upstream_sha256": "eee0888d86ebe1e4dcc550a2c41b675e249e1da5734d9ab6c08526b53b0bcfe4",
+      "local_sha256": "eee0888d86ebe1e4dcc550a2c41b675e249e1da5734d9ab6c08526b53b0bcfe4",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_vp8_reconstruct.cpp",
+      "destination": "source/native_codecs/upstream/webp_vp8_reconstruct.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "2e47643ff0e86363d416849d872efb5197c7328e912e53a4ad929696e7ee4c5e",
+      "upstream_bytes": 8140,
+      "upstream_sha256": "3b826b09507d06d26842791a227e5c16e0d573ffcb7d8a4fd72f82849ed39c2c",
+      "local_sha256": "3b826b09507d06d26842791a227e5c16e0d573ffcb7d8a4fd72f82849ed39c2c",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_vp8_residual.cpp",
+      "destination": "source/native_codecs/upstream/webp_vp8_residual.cpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "a6f66a9b0bc13653a8a5022fa8da62cd71394214a9b1b96d33f9eb16473c82c7",
+      "upstream_bytes": 4918,
+      "upstream_sha256": "a8cbf0af924d8c130e12250fe8a53eab839498bd66a578e79ba170de7b0ec500",
+      "local_sha256": "a8cbf0af924d8c130e12250fe8a53eab839498bd66a578e79ba170de7b0ec500",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/webp_vp8_tables.hpp",
+      "destination": "source/native_codecs/upstream/webp_vp8_tables.hpp",
+      "role": "codec-source",
+      "upstream_git_blob_sha256": "f19561f79ab47847fc22cd7fe5730472ca49c67b648aa3b71592ba610f547e04",
+      "upstream_bytes": 15165,
+      "upstream_sha256": "37099a5c0aaf1dafd207d9135c57f3a0f1f888b12af0d12e93c5ea09f4af99ed",
+      "local_sha256": "37099a5c0aaf1dafd207d9135c57f3a0f1f888b12af0d12e93c5ea09f4af99ed",
+      "patch": null
+    },
+    {
+      "upstream_path": "LICENSE",
+      "destination": "source/native_codecs/LICENSE",
+      "role": "license-notice",
+      "upstream_git_blob_sha256": "29091f0958d638814f2bd49da73e5f3cb88de10676c1105ab854eccfa4133f1e",
+      "upstream_bytes": 1064,
+      "upstream_sha256": "78150e95b8ce12eb1a41769df0f9cd35657eb3951a1a964ca5035359c26d240d",
+      "local_sha256": "78150e95b8ce12eb1a41769df0f9cd35657eb3951a1a964ca5035359c26d240d",
+      "patch": null
+    },
+    {
+      "upstream_path": "THIRD_PARTY_NOTICES.txt",
+      "destination": "source/native_codecs/THIRD_PARTY_NOTICES.txt",
+      "role": "license-notice",
+      "upstream_git_blob_sha256": "1721119052357c710df6dc6c79dd11b9d3c59173398e251ffc2b874521b1de7f",
+      "upstream_bytes": 1891,
+      "upstream_sha256": "ebc9d5090b77afe6157330e05c088df9c16b47b869b99198206e4a3e16684a0f",
+      "local_sha256": "ebc9d5090b77afe6157330e05c088df9c16b47b869b99198206e4a3e16684a0f",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/apng_canvas_tests.cpp",
+      "destination": "tests/P51Upstream/apng_canvas_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "c7e28637f0c2606fd728a50545a3b9bc95acdda075f764606289ec181399dd4b",
+      "upstream_bytes": 3305,
+      "upstream_sha256": "0f08aac97add0731613161771453e67f0086168e9d10f63a8d2c74ce8b38c914",
+      "local_sha256": "0f08aac97add0731613161771453e67f0086168e9d10f63a8d2c74ce8b38c914",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/apng_tests.cpp",
+      "destination": "tests/P51Upstream/apng_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "8d46d8b251651d1d34e647248855ecd671a850dc30f3e57d657bb6d9390f547f",
+      "upstream_bytes": 7427,
+      "upstream_sha256": "5573b4036f7b3a0e20660d555bc93afd74965a291a2362faa1c19f5576180127",
+      "local_sha256": "5573b4036f7b3a0e20660d555bc93afd74965a291a2362faa1c19f5576180127",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/bmp_tests.cpp",
+      "destination": "tests/P51Upstream/bmp_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "93b74a97f6394a54352fee1bd7af790de34365b6944aed542650448bc5e29bff",
+      "upstream_bytes": 1200,
+      "upstream_sha256": "cfce25e9a0391a427c10c37d1857d20bf9428626594ff258ad1c3a1fd7c1678f",
+      "local_sha256": "cfce25e9a0391a427c10c37d1857d20bf9428626594ff258ad1c3a1fd7c1678f",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/deflate_tests.cpp",
+      "destination": "tests/P51Upstream/deflate_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "681ab0a8075dbe23dd35c81a3218ecfd761efd52a181a70c65d0ea551fb14fe5",
+      "upstream_bytes": 4236,
+      "upstream_sha256": "7158091d1b9a969ffe617bd02682cba06fc310ccc3a97944d23323e52e9a93b8",
+      "local_sha256": "7158091d1b9a969ffe617bd02682cba06fc310ccc3a97944d23323e52e9a93b8",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/gif_final_tests.cpp",
+      "destination": "tests/P51Upstream/gif_final_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "5f2d8db0ba3d971c6b4c21dac243d35629e767c230301a7b2b576fd6c516631b",
+      "upstream_bytes": 2530,
+      "upstream_sha256": "2a3dcd56de50c7c20d6598319e441089639ae3d6c5d16aa450fff9c0222edb77",
+      "local_sha256": "2a3dcd56de50c7c20d6598319e441089639ae3d6c5d16aa450fff9c0222edb77",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/gif_playback_tests.cpp",
+      "destination": "tests/P51Upstream/gif_playback_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "ca5bbf385969f6f428bf52f3487151d5d15bce734491f3a6cfd7be447c68ee9b",
+      "upstream_bytes": 4415,
+      "upstream_sha256": "fb49381f97b320d9e1257b3f43c55a02c55ceec2b529574f23a0e5f80d5c99ff",
+      "local_sha256": "fb49381f97b320d9e1257b3f43c55a02c55ceec2b529574f23a0e5f80d5c99ff",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/gif_tests.cpp",
+      "destination": "tests/P51Upstream/gif_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "b857ef8e560d58a4f62f02fc4277fbb4a123e9758bbfec1e71e19ae2417e7e4b",
+      "upstream_bytes": 4678,
+      "upstream_sha256": "6e48032fded27b6cd955417bd0fe7d5f25207b08a3bbd5934b06ea94a740c363",
+      "local_sha256": "6e48032fded27b6cd955417bd0fe7d5f25207b08a3bbd5934b06ea94a740c363",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/jpeg_cmyk_tests.cpp",
+      "destination": "tests/P51Upstream/jpeg_cmyk_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "a633431e39e8ea68aa17ca5d4b7809e4b0a932ce70fc509aee162d213e3d9308",
+      "upstream_bytes": 4966,
+      "upstream_sha256": "12f20acdb315240e92b2d528bfcf3e9c46bf3b29f2db3a288a8455513744c411",
+      "local_sha256": "12f20acdb315240e92b2d528bfcf3e9c46bf3b29f2db3a288a8455513744c411",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/jpeg_cmyk_oracle.cpp",
+      "destination": "tests/P51Upstream/jpeg_cmyk_oracle.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "5d71d489cb8843ae7e7265748e88222cb5a4c3fede1c1f31685000121ca6616e",
+      "upstream_bytes": 6158,
+      "upstream_sha256": "d884d0ad02cc390dd2e695e691d113eae957bf6c69c1a813b667742a80d0e2f6",
+      "local_sha256": "d884d0ad02cc390dd2e695e691d113eae957bf6c69c1a813b667742a80d0e2f6",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/jpeg_color_tests.cpp",
+      "destination": "tests/P51Upstream/jpeg_color_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "81d8dde63466fc9ad234d2dd18790ffee9b49804d91d6711aa744b18c91a6380",
+      "upstream_bytes": 3160,
+      "upstream_sha256": "37e0f4ab2d9cabee8502465b1a1885756ec3decebf0f55a4ebd0200e0ab701dd",
+      "local_sha256": "37e0f4ab2d9cabee8502465b1a1885756ec3decebf0f55a4ebd0200e0ab701dd",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/jpeg_extended_tests.cpp",
+      "destination": "tests/P51Upstream/jpeg_extended_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "0e348245b9437385b3459646c1284217ff792fb1f21ae2c6133bf226f22d66fa",
+      "upstream_bytes": 3180,
+      "upstream_sha256": "5c3ee99b8acb41a5a62eb8e3c0b4235ea730f9f0f65b52892a756396e26c58cd",
+      "local_sha256": "5c3ee99b8acb41a5a62eb8e3c0b4235ea730f9f0f65b52892a756396e26c58cd",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/jpeg_final_tests.cpp",
+      "destination": "tests/P51Upstream/jpeg_final_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "b2b79b139c306a1b14b9edf1c4df123090508712f8217097d599cc7b73d07866",
+      "upstream_bytes": 8046,
+      "upstream_sha256": "d6c22b006c0ad06bead321c40e806afb111df8db29c10c3077faa2d59c6ce96c",
+      "local_sha256": "d6c22b006c0ad06bead321c40e806afb111df8db29c10c3077faa2d59c6ce96c",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/jpeg_idct_tests.cpp",
+      "destination": "tests/P51Upstream/jpeg_idct_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "b15b078f1c96130f5e416024ae742c1c0978775c67970de9eac22f41c93a2a53",
+      "upstream_bytes": 2446,
+      "upstream_sha256": "15477c0563d5be66f1ff03d6ca79cb2377a19baf6bdb037f99f37042d9ea0673",
+      "local_sha256": "15477c0563d5be66f1ff03d6ca79cb2377a19baf6bdb037f99f37042d9ea0673",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/jpeg_multiscan_tests.cpp",
+      "destination": "tests/P51Upstream/jpeg_multiscan_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "74ea86e86ed4acc6a853ef4a41c165a641f63f89e487230916eeda547086b750",
+      "upstream_bytes": 10214,
+      "upstream_sha256": "0b692e1d5a77e808d30b345ff08958d41c759d95aa31128594a3e32aad55aaf6",
+      "local_sha256": "0b692e1d5a77e808d30b345ff08958d41c759d95aa31128594a3e32aad55aaf6",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/jpeg_progressive_tests.cpp",
+      "destination": "tests/P51Upstream/jpeg_progressive_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "9880289640332f916b6827844a6b7218f647e27d6c9b89bb9620159b5b1a95b5",
+      "upstream_bytes": 9180,
+      "upstream_sha256": "4046fe7268d2caec0f2b2c13c4265371f2b258038fd072762f474b731bfad370",
+      "local_sha256": "4046fe7268d2caec0f2b2c13c4265371f2b258038fd072762f474b731bfad370",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/jpeg_tests.cpp",
+      "destination": "tests/P51Upstream/jpeg_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "d3486b7f3b084b6c0c4e1baf826ede94a4ea7a567372b00fac200c95fa1d4d38",
+      "upstream_bytes": 5268,
+      "upstream_sha256": "7d054072761e09a21d92aec84e25c8d4fbbe5c5450aa712b6255e690bf3135c5",
+      "local_sha256": "7d054072761e09a21d92aec84e25c8d4fbbe5c5450aa712b6255e690bf3135c5",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/png_color_tests.cpp",
+      "destination": "tests/P51Upstream/png_color_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "7b5fc09213f489a77dc659f2290bf36242710652de9be043d13c8038ca00d2e5",
+      "upstream_bytes": 7470,
+      "upstream_sha256": "0426310aab26ed6ca71d7df2ba8e7d61b313e92867f492fc0948bbdf0c698ca9",
+      "local_sha256": "0426310aab26ed6ca71d7df2ba8e7d61b313e92867f492fc0948bbdf0c698ca9",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/png_tests.cpp",
+      "destination": "tests/P51Upstream/png_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "d0fba7e424721fc2d575af88e04a837de914e14de5e4aeca54093e8fcae69919",
+      "upstream_bytes": 3152,
+      "upstream_sha256": "903b811bcfc69390503be2e22a8a2fa05a3963363d47bd4a96b929e84881b4ce",
+      "local_sha256": "903b811bcfc69390503be2e22a8a2fa05a3963363d47bd4a96b929e84881b4ce",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/tiff_big_tests.cpp",
+      "destination": "tests/P51Upstream/tiff_big_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "8a7caaea4a754108413c1e7f90b3d9f2586f2dd18ccf34ec010f1c509a4c55fb",
+      "upstream_bytes": 1648,
+      "upstream_sha256": "128349a02e84a5dfe30e72fb478e707d860ba45285b75a258087191845a7fb50",
+      "local_sha256": "128349a02e84a5dfe30e72fb478e707d860ba45285b75a258087191845a7fb50",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/tiff_fax_tests.cpp",
+      "destination": "tests/P51Upstream/tiff_fax_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "66f4836ba2c20f66e9c074cdcd58995bb4ef98abdc1cb259695d9606f2629f57",
+      "upstream_bytes": 1871,
+      "upstream_sha256": "6fda1f6022f3723d6df8518d06b4cf5f1aeddf5470cf8a2673ab98944b715b16",
+      "local_sha256": "6fda1f6022f3723d6df8518d06b4cf5f1aeddf5470cf8a2673ab98944b715b16",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/tiff_lzw_tests.cpp",
+      "destination": "tests/P51Upstream/tiff_lzw_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "92f585b36d223fd79f8bbb8011ea0143a4eea0e0857921a303fe36258f48ed74",
+      "upstream_bytes": 2651,
+      "upstream_sha256": "eb211a4d049cb8e49010747efe512a954a581bc92736f99c26b8b4bcad2a34b3",
+      "local_sha256": "eb211a4d049cb8e49010747efe512a954a581bc92736f99c26b8b4bcad2a34b3",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/tiff_packbits_tests.cpp",
+      "destination": "tests/P51Upstream/tiff_packbits_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "91a97fe50f754b7c5e74b0c720d409dd0fec35d5a2ac8b3758da25a5bb9a697f",
+      "upstream_bytes": 1700,
+      "upstream_sha256": "7bd58c0e408ca9b3ecf95adf0ff6af29302c94dba859ce077aa2a516d2832b65",
+      "local_sha256": "7bd58c0e408ca9b3ecf95adf0ff6af29302c94dba859ce077aa2a516d2832b65",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/tiff_predictor_tests.cpp",
+      "destination": "tests/P51Upstream/tiff_predictor_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "81d4a491b5fd46f093d8d0bffed7a1489150b25d764499e203cc31e43e1f2d3e",
+      "upstream_bytes": 1718,
+      "upstream_sha256": "31481e59ca7da9dea4754c11d9f18949aabb6b0b2d4cd13226153a6632cbacc1",
+      "local_sha256": "31481e59ca7da9dea4754c11d9f18949aabb6b0b2d4cd13226153a6632cbacc1",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/tiff_tests.cpp",
+      "destination": "tests/P51Upstream/tiff_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "5d49b627e827e52595ae50a622fff49d623135af22648e090032db19d603d37e",
+      "upstream_bytes": 2792,
+      "upstream_sha256": "1bc6ca3ad8e164018bee078e5289da2b3aa36904df5107fb11990e70ac650e9d",
+      "local_sha256": "1bc6ca3ad8e164018bee078e5289da2b3aa36904df5107fb11990e70ac650e9d",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/webp_alpha_tests.cpp",
+      "destination": "tests/P51Upstream/webp_alpha_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "c5a71d3bc95077c5cddfd8e4862848e35946def985391d2d09d4e954dda12e67",
+      "upstream_bytes": 1547,
+      "upstream_sha256": "5aafee722dafd2f05942dadbfd8d9a867b4bc2722e38799c1ef1cfcfcb0b8cc2",
+      "local_sha256": "5aafee722dafd2f05942dadbfd8d9a867b4bc2722e38799c1ef1cfcfcb0b8cc2",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/webp_animation_tests.cpp",
+      "destination": "tests/P51Upstream/webp_animation_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "55e799cd139c73fcc8e763031a999b6bd599598619ae5d514e66a9b78c8b7e85",
+      "upstream_bytes": 2517,
+      "upstream_sha256": "76087d9ab2061e212149c1743e9d56806984c1e767b49d2bf8342e5899385843",
+      "local_sha256": "76087d9ab2061e212149c1743e9d56806984c1e767b49d2bf8342e5899385843",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/webp_canvas_tests.cpp",
+      "destination": "tests/P51Upstream/webp_canvas_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "b7e1c070946a3866850831c65b157d0cda61b3add4fde9fd93e2ae71cb94928b",
+      "upstream_bytes": 2150,
+      "upstream_sha256": "86516d6868e8ef1f13f41d17a49523de8d8cee21ff15134f50ecd202e4c7bdae",
+      "local_sha256": "86516d6868e8ef1f13f41d17a49523de8d8cee21ff15134f50ecd202e4c7bdae",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/webp_container_tests.cpp",
+      "destination": "tests/P51Upstream/webp_container_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "49d38ceff7c2a31d9a73ed8b2ea6b07a9c3c3fef37109b36505929c0bae3da66",
+      "upstream_bytes": 4449,
+      "upstream_sha256": "6f09df6c49f8f77b013f444c4e031bf01c2c28e0d5360e3481f4206c0b3fdcc1",
+      "local_sha256": "6f09df6c49f8f77b013f444c4e031bf01c2c28e0d5360e3481f4206c0b3fdcc1",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/webp_lossless_tests.cpp",
+      "destination": "tests/P51Upstream/webp_lossless_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "46b8e113f19711149e092e3253be921f4ba8965299026d342b8fb96da2c1e3cf",
+      "upstream_bytes": 4564,
+      "upstream_sha256": "bceda38868a489d628901d3e1ba1cbd1163a3028e52dc62e1ee19c00e06e15cb",
+      "local_sha256": "bceda38868a489d628901d3e1ba1cbd1163a3028e52dc62e1ee19c00e06e15cb",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/webp_vp8_color_tests.cpp",
+      "destination": "tests/P51Upstream/webp_vp8_color_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "52923c9e90c9393ac8a693d1121215fc71944eb1c47cbc8a7eebdc2129f0b558",
+      "upstream_bytes": 2050,
+      "upstream_sha256": "293ed2229c663f77b58aea5c629fcef6dd89ed2330532f16c002dc9698a9b2ef",
+      "local_sha256": "293ed2229c663f77b58aea5c629fcef6dd89ed2330532f16c002dc9698a9b2ef",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/webp_vp8_filter_tests.cpp",
+      "destination": "tests/P51Upstream/webp_vp8_filter_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "28b426061b91d0d9e9dcc2e22468d9667ada7caa4c6f7d79ad87fcfdc44580a7",
+      "upstream_bytes": 2416,
+      "upstream_sha256": "c8cd96bdf9f7519e8a7aa78d58766205ae237baedde98bb41104c43e8ed353be",
+      "local_sha256": "c8cd96bdf9f7519e8a7aa78d58766205ae237baedde98bb41104c43e8ed353be",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/webp_vp8_reconstruct_tests.cpp",
+      "destination": "tests/P51Upstream/webp_vp8_reconstruct_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "8d326330bef24659af30b5875c21e1138e23773786c150fe2da37d23eab860da",
+      "upstream_bytes": 2846,
+      "upstream_sha256": "68463c81e600a4baf48c8ede90bcbee43ac5aa0829d2a2a715741ff319aa0db1",
+      "local_sha256": "68463c81e600a4baf48c8ede90bcbee43ac5aa0829d2a2a715741ff319aa0db1",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/webp_vp8_residual_tests.cpp",
+      "destination": "tests/P51Upstream/webp_vp8_residual_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "1158128f58bb1bae013815654fae0a22de6e881f33d1c329e76c0797a35c22e7",
+      "upstream_bytes": 1102,
+      "upstream_sha256": "c025438f4269844f65ec1aaa42e1999607fa21f092992b7eee85e5d50bd92ac3",
+      "local_sha256": "c025438f4269844f65ec1aaa42e1999607fa21f092992b7eee85e5d50bd92ac3",
+      "patch": null
+    },
+    {
+      "upstream_path": "tests/webp_vp8_tests.cpp",
+      "destination": "tests/P51Upstream/webp_vp8_tests.cpp",
+      "role": "upstream-native-test",
+      "upstream_git_blob_sha256": "5828b60c31edd9ca0193e1757d0ca4390af68090c0eaa82d9d71980687314e83",
+      "upstream_bytes": 1715,
+      "upstream_sha256": "b65e4b018087047f9900264264bd24bb4ad6bbf2d4cdec9b9ed4df06595a8696",
+      "local_sha256": "b65e4b018087047f9900264264bd24bb4ad6bbf2d4cdec9b9ed4df06595a8696",
+      "patch": null
+    },
+    {
+      "upstream_path": "src/image_decode.hpp",
+      "destination": "tests/P51Upstream/image_decode.hpp",
+      "role": "test-only-dispatch-declaration",
+      "upstream_git_blob_sha256": "3539282262c25c4b456ab57db74dea582582006249d639e3cd35658f07878937",
+      "upstream_bytes": 245,
+      "upstream_sha256": "3e424bb142ef3fb0ce80f22c19b94a0abc161839bb56d4868f0b893e47ddea2a",
+      "local_sha256": "3e424bb142ef3fb0ce80f22c19b94a0abc161839bb56d4868f0b893e47ddea2a",
+      "patch": null
+    }
+  ],
+  "audit_evidence": [
+    {
+      "upstream_path": "docs/STATUS.md",
+      "upstream_bytes": 298289,
+      "upstream_sha256": "c03913096a562037842f97434d30762d88b3a6a918766ba4288d679006fcce50",
+      "upstream_git_blob_sha256": "e4509f9d91f9924e2c1df868ade85eb3c08e549447313b517ed6c08374f6d75f"
+    },
+    {
+      "upstream_path": "docs/CURRENT_STATE.md",
+      "upstream_bytes": 187143,
+      "upstream_sha256": "83cf49aca1443aa280f561e876beea9d9fcb2787beef7853aa622ee92b1c841b",
+      "upstream_git_blob_sha256": "49ce2489027532e357c60aca97f55ee53a6b54340f46d4039e4ee52ceec0d29a"
+    },
+    {
+      "upstream_path": "docs/DEVELOPMENT_STAGES.md",
+      "upstream_bytes": 136939,
+      "upstream_sha256": "47c97f99dc1b28e9132353917c5ac171dfda7a7244df3e4d8746b153f4db7ff9",
+      "upstream_git_blob_sha256": "8a14d17b8dc698f3ded4a64da7f98377ed40bb96a089bf037437dae0fd30bb85"
+    },
+    {
+      "upstream_path": "docs/TIFF_SCOPE.md",
+      "upstream_bytes": 2555,
+      "upstream_sha256": "f283c3865318476ec665da7f09a21b20c117418d760f3e47dff56ba263fa67a0",
+      "upstream_git_blob_sha256": "974ee03387aaf8aeeb457eb81181a208cbd016a3cf7c43c2b866ad6ef490abb0"
+    },
+    {
+      "upstream_path": "docs/AVIF_DIRECT_COLOR.md",
+      "upstream_bytes": 6950,
+      "upstream_sha256": "a00aac3179397bf487a43e1e8095fbd73fc5f2561e20d7602c94945b1701eb5a",
+      "upstream_git_blob_sha256": "8afe41fd5e98d78d7af5c1f02cccadb2805614b860ffd4aaa740dae64c11e535"
+    },
+    {
+      "upstream_path": "docs/DECODER_REUSE_AUDIT.md",
+      "upstream_bytes": 3298,
+      "upstream_sha256": "dcae76c643649639289c79fb1993ef195316f6062dc731136f2866e423a43a28",
+      "upstream_git_blob_sha256": "07bd59d2f3c0257a6683c54aaa2c8539db1ba4ce591c9b18cab89ada5121d3db"
+    },
+    {
+      "upstream_path": "CMakeLists.txt",
+      "upstream_bytes": 48362,
+      "upstream_sha256": "de7c2f29199bdeea02d470056b80ed39e217917b468b4c87a6a1a6e4ce0802f5",
+      "upstream_git_blob_sha256": "9bff3a80ca0f6b9a8440eb919c11f6a2840e035bdf4fa6993fae361d90a0d2d8"
+    }
+  ]
+}

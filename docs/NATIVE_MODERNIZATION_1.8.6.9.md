@@ -1115,3 +1115,36 @@ collisions/failure and actual concurrent admission ceilings 1/2/4/128. Portable
 GCC C++23 UBSan execution passed locally; native AMD64/ARM64 qualification is
 now required. Existing application sources and the main product project are
 unchanged by this slice. Legacy forensic core and frontend migration remain.
+
+## P5.1: independent native codec foundation
+
+Reuse the owner's Classic-Photo-Viewer-UI native codec sources from the exact
+SHA256 Git commit a7a1686ba4ae2ded83943b6e7d5843cebe4f386cd328723a7e88f4b6e6199437.
+Per-file hashes, exact portability edits, original MIT copyright and relevant
+BSD attribution are retained in source/native_codecs/PROVENANCE.json and license
+files. This is source reuse with attribution, not a claim that this change newly
+authored every algorithm. No viewer UI, artwork, runtime codec DLL or asset
+package is copied. The bounded codec archive builds independently of MFC/ATL.
+
+Native decoding covers the qualified BMP, GIF, PNG/APNG, DEFLATE, JPEG (including
+progressive/CMYK), TIFF/BigTIFF and VP8/VP8L WebP/animation implementations. A new
+adapter distinguishes STRUCTURE_ONLY, CODEC_UNAVAILABLE, DECODE_FAILED and
+FULL_DECODE with explicit visual frame/poster coverage and allocation/work
+limits. An upstream exception that could mean unsupported input does not mark
+a recovered file corrupt. Multipage TIFF/SubIFDs, JPEG MPF and unexamined trailing
+objects do not receive a false full-file pixel verdict. HEIF/AVIF remain deferred
+in this first bounded foundation. Existing product fallbacks remain unchanged.
+
+Local x64 automatic dispatch and forced-scalar non-recovering UBSan both passed
+34 preserved upstream suites, 36 adapter cases and 1770 truncated-prefix checks.
+The automatic build executed AVX2 and matched scalar results exactly, including
+8 large baseline/progressive JPEG rasters through 4033x3025. Independent evidence
+replay verified the archive, logs, adapter observations and raster digests.
+An additional AddressSanitizer attempt could not start its tests because this
+container's ptrace environment prevents LeakSanitizer startup; it is not a pass.
+
+The prospective native-codecs-foundation workflow qualifies native Windows x64
+with automatic and forced-scalar dispatch, Windows ARM64 scalar, Linux UBSan,
+CMake archive construction, exact cross-architecture records, and PE/static-CRT
+proof. These are TESTING. The production EXE, its dispatch and its fallbacks are
+not switched on this branch, and complete P5/P6 acceptance is still pending.
