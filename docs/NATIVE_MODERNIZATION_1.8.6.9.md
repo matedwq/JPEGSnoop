@@ -1059,3 +1059,31 @@ The Python cross replay checks schema/order/bounds/ground truth and rejects
 truncated, reordered, duplicated or fake zeroed evidence. This is standalone
 qualification only; production integration, size/performance and final UI gates
 remain required. Native AMD64/ARM64 CI pending.
+
+
+### P2.4a qualification result
+
+Run [49575149503](https://github.com/matedwq/JPEGSnoop/actions/runs/49575149503),
+tested commit `7014162fd9c5cb6ba8859ef4ace8e2d57f93d897`: all four jobs PASS.
+Source job 152651029056; AMD64 152651292253; ARM64 152651292306;
+cross replay 152653227132.
+
+Each architecture passed 14 common groups, 6 native groups and 39 records.
+The complete 777,590-byte stream is identical across actual legacy and native
+executables on both architectures. Stream SHA-256:
+`18440ecc5e71fe1b92c6dbb3d7893512a44548203f143229eeefb43cb41a66fc`.
+Native imports are GDI32.dll, KERNEL32.dll and USER32.dll only. Product size
+is not inferred from these qualification executables.
+
+All artifact ZIPs were independently downloaded, size/hash checked and unpacked:
+
+| Artifact | ID | ZIP bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| AMD64 | 16896928403 | 3,017,678 | af0b3ae5a4f20dfaf25686ea7f6b84adbf753a6d969961d4e2af7e5062a65a15 |
+| ARM64 | 16896433653 | 2,859,947 | 496d30b30f33223a4948ff809a4ad0043f9334e446465b0bd0573423474f88db |
+| Cross replay | 16898695860 | 4,492 | d2280a3558dad8082202a418e195bbdad1e55603db4b7bbb484950864029096a |
+
+Local independent cross replay exactly matches CI comparison.json: 24,894 bytes,
+SHA-256 `8ab540f695314a00b34f5b5f358736076a5319cbf11066a5571dcec85c2872a0`.
+Decision: `NATIVE_BITMAP_INTEGRATION_TRIAL_ELIGIBLE`. P2.4a CLOSED PASS.
+Product integration, real preview/export and size/performance remain pending.
