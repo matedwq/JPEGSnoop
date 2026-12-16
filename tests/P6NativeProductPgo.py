@@ -31,6 +31,8 @@ TRAIN_SEED, HOLD_SEED = 186906101, 186906199
 BLOCKS = 8
 REPEATS = 2
 LIMIT = 768 * 1024**2
+PRODUCT_COMPLETION_SECONDS = 300
+TRAINING_COMPLETION_SECONDS = 900
 MODES = (('jpeg-1', 'jpeg', 1, False), ('jpeg-128', 'jpeg', 128, False),
          ('jpeg-repair-4', 'jpeg', 4, True), ('mixed-repair-4', 'mixed', 4, True))
 ROLES = ('reference', 'optimized')
@@ -159,6 +161,9 @@ def observe(job):
         path.mkdir()
     report = {'status': 'FAIL', 'exe': info(exe), 'workers': job['workers'], 'repair': job['repair'],
               'source': job['fixture']['inputs'], 'profile_before': None, 'ordinary_gui_route': True}
+    completion_limit = TRAINING_COMPLETION_SECONDS if job.get('training_diagnostics') else PRODUCT_COMPLETION_SECONDS
+    report['completion_limit_seconds'] = completion_limit
+    report['instrumented_training'] = bool(job.get('training_diagnostics'))
     process, created, window = None, False, None
     meter, before, started, current = None, None, None, None
     peak, samples = 0, 0
@@ -234,7 +239,7 @@ def observe(job):
             expected = f"Batch workers: requested {job['workers']}, started {expected_workers}, input files {job['fixture']['input_count']}"
             completion = None
             next_progress = 0.
-            while time.perf_counter() - started < 300:
+            while time.perf_counter() - started < completion_limit:
                 assert process.poll() is None, ('batch process exited', process.returncode)
                 current = meter(); samples += 1; peak = max(peak, current['private_bytes'])
                 assert peak <= LIMIT, ('actual product private memory', peak)
@@ -363,7 +368,9 @@ def invoke(runner, exe, source, fixture, work, out, workers, repair, training_di
                training_diagnostics=training_diagnostics)
     save(jobfile, job)
     log, desktop = out.with_suffix('.controller.log'), out.with_suffix('.desktop.jsonl')
-    run([runner, desktop, '420', '--', sys.executable, Path(__file__).resolve(), '--observe', jobfile], log, 450)
+    completion_limit = TRAINING_COMPLETION_SECONDS if training_diagnostics else PRODUCT_COMPLETION_SECONDS
+    desktop_limit = completion_limit + 120
+    run([runner, desktop, str(desktop_limit), '--', sys.executable, Path(__file__).resolve(), '--observe', jobfile], log, desktop_limit + 30)
     facts = desktop_facts(desktop)
     result = load(out / 'observation.json')
     assert result['status'] == 'PASS' and result['profile_restored'] and result['default_directory_restored']
@@ -479,7 +486,9 @@ def pipeline(out, arch, feasibility=False):
     save(out / 'sources.json', sources)
     report = {'status': 'RUNNING', 'scope': 'FRESH_UNMODIFIED_NATIVE_PRODUCT_PGO', 'arch': arch,
               'commit': revision, 'release_ready': False, 'training_seed': TRAIN_SEED, 'holdout_seed': HOLD_SEED,
-              'feasibility_only': feasibility}
+              'feasibility_only': feasibility,
+              'completion_limits': {'instrumented_training': TRAINING_COMPLETION_SECONDS,
+                                    'ordinary_reference_and_optimized': PRODUCT_COMPLETION_SECONDS}}
     save(out / 'report.json', report)
     run(['pwsh', '-NoProfile', '-File', ROOT / 'Restore_WebP.ps1', '-Platform', arch], out / 'restore.log')
     runner = out / 'NativeUiDesktopRunner.exe'

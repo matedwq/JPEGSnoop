@@ -36,8 +36,27 @@ activates the real Batch dialog before BM_CLICK; Microsoft documents that
 BM_CLICK may fail in an inactive dialog. Instrumented training retains periodic
 CPU, memory, window and foreground observations. Failure also retains the live
 window/control tree, public log, profile snapshot, and post-join partial output
-inventory/report bytes. The 300-second completion bound is unchanged. A failed
-or killed process never supplies a successful training profile.
+inventory/report bytes. Ordinary OFF/USE products retain the 300-second
+completion and 420-second owned-desktop bounds. A failed or killed process
+never supplies a successful training profile.
+
+### Instrumentation budget correction (2026-12-16)
+
+Runs 49720889109 and 49724606787 retain their failed x64 feasibility results.
+The second run proves real setup closure at 0.0155 seconds and worker start at
+0.0170 seconds, followed by continuous progress to 68/129 input files at the
+300-second deadline. CPU reached 298.03125 seconds, peak sampled private memory
+6,516,736 bytes, with 276 exported files and 69 completed per-input reports;
+inputs and the database were unchanged. This was active EXACT instrumentation,
+not an unobserved Start click or a stalled application. Full training projects
+to approximately 570 seconds at the measured rate.
+
+The new fixed INSTRUMENT-training bounds are 900 seconds for Batch completion
+and 1,020 seconds for the owned desktop. The full input corpus, all worker
+modes including 128, exact output checks and normal process exit remain
+mandatory. The scope is only profile collection. Ordinary OFF/USE held-out
+runs and all performance runs remain at 300/420 seconds and retain the 5%
+regression/control thresholds. The timeout failures are not relabelled PASS.
 
 CMake's Windows linker wrapper requires the `VERBOSE` environment variable to
 retain successful linker output. Every link runs with `VERBOSE=1`; the USE link
