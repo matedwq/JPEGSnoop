@@ -1,0 +1,518 @@
+#!/usr/bin/env python3
+"""Small portable controls for the diagnostic; never Windows or release evidence."""
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import traceback
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+import ShellIconBoundaryDiagnostic as diagnostic
+from P7ShellEnvironmentPreflight import MemoryRegistry, tree, value
+
+OBSERVER_SHA256 = '88ed32429c38886508e47ba580fcd8dbc6eb9948c7a77439268f83c7fac5a3bf'
+
+
+def approved_observer(raw):
+    # The reviewed C++ owns only extracted icons/bitmaps/private DCs. This pin
+    # binds that source review, including caps/one-shot/cleanup, not a runtime test.
+    assert hashlib.sha256(raw).hexdigest() == OBSERVER_SHA256
+
+
+def metadata_fixture():
+    """Small retained-readback fixture; it invokes no collector or Win32 API."""
+    def node(hwnd,kind,text,parent,rect,enabled=True,identifier=0):
+        identity={'hwnd':hwnd,'is_window_before':True,'thread':11,'pid':22,'pid_error':0,'is_window_after':True}
+        length=len(text.encode('utf-16-le'))//2
+        return {'hwnd':hwnd,'before':identity,'after':copy.deepcopy(identity),'read_error':None,
+            'metadata':{'hwnd':hwnd,'pid':22,'thread':11,'class':kind,'id':identifier,'text':text,
+                'visible':True,'enabled':enabled,'parent':parent,'rect':rect},
+            'reads':{'class':{'result':len(kind),'last_error':0},
+                'text_length':{'okay':True,'result':length,'last_error':0,'timeout_ms':4900},
+                'text':{'okay':True,'result':length,'last_error':0,'timeout_ms':4900},
+                'rect':{'result':True,'last_error':0}}}
+    return {'frame':node(100,'JPEGsnoopFixture','JPEGsnoop',0,[40,40,940,740],False),
+        'window':node(200,'#32770','Open Image / Video file',100,[158,135,783,615]),
+        'children':[node(201,'Breadcrumb Parent','',200,[310,176,480,210]),
+            node(202,'ToolbarWindow32',r'Address: C:\owned\inputs',201,[310,176,480,210],identifier=1001)],
+        'owner_hwnd':100,'relations':[],'enumerated_hwnds':[201,202],
+        'enumeration_overflow':False,'enumeration_result':1}
+
+
+def readiness_fixture(probes):
+    rows=[];previous=None;stable=0
+    for index,original in enumerate(probes):
+        row=copy.deepcopy(original)
+        outcome=diagnostic.classify_metadata_probe(row,22,100,200)
+        snapshot=outcome['snapshot']
+        stable=stable+1 if snapshot is not None and snapshot==previous else int(snapshot is not None)
+        previous=snapshot
+        row.update(ordinal=index,poll_seconds_before=0 if index==0 else .1,
+            started_monotonic=1+index*.2,finished_monotonic=1.01+index*.2,
+            outcome=outcome,consecutive_complete=stable)
+        rows.append(row)
+    return {'schema':'shell-icon-metadata-readiness-v1','policy':dict(diagnostic.METADATA_READINESS),
+        'process':{'pid':22,'creation_filetime':123},'frame_hwnd':100,'dialog_hwnd':200,
+        'phase_deadline_monotonic':180,'started_monotonic':1,'deadline_monotonic':6,
+        'status':'READY_METADATA','probes':rows,'accepted_snapshot':previous,
+        'finished_monotonic':rows[-1]['finished_monotonic']+.01}
+
+
+
+def continuation_controls(scratch,positive,rejected,result):
+    """Synthetic new-boundary checks only; the preceding 63 cases are unchanged."""
+    import inspect
+    from types import SimpleNamespace
+    assert len(result['checks'])==63
+    result['historical_case_count']=63
+    result['new_controls_scope']='synthetic_owner_adapter_initial_getters_passive_API_receipts_no_Win32'
+    def literal_contract():
+        current=inspect.getsource(diagnostic.ordinary.verify_scenes)
+        local=inspect.getsource(diagnostic.verify_diagnostic_scenes)
+        assert current.split('    captures = {}',1)[1]==local.split('    captures = {}',1)[1]
+        current=inspect.getsource(diagnostic.ordinary.verify_caret_observations)
+        local=inspect.getsource(diagnostic.verify_diagnostic_caret)
+        assert current.split("    preparations = ",1)[1].split("    initial = ",1)[0]== \
+               local.split("    preparations = ",1)[1].split("    initial = ",1)[0]
+        assert diagnostic.info(diagnostic.ROOT/'tests/P7CaretEnvironment.py')==diagnostic.OWNER_IDENTITY
+        assert diagnostic.caret_environment.VALUE=='CursorBlinkRate'
+        assert diagnostic.caret_environment.KEY==r'Control Panel\Desktop'
+    positive('current-literal-generic-scene-and-pre-set-caret-contract',literal_contract)
+    report={'schema':diagnostic.SCHEMA,'scope':diagnostic.SCOPE,'label':'A1','role':'A',
+        'mode':'shell-icon-boundary-A1','process':{'pid':22,'creation_filetime':123},
+        'states':{'frame-before':{'state':{'window':{'class':'SyntheticFrame'}},
+            'samples':[{'file':f'records/p7-desktop-{i:06d}.bin'} for i in range(3)]}},
+        'desktop_capture_scenes':{str(i):{'before':{'process_pid':22},'after':{'process_pid':22}} for i in range(3)},
+        'external_capture_environment':[{'caret_before':0xffffffff,'caret_after':0xffffffff,
+            'set_succeeded':True,'focus_preserved':True} for _ in range(3)],
+        'external_environment_preparation':[{'pid':22,'window_class':'SyntheticFrame',
+            'phase':'ordinary_initial_focus_only','ordinary_pane_cycle':True,'focus_preserved':True,
+            'caret_before':0xffffffff,'caret_after':0xffffffff}]}
+    positive('one-diagnostic-initial-frame-with-current-getter-contract',lambda:diagnostic.verify_diagnostic_caret(report))
+    for name in ('pre-set-reset','bool-getter','initial-reset','missing-initial','detached-pid',
+                 'wrong-class','false-pane','false-success','fake-ordinary-mode'):
+        changed=copy.deepcopy(report)
+        if name=='pre-set-reset':changed['external_capture_environment'][0]['caret_before']=530
+        elif name=='bool-getter':changed['external_capture_environment'][0]['caret_before']=True
+        elif name=='initial-reset':changed['external_environment_preparation'][0]['caret_before']=530
+        elif name=='missing-initial':changed['external_environment_preparation']=[]
+        elif name=='detached-pid':changed['external_environment_preparation'][0]['pid']=23
+        elif name=='wrong-class':changed['external_environment_preparation'][0]['window_class']='Other'
+        elif name=='false-pane':changed['external_environment_preparation'][0]['ordinary_pane_cycle']=False
+        elif name=='false-success':changed['external_capture_environment'][0]['set_succeeded']=False
+        else:changed['mode']='document'
+        rejected('diagnostic-initial-'+name,lambda changed=changed:diagnostic.verify_diagnostic_caret(changed))
+    targets=[{'name':'frame','hwnd':100,'class':'SyntheticFrame','id':0}]
+    identity={'hwnd':100,'is_window_before':True,'is_window_after':True,'thread':11,'pid':22,'pid_error':0}
+    packet={'schema':diagnostic.PASSIVE_SCHEMA,'clock':'monotonic_seconds','status':'COMPLETE_PASSIVE_READ',
+        'process':report['process'],'no_setters':True,'zero_ui_state_is_valid':True,'deadline':180,
+        'started':1.,'finished':1.5,
+        'queries':[{**targets[0],'before':identity,'after':copy.deepcopy(identity),'started':1.1,
+            'call_started':1.2,'call_finished':1.3,'finished':1.4,'timeout_ms':100,
+            'message':0x129,'wparam':0,'lparam':0,'send_flags':2,'transport_result':1,'transport_succeeded':True,
+            'last_error':0,'result':0,'hide_focus':False,'hide_accelerators':False,'active':False,'unknown_bits':0}],
+        'keyboard_cues':{'action':0x100a,'ui_param':0,'flags':0,'started':1.41,'finished':1.45,
+            'api_result':1,'success':True,'last_error':0,'value':0,'value_valid':True,'value_is_true':False}}
+    verify=lambda row:diagnostic.verify_passive_packet(row,targets,report['process'],'monotonic_seconds',180)
+    positive('zero-UI-state-and-FALSE-keyboard-cues-are-successful-readbacks',lambda:verify(packet))
+    unknown=copy.deepcopy(packet);unknown['queries'][0].update(result=8,unknown_bits=8)
+    positive('unknown-UI-state-bits-remain-descriptive-not-filtered',lambda:verify(unknown))
+    for name in ('transport-zero','foreign-window','missing-target','wrong-message','spi-failure',
+                 'spi-output-invalid','late-completion','timeout-beyond-remaining','bool-result'):
+        changed=copy.deepcopy(packet)
+        if name=='transport-zero':changed['queries'][0].update(transport_result=0,transport_succeeded=False)
+        elif name=='foreign-window':changed['queries'][0]['after']['pid']=99
+        elif name=='missing-target':changed['queries']=[]
+        elif name=='wrong-message':changed['queries'][0]['message']=0x128
+        elif name=='spi-failure':changed['keyboard_cues'].update(api_result=0,success=False)
+        elif name=='spi-output-invalid':changed['keyboard_cues']['value_valid']=False
+        elif name=='late-completion':changed['finished']=181
+        elif name=='timeout-beyond-remaining':changed['queries'][0]['timeout_ms']=180000
+        else:changed['queries'][0]['result']=True
+        rejected('passive-'+name,lambda changed=changed:verify(changed))
+
+    folder=scratch/'new-caret-owner';folder.mkdir()
+    runner={'pid':1000,'creation_filetime':100000000}
+    name='JPEGsnoopNativeUi_1000_123'
+    values={'input_before':'Default','created':name,'input_active':name,
+        'observer_exit':'0','owned_processes_remaining':'0','owned_cleanup_processes_remaining':'0',
+        'owned_cleanup_error':'0','owned_cleanup_terminated':'0','input_restored':'Default','cleanup_error':'0'}
+    desktop=folder/'desktop.jsonl'
+    desktop.write_text(''.join(json.dumps({key:value})+'\n' for key,value in values.items()),encoding='utf-8')
+    class Held:
+        def poll(self):return 0
+        def wait(self,timeout):assert timeout==210;return 0
+    held=Held()
+    class Registry:
+        sid='S-1-5-21-123'
+        def process(self,process):assert process is held;return copy.deepcopy(runner)
+        def dead(self,process):
+            assert process is held
+            return {'identity':copy.deepcopy(runner),'wait':'WAIT_OBJECT_0','exit_code':0}
+    registry=Registry();native={}
+    gate=diagnostic.DiagnosticCaretGate(folder,registry,native)
+    positive('known-before-attempt-initial-quiescence',lambda:
+        diagnostic.caret_environment.validate_runner_proof(gate.proof(),allow_initial=True))
+    class MemoryCaret:
+        snapshot=diagnostic.caret_environment.Win32.snapshot
+        def __init__(self):
+            self.value={'present':False};self.interval=530;self.calls=[]
+        def read_value(self):return copy.deepcopy(self.value)
+        def runtime(self):return self.interval
+        def write_value(self,value):self.calls.append(('raw',copy.deepcopy(value)));self.value=copy.deepcopy(value)
+        def set_runtime(self,value):
+            self.calls.append(('runtime',value));self.interval=value
+            return {'requested':value,'set_succeeded':True,'last_error_on_failure':None,'readback':value}
+    memory=MemoryCaret();context={'scope':'SYNTHETIC_DIAGNOSTIC_OWNER_NO_RUNTIME'}
+    def one_owner():
+        with patch.object(diagnostic.caret_environment,'Win32',return_value=memory):
+            with diagnostic.caret_environment.CaretEnvironmentOwner(folder/'caret','persisted-and-runtime',gate,context) as owner:
+                owner.apply();owner.boundary('before-phase')
+                with patch.object(diagnostic.subprocess,'Popen',return_value=held):
+                    process=gate.launch(['synthetic-no-execution'],None)
+                native['runner_return_code']=process.wait(timeout=210)
+                gate.drain();owner.boundary('after-phase')
+        assert memory.calls==[('raw',diagnostic.caret_environment.TARGET),('runtime',0xffffffff),
+                              ('runtime',530),('raw',{'present':False})]
+        receipt=diagnostic.caret_environment.verify_receipt(folder/'caret','persisted-and-runtime',context,gate.proof())
+        assert receipt['sid']==registry.sid and receipt['status']=='RESTORED'
+    positive('one-owner-two-boundaries-held-handle-drain-exact-restoration',one_owner)
+    def prelaunch_journal_failure():
+        directory=scratch/'known-prelaunch-save-failure';directory.mkdir()
+        before_gate=diagnostic.DiagnosticCaretGate(directory,registry,{})
+        before_memory=MemoryCaret()
+        try:
+            with patch.object(diagnostic.caret_environment,'Win32',return_value=before_memory):
+                with diagnostic.caret_environment.CaretEnvironmentOwner(directory/'caret',
+                        'persisted-and-runtime',before_gate,context) as owner:
+                    owner.apply();owner.boundary('before-phase')
+                    try:
+                        with patch.object(diagnostic,'save',side_effect=OSError('synthetic prelaunch save failure')), \
+                             patch.object(diagnostic.subprocess,'Popen',side_effect=AssertionError('no launch allowed')):
+                            before_gate.launch(['never-executed'],None)
+                    finally:
+                        before_gate.drain()
+                        owner.boundary('after-phase')
+        except OSError as error:
+            assert str(error)=='synthetic prelaunch save failure'
+        else:
+            raise AssertionError('prelaunch save failure was not propagated')
+        assert before_gate.safe is True and before_gate.attempted is False and before_gate.process is None
+        assert before_gate.proof()=={'state':'NO_LAUNCH_ATTEMPTED'}
+        receipt=diagnostic.load(directory/'caret/owner.json')
+        assert receipt['status']=='FAILED_OPERATION_RESTORED' and 'operation_error' in receipt
+        assert receipt['cleanup']['proof']=={'state':'NO_LAUNCH_ATTEMPTED'}
+        assert receipt['cleanup']['restored'] is True and receipt['cleanup']['errors']==[]
+        assert before_memory.interval==530 and before_memory.value=={'present':False}
+        assert before_memory.calls==memory.calls
+    positive('known-pre-Popen-journal-failure-restores-applied-owner',prelaunch_journal_failure)
+    good=diagnostic.load(folder/'caret/owner.json')
+    def verify_owner(row):
+        diagnostic.save(folder/'caret/owner.json',row)
+        return diagnostic.caret_environment.verify_receipt(folder/'caret','persisted-and-runtime',context,gate.proof())
+    changed=copy.deepcopy(good);changed['apply']['runtime_set']['set_succeeded']=False
+    rejected('failed-prelaunch-setter-not-a-successful-owner',lambda:verify_owner(changed))
+    changed=copy.deepcopy(good);changed['cleanup']['after']['runtime']=529
+    rejected('forged-restoration-does-not-pass-owner',lambda:verify_owner(changed))
+    diagnostic.save(folder/'caret/owner.json',good)
+    changed=copy.deepcopy(native);changed['runner_identity']['creation_filetime']+=1
+    rejected('detached-held-runner-creation',lambda:diagnostic.diagnostic_runner_proof(folder,changed))
+    changed=copy.deepcopy(native);changed['desktop']={'bytes':1,'sha256':'0'*64}
+    rejected('stale-desktop-receipt',lambda:diagnostic.diagnostic_runner_proof(folder,changed))
+    broken=copy.deepcopy(values);broken['owned_cleanup_processes_remaining']='1'
+    desktop.write_text(''.join(json.dumps({key:value})+'\n' for key,value in broken.items()),encoding='utf-8')
+    native['desktop']=diagnostic.info(desktop);native['desktop_cleanup']=broken
+    rejected('actual-raw-log-nonzero-descendants',gate.proof)
+    unknown_folder=scratch/'uncertain-launch';unknown_folder.mkdir()
+    unknown_gate=diagnostic.DiagnosticCaretGate(unknown_folder,registry,{})
+    def launch_failure():
+        with patch.object(diagnostic.subprocess,'Popen',side_effect=OSError('synthetic construction failure')):
+            try:unknown_gate.launch(['never-executed'],None)
+            except OSError:pass
+            else:raise AssertionError('constructor did not fail')
+        assert unknown_gate.safe is False and unknown_gate.attempted is True and unknown_gate.process is None
+    positive('Popen-constructor-error-retains-unsafe-attempt',launch_failure)
+    rejected('uncertain-launch-blocks-owner-proof',unknown_gate.proof)
+    rejected('uncertain-launch-blocks-drain',unknown_gate.drain)
+    assert unknown_gate.result['unproved_launch'] is True and unknown_gate.safe is False
+    result['new_case_count']=len(result['checks'])-63
+    assert result['new_case_count']==33
+    result['historical_failures_promoted']=False
+    result['new_case_runtime_claim']=False
+
+def run(report_path):
+    report_path = report_path.resolve()
+    assert not report_path.exists(), 'preflight must not overwrite retained evidence'
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    checks = []
+    result = {'status': 'FAIL_PORTABLE_PROTOCOL', 'release_ready': False,
+              'scope': 'SHELL_ICON_BOUNDARY_PORTABLE_CONTROLS_ONLY',
+              'windows_ui_or_registry_calls': 0, 'product_launches': 0, 'compiler_runs': 0,
+              'header_runtime_ownership': 'NOT_RUN_SOURCE_REVIEW_BOUND_ONLY',
+              'checks': checks}
+
+    def positive(name, function):
+        returned = function()
+        checks.append({'case': name, 'result': 'PASS'})
+        return returned
+
+    def rejected(name, function):
+        try:
+            function()
+        except AssertionError as error:
+            checks.append({'case': name, 'result': 'REJECTED', 'reason': str(error)})
+        else:
+            raise AssertionError(('negative control accepted', name))
+
+    try:
+        plan = positive('actual-source-plan-binding', lambda: diagnostic.freeze(require_tracked=False))
+        result['inputs'] = {name: diagnostic.info(diagnostic.ROOT / name) for name in diagnostic.NEW_FILES}
+        header = diagnostic.HEADER.read_bytes()
+        positive('reviewed-observer-one-shot-caps-and-resource-contract', lambda: approved_observer(header))
+        rejected('unreviewed-observer-byte-change', lambda: approved_observer(header + b'\n'))
+        for key, replacement in (
+                ('request_message', diagnostic.MESSAGE + 1), ('source_rpc_per_launch', 2),
+                ('source_observer_limit_ms', 1801), ('release_ready', True),
+                ('order', [['A1', 'A'], ['A2', 'A'], ['B1', 'B'], ['B2', 'B']])):
+            changed = copy.deepcopy(plan); changed[key] = replacement
+            rejected('plan-' + key, lambda changed=changed: diagnostic.check_plan(changed))
+        for key, field in (('source_limits', 'icon_edge'), ('artifact_limits', 'file_bytes')):
+            changed = copy.deepcopy(plan); changed[key][field] += 1
+            rejected('plan-' + field + '-cap', lambda changed=changed: diagnostic.check_plan(changed))
+        for field in ('seconds','maximum_probes','children'):
+            changed=copy.deepcopy(plan);changed['metadata_readiness'][field]+=1
+            rejected('plan-metadata-'+field,lambda changed=changed:diagnostic.check_plan(changed))
+        positive('actual-existing-message-namespace', lambda: diagnostic.message_inventory(
+            plan['baseline_files'], lambda name: (diagnostic.ROOT / name).read_bytes()))
+        for index, expression in enumerate(('WM_APP + 0x6d3', 'WM_USER + 0x82d3', '0x86d3')):
+            rejected('rpc-collision-' + str(index), lambda expression=expression:
+                     diagnostic.message_inventory({'source/owned.h': {}}, lambda name: expression.encode()))
+
+        with tempfile.TemporaryDirectory(prefix='shell-icon-preflight-', dir=report_path.parent) as scratch:
+            scratch = Path(scratch)
+            # Only the three prospective failure boundaries: bounded metadata,
+            # metadata-derived pixel coordinates, and hidden-button geometry.
+            good=metadata_fixture();journal=readiness_fixture([good,good,good])
+            verify=lambda record:diagnostic.verify_metadata_readiness(record,{'pid':22,'creation_filetime':123},100,200,180)
+            snapshot=positive('three-literal-complete-metadata-observations',lambda:verify(journal))
+            vanished=copy.deepcopy(good)
+            vanished['children'][1]['after'].update(is_window_before=False,is_window_after=False,thread=0,pid=0)
+            vanished['children'][1]['read_error']='rect_failed'
+            with_partial=readiness_fixture([good,vanished,good,good,good])
+            positive('vanished-child-retained-before-three-new-complete-observations',lambda:verify(with_partial))
+            assert with_partial['probes'][1]['outcome']['status']=='PARTIAL_METADATA'
+            assert with_partial['probes'][1]['children'][1]['after']['is_window_after'] is False
+            changed=copy.deepcopy(vanished);changed['children'][1]['before']['pid']=99
+            rejected('known-foreign-child-never-hidden-by-later-disappearance',lambda:
+                diagnostic.classify_metadata_probe(changed,22,100,200))
+            changed=copy.deepcopy(good);changed['owner_hwnd']=999
+            identity=copy.deepcopy(good['frame']['before']);identity.update(hwnd=999,pid=99)
+            changed['relations']=[{'hwnd':999,'identity':identity}]
+            rejected('live-foreign-modal-owner',lambda:diagnostic.classify_metadata_probe(changed,22,100,200))
+            changed=copy.deepcopy(good);changed['enumeration_overflow']=True
+            rejected('metadata-child-cap-before-complete-classification',lambda:
+                diagnostic.classify_metadata_probe(changed,22,100,200))
+            changed=readiness_fixture([good,good])
+            rejected('only-two-complete-observations',lambda:verify(changed))
+            changed=copy.deepcopy(journal);changed['probes'][1]['children'][1]['metadata']['rect'][0]+=1
+            rejected('changed-metadata-cannot-reuse-stability-claim',lambda:verify(changed))
+            changed=copy.deepcopy(journal);changed['probes']*=17
+            rejected('more-than-fifty-metadata-probes',lambda:verify(changed))
+            projection=lambda row:{key:row[key] for key in ('id','class','text','rect','visible','enabled')}
+            state={'window':projection(snapshot['window']),
+                'children':[dict(projection(row),parent_index=(-1 if index==0 else 0))
+                            for index,row in enumerate(snapshot['children'])]}
+            basis=diagnostic.toolbar_basis(snapshot,state)
+            pixel={'method':'GetPixel_same_screen_DC','basis':basis,'available':True,
+                'points':[{'point':list(point),'colorref':0x030201,'rgb':[1,2,3]}
+                          for point in diagnostic.getpixel_points(basis['toolbar_rect'])]}
+            positive('all-260-points-bound-to-actual-toolbar-rectangle',lambda:diagnostic.verify_pixel_points(pixel,basis))
+            assert pixel['points'][0]['point']==[312,184] and pixel['points'][-1]['point']==[312,202]
+            changed=copy.deepcopy(pixel);changed['points'][0]['point']=[202,140]
+            rejected('old-absolute-GetPixel-point',lambda:diagnostic.verify_pixel_points(changed,basis))
+            changed=copy.deepcopy(state);changed['children'][0]['class']='Unrelated Parent'
+            rejected('toolbar-with-wrong-parent-class',lambda:diagnostic.toolbar_basis(snapshot,changed))
+            changed=copy.deepcopy(state);changed['children'].append(copy.deepcopy(changed['children'][1]))
+            rejected('two-visible-address-toolbar-candidates',lambda:diagnostic.toolbar_basis(snapshot,changed))
+            rejected('relative-points-outside-actual-small-toolbar',lambda:diagnostic.getpixel_points([310,176,326,192]))
+            visible={'index':0,'button_read_result':1,'button_available':True,'image':0,'command':100,
+                'state':4,'style':0,'hidden':False,'rect_query_called':True,'rect_result':1,'rect_client':[0,0,24,34]}
+            hidden={**visible,'index':1,'image':-1,'state':12,'hidden':True,
+                'rect_query_called':False,'rect_result':None,'rect_client':None}
+            packet={'status':'OBSERVED_API_DERIVED_ICON','reason':'complete','button_count':2,
+                'buttons':[visible,hidden],'selected_button':0,'hot_button':-1,'selected_button_rect_client':[0,0,24,34]}
+            positive('hidden-callback-row-retained-without-rectangle-query',lambda:diagnostic.verify_button_metadata(packet))
+            failed_read={'status':'UNAVAILABLE','reason':'button_read_failed','button_count':2,
+                'buttons':[visible,{'index':1,'button_read_result':0,'button_available':False}]}
+            positive('unavailable-partial-button-read-retains-failing-row',lambda:diagnostic.verify_button_metadata(failed_read))
+            failed_rect={'status':'UNAVAILABLE','reason':'button_rect_failed','button_count':2,
+                'buttons':[visible,{**visible,'index':1,'rect_result':0,'rect_client':None}]}
+            positive('visible-rectangle-failure-remains-unavailable',lambda:diagnostic.verify_button_metadata(failed_rect))
+            for name,changed in (
+                    ('hidden-rectangle-query',copy.deepcopy(packet)),
+                    ('visible-rectangle-failure-claimed-observed',copy.deepcopy(failed_rect)),
+                    ('incomplete-observed-button-list',copy.deepcopy(packet)),
+                    ('hidden-image-cannot-be-selected-visible',copy.deepcopy(packet)),
+                    ('failed-read-cannot-claim-nonzero-return',copy.deepcopy(failed_read))):
+                if name=='hidden-rectangle-query':changed['buttons'][1]['rect_query_called']=True
+                elif name=='visible-rectangle-failure-claimed-observed':changed['status']='OBSERVED_API_DERIVED_ICON'
+                elif name=='incomplete-observed-button-list':changed['buttons'].pop()
+                elif name=='hidden-image-cannot-be-selected-visible':changed['buttons'][0].update(state=12,hidden=True,rect_query_called=False,rect_result=None,rect_client=None)
+                else:changed['buttons'][1]['button_read_result']=1
+                rejected(name,lambda changed=changed:diagnostic.verify_button_metadata(changed))
+            for role, legacy in (('A', True), ('B', False)):
+                name, _, anchor, _, _ = diagnostic.additions(legacy)
+                raw = (diagnostic.git('show', diagnostic.ui.PIN + ':' + name) if legacy
+                       else (diagnostic.ROOT / name).read_bytes())
+                folder = scratch / ('source-' + role)
+                source = folder / name; source.parent.mkdir(parents=True)
+                (folder / 'tests').mkdir(exist_ok=True)
+                source.write_bytes(raw)
+                record = positive('exact-body-reversible-Attach-' + role,
+                                  lambda: diagnostic.add_observer(folder, legacy))
+                restored = source.read_bytes().replace(record['include'].encode(), b'', 1)
+                restored = restored.replace(record['insertion'].encode(), b'', 1)
+                assert restored == raw and record['before'] == diagnostic.ui.digest(raw)
+                # An ambiguous anchor must fail before either source/header write.
+                bad = raw + b'\n' + anchor.encode(); source.write_bytes(bad)
+                rejected('ambiguous-Attach-anchor-' + role,
+                         lambda: diagnostic.add_observer(folder, legacy))
+                assert source.read_bytes() == bad
+
+            first = bytes((0x11, 0x22, 0x33, 0x00, 0xa0, 0xb0, 0xc0, 0xff))
+            assert diagnostic.bgrx_rgb(first, 2, 1) == bytes((0x33, 0x22, 0x11, 0xc0, 0xb0, 0xa0))
+            reserved = first[:3] + b'\x7f' + first[4:]
+            difference = positive('reserved-only-change-kept-separate-from-RGB',
+                                  lambda: diagnostic.representation_difference(first, reserved, 2, 1))
+            assert difference['full_raw_equal'] is False and difference['rgb']['pixels'] == 0
+            assert difference['first_full_raw'] == diagnostic.ui.digest(first)
+            assert difference['second_full_raw'] == diagnostic.ui.digest(reserved)
+            assert difference['reserved_fourth_bytes_differ'] == 1
+            assert difference['fourth_byte_is_not_interpreted_as_alpha'] is True
+            changed_rgb = bytes((first[0] + 1,)) + first[1:]
+            difference = positive('one-BGR-channel-change-is-one-RGB-pixel',
+                                  lambda: diagnostic.representation_difference(first, changed_rgb, 2, 1))
+            assert difference['rgb']['pixels'] == 1 and difference['reserved_fourth_bytes_differ'] == 0
+            assert difference['rgb']['maximum_channel_difference'] == 1
+            assert difference['rgb']['changed_pixels'] == [
+                {'point': [0, 0], 'before': [0x33, 0x22, 0x11], 'after': [0x33, 0x22, 0x12]}]
+            result['reserved_only_fixture'] = diagnostic.representation_difference(first, reserved, 2, 1)
+            rejected('truncated-BGRX-input', lambda: diagnostic.representation_difference(first, first[:-1], 2, 1))
+
+            # Exercise the actual restore proof verifier on a memory registry;
+            # no Win32 registry object or Windows API is instantiated.
+            restored_dir = scratch / 'restoration'; restored_dir.mkdir()
+            registry = MemoryRegistry(tree([value('State', 3, b'observed')]))
+            before = registry.packet(); target = copy.deepcopy(before)
+            target['trees'][diagnostic.shell.COMMON] = tree([value('State', 3, b'host')])
+            diagnostic.save(restored_dir / 'before.json', before)
+            registry.restore(target['trees'][diagnostic.shell.COMMON], restored_dir / 'restore.json',
+                             before['trees'][diagnostic.shell.COMMON])
+            after = registry.packet(); diagnostic.save(restored_dir / 'after.json', after)
+
+            def restoration():
+                identities = {name: diagnostic.info(restored_dir / (name + '.json'))
+                              for name in ('before', 'after', 'restore')}
+                return diagnostic.verify_restoration(restored_dir, target, identities)
+
+            positive('literal-host-restore-and-readonly-view-proof', restoration)
+            changed = copy.deepcopy(after)
+            changed['trees'][diagnostic.shell.VIEWS[0]] = tree(root=diagnostic.shell.VIEWS[0])
+            diagnostic.save(restored_dir / 'after.json', changed)
+            rejected('readonly-view-change-despite-updated-file-hash', restoration)
+            diagnostic.save(restored_dir / 'after.json', after)
+            journal = diagnostic.load(restored_dir / 'restore.json')
+            changed = copy.deepcopy(journal); changed['restored'] = False
+            diagnostic.save(restored_dir / 'restore.json', changed)
+            rejected('unfinished-registry-restore-is-not-cleanup-proof', restoration)
+            diagnostic.save(restored_dir / 'restore.json', journal)
+
+            bundle = scratch / 'bundle'; bundle.mkdir()
+            (bundle / 'owned.bin').write_bytes(b'owned evidence')
+            fake_binding = {'fixture': 'portable-only-no-CI-admission'}
+            inventory = {'owned.bin': diagnostic.info(bundle / 'owned.bin')}
+            seal = {'schema': diagnostic.SCHEMA, 'scope': diagnostic.SCOPE,
+                    'release_ready': False, 'never_release_product': True,
+                    'binding': fake_binding, 'plan': diagnostic.info(diagnostic.PLAN),
+                    'support': result['inputs'], 'files': inventory, 'limits': plan['artifact_limits']}
+
+            def verify_bundle(record, location=bundle):
+                diagnostic.save(location / 'sealed.json', record)
+                # Only CI identity/source setup is isolated. The path, symlink,
+                # limits, content hashes and inventory checks are the real body.
+                with patch.object(diagnostic, 'freeze', return_value=plan), \
+                     patch.object(diagnostic, 'binding', return_value=fake_binding):
+                    return diagnostic.verify_seal(location)
+
+            positive('bounded-real-sealed-file-roundtrip', lambda: verify_bundle(seal))
+            for bad_path in ('../outside.bin', '/absolute.bin', 'C:/outside.bin', 'C:relative.bin', 'x\\owned.bin'):
+                changed = copy.deepcopy(seal); changed['files'] = {bad_path: inventory['owned.bin']}
+                rejected('artifact-path-' + bad_path, lambda changed=changed: verify_bundle(changed))
+            for name, changed_files in (
+                    ('per-file-limit', {'owned.bin': {**inventory['owned.bin'], 'bytes': plan['artifact_limits']['file_bytes'] + 1}}),
+                    ('file-count-limit', {str(index): {'bytes': 0, 'sha256': '0' * 64}
+                                          for index in range(plan['artifact_limits']['files'] + 1)}),
+                    ('total-byte-limit', {str(index): {'bytes': plan['artifact_limits']['file_bytes'], 'sha256': '0' * 64}
+                                         for index in range(plan['artifact_limits']['bytes'] // plan['artifact_limits']['file_bytes'] + 1)})):
+                changed = copy.deepcopy(seal); changed['files'] = changed_files
+                rejected('artifact-' + name, lambda changed=changed: verify_bundle(changed))
+            # Model only the filesystem's symlink predicate, so the real parent
+            # traversal guard is tested without requiring Windows link privilege.
+            # No data reader or path-normalization implementation is replaced.
+            class MarkedLinkPath(type(bundle)):
+                def is_symlink(self):
+                    return self.name == 'marked-link' or super().is_symlink()
+            (bundle / 'marked-link').mkdir()
+            (bundle / 'marked-link/file.bin').write_bytes(b'owned evidence')
+            modeled = MarkedLinkPath(bundle)
+            assert (modeled / 'marked-link/file.bin').parent.is_symlink()
+            changed = copy.deepcopy(seal); changed['files'] = {'marked-link/file.bin': inventory['owned.bin']}
+            rejected('artifact-parent-symlink-metadata', lambda: verify_bundle(changed, modeled))
+            (bundle / 'marked-link/file.bin').unlink(); (bundle / 'marked-link').rmdir()
+            changed = copy.deepcopy(seal); changed['files']['owned.bin']['sha256'] = '0' * 64
+            rejected('artifact-tampered-byte-identity', lambda: verify_bundle(changed))
+
+            env = scratch / 'unavailable-environment'; (env / 'environment').mkdir(parents=True)
+            history_tree = tree(children=[{'path': 'LastVisitedPidlMRU', 'values': [
+                value('0', 3, 'JPEGsnoop.exe\0'.encode('utf-16-le') + b'\x00\xff')]}])
+            host = MemoryRegistry(history_tree).packet()
+            history = diagnostic.prior_jpegsnoop_history(host)
+            diagnostic.save(env / 'environment/prior-app-history.json', history)
+            environment = {'environment_inconclusive': {'reason': 'prior_JPEGsnoop_CommonDialog_history'}}
+            outcome = positive('environment-inconclusive-retains-proved-reason', lambda:
+                               diagnostic.verify_environment_outcome(env, environment, host, {}))
+            assert outcome == {'reason': environment['environment_inconclusive']['reason'],
+                               'product_launches': 0, 'capture_samples': 0}
+            result['environment_fixture'] = outcome
+            changed = {**environment, 'launch_attempted': True}
+            rejected('prior-history-cannot-explain-an-already-launched-product', lambda:
+                     diagnostic.verify_environment_outcome(env, changed, host, {}))
+            changed = {'environment_inconclusive': {'reason': 'arbitrary-controller-failure'}}
+            rejected('unknown-failure-cannot-be-relabelled-environment', lambda:
+                     diagnostic.verify_environment_outcome(env, changed, host, {}))
+            diagnostic.save(env / 'environment/prior-app-history.json', [])
+            rejected('environment-reason-without-matching-retained-history', lambda:
+                     diagnostic.verify_environment_outcome(env, environment, host, {}))
+
+            continuation_controls(scratch,positive,rejected,result)
+
+        assert {name: diagnostic.info(diagnostic.ROOT / name) for name in diagnostic.NEW_FILES} == result['inputs']
+        result['status'] = 'PASS_PORTABLE_PROTOCOL_ONLY'
+    except Exception:
+        result['error'] = traceback.format_exc()
+    result['case_count'] = len(checks)
+    diagnostic.save(report_path, result)
+    print(json.dumps({'status': result['status'], 'cases': len(checks), 'report': str(report_path)}))
+    return 0 if result['status'] == 'PASS_PORTABLE_PROTOCOL_ONLY' else 1
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--report', type=Path, required=True)
+    raise SystemExit(run(parser.parse_args().report))

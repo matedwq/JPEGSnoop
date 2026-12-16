@@ -1,0 +1,91 @@
+name: 1.8.6.9 fixed Shell icon boundary continuation
+on:
+  push:
+    branches: ['P7_Shell_Icon_Boundary_Continuation']
+    paths:
+      - '.github/workflows/shell-icon-boundary-diagnostic.yml'
+      - 'docs/SHELL_ICON_BOUNDARY_DIAGNOSTIC.md'
+      - 'tests/ShellIconBoundaryDiagnostic.py'
+      - 'tests/ShellIconBoundaryObserver.h'
+      - 'tests/ShellIconBoundaryPreflight.py'
+      - 'tests/shell_icon_boundary/plan.json'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  fixed_x64_observation:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Check the frozen plan and focused controller guards
+        shell: pwsh
+        run: |
+          python tests/ShellIconBoundaryPreflight.py --report _shell_icon_preflight.json
+          if ($LASTEXITCODE -ne 0) { throw 'Shell diagnostic preflight failed' }
+      - name: Build the two observer products and record the fixed four-launch sequence
+        shell: pwsh
+        run: |
+          python tests/ShellIconBoundaryDiagnostic.py native --out _shell_icon_boundary
+          if ($LASTEXITCODE -ne 0) { throw 'Shell diagnostic did not complete; retain its original outcome' }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Shell diagnostic changed tracked source' }
+      - name: Retain all sealed observations including failed or inconclusive outcomes
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shell-icon-boundary-x64
+          path: _shell_icon_boundary/artifact/
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Retain the portable guard result
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shell-icon-boundary-preflight
+          path: _shell_icon_preflight.json
+          if-no-files-found: error
+  independent_replay:
+    needs: fixed_x64_observation
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: shell-icon-boundary-x64
+          path: _shell_icon_boundary
+      - name: Replay exact source ownership raw frames and API-derived representations
+        run: python tests/ShellIconBoundaryDiagnostic.py replay --out _shell_icon_boundary --report _shell_icon_replay.json
+      - name: Retain the independent replay result
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shell-icon-boundary-linux-replay
+          path: _shell_icon_replay.json
+          if-no-files-found: error
