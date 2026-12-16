@@ -80,7 +80,8 @@ def build_legacy(folder, arch):
     run(['pwsh', '-NoProfile', '-File', snapshot/'Restore_WebP.ps1', '-Platform', arch], folder/'restore-webp.log', 900)
     framework = Path(os.environ['VCToolsInstallDir'])/'atlmfc/src/mfc'
     references = {}
-    for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp', 'winfrm.cpp', 'viewrich.cpp'):
+    for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp',
+                 'winfrm.cpp', 'viewrich.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp'):
         path = framework/name
         if not path.is_file(): continue
         lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
@@ -88,7 +89,10 @@ def build_legacy(folder, arch):
                    ('clrBtnDkShadow', 'clrWindowFrame', 'COLOR_3DDKSHADOW', 'TBSTYLE_TRANSPARENT',
                     'hIconSm', 'SM_CXSMICON', 'DrawGripper', 'DrawNCGripper',
                     'DrawNonThemedGripper', 'DrawThemedGripper', 'm_cyTopBorder', 'RP_GRIPPER', 'OnDrawSplitter',
-                    'OnEditFindReplace', 'OnFindNext', 'FindText(', 'OnEditRepeat', 'OnEditReplace', 'AdjustDialogPosition'))]
+                    'OnEditFindReplace', 'OnFindNext', 'FindText(', 'OnEditRepeat', 'OnEditReplace', 'AdjustDialogPosition',
+                    'StartDrag', 'ToggleDocking', 'FloatControlBar', 'DockControlBar', 'StartResize', 'CanDock',
+                    'CalcFixedLayout', 'CalcDynamicLayout', 'SizeToolBar', 'WrapToolBar', 'OnNcHitTest',
+                    'OnNcLButtonDblClk', 'OnLButtonDblClk', 'EndDrag', 'Move(CPoint', 'OnBarStyleChange'))]
         selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+35))})
         references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
     save(folder/'framework-behavior.json', references)
@@ -258,7 +262,8 @@ def observe(exe, arguments, folder, arch):
         return row
 
     def windows(frame):
-        children = g.collect(g.enumchild, frame)
+        children = list(dict.fromkeys(window for top in g.owned(process.pid)
+                                      for window in g.collect(g.enumchild, top)))
         def unique(predicate):
             matches = [window for window in children if predicate(window)]
             assert len(matches) == 1, matches
@@ -271,6 +276,10 @@ def observe(exe, arguments, folder, arch):
         result['splitter'] = parent(result['log'])
         for name, identifier in [('dock_top', 0xe81b), ('dock_bottom', 0xe81e), ('dock_left', 0xe81c), ('dock_right', 0xe81d)]:
             result[name] = unique(lambda window: g.controlid(window) == identifier)
+        floating = g.getancestor(result['toolbar'], 2)
+        if floating != frame:
+            result['floating_frame'] = floating
+            result['dock_float'] = parent(result['toolbar'])
         return result
 
     def capture_window(frame, window, name):
@@ -316,9 +325,12 @@ def observe(exe, arguments, folder, arch):
         focused = g.message(frame, 0x8544)
         record = {'windows': {label: facts(window) for label, window in items.items()},
                   'menu': g.menurows(g.menu(frame)), 'focus': next((label for label, window in items.items() if window == focused), None),
-                  'samples': [], 'dialogs': []}
+                  'toolbar_parent': next((label for label, window in items.items() if window == parent(items['toolbar'])), None),
+                  'samples': [], 'dialogs': [], 'surfaces': {}}
         if capture:
             record.update(capture_window(frame, frame, name))
+            if 'floating_frame' in items:
+                record['surfaces']['floating_frame'] = capture_window(frame, items['floating_frame'], name+'-floating')
             for index, dialog in enumerate(dialogs()):
                 children = g.collect(g.enumchild, dialog)
                 related = {'window': facts(dialog), 'children': [facts(window) for window in children],
@@ -327,6 +339,21 @@ def observe(exe, arguments, folder, arch):
                 record['dialogs'].append(related)
         if clipboard: record['clipboard_text'] = clipboard_text()
         report['states'][name] = record; save(folder/'report.json', report)
+
+    def mouse_buttons(flags):
+        events = (g.INPUT * len(flags))()
+        for index, flag in enumerate(flags):
+            events[index].type = 0
+            events[index].payload.mouse = g.MOUSEINPUT(0, 0, 0, flag, 0, 0)
+        assert g.sendinput(len(events), events, C.sizeof(g.INPUT)) == len(events)
+
+    def double_click(window, point):
+        assert g.setcursor(*point)
+        hit = g.window_at(W.POINT(*point))
+        assert hit == window, ('physical double-click owner', g.txt(g.klass, hit), g.txt(g.klass, window))
+        mouse_buttons((2, 4)); time.sleep(.06); mouse_buttons((2, 4))
+        time.sleep(.35)
+        assert g.setcursor(0, 0)
 
     try:
         assert set_blink(0xffffffff), 'set deterministic hosted desktop caret interval'
@@ -416,6 +443,19 @@ def observe(exe, arguments, folder, arch):
         snapshot(frame, 'replace-command-readonly')
         for dialog in dialogs(): g.post(dialog, 0x10, 0, 0)
         g.wait(lambda: not dialogs(), 'modeless command dialogs closed')
+        g.activate(frame, report)
+        toolbar = windows(frame)['toolbar']
+        bounds = g.coords(g.rect, toolbar)
+        double_click(toolbar, [bounds[0]+5, (bounds[1]+bounds[3])//2])
+        g.wait(lambda: g.getancestor(toolbar, 2) != frame, 'toolbar floating after physical gripper double-click')
+        snapshot(frame, 'toolbar-floating')
+        floating = g.getancestor(toolbar, 2)
+        bounds = g.coords(g.rect, floating)
+        point = [bounds[0]+(bounds[2]-bounds[0])//3, bounds[1]+12]
+        assert g.message(floating, 0x84, 0, (point[0]&0xffff)|((point[1]&0xffff)<<16)) == 2
+        double_click(floating, point)
+        g.wait(lambda: g.getancestor(toolbar, 2) == frame, 'toolbar redocked after physical caption double-click')
+        snapshot(frame, 'toolbar-redocked')
         g.message(frame, 0x10)
         assert process.wait(timeout=20) == 0
         assert info(exe) == report['exe']
@@ -450,9 +490,12 @@ def compare(original_folder, native_folder, out):
                     differences.append([name, key, 'startup-size', a, b])
             continue
         counts['states'] += 1
-        for key in ['menu', 'focus', 'clipboard_text']:
+        for key in ['menu', 'focus', 'clipboard_text', 'toolbar_parent']:
             if left.get(key) != right.get(key): differences.append([name, key, left.get(key), right.get(key)])
+        if set(left['windows']) != set(right['windows']):
+            differences.append([name, 'window-roles', sorted(left['windows']), sorted(right['windows'])])
         for label, a in left['windows'].items():
+            if label not in right['windows']: continue
             b = right['windows'][label]
             # User-visible common controls must be the same actual Windows
             # class. The replaced framework owner classes have explicit names.
@@ -461,6 +504,7 @@ def compare(original_folder, native_folder, out):
             else:
                 assert a['class'].startswith('Afx'), (label, a['class'])
                 expected = {'frame': 'JPEGsnoop.Native.MainFrame', 'splitter': 'JPEGsnoop.Native.Splitter',
+                            'floating_frame': 'JPEGsnoop.Native.ToolFrame',
                             'image': 'P43.Empty.Native.Preview'}.get(label, 'JPEGsnoop.Native.DockBar')
                 assert b['class'] == expected, (label, b['class'])
             for key in set(a) | set(b):
@@ -486,6 +530,24 @@ def compare(original_folder, native_folder, out):
             a_raw = (original_folder/a['samples'][0]['record']).read_bytes()
             b_raw = (native_folder/b['samples'][0]['record']).read_bytes()
             if a_raw != b_raw: differences.append([name, 'dialog-'+str(index), 'complete-pixels', a['samples'][0]['rgb_sha256'], b['samples'][0]['rgb_sha256']])
+            counts['complete_pixel_pairs'] += 1
+        if set(left.get('surfaces', {})) != set(right.get('surfaces', {})):
+            differences.append([name, 'surface-roles', sorted(left.get('surfaces', {})), sorted(right.get('surfaces', {}))])
+        for label, a in left.get('surfaces', {}).items():
+            if label not in right.get('surfaces', {}): continue
+            b = right['surfaces'][label]
+            for role, record, folder in [('original', a, original_folder), ('native', b, native_folder)]:
+                if not record['repeatable']: differences.append([name, label, role, 'capture-not-repeatable'])
+                assert len(record['samples']) == 3
+                for sample in record['samples']:
+                    path = folder/sample['record']; assert info(path) == sample['fingerprint']
+                    raw = path.read_bytes(); width, height, flags = struct.unpack_from('<III', raw, 8)
+                    assert raw[:8] == b'P41RGB01' and flags == 7 and len(raw) == 20+width*height*3
+                    assert sample['dimensions'] == [width, height]
+                    assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
+            a_raw = (original_folder/a['samples'][0]['record']).read_bytes()
+            b_raw = (native_folder/b['samples'][0]['record']).read_bytes()
+            if a_raw != b_raw: differences.append([name, label, 'complete-pixels', a['samples'][0]['rgb_sha256'], b['samples'][0]['rgb_sha256']])
             counts['complete_pixel_pairs'] += 1
         for role, record, folder in [('original', left, original_folder), ('native', right, native_folder)]:
             if not record['repeatable']: differences.append([name, role, 'capture-not-repeatable'])
