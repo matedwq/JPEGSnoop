@@ -218,3 +218,60 @@ has been observed, and at completion, the log must again be present and
 nonempty. The shared P122 reader, actual P6 gate, sampler, frozen plan, three EXEs,
 roles, input bytes, timing budget and workflow are unchanged. The old diagnostic
 verdict stays failed.
+
+## Retained Start-transition failure: 49823061179
+
+The corrected empty-log diagnostic at source
+`4df2d333ef81ca4a4169883708af0434c507f00f` also failed. Artifact **17012990991**
+contains 316,173,298 bytes, SHA-256
+`b7e5aeb0a7876d6ef0f9167c8634e0dc94b27484825b91f2f4838350b70d1f94`.
+All 235 member CRCs and all 865 source-file bindings were checked. Its original
+ZIP, errors, partial outputs, sampler records and cleanup proofs are retained.
+
+Each role opened the real Batch dialog and posted Start. The next controller
+snapshot called the shared startup-window enumerator while the setup windows
+were closing. All three traces failed in `GetWindowRect` with error 1400. The
+retained setup scene contains the Batch dialog and two `ComboLBox` windows;
+all three are absent from the following failure scene. The failed call did not
+retain its HWND, so these facts do not identify which individual window caused
+the error.
+
+The historical instrumented, current instrumented and current OFF lifetimes
+were respectively 0.3802716, 0.2759495 and 0.2450165 seconds. Both instrumented
+logs contain only the initial Batch-start line. Current OFF also recorded the
+actual one-worker/129-input line and retained three partial exports and one
+report. The samplers captured one startup slot each, with 14 total thread
+contexts and balanced suspension counts. No context was at a known worker
+probe. Both instrumented products loaded the same retained runtime identity
+listed above. All target/sampler/watchdog joins and outer zero-descendant,
+profile, directory and desktop restoration proofs passed. None of these
+sub-second observations explains the original 900-second timeout; the run
+remains failed.
+
+The next correction is limited to this diagnostic controller. Initial and
+setup snapshots still use the complete original startup reader. After Start,
+the controller first waits within the existing startup and process budgets for
+the saved Batch HWND and both observed list-window HWNDs to be destroyed. Each
+poll retains actual liveness, PID/thread ownership and the process creation
+identity. Subsequent live, completion and pre-cleanup failure snapshots use a
+local lifecycle reader: every enumerated top-level/child row is retained with
+before/after ownership and liveness. Only exact error 1400 followed by an actual
+dead-HWND readback becomes a `destroyed_during_read` record. It is never retried,
+removed, or assigned an invented rectangle. Other errors, live owner/thread
+changes, and an error belonging to a different child remain fatal.
+
+The raw scene-attempt JSONL is bound literally to the observation report and
+its PID/creation identities during replay. The loop records its actual stopping
+branch, elapsed time, alive state and raw process times separately from the
+asynchronous watchdog action. At the deadline there is no new window snapshot
+racing process termination; the last live samples and process-only stop/cleanup
+proofs remain. Completion is still captured before acknowledgement and ordinary
+close. The analysis-log contract after observed worker start remains strict.
+
+Local checks exercise the lifecycle reader and replay with mocked Win32 calls,
+including destroyed top-level and child HWNDs, live-1400 and other-error
+rejection, owner/thread changes, retained row order, and detached raw-record
+rejection. They execute no Windows or product processes. The sampler, three
+retained EXEs, input bytes, fixed role order, 30-second startup bound, 60-second
+process budget, one-second sampler cadence and workflow are unchanged. The new
+controller has not yet run on Windows, and neither failed run is promoted.

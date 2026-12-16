@@ -375,6 +375,206 @@ def diagnostic_log(g, window, allow_empty):
     return g.full_analysis_text(window), observed
 
 
+def window_identity(g, handle):
+    """Retain both liveness reads around the actual owner query."""
+    before = bool(g.iswindow(handle)); owner = W.DWORD()
+    C.set_last_error(0)
+    thread = int(g.pidof(handle, C.byref(owner)))
+    error = C.get_last_error() if not thread else 0
+    return {'is_window': before, 'owner_pid': int(owner.value), 'owner_thread': thread,
+            'owner_query_error': error, 'is_window_after_owner_query': bool(g.iswindow(handle))}
+
+
+def checked_window_owner(identity, pid):
+    assert all(type(identity[key]) is bool for key in ('is_window', 'is_window_after_owner_query'))
+    assert all(type(identity[key]) is int for key in ('owner_pid', 'owner_thread', 'owner_query_error'))
+    assert identity['owner_pid'] in (0, pid), ('window changed live owner', identity, pid)
+    assert identity['owner_query_error'] in (0, 1400), ('window owner query failed', identity)
+    assert identity['is_window'] or not identity['is_window_after_owner_query'], ('dead HWND became live', identity)
+    if identity['is_window_after_owner_query']:
+        assert identity['owner_pid'] == pid and identity['owner_thread'] > 0, ('unproved live window owner', identity)
+        assert identity['owner_query_error'] == 0, identity
+
+
+class WindowReadError(RuntimeError):
+    def __init__(self, handle, operation, error):
+        self.handle, self.operation, self.error = handle, operation, int(error)
+        super().__init__(handle, operation, self.error)
+
+
+def live_windows(g, pid, result):
+    """One observation, with every enumerated row retained even if it dies.
+
+    Only exact ERROR_INVALID_WINDOW_HANDLE with a following dead-HWND proof is
+    a recorded lifecycle event. There is no retry, fake rectangle, or skipped
+    row. All other API errors and any live owner change remain fatal.
+    """
+    result['enumerated_windows'] = g.owned(pid); result['windows'] = []
+
+    def read_text(handle, function, operation, empty_allowed):
+        buffer = C.create_unicode_buffer(1024); C.set_last_error(0)
+        copied = function(handle, buffer, len(buffer)); error = C.get_last_error()
+        if not copied and (error or not empty_allowed): raise WindowReadError(handle, operation, error)
+        return buffer.value
+
+    def read(handle, destination, child=False):
+        row = {'hwnd': handle, 'children': []} if not child else {'hwnd': handle}
+        row['lifecycle_state'] = 'incomplete'; destination.append(row)
+        try:
+            row['before'] = window_identity(g, handle)
+            checked_window_owner(row['before'], pid)
+            if not row['before']['is_window_after_owner_query']:
+                row['lifecycle_state'] = 'destroyed_before_read'
+                return row
+            row.update(title=read_text(handle, g.title, 'GetWindowTextW', True),
+                       **{'class': read_text(handle, g.klass, 'GetClassNameW', False)},
+                       visible=bool(g.visible(handle)), enabled=bool(g.enabled(handle)))
+            rectangle = W.RECT(); C.set_last_error(0)
+            if not g.rect(handle, C.byref(rectangle)):
+                raise WindowReadError(handle, 'GetWindowRect', C.get_last_error())
+            row['rect'] = [rectangle.left, rectangle.top, rectangle.right, rectangle.bottom]
+            if child:
+                row['id'] = g.controlid(handle)
+                text = C.create_unicode_buffer(2048); copied = g.P(); C.set_last_error(0)
+                if not g.send(handle, 0x000d, len(text), C.addressof(text), 2, 1000, C.byref(copied)):
+                    raise WindowReadError(handle, 'SendMessageTimeoutW(WM_GETTEXT)', C.get_last_error())
+                row['text'] = text.value
+            else:
+                menu = g.menu(handle)
+                if menu:
+                    C.set_last_error(0)
+                    if g.count(menu) < 0: raise WindowReadError(handle, 'GetMenuItemCount', C.get_last_error())
+                row['menu'] = g.menurows(menu) if menu else []
+                row['enumerated_children'] = g.collect(g.enumchild, handle)
+                for nested in row['enumerated_children']:
+                    read(nested, row['children'], True)
+            row['lifecycle_state'] = 'stable'
+            return row
+        except WindowReadError as error:
+            row['lifecycle_state'] = 'error'
+            row['api_error'] = {'hwnd': error.handle, 'operation': error.operation, 'win32_error': error.error}
+            if error.handle != handle: raise
+            proof = window_identity(g, handle); row['error_readback'] = proof
+            checked_window_owner(proof, pid)
+            if error.error == 1400 and not proof['is_window'] and not proof['is_window_after_owner_query']:
+                row['lifecycle_state'] = 'destroyed_during_read'
+                return row
+            raise
+        except BaseException as error:
+            row['lifecycle_state'] = 'error'; row['exception'] = repr(error)
+            raise
+        finally:
+            row['after'] = window_identity(g, handle)
+            # The row was appended before any API read, including child reads.
+            # A fatal assertion cannot remove the offending partial record.
+            try:
+                checked_window_owner(row['after'], pid)
+                if row.get('lifecycle_state') == 'stable':
+                    if not row['after']['is_window_after_owner_query']:
+                        row['lifecycle_state'] = 'destroyed_after_read'
+                    else:
+                        assert row['before']['owner_thread'] == row['after']['owner_thread'], 'live window thread changed'
+                if row.get('lifecycle_state') in ('destroyed_before_read', 'destroyed_during_read'):
+                    assert not row['after']['is_window_after_owner_query'], 'destroyed HWND became live during the read'
+            except BaseException as error:
+                row['lifecycle_state'] = 'error'; row['after_error'] = repr(error); raise
+
+    for handle in result['enumerated_windows']: read(handle, result['windows'])
+
+
+def verify_scene_lifecycle(report, attempts):
+    """Bind the one-shot live records; a destroyed row is never a substitute."""
+    assert attempts == report['scene_attempts']
+    assert [scene['scene_index'] for scene in attempts] == list(range(len(attempts)))
+    pid, creation = report['pid'], report['creation_times'][0]
+
+    def process(proof):
+        assert proof['pid'] == pid and proof['creation_filetime'] == creation
+        assert len(proof['times']) == 4 and proof['times'][0] == creation
+        assert type(proof['alive']) is bool and type(proof['exit_time_valid']) is bool
+        assert proof['tick_ms'] >= report['start_tick_ms']
+        if proof['exit_time_valid']:
+            assert proof['alive'] is False and proof['times'][1] >= creation
+
+    def windows(handles, rows, failed):
+        assert len(handles) == len(set(handles)) and all(type(h) is int and h > 0 for h in handles)
+        assert [row['hwnd'] for row in rows] == handles[:len(rows)]
+        if not failed: assert len(rows) == len(handles)
+        for row in rows:
+            state = row['lifecycle_state']
+            assert state in ('stable', 'destroyed_before_read', 'destroyed_during_read', 'destroyed_after_read', 'error', 'incomplete')
+            if state in ('error', 'incomplete'):
+                assert failed
+            else:
+                before, after = row['before'], row['after']
+                checked_window_owner(before, pid); checked_window_owner(after, pid)
+                if state == 'stable':
+                    assert before['is_window_after_owner_query'] and after['is_window_after_owner_query']
+                    assert before['owner_thread'] == after['owner_thread']
+                else:
+                    assert after['is_window_after_owner_query'] is False
+                    if state == 'destroyed_before_read':
+                        assert before['is_window_after_owner_query'] is False and 'rect' not in row
+                    elif state == 'destroyed_during_read':
+                        assert row['api_error']['hwnd'] == row['hwnd'] and row['api_error']['win32_error'] == 1400
+                        checked_window_owner(row['error_readback'], pid)
+                        assert row['error_readback']['is_window'] is False
+                        assert row['error_readback']['is_window_after_owner_query'] is False
+            if 'enumerated_children' in row:
+                windows(row['enumerated_children'], row['children'], failed)
+
+    for scene in attempts:
+        process(scene['process_before'])
+        failed = bool(scene.get('error') or scene.get('process_after_error'))
+        if failed: assert report['status'] == 'DIAGNOSTIC_ERROR'
+        if 'process_after' in scene:
+            process(scene['process_after'])
+            assert scene['tick_ms'] <= scene['process_before']['tick_ms'] <= scene['process_after']['tick_ms']
+            assert scene['process_before']['alive'] or not scene['process_after']['alive']
+        else: assert failed
+        if scene['dynamic_window_reader']:
+            windows(scene['enumerated_windows'], scene['windows'], failed)
+    for scene in report.get('samples', []) + [report[key] for key in (
+            'initial_scene', 'batch_start_scene', 'final_scene', 'failure_scene') if key in report]:
+        assert {key: value for key, value in scene.items() if key != 'meter'} == attempts[scene['scene_index']]
+    if 'setup_teardown' in report:
+        setup = report['setup_teardown']; handles = setup['hwnds']
+        assert len(handles) == len(set(handles)) == 3
+        initial = {row['hwnd'] for row in report['initial_scene']['windows']}
+        setup_windows = report['batch_start_scene']['windows']
+        dialogs = [row['hwnd'] for row in setup_windows if row['class'] == '#32770' and row['title'] == 'Batch Processing']
+        combos = [row['hwnd'] for row in setup_windows if row['class'] == 'ComboLBox' and row['hwnd'] not in initial]
+        assert len(dialogs) == 1 and len(combos) == 2 and handles == dialogs + combos
+        assert set(setup['before']) == {str(h) for h in handles}
+        for proof in setup['before'].values():
+            checked_window_owner(proof, pid)
+            assert proof['is_window'] and proof['is_window_after_owner_query']
+        previous = report['batch_start_seconds']
+        for poll in setup['polls']:
+            process(poll['process']); assert poll['process']['alive']
+            assert poll['seconds'] >= previous; previous = poll['seconds']
+            assert set(poll['windows']) == set(setup['before'])
+            for handle, proof in poll['windows'].items():
+                checked_window_owner(proof, pid)
+                if proof['is_window_after_owner_query']:
+                    assert proof['owner_thread'] == setup['before'][handle]['owner_thread']
+        if 'setup_closed_seconds' in report:
+            assert setup['polls'] and report['setup_closed_seconds'] >= previous
+            assert all(not p['is_window'] and not p['is_window_after_owner_query'] for p in setup['polls'][-1]['windows'].values())
+    stop = report['loop_stop']; assert stop['reason'] in ('completion', 'process_exit', 'observation_budget', 'controller_error')
+    if 'process' in stop: process(stop['process'])
+    else: assert report['status'] == 'DIAGNOSTIC_ERROR' and stop['process_error']
+    if report['status'] == 'DIAGNOSTIC_ONLY':
+        assert report['initial_scene']['dynamic_window_reader'] is False
+        assert report['batch_start_scene']['dynamic_window_reader'] is False
+        assert report['outcome'] == {'completion': 'EARLY_COMPLETION_OBSERVED', 'process_exit': 'PROCESS_EXIT_OBSERVED',
+                                     'observation_budget': 'FIXED_BUDGET_OBSERVED'}[stop['reason']]
+        if stop['reason'] == 'observation_budget': assert stop['seconds'] >= 60
+        if stop['reason'] == 'process_exit': assert stop['process']['alive'] is False and stop['returncode'] is not None
+        if stop['reason'] == 'completion': assert report['final_scene']['dynamic_window_reader'] is True
+        else: assert 'final_scene' not in report
+
+
 def observe(jobfile):
     import threading
     import winreg
@@ -404,6 +604,7 @@ def observe(jobfile):
     window = None; kernel = native_api(); sampler_launch = None
     watchdog = None; watchdog_stop = threading.Event(); watchdog_result = {}
     start_perf = start_tick = deadline = None
+    dynamic_snapshot = False
 
     def remaining(seconds):
         value = min(seconds, deadline - time.perf_counter())
@@ -423,14 +624,36 @@ def observe(jobfile):
         return next((h for h in g.owned(process.pid) if g.visible(h) and g.txt(g.klass, h) == '#32770'
                      and g.txt(g.title, h) == caption), None)
 
+    def owner_proof():
+        exit_valid = process.poll() is not None
+        values = process_times(kernel, process)
+        assert values[0] == record['creation_times'][0], 'Popen creation identity changed'
+        return {'pid': process.pid, 'creation_filetime': values[0], 'alive': process.poll() is None,
+                'tick_ms': int(kernel.GetTickCount64()), 'times': values, 'exit_time_valid': exit_valid}
+
     def snapshot():
         result = {'seconds': time.perf_counter() - start_perf, 'tick_ms': int(kernel.GetTickCount64()),
-                  'foreground': g.foreground_info(), 'windows': g.startup_windows(process.pid)}
-        if window and g.iswindow(window):
-            result['log'], result['log_read'] = diagnostic_log(g, window, 'start_observed_seconds' not in record)
-        result['exit_time_valid'] = process.poll() is not None
-        result['times'] = process_times(kernel, process)
-        return result
+                  'foreground': g.foreground_info(), 'dynamic_window_reader': dynamic_snapshot,
+                  'process_before': owner_proof(), 'scene_index': len(record.setdefault('scene_attempts', []))}
+        try:
+            if dynamic_snapshot: live_windows(g, process.pid, result)
+            else: result['windows'] = g.startup_windows(process.pid)
+            if window and g.iswindow(window):
+                result['log'], result['log_read'] = diagnostic_log(g, window, 'start_observed_seconds' not in record)
+            result['exit_time_valid'] = process.poll() is not None
+            result['times'] = process_times(kernel, process)
+            return result
+        except BaseException:
+            result['error'] = traceback.format_exc(); raise
+        finally:
+            try: result['process_after'] = owner_proof()
+            except BaseException:
+                result['process_after_error'] = traceback.format_exc(); raise
+            finally:
+                raw = json.dumps(result, ensure_ascii=True)
+                record['scene_attempts'].append(json.loads(raw))
+                with (out / 'scene-attempts.jsonl').open('a', encoding='utf-8') as stream:
+                    stream.write(raw + '\n'); stream.flush()
 
     def budget_owner():
         delay = max(0., deadline - time.perf_counter())
@@ -495,16 +718,42 @@ def observe(jobfile):
                 if g.message(field, 0xf0) != wanted: g.message(field, 0xf5)
                 assert g.message(field, 0xf0) == wanted
             g.activate(dialog, record)
-            record['batch_start_scene'] = snapshot(); record['batch_start_seconds'] = time.perf_counter() - start_perf
+            record['batch_start_scene'] = snapshot()
+            initial_handles = {row['hwnd'] for row in record['initial_scene']['windows']}
+            combo_handles = [row['hwnd'] for row in record['batch_start_scene']['windows']
+                             if row['class'] == 'ComboLBox' and row['hwnd'] not in initial_handles]
+            assert len(combo_handles) == 2 and len(set(combo_handles)) == 2
+            setup_handles = [dialog] + combo_handles
+            assert len(set(setup_handles)) == 3
+            before_teardown = {str(handle): window_identity(g, handle) for handle in setup_handles}
+            for proof in before_teardown.values():
+                checked_window_owner(proof, process.pid)
+                assert proof['is_window'] and proof['is_window_after_owner_query']
+            record['setup_teardown'] = {'hwnds': setup_handles, 'before': before_teardown, 'polls': []}
+            record['batch_start_seconds'] = time.perf_counter() - start_perf
             assert g.post(control(1), 0xf5, 0, 0)
+            dynamic_snapshot = True
+            def setup_destroyed():
+                row = {'seconds': time.perf_counter() - start_perf, 'process': owner_proof(),
+                       'windows': {str(handle): window_identity(g, handle) for handle in setup_handles}}
+                record['setup_teardown']['polls'].append(row)
+                assert row['process']['alive']
+                for handle, proof in row['windows'].items():
+                    checked_window_owner(proof, process.pid)
+                    if proof['is_window_after_owner_query']:
+                        assert proof['owner_thread'] == before_teardown[handle]['owner_thread'], 'setup HWND changed live thread'
+                return all(not proof['is_window'] and not proof['is_window_after_owner_query'] for proof in row['windows'].values())
+            wait(setup_destroyed, 'the observed Batch setup windows were destroyed',
+                 max(0., 30 - (time.perf_counter() - start_perf - record['batch_start_seconds'])))
+            record['setup_closed_seconds'] = time.perf_counter() - start_perf
             meter = process_meter(process); completion = None; next_sample = 0.
+            loop_reason = 'observation_budget'
             expected_workers = 'Batch workers: requested 1, started 1, input files 129'
             while time.perf_counter() < deadline:
-                if process.poll() is not None: break
+                if process.poll() is not None:
+                    loop_reason = 'process_exit'; break
                 alive()
                 elapsed = time.perf_counter() - start_perf
-                if 'setup_closed_seconds' not in record and not modal('Batch Processing'):
-                    record['setup_closed_seconds'] = elapsed
                 if 'setup_closed_seconds' in record and 'start_observed_seconds' not in record:
                     text, observed = diagnostic_log(g, window, True)
                     if 'Batch processing started...' in text and expected_workers in text:
@@ -523,8 +772,11 @@ def observe(jobfile):
                     texts = [g.child_text(h) for h in g.collect(g.enumchild, candidate) if g.visible(h) and g.txt(g.klass, h) == 'Static']
                     assert 'Batch processing failed. Check the log.' not in texts, texts
                     if 'Batch Processing Complete!' in texts: completion = candidate; break
-                if completion: break
+                if completion:
+                    loop_reason = 'completion'; break
                 time.sleep(.01)
+            record['loop_stop'] = {'reason': loop_reason, 'seconds': time.perf_counter() - start_perf,
+                                   'process': owner_proof(), 'returncode': process.poll()}
             if completion:
                 record['outcome'] = 'EARLY_COMPLETION_OBSERVED'
                 record['completion_seconds'] = time.perf_counter() - start_perf
@@ -546,13 +798,21 @@ def observe(jobfile):
                 record['ordinary_exit_code'] = process.returncode
                 assert process.returncode == 0, ('ordinary close exit', process.returncode)
             else:
-                record['outcome'] = 'FIXED_BUDGET_OBSERVED' if watchdog_result.get('action') == 'budget_expired' else 'PROCESS_EXIT_OBSERVED'
+                # After the deadline the watchdog may already be destroying
+                # windows. Retain the process-only stop proof and last live
+                # samples, without a new window read racing that termination.
+                record['outcome'] = 'FIXED_BUDGET_OBSERVED' if loop_reason == 'observation_budget' else 'PROCESS_EXIT_OBSERVED'
             record['status'] = 'DIAGNOSTIC_ONLY'
     except BaseException:
         error = traceback.format_exc()
         record['errors'].append(error)
-        if watchdog_result.get('action') == 'budget_expired':
-            record['outcome'] = 'FIXED_BUDGET_OBSERVED_WITH_CONTROLLER_ERROR'
+        if process is not None and 'loop_stop' not in record:
+            record['loop_stop'] = {'reason': 'controller_error', 'seconds': time.perf_counter() - start_perf,
+                                   'returncode': process.poll()}
+            try: record['loop_stop']['process'] = owner_proof()
+            except BaseException: record['loop_stop']['process_error'] = traceback.format_exc()
+        record['controller_error_seconds'] = time.perf_counter() - start_perf if start_perf is not None else None
+        record['outcome'] = 'CONTROLLER_ERROR'
         if process is not None and process.poll() is None and not (out / 'sampler/resume-unproved.json').exists():
             try: record['failure_scene'] = snapshot()
             except BaseException: record['failure_scene_error'] = traceback.format_exc()
@@ -756,6 +1016,8 @@ def replay_role(root, index, expected, runtime, tools):
     assert 'error' not in outer
     for key in ('source_unchanged', 'database_unchanged', 'exe_unchanged', 'profile_restored', 'default_directory_restored'):
         assert report[key] is True, key
+    attempts = [json.loads(line) for line in (folder / 'observation/scene-attempts.jsonl').read_text().splitlines()]
+    verify_scene_lifecycle(report, attempts)
     assert all(report['cleanup'][key] is True for key in ('target_joined', 'sampler_joined', 'watchdog_joined'))
     assert manifest(folder / 'observation/reports') == report['logs']
     assert manifest(folder / 'observation/exports') == report['exports']
