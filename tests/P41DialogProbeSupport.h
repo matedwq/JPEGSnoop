@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <objbase.h>
+#include <ole2.h>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -97,10 +98,11 @@ private:
 
 class Apartment {
 public:
-    Apartment() : result_(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) {
+    // Match both the complete original AfxOleInit startup and native Application.
+    Apartment() : result_(OleInitialize(nullptr)) {
         require(SUCCEEDED(result_), "UI COM apartment");
     }
-    ~Apartment() { CoUninitialize(); }
+    ~Apartment() { OleUninitialize(); }
     Apartment(const Apartment&) = delete;
     Apartment& operator=(const Apartment&) = delete;
 private:
