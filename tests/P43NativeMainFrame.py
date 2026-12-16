@@ -323,12 +323,44 @@ def observe(exe, arguments, folder, arch):
             result['dock_float'] = parent(result['toolbar'])
         return result
 
+    def thread_facts(frame):
+        gui = GuiThreadInfo(); gui.size = C.sizeof(gui)
+        assert gui_info(g.pidof(frame, None), C.byref(gui))
+        return {'flags': gui.flags,
+            'caret': {'class': g.txt(g.klass, gui.caret), 'id': g.controlid(gui.caret),
+                      'rect': [gui.caret_rect.left, gui.caret_rect.top, gui.caret_rect.right, gui.caret_rect.bottom]}
+                     if gui.caret else None}
+
+    def capture_screen(frame):
+        nonlocal sequence
+        before = thread_facts(frame)
+        assert g.message(frame, 0x8546, 0, sequence) == 1, 'complete active owned desktop capture'
+        after = thread_facts(frame)
+        path = records/f'p43-screen-{sequence:06d}.bin'; sequence += 1
+        raw = path.read_bytes()
+        width, height, flags = struct.unpack_from('<III', raw, 8)
+        assert raw[:8] == b'P43DSK01' and flags == 7 and len(raw) == 20+width*height*3
+        return {'record': path.relative_to(folder).as_posix(), 'fingerprint': info(path),
+                'rgb_sha256': hashlib.sha256(raw[20:]).hexdigest(), 'dimensions': [width, height],
+                'gui_before': before, 'gui_after': after}
+
+    def capture_tracking(frame, name):
+        samples = []
+        time.sleep(.35)
+        for _ in range(3):
+            samples.append(capture_screen(frame)); time.sleep(.15)
+        report.setdefault('tracking_surfaces', {})[name] = {
+            'samples': samples, 'repeatable': len({sample['rgb_sha256'] for sample in samples}) == 1}
+        save(folder/'report.json', report)
+
     def capture_window(frame, window, name):
         nonlocal sequence
         rectangle = g.coords(g.rect, window)
         width, height = rectangle[2]-rectangle[0], rectangle[3]-rectangle[1]
         record = {'samples': []}
         for index in range(3):
+            if name == 'find-next-dialog-0':
+                report.setdefault('screen_diagnostics', {}).setdefault(name, {'before': [], 'after': []})['before'].append(capture_screen(frame))
             assert g.message(frame, 0x8542, window, sequence) == 1
             path = records/f'p41-ui-{sequence:06d}.bin'
             raw = path.read_bytes()
@@ -338,7 +370,10 @@ def observe(exe, arguments, folder, arch):
             record['samples'].append({'record': path.relative_to(folder).as_posix(), 'fingerprint': info(path),
                 'rgb_sha256': hashlib.sha256(pixels).hexdigest(), 'dimensions': [width, height]})
             if index == 0: Image.frombytes('RGB', (width, height), pixels).save(folder/(name+'.png'))
-            sequence += 1; time.sleep(.15)
+            sequence += 1
+            if name == 'find-next-dialog-0':
+                report['screen_diagnostics'][name]['after'].append(capture_screen(frame))
+            time.sleep(.15)
         record['repeatable'] = len({sample['rgb_sha256'] for sample in record['samples']}) == 1
         return record
 
@@ -368,16 +403,10 @@ def observe(exe, arguments, folder, arch):
                   'menu': g.menurows(g.menu(frame)), 'focus': next((label for label, window in items.items() if window == focused), None),
                   'toolbar_parent': next((label for label, window in items.items() if window == parent(items['toolbar'])), None),
                   'samples': [], 'dialogs': [], 'surfaces': {}}
-        gui = GuiThreadInfo(); gui.size = C.sizeof(gui)
-        assert gui_info(g.pidof(frame, None), C.byref(gui))
-        record['gui_thread'] = {'flags': gui.flags,
-            'caret': {'class': g.txt(g.klass, gui.caret), 'id': g.controlid(gui.caret),
-                      'rect': [gui.caret_rect.left, gui.caret_rect.top, gui.caret_rect.right, gui.caret_rect.bottom]}
-                     if gui.caret else None}
+        record['gui_thread'] = thread_facts(frame)
         if capture:
             record.update(capture_window(frame, frame, name))
-            # A hidden floating owner has no rendered surface: the actual
-            # original rejects PrintWindow for it. Retain its complete window
+            # A hidden floating owner has no visible surface. Retain all window
             # facts above, and capture every floating surface while visible.
             if 'floating_frame' in items and g.visible(items['floating_frame']):
                 record['surfaces']['floating_frame'] = capture_window(frame, items['floating_frame'], name+'-floating')
@@ -405,7 +434,7 @@ def observe(exe, arguments, folder, arch):
         time.sleep(.35)
         assert g.setcursor(0, 0)
 
-    def drag_toolbar(frame, toolbar, window, start, target, cancel=False):
+    def drag_toolbar(frame, toolbar, window, start, target, cancel=False, tracker_name=None):
         assert g.setcursor(*start)
         assert g.window_at(W.POINT(*start)) == window, 'drag begins on the actual toolbar/caption'
         thread = g.pidof(toolbar, None)
@@ -420,6 +449,7 @@ def observe(exe, arguments, folder, arch):
             for fraction in (.25, .5, .75, 1):
                 point = [round(start[i]+(target[i]-start[i])*fraction) for i in range(2)]
                 assert g.setcursor(*point); time.sleep(.09)
+            if tracker_name: capture_tracking(frame, tracker_name)
             if cancel:
                 g.keyboard(frame, [(0x1b, 0, 0), (0x1b, 0, 2)])
             mouse_buttons((4,)); down = False
@@ -443,7 +473,7 @@ def observe(exe, arguments, folder, arch):
         assert g.message(floating, 0x84, 0, (point[0]&0xffff)|((point[1]&0xffff)<<16)) == 2
         return floating, point
 
-    def resize_toolbar(frame, toolbar, edge, distance, cancel=False):
+    def resize_toolbar(frame, toolbar, edge, distance, cancel=False, tracker_name=None):
         floating = g.getancestor(toolbar, 2)
         bounds = g.coords(g.rect, floating)
         if edge in (10, 11):
@@ -454,7 +484,7 @@ def observe(exe, arguments, folder, arch):
             target = [start[0], start[1]+distance]
         actual = g.message(floating, 0x84, 0, (start[0]&0xffff)|((start[1]&0xffff)<<16))
         assert actual == edge, ('real floating resize border', edge, actual, start, bounds)
-        drag_toolbar(frame, toolbar, floating, start, target, cancel)
+        drag_toolbar(frame, toolbar, floating, start, target, cancel, tracker_name)
         if cancel: assert g.coords(g.rect, floating) == bounds
         else: assert g.coords(g.rect, floating) != bounds
 
@@ -581,11 +611,11 @@ def observe(exe, arguments, folder, arch):
         double_click(floating, point)
         g.wait(lambda: g.getancestor(toolbar, 2) == frame, 'toolbar redocked after physical caption double-click')
         snapshot(frame, 'toolbar-redocked')
-        drag_toolbar(frame, toolbar, toolbar, toolbar_grip(toolbar), [370, 300])
+        drag_toolbar(frame, toolbar, toolbar, toolbar_grip(toolbar), [370, 300], tracker_name='floating-drag')
         g.wait(lambda: g.getancestor(toolbar, 2) != frame, 'toolbar floats after real drag')
         snapshot(frame, 'toolbar-drag-floating')
         floating, point = floating_caption(toolbar)
-        drag_toolbar(frame, toolbar, floating, point, [50, 300])
+        drag_toolbar(frame, toolbar, floating, point, [50, 300], tracker_name='left-dock-drag')
         g.wait(lambda: g.controlid(parent(toolbar)) == 0xe81c, 'toolbar docks left')
         snapshot(frame, 'toolbar-docked-left')
         drag_toolbar(frame, toolbar, toolbar, toolbar_grip(toolbar), [400, 710])
@@ -605,7 +635,7 @@ def observe(exe, arguments, folder, arch):
         g.wait(lambda: g.getancestor(toolbar, 2) != frame, 'floating resize owner')
         snapshot(frame, 'toolbar-resize-start')
         for name, edge, distance in [('right', 11, -80), ('bottom', 15, -40), ('left', 10, 40), ('top', 12, 40)]:
-            resize_toolbar(frame, toolbar, edge, distance)
+            resize_toolbar(frame, toolbar, edge, distance, tracker_name='floating-resize' if name == 'right' else None)
             snapshot(frame, 'toolbar-resize-'+name)
         resize_toolbar(frame, toolbar, 11, -20, cancel=True)
         snapshot(frame, 'toolbar-resize-cancelled')
@@ -649,7 +679,44 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
     assert original['arch'] == native['arch']
     assert set(original['states']) == set(native['states'])
     differences = []
-    counts = {'states': 0, 'complete_pixel_pairs': 0, 'window_contracts': 0}
+    counts = {'states': 0, 'complete_pixel_pairs': 0, 'window_contracts': 0, 'complete_desktop_pairs': 0}
+
+    def desktop_record(sample, folder):
+        path = folder/sample['record']; assert info(path) == sample['fingerprint']
+        raw = path.read_bytes()
+        width, height, flags = struct.unpack_from('<III', raw, 8)
+        assert raw[:8] == b'P43DSK01' and flags == 7 and len(raw) == 20+width*height*3
+        assert sample['dimensions'] == [width, height]
+        assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
+        return raw
+
+    # These independent before/after screen reads diagnose the original's
+    # PrintWindow caret instability. They never replace its existing gate.
+    for report, folder in [(original, original_folder), (native, native_folder)]:
+        for record in report.get('screen_diagnostics', {}).values():
+            for stage in ('before', 'after'):
+                assert len(record[stage]) == 3
+                for sample in record[stage]: desktop_record(sample, folder)
+
+    left_tracks, right_tracks = original.get('tracking_surfaces', {}), native.get('tracking_surfaces', {})
+    if set(left_tracks) != set(right_tracks):
+        differences.append(['tracking-surface-roles', sorted(left_tracks), sorted(right_tracks)])
+    for name, left in left_tracks.items():
+        if name not in right_tracks: continue
+        right = right_tracks[name]
+        for role, record, folder in [('original', left, original_folder), ('native', right, native_folder)]:
+            if not record['repeatable']: differences.append([name, role, 'desktop-capture-not-repeatable'])
+            assert len(record['samples']) == 3
+            for sample in record['samples']:
+                desktop_record(sample, folder)
+                if sample['gui_before'] != sample['gui_after']:
+                    differences.append([name, role, 'desktop-gui-state-changed-during-read'])
+        a, b = left['samples'][0], right['samples'][0]
+        if a['gui_before'] != b['gui_before']:
+            differences.append([name, 'desktop-gui-state', a['gui_before'], b['gui_before']])
+        if desktop_record(a, original_folder) != desktop_record(b, native_folder):
+            differences.append([name, 'complete-desktop-pixels', a['rgb_sha256'], b['rgb_sha256']])
+        counts['complete_desktop_pairs'] += 1
     for name, left in original['states'].items():
         right = native['states'][name]
         if name == 'startup':

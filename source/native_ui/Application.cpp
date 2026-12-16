@@ -504,6 +504,10 @@ struct Application::State {
         AddRecent(documentPath);
         return true;
     }
+    void NewDocument() {
+        document->ResetGuiDocument(); documentPath.clear(); openedDocumentPath.clear(); frame.ClearLog();
+        frame.SetTitle(L"Untitled - JPEGsnoop"); image.Refresh();
+    }
     void Open(std::wstring_view input, bool dropped = false) {
         if (frame.BatchRunning()) return;
         const auto path = FullPath(input);
@@ -541,8 +545,11 @@ struct Application::State {
         catch (...) { SetCursor(previous); throw; }
         SetCursor(previous);
         FlushLog(true);
-        if (!okay && !dropped && !SendMessageW(frame.LogWindow(), EM_GETMODIFY, 0, 0))
-            SendMessageW(frame.LogWindow(), EM_SETMODIFY, wasModified, 0);
+        if (!okay && !dropped) {
+            if (!SendMessageW(frame.LogWindow(), EM_GETMODIFY, 0, 0))
+                SendMessageW(frame.LogWindow(), EM_SETMODIFY, wasModified, 0);
+            else NewDocument();
+        }
     }
     void OpenDialog() {
         static constexpr COMDLG_FILTERSPEC filters[] = {
@@ -878,9 +885,7 @@ struct Application::State {
             document->Image().SetPreviewZoom(false, false, true, id - ID_IMAGEZOOM_12 + forensic::PRV_ZOOM_12); image.Refresh(); return;
         }
         switch (id) {
-        case fileNew: if (!SaveModified()) break;
-            document->ResetGuiDocument(); documentPath.clear(); openedDocumentPath.clear(); frame.ClearLog();
-            frame.SetTitle(L"Untitled - JPEGsnoop"); image.Refresh(); break;
+        case fileNew: if (SaveModified()) NewDocument(); break;
         case fileOpen: OpenDialog(); break;
         case fileSaveAs: SaveLog(); break;
         case appAbout: jpeg_ui::show_about(Context(), {VERSION_STR}); break;
