@@ -1,0 +1,36 @@
+name: Check deterministic ordinary-product fixture construction
+on:
+  push:
+    branches: ['P7_Deterministic_Fixture_Correction']
+    paths:
+      - 'tests/P7ThreeWayProduct.py'
+      - 'tests/P7DeterministicFixtureCheck.py'
+      - '.github/workflows/deterministic-fixture-correction.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check_retained_fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Compare all 49 current fixtures with both original Windows corpora
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python -B tests/P7DeterministicFixtureCheck.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deterministic-fixtures-both-windows-49881042943
+          path: _deterministic_fixture_check/
+          compression-level: 0
+          if-no-files-found: error

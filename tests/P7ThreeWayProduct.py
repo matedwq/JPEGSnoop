@@ -162,6 +162,29 @@ def deep_records(value):
     return records
 
 
+def write_video_negative_png(source):
+    # Keep the historical Windows input bytes for this non-video fixture.
+    # Original: run 49881042943, x64 blob 20b14c01edcc64d94486e968ffaaf11efb4f20725b6ac1b70e6089de24da4877.
+    # Run 49890758636 verified CRC, filtered scanlines and 96x96 RGB ffba28 pixels.
+    # The historical video_fixture generator remains unchanged.
+    raw = bytes.fromhex(
+        "89504e470d0a1a0a0000000d49484452000000600000006008020000006dfae0"
+        "6f000000d449444154789cedd03101c02000c030981afc9f98630aa00692b75f"
+        "e7d96b70f73d1a0635838241c1a06050302818140c0a0605838241c1a0605030"
+        "2818140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818"
+        "140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c"
+        "0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c0a06"
+        "05838241c1a06050302818140c0a0605838241c1a06050302818140c0a060583"
+        "8241c1a06050302818140c0a0605838241c1a060503068bcfdbc2102a1481d1d"
+        "620000000049454e44ae426082"
+    )
+    assert len(raw) == 269 and digest(raw) == '20b14c01edcc64d94486e968ffaaf11efb4f20725b6ac1b70e6089de24da4877'
+    target = source / 'image.png'
+    assert target.is_file() and not target.is_symlink()
+    written = target.write_bytes(raw)
+    assert written == len(raw)
+
+
 def fixtures(root, smoke):
     from P12HistoricalBaseline import corpus
     shared = root / 'shared'
@@ -206,6 +229,7 @@ def fixtures(root, smoke):
         cases.append({'label': f'scale-w{workers}', 'kind': 'scale', 'source': source,
                       'options': {'workers': workers, 'formats': 'JPG'}})
     source = root / 'video'; video_truth = video_fixture(source)
+    write_video_negative_png(source)
     for repair, workers, maximum in VIDEO_CASES:
         cases.append({'label': f'video-r{int(repair)}-w{workers}-m{maximum}', 'kind': 'video', 'source': source,
             'truth': video_truth, 'maximum': maximum, 'options': {'workers': workers,
