@@ -855,7 +855,15 @@ def verify(out):
     for key, item in report['resources'].items():
         raw = safe_file(out, item['file']).read_bytes()
         assert raw == payloads[key] and item['payload'] == info(out / item['file']) and item['parsed'] == resources.dialog(raw)
-    assert len(report['files']) < 10000 and sum(row['bytes'] for row in report['files'].values()) < 2 * 1024**3
+    # The 73-case cohort retains all 494 original/native window captures,
+    # three RGB samples and their independent capture records, every MSAA
+    # observation, plus the four cold/warm Shell control invocations. This
+    # expanded evidence is about 2.2 GiB uncompressed; the former 2 GiB archive
+    # bound predated the accessibility and Shell controls. This storage bound
+    # does not change any comparison, sample count or per-window size limit.
+    assert len(report['files']) < 10000, ('evidence file count', len(report['files']))
+    evidence_bytes = sum(row['bytes'] for row in report['files'].values())
+    assert evidence_bytes < 3 * 1024**3, ('evidence bytes', evidence_bytes)
     captures = 0
     for case in CASES:
         pair = []
