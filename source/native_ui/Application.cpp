@@ -228,6 +228,12 @@ struct Application::State {
     }
     void LoadRecent() {
         HKEY key = nullptr;
+        // LoadStdProfileSettings queries the inherited preview preference
+        // before loading the application configuration. Its section exists
+        // even when it has no saved values.
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\ImpulseAdventure\\JPEGsnoop\\Settings", 0,
+                nullptr, 0, KEY_READ | KEY_WRITE, nullptr, &key, nullptr) == ERROR_SUCCESS) RegCloseKey(key);
+        key = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, recentKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return;
         for (unsigned index = 1; index <= 4; ++index) {
             const auto name = L"File" + std::to_wstring(index);
@@ -243,6 +249,10 @@ struct Application::State {
         RegCloseKey(key);
     }
     void StoreRecent() {
+        // The original MRU writer replaces its section, leaving no empty
+        // Recent File List key when the application has never opened a file.
+        RegDeleteTreeW(HKEY_CURRENT_USER, recentKey);
+        if (recent.empty()) return;
         HKEY key = nullptr;
         if (RegCreateKeyExW(HKEY_CURRENT_USER, recentKey, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
             throw std::runtime_error("cannot store recent files");
@@ -774,14 +784,16 @@ struct Application::State {
         const HRESULT initialized = OleInitialize(nullptr);
         if (FAILED(initialized)) { Error(L"OLE initialization failed. Make sure that the OLE libraries are the correct version."); return 1; }
         ole = true;
+        LoadRecent();
         configuration.RegistryLoad();
         const bool firstRun = !configuration.bEulaAccepted;
         if (firstRun) {
             jpeg_ui::TermsModel terms;
             const auto result = jpeg_ui::show_terms(Context(), terms);
             configuration.bEulaAccepted = result.accepted() && terms.agreed;
-            configuration.bUpdateAuto = false; configuration.Dirty(); configuration.RegistryStore();
-            if (!configuration.bEulaAccepted) return 0;
+            if (result.accepted()) configuration.bUpdateAuto = false;
+            configuration.Dirty(); configuration.RegistryStore();
+            if (!configuration.bEulaAccepted) { StoreRecent(); return IDCANCEL; }
         }
         app::NormalizeStartupConfiguration(configuration); configuration.RegistryStore();
         signatureStore.SetDirectory(configuration.strDbDir);
@@ -798,6 +810,7 @@ struct Application::State {
             const auto result = app::RunCommandLine(configuration, signatures, decode,
                 [this](std::wstring_view text) { Message(text); });
             configuration.RegistryStore();
+            StoreRecent();
             return result.okay ? 0 : 1;
         }
         document = std::make_unique<app::Document>(configuration, signatures, std::move(decode));
@@ -817,7 +830,7 @@ struct Application::State {
         MainFrameOptions options; options.instance = instance; options.resources = instance;
         if (!frame.Create(std::move(options), std::move(host))) return 1;
         if (!SetWindowSubclass(frame.Window(), Notifications, 1, reinterpret_cast<DWORD_PTR>(this))) return 1;
-        LoadRecent(); frame.SetRecentFiles(recent); frame.Show(show);
+        frame.SetRecentFiles(recent); frame.Show(show);
         if (parsed.shellAction == app::CommandLineShellAction::openFile && !parsed.guiOpenPath.empty())
             Open(parsed.guiOpenPath);
         return frame.Run();

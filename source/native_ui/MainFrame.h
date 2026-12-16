@@ -89,6 +89,7 @@ private:
     static LRESULT CALLBACK FrameProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK SplitterProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK DockProc(HWND, UINT, WPARAM, LPARAM);
+    static LRESULT CALLBACK ToolFrameProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK ToolbarProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     static LRESULT CALLBACK ViewProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     static UINT_PTR CALLBACK FindHook(HWND, UINT, WPARAM, LPARAM);
@@ -102,6 +103,8 @@ private:
     void LayoutPanes();
     void PaintSplitter(HDC);
     void PaintToolbarBorder(HWND, HDC);
+    bool ToggleToolbarFloating();
+    void LayoutFloatingToolbar();
     void UpdateStatusParts(int width);
     void UpdateMenu(HMENU);
     void Execute(UINT);
@@ -121,6 +124,7 @@ private:
     DWORD ownerThread_ = 0, error_ = ERROR_SUCCESS;
     HWND window_ = nullptr, splitter_ = nullptr, log_ = nullptr, image_ = nullptr;
     HWND toolbar_ = nullptr, status_ = nullptr, activeView_ = nullptr, findWindow_ = nullptr;
+    HWND floatingFrame_ = nullptr, floatingDock_ = nullptr;
     std::array<HWND, 4> docks_{};
     HMODULE richEditModule_ = nullptr;
     HMENU menu_ = nullptr;
@@ -134,6 +138,7 @@ private:
     bool batchRunning_ = false, stopRequested_ = false;
     bool tracking_ = false;
     int trackerPosition_ = 0, savedUpperHeight_ = 0;
+    POINT lastFloatPosition_{-1, -1};
     std::wstring savedTitle_, tooltipText_, generalStatus_ = L"Ready";
     std::array<std::wstring, 4> recentFiles_;
     FINDREPLACEW find_{};

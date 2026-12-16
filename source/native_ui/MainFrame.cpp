@@ -23,6 +23,7 @@ namespace {
 constexpr wchar_t frameClass[] = L"JPEGsnoop.Native.MainFrame";
 constexpr wchar_t splitterClass[] = L"JPEGsnoop.Native.Splitter";
 constexpr wchar_t dockClass[] = L"JPEGsnoop.Native.DockBar";
+constexpr wchar_t toolFrameClass[] = L"JPEGsnoop.Native.ToolFrame";
 constexpr UINT fileNew = 0xe100, fileOpen = 0xe101, fileSaveAs = 0xe104;
 constexpr UINT fileRecent = 0xe110, editCopy = 0xe122, editCut = 0xe123;
 constexpr UINT editFind = 0xe124, editPaste = 0xe125, editRepeat = 0xe128;
@@ -140,7 +141,9 @@ bool MainFrame::Create(MainFrameOptions options, MainFrameHost host)
         !Register(options_.instance, splitterClass, SplitterProc, LoadCursorW(nullptr, IDC_ARROW),
                   reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1)) ||
         !Register(options_.instance, dockClass, DockProc, LoadCursorW(nullptr, IDC_ARROW),
-                  reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1))) return Fail(GetLastError());
+                  reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1)) ||
+        !Register(options_.instance, toolFrameClass, ToolFrameProc, LoadCursorW(nullptr, IDC_ARROW),
+                  reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1))) return Fail(GetLastError());
     menu_ = LoadMenuW(options_.resources, MAKEINTRESOURCEW(IDR_MAINFRAME));
     accelerators_ = LoadAcceleratorsW(options_.resources, MAKEINTRESOURCEW(IDR_MAINFRAME));
     findMessage_ = RegisterWindowMessageW(FINDMSGSTRINGW);
@@ -499,7 +502,7 @@ void MainFrame::Layout()
 {
     if (!splitter_ || !toolbar_ || !status_) return;
     RECT client{}; GetClientRect(window_, &client);
-    const int top = toolbarVisible_ ? topBarHeight : 0;
+    const int top = toolbarVisible_ && !floatingFrame_ ? topBarHeight : 0;
     const int bottom = Height(client) - (statusVisible_ ? statusHeight_ : 0);
     HDWP positions = BeginDeferWindowPos(6);
     if (!positions) { Fail(GetLastError()); return; }
@@ -600,6 +603,7 @@ void MainFrame::PaintToolbarBorder(HWND window, HDC dc)
     Fill(dc, {1, 0, 2, bounds.bottom}, GetSysColor(COLOR_BTNHIGHLIGHT));
     Fill(dc, {bounds.right - 2, 0, bounds.right - 1, bounds.bottom}, GetSysColor(COLOR_BTNSHADOW));
     Fill(dc, {bounds.right - 1, 0, bounds.right, bounds.bottom}, GetSysColor(COLOR_BTNHIGHLIGHT));
+    if (floatingFrame_) return;
     // A horizontal toolbar has a vertical gripper. Use the theme's true
     // part width inside the seven-pixel docking margin.
     SIZE size{};
@@ -645,6 +649,7 @@ void MainFrame::Execute(UINT id)
     if (id == barToolbar) {
         toolbarVisible_ = !toolbarVisible_;
         ShowWindow(toolbar_, toolbarVisible_ ? SW_SHOWNOACTIVATE : SW_HIDE);
+        if (floatingFrame_) ShowWindow(floatingFrame_, toolbarVisible_ ? SW_SHOWNOACTIVATE : SW_HIDE);
         Layout();
     } else if (id == barStatus) {
         statusVisible_ = !statusVisible_;
@@ -779,6 +784,50 @@ void MainFrame::AdjustFindPosition()
     MoveWindow(findWindow_, bounds.left, bounds.top, Width(bounds), Height(bounds), TRUE);
 }
 
+bool MainFrame::ToggleToolbarFloating()
+{
+    if (floatingFrame_) {
+        RECT previous{}; GetWindowRect(floatingFrame_, &previous);
+        lastFloatPosition_ = {previous.left, previous.top};
+        const HWND oldFrame = floatingFrame_;
+        SetParent(toolbar_, docks_[0]);
+        floatingFrame_ = nullptr; floatingDock_ = nullptr;
+        SetWindowPos(toolbar_, nullptr, -2, -2, toolbarWidth_, 26,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        DestroyWindow(oldFrame);
+        Layout();
+        if (activeView_) SetFocus(activeView_);
+        return true;
+    }
+    RECT toolbar{}; GetWindowRect(toolbar_, &toolbar);
+    const POINT position = lastFloatPosition_.x < 0 || lastFloatPosition_.y < 0 ?
+        POINT{toolbar.left, toolbar.top} : lastFloatPosition_;
+    constexpr DWORD style = 0x94cc3300;
+    constexpr DWORD extended = WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE;
+    RECT bounds{0, 0, toolbarWidth_ - 11, 22};
+    if (!AdjustWindowRectEx(&bounds, style, FALSE, extended)) return Fail(GetLastError());
+    floatingFrame_ = CreateWindowExW(extended, toolFrameClass, L"", style & ~WS_VISIBLE,
+        position.x, position.y, Width(bounds), Height(bounds), window_, nullptr, options_.instance, this);
+    if (!floatingFrame_) return Fail(GetLastError());
+    floatingDock_ = CreateWindowExW(0, dockClass, L"", 0x54002000, 0, 0, 0, 0,
+        floatingFrame_, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(0xe81f)), options_.instance, this);
+    if (!floatingDock_) { DestroyWindow(floatingFrame_); return Fail(GetLastError()); }
+    SetParent(toolbar_, floatingDock_);
+    SetWindowPos(toolbar_, nullptr, -2, -2, toolbarWidth_ - 7, 26,
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    LayoutFloatingToolbar(); Layout();
+    ShowWindow(floatingFrame_, SW_SHOWNOACTIVATE);
+    SendMessageW(floatingFrame_, WM_NCACTIVATE, TRUE, 0);
+    return true;
+}
+
+void MainFrame::LayoutFloatingToolbar()
+{
+    if (!floatingFrame_ || !floatingDock_) return;
+    RECT client{}; GetClientRect(floatingFrame_, &client);
+    SetWindowPos(floatingDock_, nullptr, 0, 0, Width(client), Height(client), SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 LRESULT CALLBACK MainFrame::FrameProc(HWND window, UINT message, WPARAM first, LPARAM second)
 {
     auto* self = reinterpret_cast<MainFrame*>(GetWindowLongPtrW(window, GWLP_USERDATA));
@@ -903,6 +952,7 @@ LRESULT CALLBACK MainFrame::DockProc(HWND window, UINT message, WPARAM first, LP
     if (message == WM_NCCALCSIZE) {
         RECT* rectangle = first ? &reinterpret_cast<NCCALCSIZE_PARAMS*>(second)->rgrc[0] : reinterpret_cast<RECT*>(second);
         const int id = GetDlgCtrlID(window);
+        if (id == 0xe81f) return 0;
         if (id == static_cast<int>(dockIds[1])) rectangle->bottom -= 2;
         else {
             rectangle->top += 2;
@@ -926,14 +976,55 @@ LRESULT CALLBACK MainFrame::DockProc(HWND window, UINT message, WPARAM first, LP
     return DefWindowProcW(window, message, first, second);
 }
 
+LRESULT CALLBACK MainFrame::ToolFrameProc(HWND window, UINT message, WPARAM first, LPARAM second)
+{
+    auto* self = reinterpret_cast<MainFrame*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (message == WM_NCCREATE) {
+        self = static_cast<MainFrame*>(reinterpret_cast<CREATESTRUCTW*>(second)->lpCreateParams);
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    }
+    if (!self) return DefWindowProcW(window, message, first, second);
+    try {
+        switch (message) {
+        case WM_MOUSEACTIVATE:
+            SetActiveWindow(self->window_);
+            return MA_NOACTIVATE;
+        case WM_NCACTIVATE:
+            return DefWindowProcW(window, message, GetActiveWindow() == self->window_ || first, second);
+        case WM_NCLBUTTONDBLCLK:
+            if (first == HTCAPTION) { self->ToggleToolbarFloating(); return 0; }
+            break;
+        case WM_SIZE: self->LayoutFloatingToolbar(); return 0;
+        case WM_CLOSE:
+            if (self->toolbarVisible_) self->Execute(barToolbar);
+            return 0;
+        case WM_COMMAND: case WM_NOTIFY: return SendMessageW(self->window_, message, first, second);
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            if (self->floatingFrame_ == window) { self->floatingFrame_ = nullptr; self->floatingDock_ = nullptr; }
+            break;
+        default: break;
+        }
+    } catch (...) { self->Fail(ERROR_UNHANDLED_EXCEPTION); }
+    return DefWindowProcW(window, message, first, second);
+}
+
 LRESULT CALLBACK MainFrame::ToolbarProc(HWND window, UINT message, WPARAM first, LPARAM second,
                                       UINT_PTR subclass, DWORD_PTR reference)
 {
     auto* self = reinterpret_cast<MainFrame*>(reference);
     if (message == WM_NCCALCSIZE) {
         RECT* rectangle = first ? &reinterpret_cast<NCCALCSIZE_PARAMS*>(second)->rgrc[0] : reinterpret_cast<RECT*>(second);
-        rectangle->left += 9; rectangle->top += 2; rectangle->right -= 2; rectangle->bottom -= 2;
+        rectangle->left += self->floatingFrame_ ? 2 : 9;
+        rectangle->top += 2; rectangle->right -= 2; rectangle->bottom -= 2;
         return 0;
+    }
+    if (message == WM_NCHITTEST) return HTCLIENT;
+    if (message == WM_LBUTTONDBLCLK) {
+        POINT point{GET_X_LPARAM(second), GET_Y_LPARAM(second)};
+        if (SendMessageW(window, TB_HITTEST, 0, reinterpret_cast<LPARAM>(&point)) < 0) {
+            self->ToggleToolbarFloating(); return 0;
+        }
     }
     if (message == WM_NCPAINT) {
         HDC dc = GetWindowDC(window);
