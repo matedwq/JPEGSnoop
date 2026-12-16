@@ -3,8 +3,9 @@
 
 The original is the full frozen application plus one declared test observer.
 The native archive is MFC/ATL-free and uses the exact admitted EXE as resource
-data only. Complete active owned-desktop RGB records are read on the owner's
-GUI thread without asking controls to repaint, cropping, masks or allowances.
+data only. Stable scenes receive a declared ordinary exposure before the
+owner-thread complete desktop read. Held feedback receives no redraw. Neither
+capture path crops, masks or allows unequal pixels.
 This is a frame/empty-preview component gate, not full frontend qualification.
 """
 from __future__ import annotations
@@ -257,6 +258,10 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
               'selected_capture': {'source': 'GetDC(NULL)', 'raster_operation': 'SRCCOPY|CAPTUREBLT',
                   'completion': 'owner GUI thread GdiFlush and DwmFlush',
                   'stable_state_redraw_flags': 0x585, 'held_drag_redraw': False,
+                  'stable_state_prepaint_settle_ms': 350, 'stable_state_postpaint_settle_ms': 350,
+                  'physical_tracking': 'single target move with initial and target owner presentation barriers',
+                  'tracking_diagnostic_only_intermediate_captures': False,
+                  'prelaunch_infinite_interval': True,
                   'caret_setup': 'controller infinite applied after route/focus completion before every observation series'}}
 
     def remote(window, message, first, size, initial=b''):
@@ -460,6 +465,11 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             # normally; the following read still takes the complete desktop.
             for top in g.owned(process.pid):
                 if g.visible(top): assert redraw(top, None, None, 0x585)
+            assert g.message(frame, 0x8548) == 1, 'owner completes ordinary full exposure'
+            # Themed controls may finish a transition after their paint
+            # handler returns. Use one fixed exposure interval for every
+            # stable scene, before the environment and all three raw reads.
+            time.sleep(.35)
         # Deferred resize/idle work and the actual exposure precede the
         # environment readback. They may recreate the RichEdit caret.
         prepare_environment(frame, name)
@@ -510,10 +520,18 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
         try:
             mouse_buttons((2,)); down = True
             g.wait(captured, 'real toolbar drag capture', 5)
-            for fraction in (.25, .5, .75, 1):
-                point = [round(start[i]+(target[i]-start[i])*fraction) for i in range(2)]
-                assert g.setcursor(*point); time.sleep(.09)
-                assert g.message(frame, 0x8548) == 1, 'owner completes previous physical tracking presentation'
+            initial_started = time.perf_counter_ns()
+            assert g.message(frame, 0x8548) == 1, 'owner presents initial held tracking outline'
+            initial_completed = time.perf_counter_ns()
+            # One deliberate physical move preserves the same real drag,
+            # target, capture and release. The bounded original A/A experiment
+            # retained unstable intermediate XOR trails with four moves.
+            move_started = time.perf_counter_ns()
+            assert g.setcursor(*target); time.sleep(.09)
+            assert g.message(frame, 0x8548) == 1, 'owner presents physical target tracking outline'
+            move_completed = time.perf_counter_ns()
+            cursor = W.POINT(); assert g.getcursor(C.byref(cursor))
+            assert [cursor.x, cursor.y] == target and captured()
             if tracker_name: capture_tracking(frame, tracker_name)
             if cancel:
                 g.keyboard(frame, [(0x1b, 0, 0), (0x1b, 0, 2)])
@@ -522,7 +540,11 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             time.sleep(.35)
             report.setdefault('physical_drags', []).append({'start': start, 'target': target, 'cancelled': cancel,
                 'capture_owner': 'toolbar', 'capture_released': True,
-                'owner_gdi_dwm_barrier_after_each_move': True})
+                'physical_target_moves': 1, 'owner_gdi_dwm_barrier_before_first_move': True,
+                'owner_gdi_dwm_barrier_after_each_move': True,
+                'presentation_timestamps_ns': {'initial_started': initial_started,
+                    'initial_completed': initial_completed, 'target_started': move_started,
+                    'target_completed': move_completed}})
         finally:
             if down: mouse_buttons((4,))
             assert g.setcursor(0, 0)
@@ -825,6 +847,15 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
     assert original['captures'] == native['captures'] == capture_method
     assert original['selected_capture'] == native['selected_capture']
     assert set(original['states']) == set(native['states'])
+    assert len(original['physical_drags']) == len(native['physical_drags']) == 12
+    for first, second in zip(original['physical_drags'], native['physical_drags'], strict=True):
+        for record in (first, second):
+            assert record['physical_target_moves'] == 1
+            assert record['owner_gdi_dwm_barrier_before_first_move'] and record['owner_gdi_dwm_barrier_after_each_move']
+            timestamps = record['presentation_timestamps_ns']
+            assert timestamps['initial_started'] <= timestamps['initial_completed'] <= timestamps['target_started'] <= timestamps['target_completed']
+        assert {key: value for key, value in first.items() if key != 'presentation_timestamps_ns'} == {
+            key: value for key, value in second.items() if key != 'presentation_timestamps_ns'}
     for report in (original, native):
         phases = set(report['states']) | {'held-' + name for name in report.get('tracking_surfaces', {})}
         preparations = report['capture_environment_preparations']

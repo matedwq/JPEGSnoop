@@ -114,7 +114,11 @@ states receive the same full exposure through
 frame flags. This asks the real controls to handle ordinary paint messages and
 removes partial invalidation history from earlier docking. Held drag feedback
 is observed without redraw, with owner presentation completion after each real
-pointer movement. No source pixels are changed, cropped or discarded.
+pointer movement. The physical gesture now uses one deliberate target move,
+with an initial owner presentation barrier after capture acquisition and a
+second barrier after the target movement. Capture ownership, physical source,
+target and release remain asserted. No source pixels are changed, cropped or
+discarded.
 
 The full-route integration in run 49740096518 stopped before its first normalized
 RGB observation: after the first resize, an immediate preparation readback did
@@ -126,6 +130,42 @@ Failed preparation values are saved before asserting, including the setter's
 return, immediate controller getter, owner getter, and preserved focus. Primary
 evidence is uploaded before optional diagnostics; the separate long capture
 matrix now requires an explicit workflow-dispatch option.
+
+[Run 49742249903](https://github.com/matedwq/JPEGSnoop/actions/runs/49742249903)
+completed every state and all 512 window/81 dialog contracts. The x64
+original/native comparison passed all 52 complete desktop pairs. Its original
+A/A control retained an extra earlier XOR outline during the left-dock drag.
+ARM64 also retained differing XOR outlines in three held gestures. These are
+full-screen failures, not tolerances or excluded areas. Every changed tracking
+channel was its exact XOR inverse. All actual caret interval readings remained
+infinite. The ARM64 Find-first state had a separate 458-pixel transition in the
+Find Next button: corresponding samples were identical across original A/A and
+native, but sample zero differed from samples one and two. The fixed stable
+scene protocol therefore retains the existing 350 ms prepaint settle, requests
+full ordinary redraw and owner presentation completion, then waits another
+fixed 350 ms before setting/readback of the interval and all three raw reads.
+This does not disable animations or select a later sample adaptively.
+
+The bounded retained-EXE diagnosis
+[49745088008](https://github.com/matedwq/JPEGSnoop/actions/runs/49745088008)
+compared exactly two physical protocols in fresh original A/A processes on
+both architectures, without rebuilding either the original or its observer.
+The input ZIP hashes and EXE identities were verified first. With four moves
+and an initial owner barrier, ARM64 still diverged at the half-way left-dock
+move and during floating resize. With one physical target move and the same
+initial barrier, every initial, target and final full-screen A/A sample matched
+for all three gesture types on both architectures. All three final samples
+within every selected state were identical. Complete images show the actual
+floating, docked and resized feedback outlines.
+
+`P43TrackingSetupEvidence.json` records the diagnostic artifacts, all outcomes
+and selected full-RGB hashes. The diagnosis also captured intermediate full
+screens for localization. The strict gate keeps only the initial/target owner
+barriers and its existing three held samples; it does not add those diagnostic
+reads or new states. A sent owner barrier is not claimed to prove removal of a
+queued WM_MOUSEMOVE. The unchanged strict original A/A gate validates this
+complete primary protocol before any original/native admission. Historical
+failed runs remain failed, and the diagnostic run is not product qualification.
 
 The observer verifies its GUI thread and process, an active input desktop
 created by `NativeUiDesktopRunner`, foreground ownership, and absence of other
