@@ -25,6 +25,15 @@ CODEC_PINS = {
     'tiff_pages': '09cb34779dbd664643f827a953a87c8ae629e7f8',
     'psd': '9f768cef2fe472cb767ecf6b425d7e539571976c',
 }
+# A revised application adapter must pass the current-source tests below.
+# These exact byte identities do not extend the historical foundation verdict.
+CODEC_ADAPTER_REVISIONS = {
+    'source/native_codecs/Validation.cpp': {
+        'historical_sha256': 'f42144ad39f5dc387ea67e210dfdfa6cbd5edc056e0ab618f2d0657098bb95ce',
+        'candidate_sha256': 'f97295eae6dbcf1b38a023e7ee1dc62756399a986a2732ec456843fb6b1a5cc1',
+        'change': 'IEEE CRC32 lookup table and reuse of the identical single-raster digest',
+    },
+}
 
 def sha(data): return hashlib.sha256(data).hexdigest()
 def save(path, value):
@@ -42,14 +51,24 @@ def imported_identity():
     for label, pin in CODEC_PINS.items():
         prefix = 'source/native_codecs/' + ('' if label == 'foundation' else label + '/')
         files = subprocess.check_output(['git', '-C', ROOT, 'ls-tree', '-r', '--name-only', pin, '--', prefix]).decode().splitlines()
-        checked = {}
+        checked, changes = {}, {}
         for relative in files:
             expected = subprocess.check_output(['git', '-C', ROOT, 'show', pin + ':' + relative])
             actual = (ROOT / relative).read_bytes()
-            assert actual == expected, ('qualified codec source changed', pin, relative)
+            if actual != expected:
+                revision = CODEC_ADAPTER_REVISIONS.get(relative)
+                assert revision is not None and (sha(expected), sha(actual)) == (
+                    revision['historical_sha256'], revision['candidate_sha256']), (
+                    'qualified codec source changed', pin, relative)
+                changes[relative] = dict(revision, historical_pin=pin,
+                    status='CURRENT_SOURCE_TESTS_REQUIRED')
             checked[relative] = sha(actual)
         assert checked
         result[label] = {'pin': pin, 'files': checked}
+        if changes:
+            result[label].update(adapter_changes=changes, current_source_tests_required=True,
+                identity_scope='Historical pinned files except the exact adapter revision listed; '
+                    'the historical foundation qualification does not qualify that revision')
     return result
 
 def owner_fixtures(root):

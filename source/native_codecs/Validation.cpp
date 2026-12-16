@@ -126,13 +126,21 @@ void bmp(Bytes b, Result& r, const Limits& l) {
     one_frame(r); framed(r, extent);
 }
 
-std::uint32_t crc(Bytes b) noexcept {
-    std::uint32_t v = 0xffffffffu;
-    for (auto x : b) {
-        v ^= x;
-        for (unsigned j = 0; j < 8; ++j) v = (v >> 1) ^ ((v & 1) ? 0xedb88320u : 0);
+constexpr auto kCrc32Table = [] {
+    std::array<std::uint32_t, 256> table{};
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        std::uint32_t value = static_cast<std::uint32_t>(i);
+        for (unsigned bit = 0; bit < 8; ++bit)
+            value = (value >> 1) ^ ((value & 1) ? 0xedb88320u : 0);
+        table[i] = value;
     }
-    return v ^ 0xffffffffu;
+    return table;
+}();
+std::uint32_t crc(Bytes b) noexcept {
+    std::uint32_t value = 0xffffffffu;
+    for (auto byte : b)
+        value = kCrc32Table[(value ^ byte) & 0xffu] ^ (value >> 8);
+    return value ^ 0xffffffffu;
 }
 void png(Bytes b, Result& r, const Limits& l) {
     if (b.size() > 64 * MiB) unavailable(Reason::LIMIT_EXCEEDED, "PNG/APNG input capability is 64 MiB");
@@ -372,7 +380,11 @@ void canvas(Result& r, const cpv::Image& image) noexcept {
     hash_image(r.canvas_digest, image); r.composited_pixel_bytes += image.pixels.size(); ++r.coverage.composited_frames;
 }
 void still(Result& r, const cpv::Image& image) {
-    rectangle(r, image); canvas(r, image); r.width = image.width; r.height = image.height;
+    rectangle(r, image);
+    r.canvas_digest = r.rectangle_digest;
+    r.composited_pixel_bytes += image.pixels.size();
+    ++r.coverage.composited_frames;
+    r.width = image.width; r.height = image.height;
 }
 void finish(Result& r) noexcept {
     const auto& c = r.coverage;
