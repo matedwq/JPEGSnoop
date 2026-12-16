@@ -39,6 +39,7 @@ SUPPORT = ('source/NativeMd5.h', 'source/SafeExport.h', 'source/LegacyDhtBounds.
            'source/JpegIdctAvx2.cpp', 'source/JpegIdctAvx2.h', 'res/JPEGsnoop.manifest',
            'tests/P42NativeImageView.py', 'tests/P42NativeImageModelTest.cpp',
            'tests/P42ImageProbe.inl', 'tests/P42NativeImageCli.cpp', 'tests/P42PreviewAccessor.patch',
+           'tests/P42DesktopRunner.cpp',
            'tests/Generate_Windows_Native_Batch.py', 'tests/WindowsNativeBatchEntry.inl',
            'tests/WindowsNativeBatchDriver.inl', 'tests/VideoDialogsNative.inl')
 CORE_NAMES = ('AnalysisLog.h', 'ReadOnlyInput.h', 'ReadOnlyInput.cpp', 'RandomAccess.h',
@@ -190,6 +191,38 @@ def native_build(out, snapshot, arch):
     report = inspect_pe(executable, out, arch)
     report.update(libraries=reports, command=[str(value) for value in command])
     return executable, report
+
+
+def desktop_build(out, snapshot, arch):
+    out.mkdir(parents=True)
+    executable = out / 'P42DesktopRunner.exe'
+    command = ['cl', '/nologo', '/std:c++23', '/EHsc', '/MT', '/O2', '/utf-8',
+               '/DNDEBUG', '/DUNICODE', '/D_UNICODE', '/DNOMINMAX', '/W4', '/WX',
+               snapshot / 'tests/P42DesktopRunner.cpp', 'user32.lib',
+               '/Fo' + str(out / 'desktop.obj'), '/Fe' + str(executable), '/link', '/SUBSYSTEM:CONSOLE']
+    run(command, out / 'build.log', 300)
+    report = inspect_pe(executable, out, arch)
+    report['command'] = [str(value) for value in command]
+    return executable, report
+
+
+def desktop_evidence(folder):
+    path = folder / 'desktop.jsonl'
+    facts = {}
+    for line in path.read_text(encoding='utf-8').splitlines():
+        row = json.loads(line)
+        assert isinstance(row, dict) and len(row) == 1 and not (set(row) & set(facts))
+        assert all(isinstance(value, str) for value in row.values())
+        facts.update(row)
+    assert set(facts) == {'session', 'station_flags', 'station', 'thread_before', 'input_before',
+                          'created', 'created_access', 'thread_after_create', 'input_active',
+                          'observer_process', 'observer_exit', 'input_restored', 'cleanup_error'}
+    assert int(facts['session']) > 0 and int(facts['station_flags']) & 1
+    assert facts['created'].startswith('JPEGsnoopP42_') and int(facts['created_access']) == 0x1c7
+    assert facts['input_active'] == facts['created']
+    assert facts['input_restored'] == facts['input_before']
+    assert facts['observer_exit'] == facts['cleanup_error'] == '0' and int(facts['observer_process']) > 0
+    return {'file': info(path), 'facts': facts}
 
 
 def legacy_build(out, arch):
@@ -476,7 +509,8 @@ def verify(out):
     with tempfile.TemporaryDirectory(prefix='p42-input-') as tmp:
         assert fixture_files(Path(tmp) / 'inputs') == report['inputs']
     for name, expected in report['inputs'].items(): assert info(out / 'inputs' / name) == expected
-    for variant, executable in (('native', 'P42NativeImageCli.exe'), ('legacy', 'P42LegacyImage.exe')):
+    for variant, executable in (('native', 'P42NativeImageCli.exe'), ('legacy', 'P42LegacyImage.exe'),
+                                ('desktop', 'P42DesktopRunner.exe')):
         lane = report[variant]
         actual_machine, actual_imports = read_pe(out / variant / executable)
         assert info(out / variant / executable) == lane['executable'] and actual_machine == MACHINES[arch] == lane['machine']
@@ -505,6 +539,7 @@ def verify(out):
         expected = expected_records(fixture['kind'])
         for variant in ('legacy', 'native'):
             folder = out / 'observations' / variant / fixture['name']
+            assert desktop_evidence(folder) == report['desktops'][variant][fixture['name']]
             actual = {path.name for path in folder.iterdir() if path.suffix in ('.render', '.view', '.track')}
             assert actual == expected
             records = {}
@@ -546,20 +581,24 @@ def execute(out, arch=None, sanitize=False):
         report['arch'] = arch
         native, report['native'] = native_build(out / 'native', snapshot, arch)
         legacy, report['legacy'] = legacy_build(out / 'legacy', arch)
+        desktop, report['desktop'] = desktop_build(out / 'desktop', snapshot, arch)
         report['fixtures'] = list(FIXTURES)
         report['inputs'] = fixture_files(out / 'inputs')
         report['observations'] = {'legacy': {}, 'native': {}}
+        report['desktops'] = {'legacy': {}, 'native': {}}
         report['failures'] = []
         for fixture in FIXTURES:
             for variant, executable in (('legacy', legacy), ('native', native)):
                 folder = out / 'observations' / variant / fixture['name']; folder.mkdir(parents=True)
                 command = [executable] + (['--image-view'] if variant == 'legacy' else [])
                 command += [fixture['input'], folder, str(fixture['kind'])]
+                command = [desktop, folder / 'desktop.jsonl', '--', *command]
                 try:
                     result = run(command, folder.parent / (fixture['name'] + '.log'), 120, out / 'inputs', False)
                     assert result.returncode == 0 and not result.stdout and not result.stderr, (
                         'observer process', result.returncode, result.stdout.decode('utf-8', 'replace'),
                         result.stderr.decode('utf-8', 'replace'))
+                    report['desktops'][variant][fixture['name']] = desktop_evidence(folder)
                     actual = {p.name for p in folder.iterdir() if p.suffix in ('.render', '.view', '.track')}
                     assert actual == expected_records(fixture['kind']), ('missing actual observations', sorted(actual))
                     records = {}
