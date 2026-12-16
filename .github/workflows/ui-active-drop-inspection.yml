@@ -1,0 +1,36 @@
+name: Inspect retained ARM64 active-drop-stop UI evidence
+on:
+  push:
+    branches: ['P7_UI_Active_Drop_Inspection']
+    paths:
+      - '.github/workflows/ui-active-drop-inspection.yml'
+      - 'tests/P7UiActiveDropInspection.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect_retained_ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Read the original failed UI artifact without executing project code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python -B tests/P7UiActiveDropInspection.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inspected-ui-active-drop-ARM64-49881042943
+          compression-level: 6
+          if-no-files-found: error
+          path: |
+            _ui_active_drop_inspection/**
+            !_ui_active_drop_inspection/original-artifact.zip
