@@ -1,0 +1,117 @@
+name: Fixed ordinary caret environment diagnostic
+
+on:
+  push:
+    branches: [P7_Caret_Environment_Check]
+    paths:
+      - tests/P7CaretEnvironment.py
+      - tests/P7CaretEnvironmentCheck.py
+      - tests/P7CaretEnvironmentGuards.py
+      - tests/P44ProductBatchDrop.py
+      - .github/workflows/caret-environment-check.yml
+      - docs/P7_CARET_ENVIRONMENT_CHECK.md
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  portable_guards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Parse the exact assembled sources without importing the controller
+        shell: bash
+        run: |
+          python -B - <<'PY'
+          import ast
+          from pathlib import Path
+          for name in ("P7CaretEnvironment.py", "P7CaretEnvironmentCheck.py", "P7CaretEnvironmentGuards.py"):
+              path = Path("tests") / name
+              ast.parse(path.read_bytes(), filename=str(path))
+          print("Exact source syntax parsed; controller and products were not executed.")
+          PY
+      - name: Actual owner and portable verifier with explicit synthetic Win32
+        run: python -B tests/P7CaretEnvironmentGuards.py --report _caret_owner_guards.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: caret-owner-portable-guards
+          path: _caret_owner_guards.json
+          if-no-files-found: error
+
+  native:
+    needs: portable_guards
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Exactly R original/native then P original/native on retained ordinary products
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B tests/P7CaretEnvironmentCheck.py native --arch ${{ matrix.arch }} --out _caret_environment
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: caret-environment-${{ matrix.arch }}
+          path: |
+            _caret_environment/evidence
+            !_caret_environment/evidence/R/workspace/**
+            !_caret_environment/evidence/P/workspace/**
+          include-hidden-files: true
+          compression-level: 6
+          retention-days: 30
+          if-no-files-found: error
+
+  replay:
+    needs: native
+    if: ${{ always() && needs.native.result != 'skipped' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: caret-environment-${{ matrix.arch }}
+          path: _caret_evidence
+      - name: Independent literal source, restoration, raw surface and output replay
+        run: python -B tests/P7CaretEnvironmentCheck.py replay --arch ${{ matrix.arch }} --out _caret_evidence --report _caret_replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: caret-environment-replay-${{ matrix.arch }}
+          path: _caret_replay.json
+          if-no-files-found: error
