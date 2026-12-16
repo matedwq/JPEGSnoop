@@ -76,7 +76,9 @@ public:
     core::AnalysisLog& Log() noexcept { return log_; }
     core::NativeWindow& Window() noexcept { return window_; }
     forensic::ScanDecoder& Image() noexcept { return *image_; }
+    const forensic::ScanDecoder& Image() const noexcept { return *image_; }
     forensic::JpegDecoder& Decoder() noexcept { return *decoder_; }
+    const forensic::JpegDecoder& Decoder() const noexcept { return *decoder_; }
 
 private:
     bool Reopen();

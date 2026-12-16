@@ -8,7 +8,9 @@
 #include <vector>
 
 namespace jpegsnoop::app {
+enum class CommandLineShellAction { newDocument, openFile, nothing };
 struct CommandLineParseResult {
+    CommandLineShellAction shellAction = CommandLineShellAction::newDocument;
     std::wstring guiOpenPath;
     std::vector<std::wstring> diagnostics;
 };

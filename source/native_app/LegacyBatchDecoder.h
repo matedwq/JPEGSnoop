@@ -19,7 +19,7 @@ public:
 
 private:
     Configuration configuration_;
-    mutable Document document_;
+    Document document_;
     std::wstring input_, logFile_;
     std::uint64_t viewStart_ = 0, viewBytes_ = 0;
     double initialMs_ = 0;

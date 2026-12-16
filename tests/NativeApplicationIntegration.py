@@ -122,6 +122,10 @@ def windows_checks(build, arch, out):
             print(result[label]['traceback'], file=sys.stderr, flush=True)
         save(out / 'native-batch-comparison.json', result)
     assert not failures, failures
+    from NativeApplicationCommandLine import compare as compare_cli
+    result['command_line'] = compare_cli(out / 'reference', build / 'NativeApplicationCommandLineCli.exe',
+                                         arch, out / 'command_line')
+    save(out / 'native-batch-comparison.json', result)
     return result
 
 def main():
@@ -134,7 +138,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     report = {'status': 'RUNNING', 'release_ready': False,
         'scope': 'Native ownership composition and original production Batch; standalone codec dispatch remains unchanged',
-        'remaining_release_gates': ['full GUI parity', 'CLI differential', 'balanced performance', 'packaged executable integration']}
+        'remaining_release_gates': ['full GUI parity', 'balanced performance', 'packaged executable integration']}
     save(out / 'report.json', report)
     try:
         report['qualified_codec_identity'] = imported_identity()

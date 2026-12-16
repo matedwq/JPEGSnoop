@@ -21,6 +21,7 @@ CommandLineParseResult ParseCommandLine(std::span<const std::wstring_view> argum
             if (!flag) {
                 c.bCmdLineOpenEn = true;
                 c.strCmdLineOpenFname = original;
+                result.shellAction = CommandLineShellAction::openFile;
                 result.guiOpenPath = original;
                 break;
             }
@@ -29,7 +30,9 @@ CommandLineParseResult ParseCommandLine(std::span<const std::wstring_view> argum
             else if (value == L"o") next = Next::output;
             else if (value == L"b") next = Next::batch;
             else if (value == L"br") { c.bCmdLineBatchRec = true; next = Next::batch; }
-            else if (value == L"help" || value == L"h" || value == L"?") c.bCmdLineHelp = true;
+            else if (value == L"help" || value == L"h" || value == L"?") {
+                c.bCmdLineHelp = true; result.shellAction = CommandLineShellAction::nothing;
+            }
             else if (value == L"offset_start") c.eCmdLineOffset = OffsetMode::start;
             else if (value == L"offset_srch1") c.eCmdLineOffset = OffsetMode::searchFirst;
             else if (value == L"offset_srch2") c.eCmdLineOffset = OffsetMode::searchNext;
@@ -47,16 +50,19 @@ CommandLineParseResult ParseCommandLine(std::span<const std::wstring_view> argum
             else {
                 result.diagnostics.push_back(forensic::Format(L"ERROR: Unknown command-line flag [-%s]", std::wstring(value)));
                 next = Next::error; c.bCmdLineHelp = true;
+                result.shellAction = CommandLineShellAction::nothing;
             }
             break;
         case Next::input:
             c.bCmdLineOpenEn = true; c.strCmdLineOpenFname = original;
+            result.shellAction = CommandLineShellAction::nothing;
             result.guiOpenPath.clear(); next = Next::idle; break;
         case Next::output:
             c.bCmdLineOutputEn = true; c.strCmdLineOutputFname = original;
             next = Next::idle; break;
         case Next::batch:
             c.bCmdLineBatchEn = true; c.strCmdLineBatchDirName = original;
+            result.shellAction = CommandLineShellAction::nothing;
             result.guiOpenPath.clear(); next = Next::idle; break;
         case Next::offset: {
             const std::wstring number(value); // Original parser sees the stripped flag prefix here.

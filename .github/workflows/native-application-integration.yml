@@ -96,3 +96,5 @@ jobs:
             !_native_app/build/CMakeFiles/**
             !_native_app/evidence/reference/source/**
             !_native_app/evidence/reference/build/**
+            !_native_app/evidence/large_sparse/inputs/**
+            !_native_app/evidence/remaining_stage/inputs/**
