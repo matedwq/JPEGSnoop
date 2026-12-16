@@ -104,6 +104,10 @@ private:
     void PaintSplitter(HDC);
     void PaintToolbarBorder(HWND, HDC);
     bool ToggleToolbarFloating();
+    bool FloatToolbar(POINT);
+    bool DockToolbar(unsigned, RECT);
+    void TrackToolbar(POINT, UINT sizing = 0);
+    SIZE ConfigureToolbar(bool horizontal, bool floating, int length, bool lengthy, bool commit);
     void LayoutFloatingToolbar();
     void UpdateStatusParts(int width);
     void UpdateMenu(HMENU);
@@ -137,9 +141,14 @@ private:
     HBITMAP toolbarBitmap_ = nullptr;
     HANDLE rebarTheme_ = nullptr;
     int upperHeight_ = 0, toolbarWidth_ = 0, statusHeight_ = 0;
+    int floatWidth_ = 32767;
+    SIZE toolbarSize_{};
+    unsigned dockIndex_ = 0;
+    POINT dockPosition_{-2, -2};
     std::array<int, 3> statusWidths_{};
     bool toolbarVisible_ = true, statusVisible_ = true, idlePending_ = false;
     bool toolbarHelpActive_ = false;
+    bool toolbarTracking_ = false;
     bool batchRunning_ = false, stopRequested_ = false;
     bool tracking_ = false;
     int trackerPosition_ = 0, savedUpperHeight_ = 0;

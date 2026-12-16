@@ -35,7 +35,9 @@ constexpr UINT barToolbar = 0xe800, barStatus = 0xe801;
 constexpr UINT paneLog = 0xe900, paneImage = 0xe910;
 constexpr std::array<UINT, 4> dockIds{0xe81b, 0xe81e, 0xe81c, 0xe81d};
 constexpr std::array<DWORD, 4> dockStyles{0x56002800, 0x56008200, 0x56001400, 0x56004100};
-constexpr int splitterBorder = 2, splitterGap = 7, topBarHeight = 24;
+constexpr int splitterBorder = 2, splitterGap = 7;
+constexpr DWORD toolFrameStyle = 0x94cc3300;
+constexpr DWORD toolFrameExtended = WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE;
 
 int Width(RECT rectangle) noexcept { return rectangle.right - rectangle.left; }
 int Height(RECT rectangle) noexcept { return rectangle.bottom - rectangle.top; }
@@ -87,6 +89,115 @@ std::wstring WindowText(HWND window)
     const int written = GetWindowTextW(window, text.data(), length + 1);
     text.resize(static_cast<std::size_t>(written));
     return text;
+}
+
+int WrapButtons(std::span<TBBUTTON> buttons, int width, int buttonWidth)
+{
+    for (auto& button : buttons) button.fsState &= static_cast<BYTE>(~TBSTATE_WRAP);
+    int rows = 1, used = 0;
+    for (int index = 0; index < static_cast<int>(buttons.size()); ++index) {
+        const auto& button = buttons[static_cast<std::size_t>(index)];
+        if (button.fsState & TBSTATE_HIDDEN) continue;
+        const int extent = button.fsStyle & BTNS_SEP ? button.iBitmap : buttonWidth;
+        if (used + extent <= width) { used += extent; continue; }
+        int boundary = -1;
+        for (int candidate = index; candidate >= 0; --candidate) {
+            const auto& previous = buttons[static_cast<std::size_t>(candidate)];
+            if (previous.fsState & TBSTATE_WRAP) break;
+            if ((previous.fsStyle & BTNS_SEP) && !previous.idCommand && !(previous.fsState & TBSTATE_HIDDEN)) {
+                boundary = candidate; break;
+            }
+        }
+        if (boundary < 0) for (int candidate = index - 1; candidate >= 0; --candidate) {
+            const auto& previous = buttons[static_cast<std::size_t>(candidate)];
+            if (previous.fsState & TBSTATE_WRAP) break;
+            if (!(previous.fsState & TBSTATE_HIDDEN) && !(previous.fsStyle & BTNS_SEP)) {
+                boundary = candidate; break;
+            }
+        }
+        if (boundary < 0) used += extent;
+        else {
+            buttons[static_cast<std::size_t>(boundary)].fsState |= TBSTATE_WRAP;
+            index = boundary; used = 0; ++rows;
+        }
+    }
+    return rows;
+}
+
+SIZE MeasureButtons(std::span<const TBBUTTON> buttons, SIZE buttonSize)
+{
+    SIZE extent{};
+    LONG x = 0, y = 0;
+    for (const auto& button : buttons) {
+        if (button.fsState & TBSTATE_HIDDEN) continue;
+        const bool separator = (button.fsStyle & BTNS_SEP) != 0;
+        const bool wrap = (button.fsState & TBSTATE_WRAP) != 0;
+        const LONG width = separator ? (wrap ? 0 : button.iBitmap) : buttonSize.cx;
+        const LONG height = separator ? (wrap ? buttonSize.cy + button.iBitmap : 0) : buttonSize.cy;
+        extent.cx = std::max(extent.cx, x + width);
+        extent.cy = std::max(extent.cy, y + height);
+        x += width;
+        if (wrap) { x = 0; y += buttonSize.cy + (separator ? button.iBitmap : 0); }
+    }
+    return extent;
+}
+
+SIZE ArrangeButtons(std::span<TBBUTTON> buttons, SIZE buttonSize, int length, bool lengthy)
+{
+    if (!lengthy) {
+        int high = std::max(0, length), low = 0;
+        const int wantedRows = WrapButtons(buttons, high, buttonSize.cx);
+        if (WrapButtons(buttons, low, buttonSize.cx) != wantedRows) {
+            while (high > low) {
+                const int middle = (low + high) / 2;
+                if (WrapButtons(buttons, middle, buttonSize.cx) == wantedRows) high = middle;
+                else if (middle == low) { WrapButtons(buttons, high, buttonSize.cx); break; }
+                else low = middle;
+            }
+        }
+        const SIZE result = MeasureButtons(buttons, buttonSize);
+        WrapButtons(buttons, result.cx, buttonSize.cx);
+        return result;
+    }
+    WrapButtons(buttons, 0, buttonSize.cx);
+    SIZE narrow = MeasureButtons(buttons, buttonSize);
+    WrapButtons(buttons, 32767, buttonSize.cx);
+    SIZE wide = MeasureButtons(buttons, buttonSize);
+    while (narrow.cx < wide.cx) {
+        WrapButtons(buttons, (narrow.cx + wide.cx) / 2, buttonSize.cx);
+        const SIZE middle = MeasureButtons(buttons, buttonSize);
+        if (length < middle.cy) {
+            if (middle.cx == narrow.cx && middle.cy == narrow.cy) {
+                WrapButtons(buttons, wide.cx, buttonSize.cx); break;
+            }
+            narrow = middle;
+        } else if (length > middle.cy) {
+            if (middle.cx == wide.cx && middle.cy == wide.cy) {
+                WrapButtons(buttons, narrow.cx, buttonSize.cx); break;
+            }
+            wide = middle;
+        } else break;
+    }
+    return MeasureButtons(buttons, buttonSize);
+}
+
+void IncludePoint(RECT& rectangle, POINT point)
+{
+    if (point.x < rectangle.left) OffsetRect(&rectangle, point.x - rectangle.left, 0);
+    else if (point.x > rectangle.right) OffsetRect(&rectangle, point.x - rectangle.right, 0);
+    if (point.y < rectangle.top) OffsetRect(&rectangle, 0, point.y - rectangle.top);
+    else if (point.y > rectangle.bottom) OffsetRect(&rectangle, 0, point.y - rectangle.bottom);
+}
+
+void InvertDragBorder(HDC dc, RECT rectangle, SIZE thickness, bool dither)
+{
+    if (!thickness.cx || !thickness.cy) return;
+    const int saved = SaveDC(dc);
+    RECT inside = rectangle; InflateRect(&inside, -thickness.cx, -thickness.cy);
+    ExcludeClipRect(dc, inside.left, inside.top, inside.right, inside.bottom);
+    SelectObject(dc, GetStockObject(dither ? GRAY_BRUSH : WHITE_BRUSH));
+    PatBlt(dc, rectangle.left, rectangle.top, Width(rectangle), Height(rectangle), PATINVERT);
+    RestoreDC(dc, saved);
 }
 
 } // namespace
@@ -295,6 +406,8 @@ bool MainFrame::CreateToolbar()
     SIZE extent{};
     if (!SendMessageW(toolbar_, TB_GETMAXSIZE, 0, reinterpret_cast<LPARAM>(&extent))) return Fail(ERROR_INVALID_DATA);
     toolbarWidth_ = extent.cx + 11;
+    toolbarSize_ = {toolbarWidth_, 26};
+    floatWidth_ = extent.cx;
     rebarTheme_ = OpenThemeData(toolbar_, L"Rebar");
     SetWindowPos(toolbar_, nullptr, -2, -2, toolbarWidth_, 26, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     // MFC has tooltip support without TBSTYLE_TOOLTIPS in its observed style.
@@ -515,21 +628,38 @@ void MainFrame::Layout()
 {
     if (!splitter_ || !toolbar_ || !status_) return;
     RECT client{}; GetClientRect(window_, &client);
-    const int top = toolbarVisible_ && !floatingFrame_ ? topBarHeight : 0;
-    const int bottom = Height(client) - (statusVisible_ ? statusHeight_ : 0);
+    const bool docked = toolbarVisible_ && !floatingFrame_;
+    const int top = docked && dockIndex_ == 0 ? toolbarSize_.cy - 2 : 0;
+    const int bottomHeight = docked && dockIndex_ == 1 ? toolbarSize_.cy - 2 : 0;
+    const int left = docked && dockIndex_ == 2 ? toolbarSize_.cx - 4 : 0;
+    const int right = docked && dockIndex_ == 3 ? toolbarSize_.cx - 4 : 0;
+    const int statusTop = Height(client) - (statusVisible_ ? statusHeight_ : 0);
+    const int bottom = statusTop - bottomHeight;
     HDWP positions = BeginDeferWindowPos(6);
     if (!positions) { Fail(GetLastError()); return; }
     const auto place = [&](HWND item, int x, int y, int width, int height) {
         if (positions) positions = DeferWindowPos(positions, item, nullptr, x, y, std::max(0, width),
             std::max(0, height), SWP_NOZORDER | SWP_NOACTIVATE);
     };
-    place(splitter_, 0, top, Width(client), bottom - top);
-    if (statusVisible_) place(status_, 0, bottom, Width(client), statusHeight_);
+    place(splitter_, left, top, Width(client) - left - right, bottom - top);
+    if (statusVisible_) place(status_, 0, statusTop, Width(client), statusHeight_);
     place(docks_[0], 0, 0, Width(client), top);
-    place(docks_[1], 0, bottom, Width(client), 0);
-    place(docks_[2], 0, top, 0, bottom - top);
-    place(docks_[3], Width(client), top, 0, bottom - top);
+    place(docks_[1], 0, bottom, Width(client), bottomHeight);
+    place(docks_[2], 0, top, left, bottom - top);
+    place(docks_[3], Width(client) - right, top, right, bottom - top);
     if (!positions || !EndDeferWindowPos(positions)) { Fail(GetLastError()); return; }
+    if (docked) {
+        RECT dock{}; GetClientRect(docks_[dockIndex_], &dock);
+        if (dockIndex_ < 2) {
+            dockPosition_.x = std::clamp(dockPosition_.x, -2L, std::max(-2L, dock.right - toolbarSize_.cx + 2));
+            dockPosition_.y = -2;
+        } else {
+            dockPosition_.x = -2;
+            dockPosition_.y = std::clamp(dockPosition_.y, -2L, std::max(-2L, dock.bottom - toolbarSize_.cy + 2));
+        }
+        SetWindowPos(toolbar_, nullptr, dockPosition_.x, dockPosition_.y, toolbarSize_.cx, toolbarSize_.cy,
+            SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     UpdateStatusParts(Width(client));
     LayoutPanes();
 }
@@ -617,18 +747,21 @@ void MainFrame::PaintToolbarBorder(HWND window, HDC dc)
     Fill(dc, {bounds.right - 2, 0, bounds.right - 1, bounds.bottom}, GetSysColor(COLOR_BTNSHADOW));
     Fill(dc, {bounds.right - 1, 0, bounds.right, bounds.bottom}, GetSysColor(COLOR_BTNHIGHLIGHT));
     if (floatingFrame_) return;
-    // A horizontal toolbar has a vertical gripper. Use the theme's true
-    // part width inside the seven-pixel docking margin.
+    // The gripper rotates with the toolbar, retaining the inherited seven
+    // pixel docking margin and theme-defined grip thickness.
+    const bool horizontal = dockIndex_ < 2;
+    const int part = horizontal ? RP_GRIPPERVERT : RP_GRIPPER;
     SIZE size{};
-    if (rebarTheme_ && SUCCEEDED(GetThemePartSize(rebarTheme_, dc, RP_GRIPPERVERT, 0, nullptr, TS_TRUE, &size))) {
-        const int available = 7 - (7 < size.cx ? 1 : 0);
-        const LONG left = 2 + (available - size.cx) / 2;
-        const RECT gripper{left, 2, left + size.cx, bounds.bottom - 2};
-        const RECT clip{2, gripper.top, 9, gripper.bottom};
-        DrawThemeBackground(rebarTheme_, dc, RP_GRIPPERVERT, 0, &gripper, &clip);
+    if (rebarTheme_ && SUCCEEDED(GetThemePartSize(rebarTheme_, dc, part, 0, nullptr, TS_TRUE, &size))) {
+        const LONG thickness = horizontal ? size.cx : size.cy;
+        const LONG inset = 2 + (7 - (7 < thickness ? 1 : 0) - thickness) / 2;
+        const RECT gripper = horizontal ? RECT{inset, 2, inset + thickness, bounds.bottom - 2} :
+            RECT{2, inset, bounds.right - 2, inset + thickness};
+        const RECT clip = horizontal ? RECT{2, 2, 9, bounds.bottom - 2} : RECT{2, 2, bounds.right - 2, 9};
+        DrawThemeBackground(rebarTheme_, dc, part, 0, &gripper, &clip);
     }
     else {
-        RECT grip{3, 4, 6, bounds.bottom - 4};
+        const RECT grip = horizontal ? RECT{3, 4, 6, bounds.bottom - 4} : RECT{4, 3, bounds.right - 4, 6};
         Border(dc, grip, GetSysColor(COLOR_BTNHIGHLIGHT), GetSysColor(COLOR_BTNSHADOW));
     }
 }
@@ -861,41 +994,219 @@ void MainFrame::AdjustFindPosition()
     MoveWindow(findWindow_, bounds.left, bounds.top, Width(bounds), Height(bounds), TRUE);
 }
 
+SIZE MainFrame::ConfigureToolbar(bool horizontal, bool floating, int length, bool lengthy, bool commit)
+{
+    const int count = static_cast<int>(SendMessageW(toolbar_, TB_BUTTONCOUNT, 0, 0));
+    std::vector<TBBUTTON> buttons(static_cast<std::size_t>(count));
+    for (int index = 0; index < count; ++index)
+        SendMessageW(toolbar_, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&buttons[static_cast<std::size_t>(index)]));
+    const DWORD packed = static_cast<DWORD>(SendMessageW(toolbar_, TB_GETBUTTONSIZE, 0, 0));
+    const SIZE buttonSize{LOWORD(packed), HIWORD(packed)};
+    const SIZE content = ArrangeButtons(buttons, buttonSize, length, lengthy);
+    const SIZE result{content.cx + 4 + (horizontal && !floating ? 7 : 0),
+                      content.cy + 4 + (!horizontal && !floating ? 7 : 0)};
+    if (commit) {
+        for (int index = 0; index < count; ++index) {
+            TBBUTTONINFOW information{sizeof(information)};
+            information.dwMask = TBIF_BYINDEX | TBIF_STATE;
+            information.fsState = buttons[static_cast<std::size_t>(index)].fsState;
+            SendMessageW(toolbar_, TB_SETBUTTONINFOW, index, reinterpret_cast<LPARAM>(&information));
+        }
+        toolbarSize_ = result;
+        if (floating) floatWidth_ = content.cx;
+    }
+    return result;
+}
+
 bool MainFrame::ToggleToolbarFloating()
 {
     if (floatingFrame_) {
+        RECT position{dockPosition_.x, dockPosition_.y, dockPosition_.x, dockPosition_.y};
+        MapWindowPoints(docks_[dockIndex_], nullptr, reinterpret_cast<POINT*>(&position), 2);
+        return DockToolbar(dockIndex_, position);
+    }
+    POINT position = lastFloatPosition_;
+    if (position.x < 0 || position.y < 0) {
+        position = dockPosition_; ClientToScreen(docks_[dockIndex_], &position);
+    }
+    return FloatToolbar(position);
+}
+
+bool MainFrame::FloatToolbar(POINT position)
+{
+    const bool create = !floatingFrame_;
+    const SIZE size = ConfigureToolbar(true, true, floatWidth_, false, true);
+    RECT bounds{0, 0, size.cx - 4, size.cy - 4};
+    if (!AdjustWindowRectEx(&bounds, toolFrameStyle, FALSE, toolFrameExtended)) return Fail(GetLastError());
+    if (create) {
+        floatingFrame_ = CreateWindowExW(toolFrameExtended, toolFrameClass, L"", toolFrameStyle & ~WS_VISIBLE,
+            position.x, position.y, Width(bounds), Height(bounds), window_, nullptr, options_.instance, this);
+        if (!floatingFrame_) return Fail(GetLastError());
+        floatingDock_ = CreateWindowExW(0, dockClass, L"", 0x54002000, 0, 0, 0, 0,
+            floatingFrame_, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(0xe81f)), options_.instance, this);
+        if (!floatingDock_) { DestroyWindow(floatingFrame_); return Fail(GetLastError()); }
+        SetParent(toolbar_, floatingDock_);
+    } else SetWindowPos(floatingFrame_, nullptr, position.x, position.y, Width(bounds), Height(bounds),
+                       SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(toolbar_, nullptr, -2, -2, size.cx, size.cy,
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    lastFloatPosition_ = position;
+    LayoutFloatingToolbar(); Layout();
+    ShowWindow(floatingFrame_, toolbarVisible_ ? SW_SHOWNOACTIVATE : SW_HIDE);
+    SendMessageW(floatingFrame_, WM_NCACTIVATE, GetActiveWindow() == window_, 0);
+    UpdateWindow(floatingFrame_);
+    return true;
+}
+
+bool MainFrame::DockToolbar(unsigned index, RECT position)
+{
+    if (index >= docks_.size()) return Fail(ERROR_INVALID_PARAMETER);
+    if (floatingFrame_) {
         RECT previous{}; GetWindowRect(floatingFrame_, &previous);
         lastFloatPosition_ = {previous.left, previous.top};
-        const HWND oldFrame = floatingFrame_;
-        SetParent(toolbar_, docks_[0]);
-        floatingFrame_ = nullptr; floatingDock_ = nullptr;
-        SetWindowPos(toolbar_, nullptr, -2, -2, toolbarWidth_, 26,
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        DestroyWindow(oldFrame);
-        Layout();
-        if (activeView_) SetFocus(activeView_);
-        return true;
     }
-    RECT toolbar{}; GetWindowRect(toolbar_, &toolbar);
-    const POINT position = lastFloatPosition_.x < 0 || lastFloatPosition_.y < 0 ?
-        POINT{toolbar.left, toolbar.top} : lastFloatPosition_;
-    constexpr DWORD style = 0x94cc3300;
-    constexpr DWORD extended = WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE;
-    RECT bounds{0, 0, toolbarWidth_ - 11, 22};
-    if (!AdjustWindowRectEx(&bounds, style, FALSE, extended)) return Fail(GetLastError());
-    floatingFrame_ = CreateWindowExW(extended, toolFrameClass, L"", style & ~WS_VISIBLE,
-        position.x, position.y, Width(bounds), Height(bounds), window_, nullptr, options_.instance, this);
-    if (!floatingFrame_) return Fail(GetLastError());
-    floatingDock_ = CreateWindowExW(0, dockClass, L"", 0x54002000, 0, 0, 0, 0,
-        floatingFrame_, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(0xe81f)), options_.instance, this);
-    if (!floatingDock_) { DestroyWindow(floatingFrame_); return Fail(GetLastError()); }
-    SetParent(toolbar_, floatingDock_);
-    SetWindowPos(toolbar_, nullptr, -2, -2, toolbarWidth_ - 7, 26,
+    const HWND oldFrame = floatingFrame_;
+    MapWindowPoints(nullptr, docks_[index], reinterpret_cast<POINT*>(&position), 2);
+    dockIndex_ = index; dockPosition_ = {position.left, position.top};
+    SetParent(toolbar_, docks_[index]);
+    floatingFrame_ = nullptr; floatingDock_ = nullptr;
+    const SIZE size = ConfigureToolbar(index < 2, false, index < 2 ? 32767 : 0, false, true);
+    SetWindowPos(toolbar_, nullptr, dockPosition_.x, dockPosition_.y, size.cx, size.cy,
         SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    LayoutFloatingToolbar(); Layout();
-    ShowWindow(floatingFrame_, SW_SHOWNOACTIVATE);
-    SendMessageW(floatingFrame_, WM_NCACTIVATE, TRUE, 0);
+    if (oldFrame) DestroyWindow(oldFrame);
+    Layout();
+    if (activeView_) SetFocus(activeView_);
     return true;
+}
+
+void MainFrame::TrackToolbar(POINT point, UINT sizing)
+{
+    if (toolbarTracking_ || GetCapture()) return;
+    MSG pending{};
+    while (PeekMessageW(&pending, nullptr, WM_PAINT, WM_PAINT, PM_REMOVE)) DispatchMessageW(&pending);
+    const bool wasFloating = floatingFrame_ != nullptr;
+    const bool wasHorizontal = wasFloating || dockIndex_ < 2;
+    RECT bar{}; GetWindowRect(toolbar_, &bar);
+    const auto anchored = [&](SIZE size) { return RECT{bar.left, bar.top, bar.left + size.cx, bar.top + size.cy}; };
+    RECT horizontal = anchored(ConfigureToolbar(true, wasFloating, 32767, false, false));
+    RECT vertical = anchored(ConfigureToolbar(false, wasFloating, 0, false, false));
+    RECT floating = anchored(ConfigureToolbar(true, wasFloating, floatWidth_, false, false));
+    RECT requested = floating;
+    RECT actual = floating;
+    AdjustWindowRectEx(&floating, toolFrameStyle, FALSE, WS_EX_PALETTEWINDOW);
+    InflateRect(&floating, -2, -2);
+    const SIZE frameBorder{Width(floating) - Width(actual), Height(floating) - Height(actual)};
+    if (!sizing) { IncludePoint(horizontal, point); IncludePoint(vertical, point); IncludePoint(floating, point); }
+    const HWND desktop = GetDesktopWindow();
+    const bool locked = LockWindowUpdate(desktop) != FALSE;
+    HDC dc = GetDCEx(desktop, nullptr, DCX_WINDOW | DCX_CACHE | (locked ? DCX_LOCKWINDOWUPDATE : 0));
+    if (!dc) { if (locked) LockWindowUpdate(nullptr); Fail(GetLastError()); return; }
+    SetLayout(dc, LAYOUT_LTR);
+    RECT previous{};
+    SIZE previousThickness{};
+    bool previousDither = false, forceFloat = false, flip = false, accepted = false;
+    int candidate = -1;
+    const auto intersectsDock = [&](RECT rectangle, bool horizontalOnly) {
+        for (unsigned index = 0; index < docks_.size(); ++index) {
+            if ((index < 2) != horizontalOnly || !IsWindowVisible(docks_[index])) continue;
+            RECT bounds{}, overlap{}; GetWindowRect(docks_[index], &bounds);
+            if (bounds.left == bounds.right) ++bounds.right;
+            if (bounds.top == bounds.bottom) ++bounds.bottom;
+            if (IntersectRect(&overlap, &bounds, &rectangle)) return static_cast<int>(index);
+        }
+        return -1;
+    };
+    const auto chooseDock = [&] {
+        if (forceFloat || sizing) return -1;
+        const bool horizontalFirst = wasHorizontal != flip;
+        int match = intersectsDock(horizontalFirst ? horizontal : vertical, horizontalFirst);
+        if (!flip && match < 0) {
+            const int a = intersectsDock(vertical, true), b = intersectsDock(horizontal, true);
+            if (a == b) match = a;
+        }
+        if (!flip && match < 0) {
+            const int a = intersectsDock(horizontal, false), b = intersectsDock(vertical, false);
+            if (a == b) match = a;
+        }
+        return match;
+    };
+    const auto feedback = [&] {
+        InvertDragBorder(dc, previous, previousThickness, previousDither);
+        previousDither = candidate < 0;
+        previous = candidate < 0 ? floating : candidate < 2 ? horizontal : vertical;
+        previousThickness = candidate < 0 ? SIZE{GetSystemMetrics(SM_CXFRAME) - 1, GetSystemMetrics(SM_CYFRAME) - 1} : SIZE{1, 1};
+        if (candidate >= 0) InflateRect(&previous, -1, -1);
+        InvertDragBorder(dc, previous, previousThickness, previousDither);
+    };
+    const auto cleanup = [&] {
+        InvertDragBorder(dc, previous, previousThickness, previousDither);
+        if (GetCapture() == toolbar_) ReleaseCapture();
+        if (locked) LockWindowUpdate(nullptr);
+        ReleaseDC(desktop, dc); toolbarTracking_ = false;
+    };
+    try {
+        toolbarTracking_ = true;
+        candidate = chooseDock(); feedback();
+        SetCapture(toolbar_);
+        while (GetCapture() == toolbar_) {
+            MSG message{};
+            const BOOL received = GetMessageW(&message, nullptr, 0, 0);
+            if (received <= 0) {
+                if (!received) PostQuitMessage(static_cast<int>(message.wParam));
+                else Fail(GetLastError());
+                break;
+            }
+            if (message.message == WM_LBUTTONUP) { accepted = true; break; }
+            if (message.message == WM_RBUTTONDOWN ||
+                (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE)) break;
+            if (message.message == WM_MOUSEMOVE) {
+                const LONG dx = message.pt.x - point.x, dy = message.pt.y - point.y;
+                if (!sizing) {
+                    OffsetRect(&horizontal, dx, dy); OffsetRect(&vertical, dx, dy); OffsetRect(&floating, dx, dy);
+                    candidate = chooseDock();
+                } else {
+                    const bool lengthy = sizing == HTTOP || sizing == HTBOTTOM;
+                    if (sizing == HTLEFT) requested.left += dx;
+                    else if (sizing == HTRIGHT) requested.right += dx;
+                    else if (sizing == HTTOP) requested.top += dy;
+                    else requested.bottom += dy;
+                    const SIZE size = ConfigureToolbar(true, true,
+                        std::max(0, (lengthy ? Height(requested) : Width(requested)) - 4), lengthy, false);
+                    RECT next = floating;
+                    if (sizing == HTLEFT || sizing == HTTOP) {
+                        next.left = next.right - size.cx - frameBorder.cx;
+                        next.top = next.bottom - size.cy - frameBorder.cy;
+                    } else {
+                        next.right = next.left + size.cx + frameBorder.cx;
+                        next.bottom = next.top + size.cy + frameBorder.cy;
+                    }
+                    RECT screen{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), 0, 0}, overlap{};
+                    screen.right = screen.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+                    screen.bottom = screen.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+                    if (IntersectRect(&overlap, &screen, &next)) {
+                        floating = next;
+                        if (sizing == HTLEFT || sizing == HTTOP) {
+                            actual.left = actual.right - size.cx; actual.top = actual.bottom - size.cy;
+                        } else { actual.right = actual.left + size.cx; actual.bottom = actual.top + size.cy; }
+                    }
+                }
+                point = message.pt; feedback();
+            } else if (message.message == WM_KEYDOWN || message.message == WM_KEYUP) {
+                if (!sizing && (message.wParam == VK_CONTROL || message.wParam == VK_SHIFT)) {
+                    const bool down = message.message == WM_KEYDOWN;
+                    if (message.wParam == VK_CONTROL) forceFloat = down; else flip = down;
+                    candidate = chooseDock(); feedback();
+                }
+            } else DispatchMessageW(&message);
+        }
+    } catch (...) { cleanup(); throw; }
+    cleanup();
+    if (!accepted || !window_ || !toolbar_) return;
+    if (sizing) {
+        ConfigureToolbar(true, true, Width(actual) - 4, false, true);
+        FloatToolbar({floating.left, floating.top});
+    } else if (candidate >= 0) DockToolbar(static_cast<unsigned>(candidate), candidate < 2 ? horizontal : vertical);
+    else FloatToolbar({floating.left, floating.top});
 }
 
 void MainFrame::LayoutFloatingToolbar()
@@ -947,6 +1258,12 @@ LRESULT MainFrame::Handle(UINT message, WPARAM first, LPARAM second)
     case WM_SIZE: if (first != SIZE_MINIMIZED) Layout(); return 0;
     case WM_SETFOCUS: if (activeView_) SetFocus(activeView_); return 0;
     case WM_ACTIVATE: if (LOWORD(first) != WA_INACTIVE && activeView_ && !HIWORD(first)) SetFocus(activeView_); break;
+    case WM_NCACTIVATE:
+        if (floatingFrame_) DefWindowProcW(floatingFrame_, WM_NCACTIVATE, first, second);
+        break;
+    case WM_ENABLE:
+        if (floatingFrame_) EnableWindow(floatingFrame_, first != FALSE);
+        break;
     case WM_INITMENUPOPUP: if (!HIWORD(second)) UpdateMenu(reinterpret_cast<HMENU>(first)); return 0;
     case WM_MENUSELECT: MenuHelp(first, second); return 0;
     case WM_COMMAND:
@@ -1077,6 +1394,27 @@ LRESULT CALLBACK MainFrame::ToolFrameProc(HWND window, UINT message, WPARAM firs
             return MA_NOACTIVATE;
         case WM_NCACTIVATE:
             return DefWindowProcW(window, message, GetActiveWindow() == self->window_ || first, second);
+        case WM_NCHITTEST: {
+            const LRESULT hit = DefWindowProcW(window, message, first, second);
+            if (GetKeyState(VK_RBUTTON) < 0) return HTNOWHERE;
+            if (hit == HTSYSMENU) return HTCAPTION;
+            RECT bounds{}; GetWindowRect(window, &bounds);
+            InflateRect(&bounds, -GetSystemMetrics(SM_CXFRAME), -GetSystemMetrics(SM_CYFRAME));
+            const LONG y = GET_Y_LPARAM(second);
+            if (hit == HTTOPLEFT) return y < bounds.top ? HTTOP : HTLEFT;
+            if (hit == HTTOPRIGHT) return y < bounds.top ? HTTOP : HTRIGHT;
+            if (hit == HTBOTTOMLEFT) return y > bounds.bottom ? HTBOTTOM : HTLEFT;
+            if (hit == HTBOTTOMRIGHT || hit == HTGROWBOX) return y > bounds.bottom ? HTBOTTOM : HTRIGHT;
+            return hit;
+        }
+        case WM_NCLBUTTONDOWN:
+            if (first == HTCAPTION || (first >= HTLEFT && first <= HTBOTTOMRIGHT)) {
+                SetActiveWindow(self->window_);
+                self->TrackToolbar({GET_X_LPARAM(second), GET_Y_LPARAM(second)},
+                    first == HTCAPTION ? 0 : static_cast<UINT>(first));
+                return 0;
+            }
+            break;
         case WM_NCLBUTTONDBLCLK:
             if (first == HTCAPTION) { self->ToggleToolbarFloating(); return 0; }
             break;
@@ -1084,6 +1422,10 @@ LRESULT CALLBACK MainFrame::ToolFrameProc(HWND window, UINT message, WPARAM firs
         case WM_CLOSE:
             if (self->toolbarVisible_) self->Execute(barToolbar);
             return 0;
+        case WM_SYSCOMMAND:
+            if ((first & 0xfff0) != SC_CLOSE || (GetKeyState(VK_F4) < 0 && GetKeyState(VK_MENU) < 0))
+                return SendMessageW(self->window_, WM_SYSCOMMAND, first, second);
+            break;
         case WM_COMMAND: case WM_NOTIFY: return SendMessageW(self->window_, message, first, second);
         case WM_NCDESTROY:
             SetWindowLongPtrW(window, GWLP_USERDATA, 0);
@@ -1101,11 +1443,22 @@ LRESULT CALLBACK MainFrame::ToolbarProc(HWND window, UINT message, WPARAM first,
     auto* self = reinterpret_cast<MainFrame*>(reference);
     if (message == WM_NCCALCSIZE) {
         RECT* rectangle = first ? &reinterpret_cast<NCCALCSIZE_PARAMS*>(second)->rgrc[0] : reinterpret_cast<RECT*>(second);
-        rectangle->left += self->floatingFrame_ ? 2 : 9;
-        rectangle->top += 2; rectangle->right -= 2; rectangle->bottom -= 2;
+        rectangle->left += !self->floatingFrame_ && self->dockIndex_ < 2 ? 9 : 2;
+        rectangle->top += !self->floatingFrame_ && self->dockIndex_ >= 2 ? 9 : 2;
+        rectangle->right -= 2; rectangle->bottom -= 2;
         return 0;
     }
     if (message == WM_NCHITTEST) return HTCLIENT;
+    if (message == WM_LBUTTONDOWN) {
+        POINT point{GET_X_LPARAM(second), GET_Y_LPARAM(second)};
+        if (SendMessageW(window, TB_HITTEST, 0, reinterpret_cast<LPARAM>(&point)) < 0) {
+            ClientToScreen(window, &point);
+            try { self->TrackToolbar(point); }
+            catch (...) { self->Fail(ERROR_UNHANDLED_EXCEPTION); }
+            return 0;
+        }
+    }
+    if (message == WM_CANCELMODE && self->toolbarTracking_ && GetCapture() == window) ReleaseCapture();
     if (message == WM_MOUSEMOVE) {
         TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, window, 0};
         TrackMouseEvent(&tracking);
