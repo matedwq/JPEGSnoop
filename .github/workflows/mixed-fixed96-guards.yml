@@ -1,0 +1,118 @@
+name: 1.8.6.9 fixed-96 mixed protocol portable guards
+
+on:
+  push:
+    branches: ['P7_Mixed_Fixed96_Protocol_Check']
+    paths: ['.github/workflows/mixed-fixed96-guards.yml']
+
+permissions:
+  contents: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  guards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the immutable implementation, distinct from the controller
+        uses: actions/checkout@v4
+        with:
+          ref: 0b5b841266b19e9cb9116d4b1bc6accaf5096e61
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install the existing guard import dependency
+        run: python -m pip install pillow==11.3.0
+      - name: Retain controller and actual tested-source identities before guards
+        shell: bash
+        run: |
+          mkdir -p _mixed96_guards
+          python -B - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          expected = {"tests/NativeApplicationMixedConfirmation.py":{"bytes":20933,"sha256":"48df963f8cb2279f3a53b2ba440f7da3905219a2e94989e84345d3e15fee881b"},"tests/NativeApplicationMixedConfirmationGuards.py":{"bytes":11935,"sha256":"7e7171f44ea6fe6e3c99ff8bfded725878276cb70c654cd75a3329aca9aa2273"},"docs/P7_MIXED_LONG_V2_ADOPTION.md":{"bytes":7607,"sha256":"c210a9d4147ee473d866c6148bff45854da73ef171e3daef7c2038164698dde4"}}
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+          actual = git('rev-parse', 'HEAD')
+          actual_tree = git('rev-parse', 'HEAD^{tree}')
+          assert actual == '0b5b841266b19e9cb9116d4b1bc6accaf5096e61'
+          assert actual_tree == '1f11cb2349be928707232073bf2e301e0824f199'
+          assert actual != os.environ['GITHUB_SHA']
+          subprocess.run(['git', 'diff', '--exit-code'], check=True)
+          files = {}
+          for name in expected:
+              raw = Path(name).read_bytes()
+              files[name] = {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+          assert files == expected
+          receipt = {
+              'schema': 1, 'scope': 'SCOPED_PORTABLE_GUARDS_ONLY',
+              'controller_sha': os.environ['GITHUB_SHA'],
+              'controller_workflow_ref': os.environ['GITHUB_WORKFLOW_REF'],
+              'repository': os.environ['GITHUB_REPOSITORY'],
+              'run_id': os.environ['GITHUB_RUN_ID'],
+              'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+              'tested_git_head': actual, 'tested_tree': actual_tree,
+              'files': files, 'release_qualification': False}
+          Path('_mixed96_guards/before.json').write_text(
+              json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+          print(json.dumps(receipt, sort_keys=True))
+          PY
+      - name: Run only the existing focused synthetic guard entry point
+        shell: bash
+        run: |
+          set +e
+          python -B tests/NativeApplicationMixedConfirmationGuards.py > _mixed96_guards/guard-report.json 2> _mixed96_guards/guard-stderr.log
+          mixed96_guard_exit=$?
+          set -e
+          printf '%s\n' "$mixed96_guard_exit" > _mixed96_guards/guard-exit.txt
+          exit "$mixed96_guard_exit"
+      - name: Verify retained guard outcome and unchanged tested source
+        if: always()
+        shell: bash
+        run: |
+          python -B - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          folder = Path('_mixed96_guards')
+          before = json.loads((folder / 'before.json').read_text(encoding='utf-8'))
+          actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          assert actual == before['tested_git_head'] == '0b5b841266b19e9cb9116d4b1bc6accaf5096e61'
+          assert before['controller_sha'] == os.environ['GITHUB_SHA']
+          assert before['run_id'] == os.environ['GITHUB_RUN_ID']
+          assert before['run_attempt'] == os.environ['GITHUB_RUN_ATTEMPT']
+          subprocess.run(['git', 'diff', '--exit-code'], check=True)
+          files = {}
+          for name in before['files']:
+              raw = Path(name).read_bytes()
+              files[name] = {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+          assert files == before['files']
+          actual_exit = int((folder / 'guard-exit.txt').read_text(encoding='ascii').strip())
+          report_raw = (folder / 'guard-report.json').read_bytes()
+          stderr_raw = (folder / 'guard-stderr.log').read_bytes()
+          report = json.loads(report_raw)
+          receipt = {**before, 'actual_guard_exit': actual_exit, 'files_after': files,
+              'report': {'bytes': len(report_raw), 'sha256': hashlib.sha256(report_raw).hexdigest()},
+              'stderr': {'bytes': len(stderr_raw), 'sha256': hashlib.sha256(stderr_raw).hexdigest()},
+              'observed_report': report}
+          (folder / 'after.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+          print(json.dumps(receipt, indent=2))
+          assert actual_exit == 0 and not stderr_raw
+          assert report['status'] == 'PASS_SCOPED_PORTABLE_GUARDS'
+          assert report['product_executions'] == report['timing_measurements'] == 0
+          assert report['count'] == len(report['checks']) == len(set(report['checks'])) == 33
+          assert 'complete-legacy-48-policy-not-v2' in report['checks']
+          assert 'legacy-48-invocations-under-v2-label' in report['checks']
+          PY
+      - name: Preserve every guard receipt and failure output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mixed-fixed96-portable-guards
+          path: _mixed96_guards
+          if-no-files-found: error
