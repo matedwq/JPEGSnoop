@@ -395,6 +395,7 @@ public:
             SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) != FALSE, "P42 visible owned test frame");
         Require(::SetWindowPos(window_, nullptr, 0, 0, 700, 500, SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,
                 "P42 common leaf rectangle");
+        ActivateFrame();
         ::SetFocus(window_);
         Draw();
         // Process the frame's initial status/activation messages before
@@ -439,9 +440,7 @@ public:
         return result;
     }
     void DragHorizontalThumb(const std::filesystem::path& folder) {
-        ::SetForegroundWindow(parent_);
-        ::BringWindowToTop(parent_);
-        Pump();
+        ActivateFrame();
         SCROLLBARINFO bar{}; bar.cbSize = sizeof(bar);
         Require(::GetScrollBarInfo(window_, OBJID_HSCROLL, &bar) != FALSE, "P42 real horizontal scrollbar");
         const int width = bar.rcScrollBar.right - bar.rcScrollBar.left;
@@ -450,8 +449,26 @@ public:
         POINT begin{bar.rcScrollBar.left + (bar.xyThumbTop + bar.xyThumbBottom) / 2,
                     (bar.rcScrollBar.top + bar.rcScrollBar.bottom) / 2};
         POINT end{bar.rcScrollBar.right - bar.dxyLineButton - (bar.xyThumbBottom - bar.xyThumbTop) / 2 - 2, begin.y};
-        Require(::GetForegroundWindow() == parent_ && ::WindowFromPoint(begin) == window_ &&
-                ::WindowFromPoint(end) == window_, "P42 input belongs to own visible scrollbar");
+        const auto foreground = ::GetForegroundWindow();
+        const auto beginWindow = ::WindowFromPoint(begin);
+        const auto endWindow = ::WindowFromPoint(end);
+        if (foreground != parent_ || beginWindow != window_ || endWindow != window_) {
+            RECT child{};
+            ::GetWindowRect(window_, &child);
+            char diagnostic[512]{};
+            std::snprintf(diagnostic, sizeof(diagnostic),
+                "P42 input belongs to own visible scrollbar: foreground=%u begin=%u end=%u "
+                "child=(%ld,%ld,%ld,%ld) bar=(%ld,%ld,%ld,%ld) "
+                "begin=(%ld,%ld) end=(%ld,%ld) desktop=(%d,%d,%d,%d)",
+                static_cast<unsigned>(foreground == parent_), static_cast<unsigned>(beginWindow == window_),
+                static_cast<unsigned>(endWindow == window_),
+                child.left, child.top, child.right, child.bottom,
+                bar.rcScrollBar.left, bar.rcScrollBar.top, bar.rcScrollBar.right, bar.rcScrollBar.bottom,
+                begin.x, begin.y, end.x, end.y, ::GetSystemMetrics(SM_XVIRTUALSCREEN),
+                ::GetSystemMetrics(SM_YVIRTUALSCREEN), ::GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                ::GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            throw std::runtime_error(diagnostic);
+        }
         DWORD process = 0;
         const DWORD thread = ::GetWindowThreadProcessId(window_, &process);
         Require(thread == ::GetCurrentThreadId() && process == ::GetCurrentProcessId(), "P42 scrollbar process ownership");
@@ -541,6 +558,53 @@ public:
         record.Save(folder / (std::string(name) + ".view"));
     }
 private:
+    void ActivateFrame() {
+        ::SetForegroundWindow(parent_);
+        ::BringWindowToTop(parent_);
+        Pump();
+        if (::GetForegroundWindow() == parent_) return;
+
+        // Windows can legitimately deny a background process's foreground
+        // request. Use the same owned-caption activation as the full-product
+        // baseline, without modifying global foreground-lock settings. Check
+        // both ownership and HTCAPTION before sending any physical input.
+        RECT frame{};
+        Require(::GetWindowRect(parent_, &frame) != FALSE, "P42 activation frame rectangle");
+        POINT original{};
+        Require(::GetCursorPos(&original) != FALSE, "P42 activation cursor position");
+        bool clicked = false;
+        for (const int y : {12, 18, 24, 30, 36}) {
+            for (const int divisor : {3, 2, 4}) {
+                const POINT point{frame.left + (frame.right - frame.left) / divisor, frame.top + y};
+                const auto hit = ::WindowFromPoint(point);
+                if (!hit || ::GetAncestor(hit, GA_ROOT) != parent_ ||
+                    ::SendMessageW(parent_, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y)) != HTCAPTION)
+                    continue;
+                Require(::SetCursorPos(point.x, point.y) != FALSE, "P42 activation cursor placement");
+                const auto verified = ::WindowFromPoint(point);
+                Require(verified && ::GetAncestor(verified, GA_ROOT) == parent_,
+                        "P42 exposed owned caption before input");
+                INPUT events[2]{};
+                events[0].type = events[1].type = INPUT_MOUSE;
+                events[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+                events[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+                if (::SendInput(2, events, sizeof(INPUT)) != 2) {
+                    ::SendInput(1, &events[1], sizeof(INPUT));
+                    throw std::runtime_error("P42 own caption activation input");
+                }
+                for (unsigned attempt = 0; attempt < 200 && ::GetForegroundWindow() != parent_; ++attempt) {
+                    Pump(); ::Sleep(5);
+                }
+                Pump();
+                Require(::SetCursorPos(original.x, original.y) != FALSE, "P42 restore parked cursor");
+                Pump();
+                clicked = true;
+                break;
+            }
+            if (clicked) break;
+        }
+        Require(clicked && ::GetForegroundWindow() == parent_, "P42 verified own-frame foreground activation");
+    }
     Model& model_;
     HWND parent_ = nullptr;
     HWND window_ = nullptr;
