@@ -41,6 +41,23 @@ def observe(exe, folder, protocol, control, force_redraw):
     create = g.api(g.U, 'CreateWindowExW', W.HWND, W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD,
                    C.c_int, C.c_int, C.c_int, C.c_int, W.HWND, W.HMENU, W.HINSTANCE, C.c_void_p)
     destroy = g.api(g.U, 'DestroyWindow', W.BOOL, W.HWND)
+    procedure_type = C.WINFUNCTYPE(C.c_ssize_t, W.HWND, W.UINT, C.c_size_t, C.c_ssize_t)
+    default_proc = g.api(g.U, 'DefWindowProcW', C.c_ssize_t, W.HWND, W.UINT, C.c_size_t, C.c_ssize_t)
+    @procedure_type
+    def controller_proc(window, message, first, second):
+        return default_proc(window, message, first, second)
+    class WindowClass(C.Structure):
+        _fields_ = [('style', W.UINT), ('procedure', procedure_type), ('class_extra', C.c_int),
+                    ('window_extra', C.c_int), ('instance', W.HINSTANCE), ('icon', W.HANDLE),
+                    ('cursor', W.HANDLE), ('background', W.HBRUSH), ('menu', W.LPCWSTR), ('name', W.LPCWSTR)]
+    register = g.api(g.U, 'RegisterClassW', W.ATOM, C.POINTER(WindowClass))
+    unregister = g.api(g.U, 'UnregisterClassW', W.BOOL, W.LPCWSTR, W.HINSTANCE)
+    peek = g.api(g.U, 'PeekMessageW', W.BOOL, C.POINTER(W.MSG), W.HWND, W.UINT, W.UINT, W.UINT)
+    translate = g.api(g.U, 'TranslateMessage', W.BOOL, C.POINTER(W.MSG))
+    dispatch = g.api(g.U, 'DispatchMessageW', C.c_ssize_t, C.POINTER(W.MSG))
+    module = g.api(C.WinDLL('kernel32'), 'GetModuleHandleW', W.HINSTANCE, W.LPCWSTR)(None)
+    window_class = WindowClass(0, controller_proc, 0, 0, module, None, None, 6, None, 'P43CaretController')
+    registered = False
     class Gui(C.Structure):
         _fields_ = [('size', W.DWORD), ('flags', W.DWORD), ('active', W.HWND), ('focus', W.HWND),
                     ('capture', W.HWND), ('menu', W.HWND), ('move', W.HWND), ('caret', W.HWND),
@@ -63,6 +80,19 @@ def observe(exe, folder, protocol, control, force_redraw):
 
     def readback(stage):
         row = facts(stage); report['readbacks'].append(row); return row
+
+    def activate_controller():
+        assert g.move(controller, C.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        g.setforeground(controller)
+        if g.foreground() != controller:
+            report['controller_caption_click'] = g.caption_click(controller)
+        deadline = time.monotonic() + 5
+        while g.foreground() != controller and time.monotonic() < deadline:
+            message = W.MSG()
+            while peek(C.byref(message), None, 0, 0, 1):
+                translate(C.byref(message)); dispatch(C.byref(message))
+            time.sleep(.01)
+        assert g.foreground() == controller, 'ordinary controller activation'
 
     try:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG): created = True
@@ -112,10 +142,11 @@ def observe(exe, folder, protocol, control, force_redraw):
             assert set_blink(0xffffffff)
             readback('set-after-focus')
         elif protocol == 'infinite-before-reactivation':
-            controller = create(0x80, 'STATIC', 'P43 owned environment controller',
-                                0x90000000 | 0x00c00000, 500, 400, 300, 120, None, None, None, None)
+            assert register(C.byref(window_class)); registered = True
+            controller = create(0x80, window_class.name, 'P43 owned environment controller',
+                                0x90000000 | 0x00c00000, 500, 400, 300, 120, None, None, module, None)
             assert controller
-            g.activate(controller, report)
+            activate_controller()
             readback('target-deactivated')
             assert set_blink(0xffffffff)
             readback('set-while-deactivated')
@@ -155,6 +186,7 @@ def observe(exe, folder, protocol, control, force_redraw):
         raise
     finally:
         if controller: assert destroy(controller)
+        if registered: assert unregister(window_class.name, module)
         if process is not None and process.poll() is None: process.kill(); process.wait(timeout=20)
         if created: g.erase(g.REG)
         assert set_blink(original_interval)
@@ -187,9 +219,9 @@ def main():
         for key in ('cleanup_error', 'observer_exit', 'owned_processes_remaining'): assert fields[key] == '0'
         return
     summary = {'status': 'DIAGNOSTIC_ONLY_NOT_QUALIFICATION', 'arch': args.arch, 'cases': []}
-    for control in ('empty-rich-edit', 'find-edit'):
-        for protocol in ('default-after-focus', 'infinite-before-focus', 'infinite-after-focus',
-                         'infinite-before-reactivation'):
+    for protocol in ('default-after-focus', 'infinite-before-focus', 'infinite-after-focus',
+                     'infinite-before-reactivation'):
+        for control in ('empty-rich-edit', 'find-edit'):
             for redraw in (False, True):
                 name = f'{control}-{protocol}-redraw-{int(redraw)}'
                 pair = [observe(args.original, args.out/name/repeat, protocol, control, redraw) for repeat in ('a', 'b')]
