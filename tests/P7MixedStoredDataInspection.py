@@ -24,6 +24,7 @@ import zlib
 REPO = "matedwq/JPEGSnoop"
 SOURCE = "b262158942cc151bc7e8a87a53e591ad3aed1811"
 SOURCE_TREE = "412f4761f8f2aa67419d77a26700bdc374461a67"
+CONTROLLER_PARENT = "5ec4f08d304a359827fb317a4694b1d211b562dc"
 RUN = 49866208742
 JOB = 153663980518
 JOB_NAME = "native_ownership / native (windows-2025-vs2026, x64, x64, amd64)"
@@ -313,9 +314,9 @@ def inspect():
     controller = os.environ["GITHUB_SHA"]
     base = "/repos/" + REPO
     commit = api(base + "/git/commits/" + controller)
-    require([row["sha"] for row in commit["parents"]] == [SOURCE], "inspection parent changed")
+    require([row["sha"] for row in commit["parents"]] == [CONTROLLER_PARENT], "inspection parent changed")
     comparison = api(base + "/compare/" + SOURCE + "..." + controller)
-    require(comparison["total_commits"] == 1 and comparison["status"] == "ahead", "inspection commit count")
+    require(comparison["total_commits"] == 2 and comparison["status"] == "ahead", "inspection commit count")
     require({row["filename"]: row["status"] for row in comparison["files"]} == {name: "added" for name in NEW_FILES},
             "inspection changes more than its two support files")
     run = api(base + "/actions/runs/" + str(RUN))
@@ -416,7 +417,9 @@ def inspect():
         require(all(fixture["streams"][name] == streams and fixture["inputs"][name] == digest(generated)
                     for name in names), "mixed input bytes/stream offsets differ from actual retained fixture")
         require(fixture["input_bytes"] == len(generated) * 24 and receipt["inputs"] == fixture["inputs"], "mixed total bytes")
-        require(streams[0] == {"profile": "png", "format": "PNG", "offset": 17,
+        emit("actual_first_mixed_stream", prefix_hex=b"MIXED-INPUT-BEGIN\0".hex(),
+             prefix_bytes=len(b"MIXED-INPUT-BEGIN\0"), stream=streams[0])
+        require(streams[0] == {"profile": "png", "format": "PNG", "offset": 18,
                 "bytes": PNG_BYTES, "sha256": PNG_SHA}, "known timing PNG provenance")
         structure = png_structure(payloads["png"])
         require(len(mixed_raw) <= RAW_PRINT_LIMIT, "primary raw report log cap")
