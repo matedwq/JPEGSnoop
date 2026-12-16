@@ -106,6 +106,25 @@ struct Harness {
         return result;
     }
 };
+Bytes PaddedTiff(unsigned side) {
+    // Independent classic TIFF: a 16x16 gray visible image stored in one much
+    // larger PackBits tile. Constant samples give exact independent pixels.
+    Require(side && side % 128 == 0,"padded TIFF fixture alignment");
+    const unsigned fields = 11, dataAt = 8 + 2 + fields * 12 + 4;
+    const auto packedBytes = static_cast<std::uint64_t>(side) * side / 128 * 2;
+    Bytes bytes{'I','I',42,0}; p51::put(bytes,8,4); p51::put(bytes,fields,2);
+    const auto entry = [&](unsigned tag,unsigned type,std::uint64_t value) {
+        p51::put(bytes,tag,2); p51::put(bytes,type,2); p51::put(bytes,1,4);
+        p51::put(bytes,value,type == 3 ? 2u : 4u);
+        if (type == 3) p51::put(bytes,0,2);
+    };
+    entry(256,4,16); entry(257,4,16); entry(258,3,8); entry(259,3,32773);
+    entry(262,3,1); entry(274,3,1); entry(277,3,1);
+    entry(322,4,side); entry(323,4,side); entry(324,4,dataAt); entry(325,4,packedBytes);
+    p51::put(bytes,0,4); Require(bytes.size()==dataAt,"padded TIFF data offset");
+    for (std::uint64_t i=0;i<packedBytes/2;++i) bytes.insert(bytes.end(),{129,17});
+    return bytes;
+}
 void PixelsAndCoverage(Harness& test) {
     using F = app::ValidationFamily; using S = codec::Status;
     const auto simple = Digest({{1,1,{60,40,20,255}}});
@@ -135,6 +154,10 @@ void PixelsAndCoverage(Harness& test) {
             F::tiff, S::FULL_DECODE, wanted, wanted);
         Require(result.native.evidence.coverage.expected_frames == 3, "whole TIFF graph omitted page");
     }
+    Bytes paddedPixels;
+    for (unsigned i=0;i<16*16;++i) paddedPixels.insert(paddedPixels.end(),{17,17,17,255});
+    const auto paddedDigest = Digest({{16,16,paddedPixels}});
+    test.Check("tiff_padded_admitted",PaddedTiff(2048),F::tiff,S::FULL_DECODE,paddedDigest,paddedDigest);
     for (unsigned version : {1u,2u}) for (unsigned depth : {8u,16u})
         for (unsigned compression : {0u,1u,2u,3u}) {
             p53::Fixture image; image.version = version; image.depth = depth;
@@ -170,6 +193,9 @@ void Fallbacks(Harness& test) {
     auto bmp = p51::bmp(); p51::set(bmp,28,8,2);
     test.Check("bmp_unqualified_depth",bmp,F::bmp,S::CODEC_UNAVAILABLE);
     test.Check("gif_frame_limit",p51::gif(65),F::gif,S::CODEC_UNAVAILABLE);
+    const auto padded = test.Check("tiff_padded_work_limit",PaddedTiff(8192),F::tiff,S::CODEC_UNAVAILABLE);
+    Require(padded.native.evidence.reason==codec::Reason::LIMIT_EXCEEDED &&
+        !padded.native.evidence.decode_attempted,"padded tile was allocated/decoded before work admission");
     test.Check("png_dimension_mismatch",p51::png(),F::png,S::CODEC_UNAVAILABLE,0,0,2,1);
     test.Check("wrong_family",p51::png(),F::webp,S::CODEC_UNAVAILABLE);
     test.Check("jpeg_keeps_original",p51::jpeg(),F::excluded,S::CODEC_UNAVAILABLE);
@@ -256,6 +282,8 @@ void ProductFixtures(const fs::path& root) {
     Write(root / "product" / "tiff_complete.bin",p52::build(pages).bytes);
     pages[0].private_data = true;
     Write(root / "product" / "tiff_partial.bin",p52::build(pages).bytes);
+    Write(root / "product" / "tiff_padded_complete.bin",PaddedTiff(2048));
+    Write(root / "product" / "tiff_padded_limit.bin",PaddedTiff(8192));
 }
 int Main(const fs::path& root) {
     fs::create_directories(root);

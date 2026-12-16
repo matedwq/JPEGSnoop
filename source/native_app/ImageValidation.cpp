@@ -82,6 +82,87 @@ codecs::Result PsdEvidence(const codecs::psd::Result& psd) noexcept {
         result.rectangle_digest = result.canvas_digest = RasterDigest(psd.width, psd.height, psd.bgra);
     return result;
 }
+// P5.2 bounds the visible raster. Padded TIFF tiles can be much larger than
+// that raster, so narrow product admission using the already indexed IFDs.
+// This is only a resource proof: rejection retains the original verifier and
+// cannot declare a file malformed or replace the qualified TIFF parser.
+codecs::Reason TiffStorageBudget(std::span<const std::uint8_t> bytes,
+                                const codecs::tiff_pages::Result& indexed) noexcept {
+    const bool little = bytes[0] == 'I', big = little ? bytes[2] == 43 : bytes[3] == 43;
+    const unsigned countWidth = big ? 8u : 2u, entryWidth = big ? 20u : 12u, fieldWidth = big ? 8u : 4u;
+    const auto integer = [&](std::uint64_t at, unsigned count, std::uint64_t& out) {
+        if (at > bytes.size() || count > bytes.size() - at) return false;
+        out = 0;
+        for (unsigned i = 0; i < count; ++i)
+            out = (out << 8) | bytes[static_cast<std::size_t>(at + (little ? count - i - 1 : i))];
+        return true;
+    };
+    std::uint64_t totalWork = 0, totalFaxWork = 0;
+    for (const auto& page : indexed.pages) {
+        std::uint64_t fields = 0, samples = 1, depth = 1, planar = 1, compression = 1;
+        std::uint64_t tileWidth = 0, tileHeight = 0;
+        bool tiled = false;
+        if (!integer(page.ifd_offset,countWidth,fields)) return codecs::Reason::UNSUPPORTED_VARIANT;
+        for (std::uint64_t i = 0; i < fields; ++i) {
+            const auto entry = page.ifd_offset + countWidth + i * entryWidth;
+            std::uint64_t tag = 0, type = 0, count = 0, value = 0;
+            if (!integer(entry,2,tag)) return codecs::Reason::UNSUPPORTED_VARIANT;
+            if (tag >= 322 && tag <= 325) tiled = true;
+            if (tag != 258 && tag != 259 && tag != 277 && tag != 284 && tag != 322 && tag != 323) continue;
+            if (!integer(entry+2,2,type) || !integer(entry+4,fieldWidth,count) ||
+                (type != 3 && type != 4 && !(big && type == 16)) || !count || count > 4)
+                return codecs::Reason::UNSUPPORTED_VARIANT;
+            const unsigned size = type == 3 ? 2u : type == 4 ? 4u : 8u;
+            auto data = entry + 4 + fieldWidth;
+            if (count * size > fieldWidth && !integer(data,fieldWidth,data))
+                return codecs::Reason::UNSUPPORTED_VARIANT;
+            if (tag == 258) {
+                for (std::uint64_t n = 0; n < count; ++n) {
+                    if (!integer(data+n*size,size,value) || !value || value > 16)
+                        return codecs::Reason::UNSUPPORTED_VARIANT;
+                    depth = (std::max)(depth,value);
+                }
+            } else {
+                if (count != 1 || !integer(data,size,value)) return codecs::Reason::UNSUPPORTED_VARIANT;
+                switch (tag) {
+                case 259: compression = value; break;
+                case 277: samples = value; break;
+                case 284: planar = value; break;
+                case 322: tileWidth = value; break;
+                case 323: tileHeight = value; break;
+                }
+            }
+        }
+        if (!samples || samples > 4 || (planar != 1 && planar != 2) ||
+            !page.source_width || !page.source_height || (tiled && (!tileWidth || !tileHeight)))
+            return codecs::Reason::UNSUPPORTED_VARIANT;
+        const auto width = tiled ? tileWidth : page.source_width;
+        const auto height = tiled ? tileHeight : page.source_height;
+        const auto planes = planar == 2 ? samples : 1;
+        const auto bits = compression == 7 ? 32u : depth * (planar == 2 ? 1u : samples);
+        constexpr auto budget = ImageValidation::RasterWorkLimit;
+        if (width > budget * 8 / bits) return codecs::Reason::LIMIT_EXCEEDED;
+        const auto row = (width * bits + 7) / 8;
+        const auto across = tiled ? (page.source_width - 1) / width + 1 : 1;
+        const auto down = tiled ? (page.source_height - 1) / height + 1 : 1;
+        std::uint64_t work = row;
+        for (auto factor : {height,planes,across,down}) {
+            if (!factor || work > budget / factor) return codecs::Reason::LIMIT_EXCEEDED;
+            work *= factor;
+        }
+        if (work > budget - totalWork) return codecs::Reason::LIMIT_EXCEEDED;
+        totalWork += work;
+        // Fax scratch also processes expanded per-pixel runs, not only packed
+        // output bytes. Bound that work independently before entering it.
+        if (compression >= 2 && compression <= 4) {
+            if (width > budget / height / across / down) return codecs::Reason::LIMIT_EXCEEDED;
+            const auto faxWork = width * height * across * down;
+            if (faxWork > budget - totalFaxWork) return codecs::Reason::LIMIT_EXCEEDED;
+            totalFaxWork += faxWork;
+        }
+    }
+    return codecs::Reason::NONE;
+}
 }
 
 NativeValidation ImageValidation::Finish(const std::wstring& path, NativeValidation value) noexcept {
@@ -138,7 +219,16 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
             options.limits.entries_per_directory = 512;
             options.limits.total_entries = 4096;
             options.limits.edges = 256;
-            result = codecs::tiff_pages::validate_all(bytes, options).summary;
+            options.decode_pixels = false;
+            const auto indexed = codecs::tiff_pages::validate_all(bytes,options);
+            result = indexed.summary;
+            if (indexed.directory_graph_complete) {
+                const auto admission = TiffStorageBudget(bytes,indexed);
+                if (admission == codecs::Reason::NONE) {
+                    options.decode_pixels = true;
+                    result = codecs::tiff_pages::validate_all(bytes,options).summary;
+                } else Diagnostic(result,admission,"TIFF padded storage exceeds the qualified product work profile");
+            }
         } else if (family == ValidationFamily::psd || family == ValidationFamily::psb) {
             codecs::psd::Options options;
             options.limits.input_bytes = InputLimit;

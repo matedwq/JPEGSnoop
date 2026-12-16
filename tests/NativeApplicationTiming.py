@@ -26,7 +26,7 @@ CASES=tuple((f'repair{int(repair)}-w{workers}-{size}-input',repair,workers,size)
 # Fixed prospectively after run 49716550543 exposed short-case control noise.
 # Keep the original measurements. Four fresh complete processes per observation
 # provide the planned larger workload; no retry selection or threshold change.
-CONFIRMATIONS=('repair0-w4-24-input','repair0-w16-24-input')
+CONFIRMATIONS=('repair0-w1-24-input','repair0-w4-24-input','repair0-w16-24-input','repair0-w16-96-input')
 CONFIRMATION_REPEATS=4
 
 

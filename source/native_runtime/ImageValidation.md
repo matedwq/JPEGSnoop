@@ -43,9 +43,16 @@ rasters to 8 MiB, aggregate raster/canvas work to 16 MiB, and frames/directories
 limits are explicit. Oversize, unavailable and busy inputs keep the original
 route; these are not product export-size restrictions.
 
+TIFF admission additionally examines the already indexed IFD storage dimensions
+before pixel decoding. Aggregate padded strip/tile work is limited to 16 MiB,
+including all sample planes. Fax expanded-pixel work is bounded separately. A
+tiny visible canvas with a giant compressed tile therefore cannot bypass the
+product work limit. This is a conservative resource proof; unrecognized storage
+profiles retain the original verifier, and it never declares a file malformed.
+
 These limits are not a claim that process memory is 8 MiB. The unchanged qualified
-codecs retain their internal scratch limits; padded TIFF storage and JPEG-in-TIFF
-can require more scratch than the visible raster. Single process-wide admission
+codecs retain their internal scratch limits, and temporary decode storage can
+exceed the returned raster. Single process-wide admission
 prevents that additional native scratch from being multiplied by 128 workers.
 The original fallback's own memory behavior remains part of the product budget.
 The gate measures actual Windows peak counters for both original and native
@@ -87,3 +94,19 @@ Windows x64/ARM64 parity, bounded concurrency, balanced performance, final GUI
 integration, fresh final-executable optimization, and packaging retain their
 separate required verdicts. Historical P5 sources, tests and provenance are not
 changed by this integration.
+
+`NativeApplicationValidationTiming.py` adds an actual mixed-format Batch control
+for PNG, WebP, TIFF graphs, BMP, GIF, PSD and PSB, including two partial documents
+that require original fallback. The fixed corpus has 24 inputs and nine exact
+streams per input. One- and four-worker repair-on modes use eight balanced blocks,
+four complete ordinary-return processes per observation, unchanged 5% controls,
+exact output/log checks on every invocation, and a 768 MiB measured process budget.
+All raw status files and reports survive. This timing is independent of the eight
+historical JPEG modes; a faster JPEG result cannot qualify a slower new codec path.
+
+The padded-TIFF regression independently assembles a 16x16 visible image with a
+4 MiB packed tile (native complete pixels) and with a 64 MiB packed tile (native
+limit result before decode and actual original fallback). Both real products are
+measured under a separate 512 MiB process ceiling. The real 128-worker admission
+test retains its 2 GiB stress ceiling; no one-family measurement is advertised as
+a universal full-process bound.
