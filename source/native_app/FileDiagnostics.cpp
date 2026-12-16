@@ -7,20 +7,27 @@
 
 namespace jpegsnoop::app {
 unsigned FileExceptionCause(std::uint32_t error) noexcept {
+    // Observed from the frozen CFileException::OsErrorToException on all
+    // 65,536 Win32 codes; includes its historical ERROR_INVALID_HANDLE mapping.
     switch (error) {
     case 0: return 0;
-    case 2: return 2; // ERROR_FILE_NOT_FOUND
-    case 3: return 3; // ERROR_PATH_NOT_FOUND
-    case 4: return 4; // ERROR_TOO_MANY_OPEN_FILES
-    case 5: return 5; // ERROR_ACCESS_DENIED
-    case 6: return 6; // ERROR_INVALID_HANDLE
-    case 16: return 7; // ERROR_CURRENT_DIRECTORY
-    case 18: return 2; // ERROR_NO_MORE_FILES
-    case 19: return 5; // ERROR_WRITE_PROTECT
-    case 32: return 11; // ERROR_SHARING_VIOLATION
-    case 33: return 12; // ERROR_LOCK_VIOLATION
-    case 38: return 14; // ERROR_HANDLE_EOF
-    case 39: case 112: return 13; // Disk full
+    case 2: case 6: case 18: case 107: return 2;
+    case 3: case 15: case 17: case 34: case 52: case 53: case 55: case 67: case 70: case 85:
+    case 111: case 123: case 124: case 125: case 144: case 154: case 161: case 206: case 208:
+    case 267: return 3;
+    case 4: case 36: case 68: case 113: return 4;
+    case 5: case 12: case 19: case 29: case 54: case 58: case 64: case 65: case 71: case 80:
+    case 82: case 86: case 170: case 183: case 999: return 5;
+    case 11: case 26: case 60: case 66: case 114: case 182: case 191: case 193: return 6;
+    case 16: case 145: return 7;
+    case 62: return 8;
+    case 24: case 25: case 27: case 30: case 131: case 132: return 9;
+    case 20: case 21: case 22: case 23: case 57: case 59: case 88: case 117: case 995:
+    case 996: case 997: return 10;
+    case 32: return 11;
+    case 33: case 108: case 167: return 12;
+    case 39: case 112: return 13;
+    case 38: return 14;
     default: return 1;
     }
 }
