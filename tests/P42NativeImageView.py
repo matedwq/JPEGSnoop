@@ -207,7 +207,7 @@ def desktop_build(out, snapshot, arch):
 
 
 def desktop_evidence(folder):
-    path = folder / 'desktop.jsonl'
+    path = folder.parent / (folder.name + '.desktop.jsonl')
     facts = {}
     for line in path.read_text(encoding='utf-8').splitlines():
         row = json.loads(line)
@@ -592,7 +592,7 @@ def execute(out, arch=None, sanitize=False):
                 folder = out / 'observations' / variant / fixture['name']; folder.mkdir(parents=True)
                 command = [executable] + (['--image-view'] if variant == 'legacy' else [])
                 command += [fixture['input'], folder, str(fixture['kind'])]
-                command = [desktop, folder / 'desktop.jsonl', '--', *command]
+                command = [desktop, folder.parent / (folder.name + '.desktop.jsonl'), '--', *command]
                 try:
                     result = run(command, folder.parent / (fixture['name'] + '.log'), 120, out / 'inputs', False)
                     assert result.returncode == 0 and not result.stdout and not result.stderr, (
