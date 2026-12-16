@@ -22,6 +22,7 @@ import time
 import P44NativeProductGui as ui
 import P44ProductBatch as batch
 import P44ProductBatchDrop as batch_drop
+import P7ShellEnvironment as shell_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 MAGIC = b'P7DSK001'
@@ -29,7 +30,7 @@ FLAGS = 0x10000003  # External whole-desktop BitBlt plus controller-thread GdiFl
 STATIC_POSTPAINT_SETTLE_SECONDS = .35
 SCHEMA = 'jpeg-snoop-p7-ordinary-desktop-ui-v1'
 SCOPE = 'EXACT_ORDINARY_PRODUCT_WITH_EXTERNAL_FULL_DESKTOP_CAPTURE'
-SUPPORT = tuple(sorted(set(ui.SUPPORT) | {'tests/P7OrdinaryProductUi.py'}))
+SUPPORT = tuple(sorted(set(ui.SUPPORT) | {'tests/P7OrdinaryProductUi.py', 'tests/P7ShellEnvironment.py'}))
 FINAL_PHASES = {
     'startup-shell': ('first-run-decline', 'first-run-accept', 'shell-cold', 'shell-preparation',
                       'shell-control-a', 'shell-control-b'),
@@ -128,6 +129,7 @@ def verify_scenes(folder, report):
 
 class ExternalProbe(ui.Probe):
     def __init__(self, *args, **kwargs):
+        shell_environment.bind_process(args[0] if args else kwargs['process'])
         super().__init__(*args, **kwargs)
         self.raw_paths = {}
         self.prepared_capture = None
@@ -175,6 +177,8 @@ class ExternalProbe(ui.Probe):
             'ordinary_pane_cycle': bool(self.g.menu(window)),
             'focus_preserved': self.focus(window) == focus_before})
         assert self.focus(window) == focus_before
+        if self.report['mode'] in shell_environment.MODES and self.g.menu(window):
+            shell_environment.prepare_process(sys.modules[__name__], self, window)
 
     def desktop_name(self, handle):
         buffer = self.C.create_unicode_buffer(512)
@@ -503,6 +507,7 @@ def verify_build(out, arch):
                     assert record['state']['desktop_surface'] == backend['surface']
                     for sample in record['samples']:
                         verify_surface((out / role / mode / sample['file']).read_bytes(), record['state'])
+    shell_environment.verify(sys.modules[__name__], out, ui.PHASES)
     return evidence
 
 
@@ -515,6 +520,18 @@ def configure():
     ui.SCHEMA, ui.SCOPE = SCHEMA, SCOPE
     batch.verify_capture_surface = verify_surface
     batch_drop.verify_capture_surface = verify_surface
+    if not getattr(ui.observe, '_p7_shell_wrapper', False):
+        ui.observe = shell_environment.wrap_observe(sys.modules[__name__], ui.observe)
+
+
+def run_phases(out, arch, original, native, runner):
+    """Own shared Shell state across full or explicitly scoped phase lists."""
+    with shell_environment.ShellEnvironmentOwner(sys.modules[__name__], out, ui.PHASES) as owner:
+        for phase in ui.PHASES:
+            desktop = out / ('desktop-' + phase + '.jsonl')
+            owner.run_phase(phase, [runner, desktop, '600', '--', sys.executable, Path(__file__).resolve(),
+                '--observe-pair', original, native, '--out', out, '--arch', arch, '--phase', phase],
+                out / ('observe-' + phase + '.log'), desktop)
 
 
 def native(out, arch, candidate, runner, selection):
@@ -540,12 +557,7 @@ def native(out, arch, candidate, runner, selection):
         'support': {name: ui.info(ROOT / name) for name in SUPPORT},
         'original': provenance, 'native': {'exe': ui.info(image), 'ordinary_executable': True, 'observer_additions': False},
         'desktop_runner': ui.info(controller), 'file_drop_source': ui.info(drop_source)})
-    for phase in ui.PHASES:
-        desktop = out / ('desktop-' + phase + '.jsonl')
-        ui.run([controller, desktop, '600', '--', sys.executable, Path(__file__).resolve(),
-                '--observe-pair', original, image, '--out', out, '--arch', arch, '--phase', phase],
-               out / ('observe-' + phase + '.log'), 630)
-        ui.verify_desktop(desktop)
+    run_phases(out, arch, original, image, controller)
     return ui.compare(out, arch)
 
 

@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -190,6 +191,52 @@ def run_modules(args):
     assert report['status'] == 'PASS_RUNTIME_MODULES'
 
 
+def table_build_evidence(candidate, architecture):
+    """Bind Windows table timing to the built caller and library IPO flags.
+
+    This also runs during Linux artifact replay; it reads the retained actual
+    verbose build commands and never executes a Windows binary.
+    """
+    candidate = candidate.resolve()
+    assert architecture in ('x64', 'ARM64'), 'Unknown Windows table architecture'
+    build = candidate.parent.parent
+    command_file = build / 'compile_commands.json'
+    build_log = build.parent / 'build.log'
+    commands = read(command_file)
+    lines = build_log.read_text(encoding='utf-8-sig').splitlines()
+    def has_flag(command, flag):
+        return re.search(r'(?<!\S)' + re.escape(flag) + r'(?=\s|$)', command, re.I) is not None
+    compiled = {}
+    for relative in ('tests/NativeR5TablesCli.cpp', 'source/native_forensic/DicomDecoder.cpp',
+                     'source/native_forensic/SignatureDatabase.cpp'):
+        suffix = '/' + relative
+        rows = [row for row in commands if row['file'].replace('\\', '/').endswith(suffix)]
+        assert len(rows) == 1, ('Expected one table compiler command', relative)
+        command = rows[0]['command']
+        assert has_flag(command, '/GL') and not has_flag(command, '/GL-'), ('Missing caller/library /GL', relative)
+        assert has_flag(command, '/O2') and not has_flag(command, '/Od'), ('Not a Release table compile', relative)
+        actual = [line for line in lines if re.search(r'[/\\]cl\.exe(?:"|\s)', line, re.I) and
+                  re.search(re.escape(suffix) + r'(?:"|\s|$)', line.replace('\\', '/'))]
+        assert len(actual) == 1, ('Missing or ambiguous executed compiler command', relative)
+        assert has_flag(actual[0], '/GL') and not has_flag(actual[0], '/GL-'), ('Actual compiler lacks /GL', relative)
+        assert has_flag(actual[0], '/O2') and not has_flag(actual[0], '/Od'), ('Actual compiler is not Release', relative)
+        for recorded in (command, actual[0]):
+            assert has_flag(recorded, '/Gy') and has_flag(recorded, '/Gw'), ('Missing Release section policy', relative)
+            assert has_flag(recorded, '/Os') == (architecture == 'x64'), ('Wrong architecture size policy', relative)
+            assert not has_flag(recorded, '/Ot'), ('Explicit speed override changes Release policy', relative)
+        if relative.startswith('tests/'):
+            assert has_flag(command, '/UNDEBUG') and has_flag(actual[0], '/UNDEBUG'), 'Table adapter assertions disabled'
+        compiled[relative] = {'command': command, 'executed_command': actual[0]}
+    links = [line for line in lines if re.search(r'[/\\]link\.exe(?:"|\s)', line, re.I) and
+             re.search(r'/out:"?[^\r\n]*?[/\\]NativeR5TablesCli\.exe(?:"|\s|$)', line, re.I)]
+    assert len(links) == 1, 'Missing or ambiguous executed table linker command'
+    assert has_flag(links[0], '/LTCG') and not has_flag(links[0], '/LTCG:OFF'), 'Table link lacks explicit LTCG'
+    assert has_flag(links[0], '/machine:' + architecture), 'Wrong table link architecture'
+    return {'status': 'PASS_RELEASE_IPO_BINDING', 'architecture': architecture, 'candidate_sha256': sha(candidate),
+        'compile_commands_sha256': sha(command_file), 'build_log_sha256': sha(build_log),
+        'compiled': compiled, 'link_command': links[0]}
+
+
 def run_tables(args):
     report = begin(args, 'signature-dicom')
     candidate = args.exe.resolve()
@@ -203,6 +250,9 @@ def run_tables(args):
         report['reference'] = {'pin': PIN, 'sha256': sha(reference)}
     report['candidate'] = {'sha256': sha(candidate), 'bytes': candidate.stat().st_size}
     save(args, report)
+    if os.name == 'nt':
+        report['build_evidence'] = table_build_evidence(candidate, args.arch)
+        save(args, report)
     for name, script in (('signature', 'SignatureTableParity.py'), ('dicom', 'DicomTableParity.py')) if args.reference_exe else []:
         folder = args.out / name
         row = execute([sys.executable, ROOT / 'tests' / script, '--reference', reference,
@@ -220,14 +270,21 @@ def run_tables(args):
     report['bounded_missing'] = execute([candidate, '--dicom-missing', 'unused'], args.out,
                                        args.out / 'dicom-missing.log')
     assert report['bounded_missing']['status'] == 'PASS'
+    report['signature_boundaries'] = execute([candidate, '--signature-boundaries', 'unused'], args.out,
+                                            args.out / 'signature-boundaries.log')
+    save(args, report)
+    assert report['signature_boundaries']['status'] == 'PASS'
+    report['signature_boundary_vectors'] = read(args.out / 'signature-boundaries.log')
+    save(args, report)
+    assert report['signature_boundary_vectors'] == {'status': 'PASS_SIGNATURE_BOUNDARIES', 'cases': 22}
     report['status'] = 'PASS_SIGNATURE_DICOM' if report['source_unchanged'] and all(
         row['status'] == 'PASS' and row['comparison']['status'] == 'PASS'
         for row in report['cases'].values()) else 'REVIEW'
-    report['scope'] = '3347 native signature rows and 6694 exact lookups; all3730 DICOM tags,38 UID rows, misses and original unchanged timing gates'
+    report['scope'] = '3347 native signature rows and 6694 exact lookups,22 bounded signature vectors; all3730 DICOM tags,38 UID rows, misses and original unchanged timing gates'
     if not args.reference_exe:
         report['status'] = 'PASS_EXACT_TABLE_WIRE' if report['source_unchanged'] else 'FAIL'
         report['timing'] = 'NOT_RUN_WINDOWS_REFERENCE'
-        report['scope'] = 'Exact cross-platform native table wire, both signature lookups and bounded DICOM misses; no Windows performance claim'
+        report['scope'] = 'Exact cross-platform native table wire, both signature lookups,22 bounded signature vectors and bounded DICOM misses; no Windows performance claim'
     save(args, report)
     assert report['status'] in ('PASS_SIGNATURE_DICOM', 'PASS_EXACT_TABLE_WIRE')
 
@@ -297,6 +354,13 @@ def collect(args):
     wanted = {'modules': 'PASS_RUNTIME_MODULES', 'tables': 'PASS_SIGNATURE_DICOM' if first['platform'] == 'Windows'
               else 'PASS_EXACT_TABLE_WIRE', 'codecs': 'PASS_INDEPENDENT_CODECS', 'bounds': 'PASS_CODEC_BOUNDS'}
     checks = {name: report['status'] == wanted[name] for name, report in phases.items()}
+    checks['signature_boundaries'] = phases['tables'].get('signature_boundaries', {}).get('status') == 'PASS' and \
+        phases['tables'].get('signature_boundary_vectors') == {'status': 'PASS_SIGNATURE_BOUNDARIES', 'cases': 22}
+    if first['platform'] == 'Windows':
+        tables = phases['tables']
+        checks['table_release_ipo'] = tables.get('build_evidence', {}).get('status') == 'PASS_RELEASE_IPO_BINDING' and \
+            tables['build_evidence']['architecture'] == first['architecture'] and \
+            tables['build_evidence']['candidate_sha256'] == tables['candidate']['sha256']
     checks['baseline'] = first.get('baseline_status') == 'PASS'
     checks['same_source'] = all(r['source_revision'] == first['source_revision'] and
         r['tested_sources'] == first['tested_sources'] and r['source_unchanged'] for r in phases.values())
@@ -357,6 +421,13 @@ def cross(args):
     checks['same_source'] = all(r['tested_sources'] == modules[0]['tested_sources'] and
         r['source_revision'] == modules[0]['source_revision'] for r in modules)
     tables = [read(path / 'tables/report.json') for path in folders]
+    checks['signature_boundaries'] = all(table.get('signature_boundaries', {}).get('status') == 'PASS' and
+        table.get('signature_boundary_vectors') == {'status': 'PASS_SIGNATURE_BOUNDARIES', 'cases': 22} and
+        sha(path / 'tables/signature-boundaries.log') == table['signature_boundaries']['log_sha256'] and
+        read(path / 'tables/signature-boundaries.log') == table['signature_boundary_vectors']
+        for path, table in zip(folders, tables))
+    checks['windows_table_release_ipo'] = all(table_build_evidence(path / 'build/bin/NativeR5TablesCli.exe', arch) ==
+        table['build_evidence'] for arch, path, table in zip(('x64', 'ARM64'), folders[:2], tables[:2]))
     for name in TABLE_DIGESTS:
         checks[name + '_all_rows'] = all(r[name + '_wire']['sha256'] == TABLE_DIGESTS[name] for r in tables)
     manifests = [read(path / 'modules/no-loss.json') for path in folders]

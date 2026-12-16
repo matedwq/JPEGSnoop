@@ -493,7 +493,9 @@ bool MainFrame::AppendLog(std::span<const LogFragment> fragments, bool scrollToS
 {
     if (!OnOwnerThread() || !log_) return false;
     SendMessageW(log_, WM_SETREDRAW, FALSE, 0);
-    CHARRANGE end{-1, -1};
+    // Preserve the inherited AppendToLog/InsertQuickLog range, including
+    // the final paragraph when an empty report receives its first fragment.
+    CHARRANGE end{GetWindowTextLengthW(log_), -1};
     SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&end));
     for (const auto& fragment : fragments) {
         if (fragment.text.size() > static_cast<std::size_t>(LONG_MAX)) {

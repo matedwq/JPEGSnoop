@@ -23,6 +23,7 @@ import tempfile
 import traceback
 
 from P7ProductBatch import ROOT, PRIVATE_LIMIT, info, manifest, save, load, retain, invoke, desktop_facts, sidecar
+import P7HistoricalContracts as contracts
 
 REFERENCES = {
     'x64': {
@@ -213,7 +214,7 @@ def fixtures(root, smoke):
     return cases
 
 
-def check_truth(case, value, observation, blobs):
+def check_truth(case, value, observation, blobs, *, role='candidate', arch=None):
     from P12HistoricalBaseline import truth_check
     from DeepExtractionAudit import truth_check as deep_truth
     from P12HistoricalExtended import known_truth, decode_rgb
@@ -223,7 +224,10 @@ def check_truth(case, value, observation, blobs):
         assert not truth_check(rows, case['truth'])
         assert not value['repairs']
     elif case['kind'] == 'deep':
-        assert not deep_truth(deep_records(value), case['truth'])
+        misses = deep_truth(deep_records(value), case['truth'])
+        if role == '1.8.6.6' and contracts.fixture_key(case) == 'deep-clean':
+            return contracts.require_old_cr3_truth(case, value, observation, blobs, misses)
+        assert not misses
         if case['negative']: assert not any(value.values())
     elif case['kind'] == 'extended':
         sources = {PureWindowsPath(name).name: bytes_for(blobs, row) for name, row in observation['inputs'].items()}
@@ -233,6 +237,8 @@ def check_truth(case, value, observation, blobs):
         assert bool(value['repairs']) == case['options']['repair']
         assert all(row['decode']['status'] == 'DECODED' for row in value['repairs'].values())
     elif case['kind'] == 'repair':
+        if role == '1.8.6.6' and arch == 'x64' and case['mode'] in ('on', 'standalone'):
+            return contracts.require_old_x64_repair_truth(case, value, observation, blobs)
         # Use the unchanged frozen oracle on retained bytes in both the live
         # run and independent replay. Its exact repaired hashes are mandatory,
         # alongside the independently decoded pixels and naming relationships.
@@ -282,6 +288,7 @@ def check_truth(case, value, observation, blobs):
         assert actual == wanted and not value['images'] and not value['repairs']
         assert all(2048 <= part['bytes'] <= case['maximum'] for row in value['video'].values() for part in row['parts'])
     else: raise AssertionError(case['kind'])
+    return {'status': 'PASS_INDEPENDENT_TRUTH'}
 
 
 def compare(left, right):
@@ -312,7 +319,8 @@ def run_suite(assets, candidate, runner, out, arch, smoke):
     report = {'status': 'RUNNING', 'release_ready': False, 'smoke_only': smoke, 'arch': arch,
         'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
         'scope': 'Actual published 1.8.6.6 / published 1.8.6.8 / ordinary native candidate GUI Batch',
-        'executables': {role: info(image) for role, image in images.items()}, 'cases': {}, 'failures': []}
+        'executables': {role: info(image) for role, image in images.items()}, 'cases': {}, 'failures': [],
+        'reference_contract': {'version': contracts.CONTRACT_VERSION, 'provenance': contracts.PROVENANCE}}
     sources = {name: info(ROOT / name) for name in subprocess.check_output(
         ['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0') if name}
     save(out / 'source-identity.json', sources)
@@ -328,10 +336,11 @@ def run_suite(assets, candidate, runner, out, arch, smoke):
             print('P7 ordinary product', arch, label, role, flush=True)
             try:
                 observed = invoke(runner, images[role], source, out / 'owned-work',
-                    observation_out, blobs, **case['options'])
+                    observation_out, blobs, diagnostic_cohort=contracts.diagnostic_cohort(case), **case['options'])
                 value = inventory(observed, blobs)
-                check_truth(state, value, observed, blobs)
+                truth = check_truth(state, value, observed, blobs, role=role, arch=arch)
                 row = {'status': 'PASS', 'inventory': value, 'observation': info(observation_out / 'observation.json'),
+                       'truth': truth, 'diagnostics': observed['diagnostics'],
                        'logs': observed['logs'], 'relative': observation_out.relative_to(out).as_posix()}
                 state['runs'][role] = row
                 if case['kind'] == 'repair' and case['mode'] == 'standalone':
@@ -339,19 +348,36 @@ def run_suite(assets, candidate, runner, out, arch, smoke):
                     repeated = invoke(runner, images[role], source, out / 'owned-work', repeat_out, blobs,
                                       preserve_outputs=True, **case['options'])
                     added = {name: entry for name, entry in repeated['exports'].items() if name not in observed['exports']}
-                    assert len(added) == 3 and Counter((r['bytes'], r['sha256']) for r in added.values()) == Counter(
+                    expected_count = contracts.standalone_count(role, arch)
+                    assert len(added) == expected_count and Counter((r['bytes'], r['sha256']) for r in added.values()) == Counter(
                         (r['bytes'], r['sha256']) for r in observed['exports'].values())
                     row['repeat'] = {'observation': info(repeat_out / 'observation.json'),
-                        'relative': repeat_out.relative_to(out).as_posix(), 'added': added}
+                        'relative': repeat_out.relative_to(out).as_posix(), 'added': added,
+                        'expected_added_count': expected_count}
             except Exception:
                 state['runs'][role] = {'status': 'FAIL', 'error': traceback.format_exc()}
                 report['failures'].append(label + '/' + role)
             save(out / 'report.json', report)
         for reference in ROLES[:2]:
             left, right = state['runs'][reference], state['runs']['candidate']
-            delta = compare(left['inventory'], right['inventory']) if left['status'] == right['status'] == 'PASS' else {'status': 'BLOCKED'}
+            delta = {'status': 'BLOCKED'}
+            diagnostics = {'status': 'BLOCKED'}
+            if left['status'] == right['status'] == 'PASS':
+                try:
+                    delta = (contracts.compare_historical(state, left['inventory'], right['inventory'],
+                        {'inputs': inputs}, blobs, arch) if reference == '1.8.6.6'
+                        else compare(left['inventory'], right['inventory']))
+                except Exception:
+                    delta = {'status': 'FAIL', 'error': traceback.format_exc()}
+                try:
+                    diagnostics = contracts.compare_diagnostics(left['diagnostics'], right['diagnostics'],
+                                                                 case['options']['workers'])
+                except Exception:
+                    diagnostics = {'status': 'FAIL', 'error': traceback.format_exc()}
             state['comparisons'][reference] = delta
             if delta['status'] != 'PASS': report['failures'].append(label + '/compare/' + reference)
+            state['comparisons'][reference + '-diagnostics'] = diagnostics
+            if diagnostics['status'] != 'PASS': report['failures'].append(label + '/diagnostics/' + reference)
         old, new = state['runs']['1.8.6.8'], state['runs']['candidate']
         if old['status'] == new['status'] == 'PASS':
             # Batch's compact per-input reports have no version or wall-clock
@@ -394,10 +420,21 @@ def verify_completion(folder, observed, case):
     assert len(counts) == 1 and list(map(int, counts[0])) == observed['worker_counts'] == expected_counts
 
 
+def verify_diagnostics(folder, observed, case):
+    cohort = contracts.diagnostic_cohort(case)
+    assert observed['diagnostic_cohort'] == cohort
+    streams = contracts.stream_inventory((folder / 'stdout.log').read_bytes(), (folder / 'stderr.log').read_bytes())
+    contracts.require_diagnostics(cohort, case['inputs'], streams)
+    assert streams == observed['diagnostics']
+    assert observed['standard_streams'] == {name: streams[name] for name in ('stdout', 'stderr')}
+    return streams
+
+
 def replay(out):
     report = json.loads(load(out / 'report.json'))
     assert report['status'] == ('PASS_SMOKE' if report['smoke_only'] else 'PASS_FUNCTIONAL_MATRIX')
     assert not report['release_ready'] and report['failures'] == []
+    assert report['reference_contract'] == {'version': contracts.CONTRACT_VERSION, 'provenance': contracts.PROVENANCE}
     with tempfile.TemporaryDirectory() as directory:
         expected_cases = fixtures(Path(directory) / 'inputs', report['smoke_only'])
         assert set(report['cases']) == {row['label'] for row in expected_cases}
@@ -427,10 +464,11 @@ def replay(out):
             assert observed['options'] == DEFAULT_OPTIONS | case['options']
             assert observed['profile_restored'] and observed['default_directory_restored']
             verify_completion(folder, observed, case)
+            assert verify_diagnostics(folder, observed, case) == row['diagnostics']
             desktop_facts(sidecar(folder, '.desktop.jsonl'))
             value = inventory(observed, blobs)
             assert value == row['inventory']
-            check_truth(case, value, observed, blobs)
+            assert check_truth(case, value, observed, blobs, role=role, arch=report['arch']) == row['truth']
             for entry in observed['logs'].values(): bytes_for(blobs, entry)
             repeat_required = case['kind'] == 'repair' and case['mode'] == 'standalone'
             assert ('repeat' in row) == repeat_required
@@ -444,18 +482,29 @@ def replay(out):
                 assert repeated['options'] == observed['options']
                 assert repeated['outputs_before'] == observed['exports'] and repeated['logs_before'] == observed['logs']
                 verify_completion(folder, repeated, case)
+                verify_diagnostics(folder, repeated, case)
                 assert repeated['profile_restored'] and repeated['default_directory_restored']
                 desktop_facts(sidecar(folder, '.desktop.jsonl'))
                 assert all(repeated['exports'].get(name) == entry for name, entry in observed['exports'].items())
                 assert {name: entry for name, entry in repeated['exports'].items() if name not in observed['exports']} == repeat['added']
-                assert len(repeat['added']) == 3
+                assert repeat['expected_added_count'] == contracts.standalone_count(role, report['arch'])
+                assert len(repeat['added']) == repeat['expected_added_count']
                 assert Counter((row['bytes'], row['sha256']) for row in repeat['added'].values()) == Counter(
                     (row['bytes'], row['sha256']) for row in observed['exports'].values())
                 for entry in repeated['exports'].values(): bytes_for(blobs, entry)
+        assert set(case['comparisons']) == {'1.8.6.6', '1.8.6.8', '1.8.6.8-reports',
+                                            '1.8.6.6-diagnostics', '1.8.6.8-diagnostics'}
         for role in ROLES[:2]:
-            delta = compare(case['runs'][role]['inventory'], case['runs']['candidate']['inventory'])
+            left, right = case['runs'][role], case['runs']['candidate']
+            delta = (contracts.compare_historical(case, left['inventory'], right['inventory'],
+                {'inputs': case['inputs']}, blobs, report['arch']) if role == '1.8.6.6'
+                else compare(left['inventory'], right['inventory']))
             assert delta == case['comparisons'][role] and delta['status'] == 'PASS'
+            diagnostics = contracts.compare_diagnostics(left['diagnostics'], right['diagnostics'],
+                                                         case['options']['workers'])
+            assert diagnostics == case['comparisons'][role + '-diagnostics']
         assert case['runs']['1.8.6.8']['logs'] == case['runs']['candidate']['logs']
+        assert compare(case['runs']['1.8.6.8']['logs'], case['runs']['candidate']['logs']) == case['comparisons']['1.8.6.8-reports']
     assert set(report['worker_comparisons']) == {'/'.join(row) for row in worker_pairs(report['cases'])}
     for key, expected in report['worker_comparisons'].items():
         role, left, right = key.split('/')
@@ -470,13 +519,22 @@ def cross(root):
     assert [report['arch'] for report in reports] == ['x64', 'ARM64']
     assert reports[0]['commit'] == reports[1]['commit']
     assert set(reports[0]['cases']) == set(reports[1]['cases'])
+    dispositions = {}
     for label, left in reports[0]['cases'].items():
         right = reports[1]['cases'][label]
         assert left['inputs'] == right['inputs']
         for role in ROLES:
-            assert left['runs'][role]['inventory'] == right['runs'][role]['inventory'], (label, role)
+            before, after = left['runs'][role]['inventory'], right['runs'][role]['inventory']
+            if role == '1.8.6.6':
+                delta = contracts.compare_historical(left, before, after, {'inputs': left['inputs']},
+                    root / 'x64' / 'blobs', 'x64', cross_architecture=True)
+                assert delta['status'] == 'PASS', (label, role, delta)
+                if delta['documented_dispositions']: dispositions[label] = delta
+            else:
+                assert before == after, (label, role)
     return {'status': 'PASS', 'cases': len(reports[0]['cases']),
-            'scope': 'Exact logical output and independent pixel/source-span inventory across native architectures'}
+            'historical_6_architecture_dispositions': dispositions,
+            'scope': 'Exact .8/candidate output and independent truth; explicitly retained historical .6 CR3/DHT contracts'}
 
 
 def preflight():
@@ -484,6 +542,22 @@ def preflight():
         cases = fixtures(Path(directory) / 'inputs', False)
         assert len(cases) == 49
         assert sum(row['kind'] == 'shared' for row in cases) == 3
+        checked = set()
+        for case in cases:
+            key = contracts.fixture_key(case)
+            if key is not None and key not in checked:
+                contracts.require_fixture(key, manifest(case['source']))
+                checked.add(key)
+        assert checked == set(contracts.FIXTURE_MANIFESTS)
+        # The independent table literal/hash came from the pinned historical
+        # fix.  Check the current production table as well, without requiring
+        # unavailable historical Git objects in a shallow ordinary-job checkout.
+        assert len(contracts.STANDARD_DHT) == 420
+        assert digest(contracts.STANDARD_DHT) == contracts.STANDARD_DHT_SHA256
+        declaration = re.search(rb'kStandardDht\[\]\s*=\s*\{(.*?)\};',
+                                (ROOT / 'source/JpegRepair.cpp').read_bytes(), re.S)
+        assert declaration
+        assert bytes(int(item, 16) for item in re.findall(rb'0x([0-9a-fA-F]{2})\b', declaration[1])) == contracts.STANDARD_DHT
         names = [sidecar(Path(directory) / role, suffix).name for role in ROLES
                  for suffix in ('.job.json', '.desktop.jsonl', '.controller.log')]
         assert len(set(names)) == 9 and '1.8.6.6.desktop.jsonl' in names and '1.8.6.8.desktop.jsonl' in names

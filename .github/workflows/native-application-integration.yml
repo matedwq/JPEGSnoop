@@ -2,7 +2,9 @@ name: 1.8.6.9 native application ownership integration
 on:
   push:
     # Final candidate uses the same-source native R5 and whole-product gates.
-    branches-ignore: ['P7_Final_Candidate']
+    # The scoped editing branch builds an ordinary product for UI diagnosis;
+    # it does not supply or replace an ownership/timing qualification.
+    branches-ignore: ['P7_Final_Candidate', 'P7_Fresh_Editing_Check']
     paths:
       - 'source/native_app/**'
       - 'source/native_runtime/**'

@@ -1,0 +1,105 @@
+name: Scoped fresh ordinary editing check
+on:
+  push:
+    branches: ['P7_Fresh_Editing_Check']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  editing:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            developer: amd64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            developer: arm64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Build a fresh ordinary EXE and compare four editing routes
+        shell: pwsh
+        run: |
+          python -W error -m py_compile tests/P7FreshEditingCheck.py
+          if ($LASTEXITCODE -ne 0) { throw 'Scoped controller syntax failed' }
+          python tests/P7FreshEditingCheck.py --native ${{ matrix.arch }} --out _fresh_editing
+          if ($LASTEXITCODE -ne 0) { throw 'Scoped fresh editing check failed; no final qualification' }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Scoped check changed tracked source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-editing-summary-${{ matrix.arch }}
+          path: |
+            _fresh_editing/*.json
+            _fresh_editing/fresh-build/*.json
+            _fresh_editing/fresh-build/*.log
+            _fresh_editing/ui/*.json
+            _fresh_editing/ui/*.jsonl
+            _fresh_editing/ui/*.log
+            _fresh_editing/ui/original/*/report.json
+            _fresh_editing/ui/native/*/report.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-editing-full-${{ matrix.arch }}
+          include-hidden-files: true
+          path: |
+            _fresh_editing/**
+            !_fresh_editing/fresh-build/cmake/**
+            !_fresh_editing/ui/workspace/**
+            !_fresh_editing/ui/build/original/source/**
+            !_fresh_editing/ui/build/original/objects/**
+          if-no-files-found: error
+  replay:
+    needs: editing
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: fresh-editing-full-${{ matrix.arch }}
+          path: _fresh_editing
+      - run: python tests/P7FreshEditingCheck.py --verify _fresh_editing --arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-editing-replay-${{ matrix.arch }}
+          path: _fresh_editing/scoped-replay.json
+          if-no-files-found: error

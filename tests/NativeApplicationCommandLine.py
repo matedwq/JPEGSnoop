@@ -1,14 +1,71 @@
 """Differential observation of the frozen actual CLI and native command owners."""
 from __future__ import annotations
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
 import traceback
 
 from NativeApplicationIntegration import ROOT, run, save, sha
+
+
+@contextmanager
+def aligned_reference_version(reference_directory, out):
+    """Align one declaration only for the CLI observer; restore the frozen header."""
+    from P34NativeForensic import PIN, frozen_manifest
+    header = reference_directory / 'source/source/snoop.h'
+    native_header = ROOT / 'source/native_forensic/Definitions.h'
+    primary = reference_directory / 'LegacyForensic.exe'
+    before, native = header.read_bytes(), native_header.read_bytes()
+    identity = lambda raw: {'bytes': len(raw), 'sha256': sha(raw)}
+    assert identity(before) == frozen_manifest()['source/snoop.h'], 'CLI header differs from frozen source'
+    definition = rb'(?m)^[ \t]*#[ \t]*define[ \t]+VERSION_STR\b'
+    assert len(re.findall(definition, before)) == len(re.findall(definition, native)) == 1
+    matches = re.findall(rb'(?m)^#define VERSION_STR L"([0-9]+(?:\.[0-9]+){3})"\r?$', native)
+    assert len(matches) == 1 and all(0 <= int(part) <= 65535 for part in matches[0].split(b'.'))
+    version = matches[0].decode('ascii')
+    old = b'#define VERSION_STR _T("1.8.6.8")'
+    new = b'#define VERSION_STR _T("' + matches[0] + b'")'
+    assert before.count(old) == 1
+    offset = before.index(old)
+    applied = before[:offset] + new + before[offset + len(old):]
+    assert applied[:offset] == before[:offset] and applied[offset + len(new):] == before[offset + len(old):]
+    record = {'scope': 'CLI observer VERSION_STR declaration only', 'frozen_pin': PIN,
+        'native_version': version, 'native_header': identity(native),
+        'declaration': {'offset': offset, 'before': old.decode('ascii'), 'applied': new.decode('ascii')},
+        'before': identity(before), 'applied': identity(applied), 'primary_before': identity(primary.read_bytes()),
+        'build_completed': False, 'restored_exact': False, 'primary_unchanged': False, 'native_header_unchanged': False}
+    (out / 'reference-version-before.h').write_bytes(before)
+    (out / 'reference-version-applied.h').write_bytes(applied)
+    try:
+        header.write_bytes(applied)
+        assert header.read_bytes() == applied
+        yield record
+        record['build_completed'] = True
+    except BaseException:
+        record['build_error'] = traceback.format_exc()
+        raise
+    finally:
+        try:
+            header.write_bytes(before)
+            restored = header.read_bytes()
+            record['restored'] = identity(restored)
+            record['primary_after'] = identity(primary.read_bytes())
+            record['native_header_after'] = identity(native_header.read_bytes())
+            record['restored_exact'] = restored == before
+            record['primary_unchanged'] = record['primary_after'] == record['primary_before']
+            record['native_header_unchanged'] = record['native_header_after'] == record['native_header']
+            assert record['restored_exact'] and record['primary_unchanged'] and record['native_header_unchanged']
+        except BaseException:
+            record['restoration_error'] = traceback.format_exc()
+            raise
+        finally:
+            save(out / 'reference-version.json', record)
+
 
 def block_end(text, start):
     assert text[start] == '{'
@@ -26,7 +83,8 @@ def block_end(text, start):
 
 def build_reference(reference_directory, arch, out):
     # Reuse the already-generated frozen project, not a mutable product tree.
-    # Its old executable was copied before these observer-only startup edits.
+    # Its primary executable was copied before the startup observer edits and
+    # temporary CLI-only version declaration alignment; restore the header below.
     app = reference_directory / 'build/NativeBatchApp.cpp'
     text = app.read_text(encoding='utf-8-sig')
     original = text
@@ -63,17 +121,20 @@ static int ObserveParserMessage(LPCTSTR text) {
         'argc>=3 && (wcscmp(argv[1],L"--parse")==0 || wcscmp(argv[1],L"--execute")==0 || wcscmp(argv[1],L"--file-errors")==0 || wcscmp(argv[1],L"--window-search")==0) ? '
         'RunCommandObservation(argc,argv,[this]{DoCmdLineCore();}) : ')
     app.write_text(text, encoding='utf-8-sig')
-    run(['msbuild', reference_directory / 'build/NativeBatchHarness.vcxproj', '/m:2',
-         '/p:Configuration=Release', '/p:Platform=' + arch, '/v:normal'], out / 'reference-build.log')
-    executable = out / 'LegacyCommandLine.exe'
-    shutil.copyfile(reference_directory / 'build/out/NativeBatchHarness.exe', executable)
+    with aligned_reference_version(reference_directory, out) as version_alignment:
+        run(['msbuild', reference_directory / 'build/NativeBatchHarness.vcxproj', '/m:2',
+             '/p:Configuration=Release', '/p:Platform=' + arch, '/v:normal'], out / 'reference-build.log')
+        executable = out / 'LegacyCommandLine.exe'
+        shutil.copyfile(reference_directory / 'build/out/NativeBatchHarness.exe', executable)
     return executable, {'generated_app_before': sha(original.encode('utf-8')),
         'generated_app_after': sha(text.encode('utf-8')),
         'observer': sha((ROOT / 'tests/NativeApplicationCommandLineObserver.inl').read_bytes()),
         'window_observer': sha((ROOT / 'tests/NativeApplicationWindowObserver.inl').read_bytes()),
         'window_provenance': sha((ROOT / 'tests/NativeApplicationWindowProvenance.json').read_bytes()),
         'exe': sha(executable.read_bytes()),
-        'changes': ['test dispatch', 'parser message receiver', 'console message receiver', 'virtual file-read observer']}
+        'version_alignment': version_alignment,
+        'changes': ['test dispatch', 'parser message receiver', 'console message receiver', 'virtual file-read observer',
+                    'temporary CLI-only VERSION_STR alignment with frozen header restoration']}
 
 def decode_state(data):
     offset = 0

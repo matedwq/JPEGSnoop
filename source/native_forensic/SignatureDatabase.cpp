@@ -176,6 +176,13 @@ void SignatureDatabase::DatabaseExtraClean() noexcept { extra_.clear(); }
 bool SignatureDatabase::SearchSignatureExactInternal(std::wstring_view make,
     std::wstring_view model, std::wstring_view signature) const {
     make = CText(make); model = CText(model); signature = CText(signature);
+    const auto equalsLiteral = [](std::wstring_view text, const wchar_t* literal) noexcept {
+        if (text.empty()) return *literal == L'\0';
+        // CText has removed embedded NULs. A successful bounded comparison
+        // therefore reaches text.size() in the literal before testing its end.
+        return std::wcsncmp(text.data(), literal, text.size()) == 0 &&
+               literal[text.size()] == L'\0';
+    };
     unsigned lastMake = 0x10000u, lastModel = 0x10000u;
     bool makeMatch = false, modelMatch = false;
     for (unsigned i = 0; i < internalCount_; ++i) {
@@ -183,16 +190,16 @@ bool SignatureDatabase::SearchSignatureExactInternal(std::wstring_view make,
         const unsigned makeIndex = row.fields[0];
         if (makeIndex != lastMake) {
             lastMake = makeIndex;
-            makeMatch = std::wstring_view(kSignatureStrings[makeIndex]) == make;
+            makeMatch = equalsLiteral(make, kSignatureStrings[makeIndex]);
         }
         if (!makeMatch) continue;
         const unsigned modelIndex = row.fields[1];
         if (modelIndex != lastModel) {
             lastModel = modelIndex;
-            modelMatch = std::wstring_view(kSignatureStrings[modelIndex]) == model;
+            modelMatch = equalsLiteral(model, kSignatureStrings[modelIndex]);
         }
-        if (modelMatch && (std::wstring_view(kSignatureStrings[row.fields[3]]) == signature ||
-                          std::wstring_view(kSignatureStrings[row.fields[4]]) == signature)) return true;
+        if (modelMatch && (equalsLiteral(signature, kSignatureStrings[row.fields[3]]) ||
+                          equalsLiteral(signature, kSignatureStrings[row.fields[4]]))) return true;
     }
     return false;
 }
