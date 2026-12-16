@@ -1,0 +1,39 @@
+name: Check P44 replay at the actual Windows hard-link limit
+on:
+  push:
+    branches: ['P7_Hardlink_Replay_Correction']
+    paths:
+      - 'tests/P44ProductBatchDrop.py'
+      - 'tests/P44HardlinkReplayCheck.py'
+      - '.github/workflows/hardlink-replay-correction.yml'
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  check_actual_ntfs_limit:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - run: python -m pip install Pillow==11.3.0
+      - name: Exercise historical and corrected validators with 2048 real aliases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python -B tests/P44HardlinkReplayCheck.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p44-hardlink-replay-x64
+          path: _p44_hardlink_replay/evidence/
+          if-no-files-found: error
