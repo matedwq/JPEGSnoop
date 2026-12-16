@@ -85,7 +85,8 @@ def build_legacy(folder, arch):
         lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
         matches = [i for i, line in enumerate(lines) if any(word in line for word in
                    ('clrBtnDkShadow', 'clrWindowFrame', 'COLOR_3DDKSHADOW', 'TBSTYLE_TRANSPARENT',
-                    'hIconSm', 'SM_CXSMICON', 'DrawGripper', 'RP_GRIPPER', 'OnDrawSplitter'))]
+                    'hIconSm', 'SM_CXSMICON', 'DrawGripper', 'DrawNCGripper',
+                    'DrawNonThemedGripper', 'DrawThemedGripper', 'm_cyTopBorder', 'RP_GRIPPER', 'OnDrawSplitter'))]
         selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+35))})
         references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
     save(folder/'framework-behavior.json', references)
