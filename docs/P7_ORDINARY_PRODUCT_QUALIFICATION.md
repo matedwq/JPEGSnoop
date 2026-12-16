@@ -72,3 +72,16 @@ Final P7 and Stable remain pending until all separate gates refer to the exact
 release candidate. Owner checks at 125%, 150% and 200% Windows scale remain
 `PENDING_OWNER`; CI here observes actual 96 DPI only. The owner's 1,137- and
 14,587-image corpora are unavailable and are not claimed as tested.
+
+## Initial controller correction
+
+[Run 49727903805](https://github.com/matedwq/JPEGSnoop/actions/runs/49727903805)
+passed the real 1.8.6.6 and candidate smoke on both architectures. The 1.8.6.8
+process never launched: replacing a path suffix reduced both dotted version
+names to the same `1.8.6.desktop.jsonl` evidence path. The desktop runner
+correctly rejected the second exclusive create. Complete failed artifacts are
+retained; this is not a successful three-way comparison.
+
+Evidence sidecars now append to the entire version name. The local preflight
+requires all nine role/sidecar combinations to be distinct. The same fixed
+smoke is repeated before the full matrix; no product gate or timeout changed.

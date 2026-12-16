@@ -413,7 +413,10 @@ class Probe:
             self.settle_common_dialog(window, name + '-filename')
             self.capture(window, name + '-filename')
             self.press(window, 1)
-        self.closed(caption)
+        # Common dialogs can hide before their modal teardown re-enables the
+        # owner. Cancel returns to the frame; accepting a filename can instead
+        # open the next real modal (for example TIFF format selection).
+        self.closed(caption, frame if cancel else None)
 
 
 def read_capture(raw):
@@ -670,7 +673,13 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
         report['status'] = 'OBSERVED'
     except Exception:
         report['error'] = traceback.format_exc()
-        if process is not None and process.poll() is None: report['failure_windows'] = g.startup_windows(process.pid)
+        if process is not None and process.poll() is None:
+            try: report['failure_windows'] = g.startup_windows(process.pid)
+            except Exception:
+                # A Shell HWND may disappear during failure enumeration.
+                # Preserve the primary observation error and the diagnostic
+                # failure separately; never turn either into success.
+                report['failure_windows_error'] = traceback.format_exc()
         raise
     finally:
         if process is not None and process.poll() is None: process.kill(); process.wait(timeout=15)

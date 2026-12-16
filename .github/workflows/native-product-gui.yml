@@ -69,6 +69,24 @@ jobs:
             _p44_gui/build/native/*.txt
             _p44_gui/build/native/*.tar
             _p44_gui/build/native/cmake/product/*.exe
+      - name: Retain a compact view of the complete qualification metadata
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p44-metadata-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            _p44_gui/*.json
+            _p44_gui/*.jsonl
+            _p44_gui/*.log
+            _p44_gui/original/**/*.json
+            _p44_gui/original/**/*.png
+            _p44_gui/original/**/*.log
+            _p44_gui/original/**/*.utf8
+            _p44_gui/native/**/*.json
+            _p44_gui/native/**/*.png
+            _p44_gui/native/**/*.log
+            _p44_gui/native/**/*.utf8
   exact_replay:
     needs: native
     runs-on: ubuntu-latest

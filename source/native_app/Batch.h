@@ -1,6 +1,7 @@
 // Native batch supervisor contract. GPL-2.0-or-later.
 #pragma once
 #include "Configuration.h"
+#include "ImageValidation.h"
 #include "../native_forensic/SignatureDatabase.h"
 #include "../VideoRecovery.h"
 #include <atomic>
@@ -33,6 +34,7 @@ struct BatchProgress {
 struct BatchObserver {
     void* context = nullptr;
     void (*progress)(void*, const BatchProgress&) noexcept = nullptr;
+    void (*validation)(void*, std::wstring_view, const NativeValidation&) noexcept = nullptr;
 };
 
 enum class BatchCompletion { completed, stopped, failed, invalid_request, platform_unavailable };
@@ -40,6 +42,7 @@ struct BatchResult {
     BatchCompletion completion = BatchCompletion::invalid_request;
     unsigned inputFiles = 0, completedFiles = 0, errors = 0, startedWorkers = 0;
     std::wstring error;
+    ValidationStatistics validation;
     bool Succeeded() const noexcept { return completion == BatchCompletion::completed; }
 };
 

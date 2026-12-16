@@ -114,6 +114,7 @@ jobs:
           cmake --build _native_app/build --parallel 3 *> _native_app/build.log
           if ($LASTEXITCODE -ne 0) { Get-Content _native_app/build.log -Tail 160; throw 'Native runtime build failed' }
       - name: Compare native owners and complete Batch against frozen MFC product
+        id: behavior
         shell: pwsh
         run: |
           python tests/NativeApplicationIntegration.py --build _native_app/build --out _native_app/evidence --arch ${{ matrix.arch }}
@@ -121,16 +122,25 @@ jobs:
           git diff --exit-code -- source tests .github/workflows/native-application-integration.yml
           if ($LASTEXITCODE -ne 0) { throw 'Qualification sources changed' }
       - name: Compare full repair video and bounded large-input recovery
+        id: recovery
         shell: pwsh
         run: |
           python tests/NativeApplicationRecovery.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --reference-source _native_app/evidence/reference/source --ownership-report _native_app/evidence/report.json --root _native_app/recovery-work --report _native_app/recovery.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Native application recovery modes did not qualify' }
       - name: Compare active Stop at one and 128 workers then exact replay
+        id: stop
         shell: pwsh
         run: |
           python tests/NativeApplicationActiveStop.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --root _native_app/stop-work --report _native_app/active-stop.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Native application active Stop did not qualify' }
+      - name: Measure actual mixed-family native decoding and fallback
+        id: mixed
+        shell: pwsh
+        run: |
+          python tests/NativeApplicationValidationTiming.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --contract _native_app/evidence/validation --root _native_app/mixed-codec-work --report _native_app/mixed-codec-timing.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Mixed-family native application performance did not qualify' }
       - name: Measure balanced timing after behavioral qualification
+        if: ${{ !cancelled() && steps.behavior.outcome == 'success' && steps.recovery.outcome == 'success' && steps.stop.outcome == 'success' }}
         shell: pwsh
         run: |
           python tests/NativeApplicationTiming.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --root _native_app/timing-work --report _native_app/timing-control.json --arch ${{ matrix.arch }}
@@ -147,11 +157,14 @@ jobs:
             !_native_app/evidence/reference/build/**
             !_native_app/evidence/large_sparse/inputs/**
             !_native_app/evidence/remaining_stage/inputs/**
+            !_native_app/evidence/product-validation/workers128/inputs/**
             !_native_app/timing-work/**
             !_native_app/stop-work/**
+            !_native_app/mixed-codec-work/**
             !_native_app/recovery-work/**/inputs/**
   cross-architecture:
     needs: native
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -171,6 +184,10 @@ jobs:
         run: python tests/NativeApplicationTiming.py --cross-arch _native_app_cross _native_app_cross/cross-architecture.json
       - name: Compare Stop replay bytes across architectures
         run: python tests/NativeApplicationActiveStop.py --cross-arch _native_app_cross _native_app_cross/cross-stop.json
+      - name: Compare actual native codec dispatch coverage and pixels
+        run: python tests/NativeApplicationValidation.py --cross-arch _native_app_cross _native_app_cross/cross-validation.json
+      - name: Compare mixed-family corpus and exported bytes
+        run: python tests/NativeApplicationValidationTiming.py --cross-arch _native_app_cross _native_app_cross/cross-mixed-codecs.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -178,4 +195,6 @@ jobs:
           path: |
             _native_app_cross/cross-architecture.json
             _native_app_cross/cross-stop.json
+            _native_app_cross/cross-validation.json
+            _native_app_cross/cross-mixed-codecs.json
           if-no-files-found: error

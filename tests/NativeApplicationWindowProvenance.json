@@ -1,0 +1,35 @@
+{
+  "finding": "The original three Buf operands have observable cache side effects. A new ascending loop changed the x64 non-FF work counter by one byte per 512x512 PNG input",
+  "reference_source_pin": "a3b71686340c479512bf4e1a47ba5fc873fcc6d7",
+  "x64": {
+    "run": 49719544733,
+    "artifact": 16963746521,
+    "path": "evidence/reference/LegacyForensic.exe",
+    "sha256": "a532171c12b3fce526e334c2b49f6142535615862ef05706effd2d9ea297ff51",
+    "image_base": "0x140000000",
+    "three_byte_fallback_rva": "0x9b530",
+    "observed_order": [1, 2, 0],
+    "instructions": [
+      "0x9b530 lea edx,[rdi+1]; 0x9b539 call Buf; shl result,8",
+      "0x9b544 lea edx,[rdi+2]; 0x9b54d call Buf; combine low byte",
+      "0x9b55a mov edx,edi; 0x9b55f call Buf; shl result,16"
+    ],
+    "actual_batch_witness": {"inputs":128,"original_skip_bytes":100536448,"ascending_native_skip_bytes":100536576}
+  },
+  "ARM64": {
+    "run": 49716550543,
+    "artifact": 16961444972,
+    "path": "evidence/reference/LegacyForensic.exe",
+    "sha256": "1f1f8862ccb88748be50782089b5252e0390bf2353bb7d4d3e69a5b394b98905",
+    "image_base": "0x140000000",
+    "observed_order": [0, 1, 2],
+    "instructions": [
+      "0xd661c cmp w22,windowStart; inline Buf(current), result stored at frame+0x18",
+      "0xd6844 add w20,w22,#1; inline Buf(current+1), result at frame+0x14",
+      "third inline Buf(current+2), followed at 0xd6cc0 by high/middle/low assembly"
+    ]
+  },
+  "correction": "Use separate full expressions in the observed architecture-specific order; do not rely on unspecified operand evaluation and do not subtract from a counter",
+  "runtime_proof": "NativeApplicationWindowObserver.inl compares actual file read positions, returned bytes, match position, cache status and skipped bytes against frozen CwindowBuf on boundary/EOF/reverse fixtures",
+  "qualification": "Requires fresh native Windows comparison; the provenance alone is not a PASS"
+}

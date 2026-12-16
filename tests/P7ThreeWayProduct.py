@@ -22,7 +22,7 @@ import sys
 import tempfile
 import traceback
 
-from P7ProductBatch import ROOT, PRIVATE_LIMIT, info, manifest, save, load, retain, invoke, desktop_facts
+from P7ProductBatch import ROOT, PRIVATE_LIMIT, info, manifest, save, load, retain, invoke, desktop_facts, sidecar
 
 REFERENCES = {
     'x64': {
@@ -427,7 +427,7 @@ def replay(out):
             assert observed['options'] == DEFAULT_OPTIONS | case['options']
             assert observed['profile_restored'] and observed['default_directory_restored']
             verify_completion(folder, observed, case)
-            desktop_facts(folder.with_suffix('.desktop.jsonl'))
+            desktop_facts(sidecar(folder, '.desktop.jsonl'))
             value = inventory(observed, blobs)
             assert value == row['inventory']
             check_truth(case, value, observed, blobs)
@@ -445,7 +445,7 @@ def replay(out):
                 assert repeated['outputs_before'] == observed['exports'] and repeated['logs_before'] == observed['logs']
                 verify_completion(folder, repeated, case)
                 assert repeated['profile_restored'] and repeated['default_directory_restored']
-                desktop_facts(folder.with_suffix('.desktop.jsonl'))
+                desktop_facts(sidecar(folder, '.desktop.jsonl'))
                 assert all(repeated['exports'].get(name) == entry for name, entry in observed['exports'].items())
                 assert {name: entry for name, entry in repeated['exports'].items() if name not in observed['exports']} == repeat['added']
                 assert len(repeat['added']) == 3
@@ -484,6 +484,9 @@ def preflight():
         cases = fixtures(Path(directory) / 'inputs', False)
         assert len(cases) == 49
         assert sum(row['kind'] == 'shared' for row in cases) == 3
+        names = [sidecar(Path(directory) / role, suffix).name for role in ROLES
+                 for suffix in ('.job.json', '.desktop.jsonl', '.controller.log')]
+        assert len(set(names)) == 9 and '1.8.6.6.desktop.jsonl' in names and '1.8.6.8.desktop.jsonl' in names
         assert relative_windows(r'D:\\owned\\inputs\\nested\\x.bin', r'D:\owned\inputs') == 'nested/x.bin'
         try: relative_windows(r'D:\\elsewhere\\x.bin', r'D:\owned\inputs')
         except ValueError: pass

@@ -46,6 +46,12 @@ def load(path):
     return path.read_text(encoding='utf-8-sig')
 
 
+def sidecar(path, suffix):
+    # A product role such as 1.8.6.6 is a directory name, not a filename
+    # extension. Replacing its suffix would collide with the 1.8.6.8 role.
+    return path.with_name(path.name + suffix)
+
+
 def meter_for(process):
     import ctypes as C
     from ctypes import wintypes as W
@@ -308,12 +314,16 @@ def invoke(runner, exe, source, work, out, blobs, *, workers=1, repair=False,
     job.update(inputs=manifest(source), preserve_outputs=preserve_outputs,
         options=dict(workers=workers, repair=repair, standalone=standalone, formats=formats,
                      minimum=minimum, maximum=maximum, video_minimum=video_minimum, video_maximum=video_maximum))
-    job_path = out.with_suffix('.job.json'); save(job_path, job)
-    desktop = out.with_suffix('.desktop.jsonl')
-    with out.with_suffix('.controller.log').open('wb') as log:
+    job_path = sidecar(out, '.job.json'); save(job_path, job)
+    desktop = sidecar(out, '.desktop.jsonl')
+    with sidecar(out, '.controller.log').open('wb') as log:
         run = subprocess.run([str(runner), str(desktop), '420', '--', sys.executable,
             str(Path(__file__).resolve()), '--observe', str(job_path)], stdout=log, stderr=subprocess.STDOUT, timeout=450)
-    report = json.loads(load(out / 'observation.json'))
+    observation = out / 'observation.json'
+    if run.returncode and not observation.exists():
+        raise RuntimeError(f'desktop controller exit {run.returncode}: ' +
+                           load(sidecar(out, '.controller.log')))
+    report = json.loads(load(observation))
     assert run.returncode == 0, report.get('error', run.returncode)
     report['desktop'] = desktop_facts(desktop)
     assert report['status'] == 'PASS' and report['exit_code'] == 0

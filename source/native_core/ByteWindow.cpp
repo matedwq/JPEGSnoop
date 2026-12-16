@@ -315,6 +315,22 @@ bool NativeWindow::BufSearch(Offset start, unsigned value, unsigned length,
             if (cached) currentValue = matches ? 0xffd8ff : 0;
         }
         if (!cached) {
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+            if (length == 3) {
+                // The frozen x64 product evaluates its three-byte probe as
+                // Buf(current+1), Buf(current+2), Buf(current). Cache misses
+                // make that order observable in refill positions and skipped
+                // byte diagnostics. Preserve it with defined sequencing, not
+                // an unsequenced expression or an adjusted statistic. ARM64
+                // uses the ascending order below. See the binary/read-trace
+                // evidence in NativeApplicationWindowProvenance.json.
+                const auto middle = RelativeByte(static_cast<std::uint64_t>(current) + 1);
+                const auto low = RelativeByte(static_cast<std::uint64_t>(current) + 2);
+                const auto high = RelativeByte(current);
+                currentValue = (static_cast<unsigned>(high) << 16) |
+                    (static_cast<unsigned>(middle) << 8) | low;
+            } else
+#endif
             for (unsigned i = 0; i < length; ++i)
                 currentValue = (currentValue << 8) |
                     RelativeByte(static_cast<std::uint64_t>(current) + i);
