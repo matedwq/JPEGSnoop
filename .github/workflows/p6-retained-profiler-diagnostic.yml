@@ -1,0 +1,54 @@
+name: P6 retained profiler diagnostic (not qualification)
+on:
+  push:
+    branches: ['P6_Retained_Profiler_Diagnostic']
+    paths:
+      - '.github/workflows/p6-retained-profiler-diagnostic.yml'
+      - 'tests/P6ProfilerDiagnostic.py'
+      - 'tests/P6ProfilerDiagnosticPlan.json'
+      - 'tests/P6ProfilerThreadSampler.cpp'
+      - 'docs/P6_RETAINED_PROFILER_DIAGNOSTIC.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  fixed_x64_diagnostic:
+    if: github.ref == 'refs/heads/P6_Retained_Profiler_Diagnostic'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Observe the three pinned ordinary executables once
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -B tests/P6ProfilerDiagnostic.py --run _p6_retained_diagnostic
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic evidence incomplete; no qualification or retry' }
+          git diff --exit-code -- source res tests .github/workflows
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic changed tracked source' }
+      - name: Retain all results including failures and original archives
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p6-retained-profiler-diagnostic-x64
+          if-no-files-found: error
+          include-hidden-files: true
+          path: _p6_retained_diagnostic/**
