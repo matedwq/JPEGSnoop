@@ -56,7 +56,7 @@ void PaneBorder(HDC dc, RECT rectangle)
 {
     Border(dc, rectangle, GetSysColor(COLOR_BTNSHADOW), GetSysColor(COLOR_BTNHIGHLIGHT));
     InflateRect(&rectangle, -1, -1);
-    Border(dc, rectangle, GetSysColor(COLOR_3DDKSHADOW), GetSysColor(COLOR_BTNFACE));
+    Border(dc, rectangle, GetSysColor(COLOR_WINDOWFRAME), GetSysColor(COLOR_BTNFACE));
 }
 
 bool Register(HINSTANCE instance, const wchar_t* name, WNDPROC procedure,

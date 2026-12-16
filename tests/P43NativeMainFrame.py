@@ -18,6 +18,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import time
 from xml.sax.saxutils import escape
@@ -31,7 +32,7 @@ RESOURCE_PRODUCTS = {
 SOURCES = ('source/native_ui/MainFrame.h', 'source/native_ui/MainFrame.cpp',
            'source/native_ui/NativeMainFrame.vcxproj', 'tests/P43FrameObserver.h',
            'tests/P43NativeMainFrameHost.cpp', 'tests/P43NativeMainFrame.py',
-           'tests/P41UiCapture.h', '.github/workflows/native-main-frame.yml')
+           'tests/P41UiCapture.h', 'tests/NativeUiDesktopRunner.cpp', '.github/workflows/native-main-frame.yml')
 
 
 def info(path):
@@ -78,13 +79,14 @@ def build_legacy(folder, arch):
     run(['pwsh', '-NoProfile', '-File', snapshot/'Restore_WebP.ps1', '-Platform', arch], folder/'restore-webp.log', 900)
     framework = Path(os.environ['VCToolsInstallDir'])/'atlmfc/src/mfc'
     references = {}
-    for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'bartool.cpp', 'winfrm.cpp'):
+    for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp', 'winfrm.cpp'):
         path = framework/name
         if not path.is_file(): continue
         lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
         matches = [i for i, line in enumerate(lines) if any(word in line for word in
-                   ('clrBtnDkShadow', 'COLOR_3DDKSHADOW', 'TBSTYLE_TRANSPARENT', 'hIconSm', 'SM_CXSMICON'))]
-        selected = sorted({j for i in matches for j in range(max(0, i-5), min(len(lines), i+6))})
+                   ('clrBtnDkShadow', 'clrWindowFrame', 'COLOR_3DDKSHADOW', 'TBSTYLE_TRANSPARENT',
+                    'hIconSm', 'SM_CXSMICON', 'DrawGripper', 'RP_GRIPPER', 'OnDrawSplitter'))]
+        selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+35))})
         references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
     save(folder/'framework-behavior.json', references)
     product = folder/'product'; product.mkdir()
@@ -129,6 +131,27 @@ def build_native(folder, arch):
     libraries = sorted(set(re.findall(r'^\s+([\w.\-]+\.dll)\s*$', imports, re.M | re.I)))
     assert libraries and not re.search(r'(?:mfc|atl|msvcp|vcruntime|ucrtbase|api-ms-win-crt)', '\n'.join(libraries), re.I), libraries
     return exe, {'exe': info(exe), 'library': info(library), 'imports': libraries, 'command': [str(x) for x in command]}
+
+
+def owned_observe(original, native, resources, folder, arch):
+    executable = folder/'NativeUiDesktopRunner.exe'
+    command = ['cl', '/nologo', '/std:c++latest', '/EHsc', '/MT', '/W4', '/WX', '/utf-8', '/permissive-',
+               ROOT/'tests/NativeUiDesktopRunner.cpp', 'user32.lib',
+               '/Fo'+str(folder/'desktop.obj'), '/Fe'+str(executable), '/link', '/SUBSYSTEM:CONSOLE']
+    run(command, folder/'desktop-build.log', 180)
+    evidence = folder/'desktop.jsonl'
+    run([executable, evidence, '180', '--', sys.executable, Path(__file__).resolve(),
+         '--observe-pair', original, native, '--resources', resources, '--arch', arch, '--out', folder],
+        folder/'desktop-observe.log', 210)
+    fields = {}
+    for line in evidence.read_text(encoding='utf-8').splitlines(): fields.update(json.loads(line))
+    assert fields['station'] == 'WinSta0' and int(fields['session']) != 0
+    assert int(fields['station_flags']) & 1 and fields['input_before'] not in ('Winlogon', 'ScreenSaver')
+    assert fields['input_active'] == fields['created']
+    assert fields['input_restored'] == fields['input_before']
+    for key in ('cleanup_error', 'observer_exit', 'owned_processes_remaining'): assert fields[key] == '0', fields
+    assert fields['kill_owned_descendants_on_close'] == '1'
+    return {'executable': info(executable), 'evidence': info(evidence), 'fields': fields}
 
 
 def observe(exe, arguments, folder, arch):
@@ -399,6 +422,7 @@ def main():
     parser.add_argument('--resources', type=Path)
     parser.add_argument('--arch', choices=RESOURCE_PRODUCTS)
     parser.add_argument('--replay', type=Path)
+    parser.add_argument('--observe-pair', nargs=2, type=Path)
     args = parser.parse_args()
     if args.replay:
         compare(args.replay/'original-ui', args.replay/'native-ui', args.out)
@@ -409,14 +433,18 @@ def main():
     resources = args.resources.resolve()
     identity = info(resources)
     assert (identity['bytes'], identity['sha256']) == RESOURCE_PRODUCTS[args.arch]
+    if args.observe_pair:
+        original, native = [path.resolve() for path in args.observe_pair]
+        observe(original, [], args.out.resolve()/'original-ui', args.arch)
+        observe(native, [resources], args.out.resolve()/'native-ui', args.arch)
+        return
     out = args.out.resolve(); out.mkdir(parents=True, exist_ok=False)
     report = {'status': 'FAIL', 'arch': args.arch, 'resources': identity,
               'sources': {name: info(ROOT/name) for name in SOURCES}, 'original_pin': PIN}
     try:
         native, report['native_build'] = build_native(out/'native', args.arch)
         original, report['original_build'] = build_legacy(out/'original', args.arch)
-        observe(original, [], out/'original-ui', args.arch)
-        observe(native, [resources], out/'native-ui', args.arch)
+        report['owned_desktop'] = owned_observe(original, native, resources, out, args.arch)
         report['comparison'] = compare(out/'original-ui', out/'native-ui', out/'comparison.json')
         assert info(resources) == identity
         report['status'] = 'PASS'
