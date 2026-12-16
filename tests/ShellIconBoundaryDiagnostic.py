@@ -40,8 +40,10 @@ NEW_FILES = (
     'tests/shell_icon_boundary/plan.json',
 )
 PHASE_SECONDS = 180
-GETPIXEL_RECT = (202, 140, 218, 156)
-GETPIXEL_BACKGROUND = ((220, 140), (220, 148), (220, 156), (202, 158))
+GETPIXEL_OFFSET_RECT = (2, 8, 18, 24)
+GETPIXEL_OFFSET_BACKGROUND = ((20, 8), (20, 16), (20, 24), (2, 26))
+GETPIXEL_BASIS = 'actual_unique_visible_enabled_ToolbarWindow32_id1001_parent_Breadcrumb_Parent_metadata_rectangle_no_pixel_selection'
+METADATA_READINESS = {'seconds':5,'poll_seconds':0.1,'consecutive_complete':3,'children':128,'maximum_probes':50}
 
 
 class EnvironmentInconclusive(RuntimeError):
@@ -79,8 +81,10 @@ def check_plan(p):
     assert p['source_observer_limit_ms'] == 1800
     assert p['source_limits'] == {'children':128,'buttons':64,'images':4096,'icon_edge':64,'file_bytes':65536}
     assert p['desktop'] == {'origin':[0,0],'extent':[1024,768],'dpi':96}
-    assert p['getpixel_rect'] == list(GETPIXEL_RECT)
-    assert p['getpixel_background'] == [list(point) for point in GETPIXEL_BACKGROUND]
+    assert p['getpixel_toolbar_offset_rect'] == list(GETPIXEL_OFFSET_RECT)
+    assert p['getpixel_toolbar_offset_background'] == [list(point) for point in GETPIXEL_OFFSET_BACKGROUND]
+    assert p['getpixel_basis'] == GETPIXEL_BASIS and p['metadata_readiness'] == METADATA_READINESS
+    assert p['button_geometry_policy'] == 'retain_all_button_metadata_skip_TB_GETITEMRECT_only_for_TBSTATE_HIDDEN_visible_failure_remains_unavailable'
     assert p['original_pin'] == ui.PIN and p['version'] == '1.8.6.9'
     assert p['registry_baseline'] == 'literal_host_entry_ComDlg32_no_navigation_or_warmup'
     assert p['observer_representation'] == 'API_DERIVED_NOT_CACHE_SOURCE_TRUTH'
@@ -256,9 +260,150 @@ def build(out):
     return receipt
 
 
-def getpixel_points():
-    left,top,right,bottom=GETPIXEL_RECT
-    return [(x,y) for y in range(top,bottom) for x in range(left,right)]+list(GETPIXEL_BACKGROUND)
+def getpixel_points(toolbar_rect):
+    assert len(toolbar_rect)==4 and all(type(value) is int for value in toolbar_rect)
+    x,y,right,bottom=toolbar_rect
+    assert 0<=x<right<=1024 and 0<=y<bottom<=768
+    left,top,last,lower=GETPIXEL_OFFSET_RECT
+    points=[(x+dx,y+dy) for dy in range(top,lower) for dx in range(left,last)]
+    points += [(x+dx,y+dy) for dx,dy in GETPIXEL_OFFSET_BACKGROUND]
+    assert len(points)==len(set(points))==260
+    assert all(x<=px<right and y<=py<bottom for px,py in points),'GetPixel offsets outside actual toolbar'
+    return points
+
+
+def metadata_identity_status(row,pid):
+    """A known foreign HWND is never reclassified as a transient disappearance."""
+    assert set(row)=={'hwnd','is_window_before','thread','pid','pid_error','is_window_after'}
+    assert all(type(row[name]) is int and row[name]>=0 for name in ('hwnd','thread','pid','pid_error'))
+    assert type(row['is_window_before']) is type(row['is_window_after']) is bool
+    if row['thread']:
+        assert row['pid']==pid,('foreign metadata window',row)
+    if not row['hwnd'] or not row['is_window_before'] or not row['is_window_after']:
+        return 'DISAPPEARED'
+    assert row['thread'] and row['pid']==pid,('live metadata identity unavailable',row)
+    return 'LIVE_OWNED'
+
+
+def classify_metadata_probe(probe,pid,frame,window):
+    """Replay the retained API readbacks without consulting or choosing pixels."""
+    assert probe['frame']['hwnd']==frame and probe['window']['hwnd']==window
+    assert type(probe['enumeration_overflow']) is bool and not probe['enumeration_overflow'],'metadata child cap'
+    children=probe['children'];assert len(children)<=METADATA_READINESS['children']
+    assert [row['hwnd'] for row in children]==probe['enumerated_hwnds']
+    assert len(set(probe['enumerated_hwnds']))==len(children)
+    rows=[probe['frame'],probe['window'],*children]
+    reasons=[]
+    for row in rows:
+        assert set(row)=={'hwnd','before','after','metadata','reads','read_error'}
+        assert row['before']['hwnd']==row['after']['hwnd']==row['hwnd']
+        before=metadata_identity_status(row['before'],pid)
+        after=metadata_identity_status(row['after'],pid)
+        if before!='LIVE_OWNED' or after!='LIVE_OWNED' or row['before']['thread']!=row['after']['thread']:
+            reasons.append({'hwnd':row['hwnd'],'reason':'window_disappeared_or_identity_changed',
+                'read_error':row['read_error']})
+            continue
+        assert row['read_error'] is None,('live metadata API failed',row)
+        facts=row['metadata'];reads=row['reads']
+        assert set(facts)=={'hwnd','pid','thread','class','id','text','visible','enabled','parent','rect'}
+        assert facts['hwnd']==row['hwnd'] and facts['pid']==pid and facts['thread']==row['before']['thread']
+        assert set(reads)=={'class','text_length','text','rect'}
+        assert 0<reads['class']['result']<1024 and reads['rect']['result'] is True
+        assert reads['text_length']['okay'] is True and reads['text']['okay'] is True
+        length=reads['text_length']['result'];count=reads['text']['result']
+        assert type(length) is int and 0<=length<=4*1024*1024
+        assert type(count) is int and 0<=count<=length+1
+        assert len(facts['text'].encode('utf-16-le'))//2==count
+        assert isinstance(facts['class'],str) and facts['class'] and type(facts['id']) is int
+        assert type(facts['parent']) is int and facts['parent']>=0
+        assert type(facts['visible']) is type(facts['enabled']) is bool
+        assert len(facts['rect'])==4 and all(type(value) is int for value in facts['rect'])
+    # Inspect every retained relationship even when another child disappeared.
+    for row in probe['relations']:
+        assert row['hwnd']==row['identity']['hwnd']
+        metadata_identity_status(row['identity'],pid)
+    owner=probe['owner_hwnd'];assert type(owner) is int and owner>=0
+    if owner!=frame and owner:
+        assert owner in {row['hwnd'] for row in probe['relations']}
+        identity=next(row['identity'] for row in probe['relations'] if row['hwnd']==owner)
+        assert metadata_identity_status(identity,pid)!='LIVE_OWNED',('ordinary Open owner differs',owner,frame)
+    if reasons:return {'status':'PARTIAL_METADATA','reasons':reasons,'snapshot':None}
+    assert owner==frame,('ordinary Open owner differs',owner,frame)
+    frame_facts=probe['frame']['metadata'];window_facts=probe['window']['metadata']
+    assert window_facts['class']=='#32770' and window_facts['text']=='Open Image / Video file'
+    facts=[row['metadata'] for row in children]
+    by_handle={window:window_facts,**{row['hwnd']:row for row in facts}}
+    for row in facts:
+        if row['parent'] not in by_handle:
+            if row['parent']:
+                assert row['parent'] in {relation['hwnd'] for relation in probe['relations']}
+            reasons.append({'hwnd':row['hwnd'],'reason':'parent_not_in_complete_enumeration'})
+    if not frame_facts['visible'] or frame_facts['enabled'] or not window_facts['visible'] or not window_facts['enabled']:
+        reasons.append({'hwnd':window,'reason':'modal_visibility_or_enablement_not_ready'})
+    toolbar=[index for index,row in enumerate(facts) if row['class']=='ToolbarWindow32' and row['id']==1001
+        and row['visible'] and row['enabled'] and by_handle.get(row['parent'],{}).get('class')=='Breadcrumb Parent']
+    if len(toolbar)!=1:reasons.append({'hwnd':window,'reason':'unique_breadcrumb_toolbar_not_ready','matches':len(toolbar)})
+    if reasons:return {'status':'PARTIAL_METADATA','reasons':reasons,'snapshot':None}
+    return {'status':'COMPLETE_METADATA','reasons':[],
+        'snapshot':{'frame':frame_facts,'window':window_facts,'children':facts,'owner_hwnd':owner,'toolbar_index':toolbar[0]}}
+
+
+def verify_metadata_readiness(record,process,frame,window,phase_deadline):
+    assert record['schema']=='shell-icon-metadata-readiness-v1' and record['policy']==METADATA_READINESS
+    assert record['process']==process and record['frame_hwnd']==frame and record['dialog_hwnd']==window
+    assert record['phase_deadline_monotonic']==phase_deadline
+    assert record['deadline_monotonic']==min(record['started_monotonic']+5,phase_deadline)
+    assert record['status']=='READY_METADATA'
+    assert 3<=len(record['probes'])<=50
+    previous=None;stable=0;finished=record['started_monotonic']
+    for index,probe in enumerate(record['probes']):
+        assert probe['ordinal']==index and probe['poll_seconds_before']==(0 if index==0 else .1)
+        assert finished<=probe['started_monotonic']<=probe['finished_monotonic']<=record['deadline_monotonic']
+        outcome=classify_metadata_probe(probe,process['pid'],frame,window)
+        assert probe['outcome']==outcome
+        snapshot=outcome['snapshot']
+        stable=stable+1 if snapshot is not None and snapshot==previous else int(snapshot is not None)
+        previous=snapshot
+        assert probe['consecutive_complete']==stable
+        if index<len(record['probes'])-1:assert stable<3,'continued metadata probes after readiness'
+        finished=probe['finished_monotonic']
+    assert stable==3 and record['accepted_snapshot']==previous
+    assert finished<=record['finished_monotonic']<=record['deadline_monotonic']
+    return previous
+
+
+def toolbar_basis(snapshot,state):
+    rows=snapshot['children'];toolbar=rows[snapshot['toolbar_index']]
+    parents={snapshot['window']['hwnd']:-1,**{row['hwnd']:index for index,row in enumerate(rows)}}
+    parent_index=parents[toolbar['parent']];assert parent_index>=0
+    parent=rows[parent_index]
+    candidates=[(index,row) for index,row in enumerate(state['children']) if row['class']=='ToolbarWindow32'
+        and row['id']==1001 and row['visible'] and row['enabled'] and 0<=row['parent_index']<len(state['children'])
+        and state['children'][row['parent_index']]['class']=='Breadcrumb Parent']
+    assert len(candidates)==1,'GetPixel requires the actual unique breadcrumb toolbar'
+    index,captured=candidates[0]
+    assert index==snapshot['toolbar_index'] and captured['parent_index']==parent_index
+    for name in ('class','id','text','rect','visible','enabled'):
+        assert captured[name]==toolbar[name],('metadata toolbar differs from full captured state',name)
+    assert parent['class']=='Breadcrumb Parent'
+    assert state['window']['rect']==snapshot['window']['rect']
+    assert state['window']['class']==snapshot['window']['class'] and state['window']['text']==snapshot['window']['text']
+    getpixel_points(toolbar['rect'])
+    return {'method':GETPIXEL_BASIS,'dialog_hwnd':snapshot['window']['hwnd'],
+        'toolbar_hwnd':toolbar['hwnd'],'toolbar_parent_hwnd':parent['hwnd'],
+        'pid':toolbar['pid'],'thread':toolbar['thread'],'toolbar_class':toolbar['class'],'toolbar_id':toolbar['id'],
+        'toolbar_parent_class':parent['class'],'toolbar_rect':toolbar['rect'],'toolbar_text':toolbar['text'],
+        'toolbar_index':index,'toolbar_parent_index':parent_index,
+        'offset_rect':list(GETPIXEL_OFFSET_RECT),'offset_background':[list(point) for point in GETPIXEL_OFFSET_BACKGROUND]}
+
+
+def verify_pixel_points(readback,basis):
+    assert readback['method']=='GetPixel_same_screen_DC' and readback['basis']==basis
+    assert [row['point'] for row in readback['points']]==[list(point) for point in getpixel_points(basis['toolbar_rect'])]
+    for row in readback['points']:
+        value=row['colorref'];assert type(value) is int and 0<=value<2**32
+        assert row['rgb']==(None if value==0xffffffff else [value&255,(value>>8)&255,(value>>16)&255])
+    assert readback['available']==all(row['rgb'] is not None for row in readback['points'])
 
 
 class DiagnosticProbe(ordinary.ExternalProbe):
@@ -274,6 +419,128 @@ class DiagnosticProbe(ordinary.ExternalProbe):
     def own(self,window):
         self.alive()
         return super().own(window)
+
+    def metadata_identity(self,window):
+        C,g=self.C,self.g;pid=self.W.DWORD()
+        present=bool(g.iswindow(window));C.set_last_error(0)
+        thread=int(g.pidof(window,C.byref(pid)));error=C.get_last_error()
+        return {'hwnd':int(window or 0),'is_window_before':present,'thread':thread,'pid':int(pid.value),
+            'pid_error':error,'is_window_after':bool(g.iswindow(window))}
+
+    def metadata_node(self,node,deadline):
+        C,g=self.C,self.g;window=node['hwnd']
+        node['before']=self.metadata_identity(window)
+        try:
+            before=node['before']
+            if not (before['is_window_before'] and before['is_window_after'] and before['thread']
+                    and before['pid']==self.process.pid):return
+            self.alive()
+            assert time.monotonic()<deadline,'metadata readiness deadline'
+            reads=node['reads'];facts={'hwnd':window,'pid':before['pid'],'thread':before['thread']}
+            node['metadata']=facts
+            buffer=C.create_unicode_buffer(1024);C.set_last_error(0)
+            count=int(g.klass(window,buffer,len(buffer)))
+            reads['class']={'result':count,'last_error':C.get_last_error()}
+            if not 0<count<len(buffer):node['read_error']='class_failed_or_truncated';return
+            facts.update({'class':buffer.value,'id':int(g.controlid(window)),
+                'visible':bool(g.visible(window)),'enabled':bool(g.enabled(window)),
+                'parent':int(self.parent(window) or 0)})
+
+            def text_message(name,message,first=0,second=0):
+                remaining=deadline-time.monotonic()
+                assert remaining>0,'metadata readiness deadline'
+                timeout=max(1,int(remaining*1000));result=g.P();C.set_last_error(0)
+                okay=bool(g.send(window,message,first,second,2,timeout,C.byref(result)))
+                reads[name]={'okay':okay,'result':int(result.value),'last_error':C.get_last_error(),
+                    'timeout_ms':timeout}
+                return okay,int(result.value)
+
+            okay,length=text_message('text_length',0xe)
+            if not okay:node['read_error']='text_length_failed';return
+            if not 0<=length<=4*1024*1024:node['read_error']='existing_text_length_bound';return
+            text=C.create_unicode_buffer(length+2)
+            okay,count=text_message('text',0xd,len(text),C.addressof(text))
+            if not okay:node['read_error']='text_failed';return
+            if not 0<=count<=length+1:node['read_error']='text_result_bound';return
+            facts['text']=text.value
+            rect=self.W.RECT();C.set_last_error(0)
+            result=bool(g.rect(window,C.byref(rect)))
+            reads['rect']={'result':result,'last_error':C.get_last_error()}
+            if not result:node['read_error']='rect_failed';return
+            facts['rect']=[rect.left,rect.top,rect.right,rect.bottom]
+        finally:
+            node['after']=self.metadata_identity(window)
+
+    def metadata_probe(self,probe,frame,window,deadline):
+        def node(handle):
+            return {'hwnd':int(handle),'before':None,'after':None,'metadata':None,'reads':{},'read_error':None}
+        probe.update(frame=node(frame),window=node(window),children=[],enumerated_hwnds=[],
+            enumeration_overflow=False,enumeration_result=None,owner_hwnd=0,relations=[])
+        self.metadata_node(probe['frame'],deadline)
+        self.metadata_node(probe['window'],deadline)
+        probe['owner_hwnd']=int(self.get_window(window,4) or 0)
+        if probe['window']['before']['pid']==self.process.pid and probe['window']['before']['thread']:
+            @self.g.CB
+            def collect(handle,_):
+                if len(probe['enumerated_hwnds'])>=METADATA_READINESS['children']:
+                    probe['enumeration_overflow']=True
+                    probe['first_overflow_hwnd']=int(handle)
+                    return False
+                probe['enumerated_hwnds'].append(int(handle));return True
+            probe['enumeration_result']=int(self.g.enumchild(window,collect,0))
+            for handle in probe['enumerated_hwnds']:
+                child=node(handle);probe['children'].append(child)
+                self.metadata_node(child,deadline)
+        known={window,*probe['enumerated_hwnds']}
+        relations={child['metadata']['parent'] for child in probe['children']
+                   if child['metadata'] and child['metadata'].get('parent') not in known}
+        if probe['owner_hwnd']!=frame:relations.add(probe['owner_hwnd'])
+        for handle in sorted(relations-{None,0}):
+            probe['relations'].append({'hwnd':handle,'identity':self.metadata_identity(handle)})
+
+    def ready_open_metadata(self,frame,window,index,action):
+        started=time.monotonic();deadline=min(started+METADATA_READINESS['seconds'],self.phase_deadline)
+        path=self.folder/f'metadata-readiness-open-{index}.json'
+        record={'schema':'shell-icon-metadata-readiness-v1','policy':dict(METADATA_READINESS),
+            'status':'FAIL_METADATA_READINESS','process':self.report['process'],'frame_hwnd':frame,'dialog_hwnd':window,
+            'sequence_before_capture':self.sequence,'started_monotonic':started,'deadline_monotonic':deadline,
+            'phase_deadline_monotonic':self.phase_deadline,'probes':[],'accepted_snapshot':None}
+        previous=None;stable=0
+        try:
+            for ordinal in range(METADATA_READINESS['maximum_probes']):
+                if time.monotonic()>=deadline:break
+                if ordinal:
+                    if time.monotonic()+METADATA_READINESS['poll_seconds']>=deadline:break
+                    time.sleep(METADATA_READINESS['poll_seconds'])
+                probe={'ordinal':ordinal,'poll_seconds_before':0 if ordinal==0 else .1,
+                    'started_monotonic':time.monotonic()}
+                record['probes'].append(probe)
+                try:
+                    self.metadata_probe(probe,frame,window,deadline)
+                    outcome=classify_metadata_probe(probe,self.process.pid,frame,window)
+                    probe['outcome']=outcome;snapshot=outcome['snapshot']
+                    stable=stable+1 if snapshot is not None and snapshot==previous else int(snapshot is not None)
+                    previous=snapshot;probe['consecutive_complete']=stable
+                except Exception:
+                    probe['error']=traceback.format_exc()
+                    raise
+                finally:
+                    probe['finished_monotonic']=time.monotonic()
+                    save(path,record)
+                if stable==3:
+                    record.update(status='READY_METADATA',accepted_snapshot=snapshot)
+                    break
+            assert record['status']=='READY_METADATA','bounded ordinary Open metadata did not stabilize'
+        except Exception:
+            record['error']=traceback.format_exc()
+            raise
+        finally:
+            record['finished_monotonic']=time.monotonic()
+            save(path,record)
+            action['metadata_readiness_file']=path.name
+            action['metadata_readiness']=info(path)
+            save(self.folder/'report.json',self.report)
+        return verify_metadata_readiness(record,self.report['process'],frame,window,self.phase_deadline)
 
     def capture_backend_ready(self,window):
         self.own(window)
@@ -325,19 +592,26 @@ class DiagnosticProbe(ordinary.ExternalProbe):
         assert before['caret_interval']==after['caret_interval']==0xffffffff
         return path,raw
 
-    def pixel_readback(self,window):
+    def pixel_readback(self,window,basis):
         started=time.monotonic()
+        assert basis['dialog_hwnd']==window and basis['pid']==self.process.pid
+        toolbar=self.own(basis['toolbar_hwnd'])
+        assert self.parent(toolbar)==basis['toolbar_parent_hwnd']
+        assert self.g.txt(self.g.klass,toolbar)==basis['toolbar_class']=='ToolbarWindow32'
+        assert self.g.txt(self.g.klass,self.parent(toolbar))==basis['toolbar_parent_class']=='Breadcrumb Parent'
+        assert self.g.controlid(toolbar)==basis['toolbar_id']==1001 and self.g.visible(toolbar) and self.g.enabled(toolbar)
+        assert self.g.coords(self.g.rect,toolbar)==basis['toolbar_rect']
         before=self.scene(window)
         screen=self.get_dc(None);assert screen
         values=[]
         try:
-            for x,y in getpixel_points():
+            for x,y in getpixel_points(basis['toolbar_rect']):
                 value=int(self.get_pixel(screen,x,y))
                 values.append({'point':[x,y],'colorref':value,
                     'rgb':None if value==0xffffffff else [value&255,(value>>8)&255,(value>>16)&255]})
         finally:assert self.release_dc(None,screen)
         after=self.scene(window)
-        record={'method':'GetPixel_same_screen_DC','points':values,'before':before,'after':after,
+        record={'method':'GetPixel_same_screen_DC','basis':basis,'points':values,'before':before,'after':after,
                 'available':all(v['rgb'] is not None for v in values),
                 'started_monotonic':started,'finished_monotonic':time.monotonic()}
         save(self.folder/'getpixel-before-source.json',record)
@@ -434,16 +708,13 @@ def role_observation(out,label,role,executable,baseline,deadline,profile):
                 p.command(frame,0xe101)
                 window=g.wait(lambda:p.dialog('Open Image / Video file'),'actual ordinary Open',
                               min(10,max(.01,deadline-time.monotonic())))
-                assert not g.enabled(frame) and p.get_window(window,4)==frame
-                # Observe the ordinary folder; never navigate or set a folder.
-                def actual_address():
-                    state=p.state(window)
-                    addresses=[c for c in state['children'] if c['class']=='ToolbarWindow32' and c['id']==1001 and c['visible']]
-                    return state if addresses else None
-                state=g.wait(actual_address,'ordinary Open address created',min(5,max(.01,deadline-time.monotonic())))
-                p.capture(window,f'open-{index}-initial')
+                # Retain the modal owner/disablement and every readiness probe
+                # before the unchanged strict capture. Never navigate.
                 action['hwnd']=window
                 action['source_rpc_count_before']=0
+                metadata=p.ready_open_metadata(frame,window,index,action)
+                p.capture(window,f'open-{index}-initial')
+                basis=toolbar_basis(metadata,report['states'][f'open-{index}-initial']['state'])
                 try:
                     shell.assert_input_folder(report['states'][f'open-{index}-initial']['state'],work/'inputs')
                 except AssertionError as error:
@@ -453,7 +724,8 @@ def role_observation(out,label,role,executable,baseline,deadline,profile):
                 if index==2:
                     assert p.sequence==9 and list(report['states'])==list(STATE_NAMES[:3])
                     before_state=p.state(window)
-                    p.pixel_readback(window)
+                    assert toolbar_basis(metadata,before_state)==basis
+                    p.pixel_readback(window,basis)
                     assert p.state(window)==before_state
                     rpc={'message':MESSAGE,'wparam':1,'lparam':0,'frame_hwnd':frame,'dialog_hwnd':window,
                         'sequence_after_full_triples':p.sequence,'started_monotonic':time.monotonic(),
@@ -904,6 +1176,74 @@ def verify_captures(folder,report,complete=True):
     return surfaces
 
 
+def verify_open_metadata(folder,report,index):
+    action=report['actions'][index-1]
+    name=f'metadata-readiness-open-{index}.json'
+    assert action['metadata_readiness_file']==name and info(folder/name)==action['metadata_readiness']
+    record=load(folder/name);attachment=load(folder/'source/attachment.json')
+    assert record['sequence_before_capture']==index*3
+    snapshot=verify_metadata_readiness(record,report['process'],attachment['frame_hwnd'],action['hwnd'],
+        report['phase_deadline_monotonic'])
+    assert action['started_monotonic']<=record['started_monotonic']
+    assert record['finished_monotonic']<=report['desktop_capture_times'][str(index*3)]['started_monotonic']
+    return toolbar_basis(snapshot,report['states'][f'open-{index}-initial']['state'])
+
+
+def verify_button_metadata(source):
+    """Hidden buttons retain metadata; only their undefined rectangle is skipped."""
+    reasons=('button_read_failed','button_rect_failed')
+    if 'buttons' not in source:
+        assert source['status']=='UNAVAILABLE' and source['reason'] not in reasons
+        return None
+    count=source['button_count'];rows=source['buttons']
+    assert type(count) is int and 0<count<=64 and 0<len(rows)<=count
+    assert [row['index'] for row in rows]==list(range(len(rows)))
+    failure=None
+    for index,row in enumerate(rows):
+        assert type(row['button_read_result']) is int and type(row['button_available']) is bool
+        assert row['button_available']==(row['button_read_result']!=0)
+        if not row['button_available']:
+            assert set(row)=={'index','button_read_result','button_available'}
+            failure='button_read_failed'
+        else:
+            assert set(row)=={'index','button_read_result','button_available','image','command','state','style',
+                'hidden','rect_query_called','rect_result','rect_client'}
+            assert all(type(row[name]) is int for name in ('image','command','state','style'))
+            assert 0<=row['state']<=255 and 0<=row['style']<=255
+            assert type(row['hidden']) is type(row['rect_query_called']) is bool
+            assert row['hidden']==bool(row['state']&8) and row['rect_query_called']==(not row['hidden'])
+            if row['hidden']:
+                assert row['rect_result'] is None and row['rect_client'] is None
+            else:
+                assert type(row['rect_result']) is int
+                if row['rect_result']==0:
+                    assert row['rect_client'] is None
+                    failure='button_rect_failed'
+                else:
+                    assert len(row['rect_client'])==4 and all(type(value) is int for value in row['rect_client'])
+        if failure:
+            assert index==len(rows)-1,'button collection continued after actual API failure'
+            assert source['status']=='UNAVAILABLE' and source['reason']==failure
+    if failure:return None
+    assert len(rows)==count and source['reason'] not in reasons
+    visible=[row for row in rows if not row['hidden']]
+    normal=[row for row in visible if not row['style']&1 and row['image']>=0]
+    callback=any(row['image']==-1 and not row['style']&1 for row in visible)
+    if source['status']=='OBSERVED_API_DERIVED_ICON':
+        assert not callback and len(normal)==1 and normal[0]['index']==source['selected_button']==0
+        button=normal[0]
+        assert source['hot_button']!=0 and button['state']&4 and not button['state']&(1|2|8)
+        assert source['selected_button_rect_client']==button['rect_client']
+        return button
+    if source['reason']=='callback_image_unavailable':assert callback
+    elif source['reason']=='multiple_image_buttons':assert not callback and len(normal)>1
+    elif source['reason']=='first_breadcrumb_image_unavailable':
+        assert not callback and len(normal)<=1 and (not normal or normal[0]['index']!=0)
+    else:
+        assert not callback and len(normal)==1 and normal[0]['index']==0
+    return None
+
+
 def verify_source(folder,report):
     source=load(folder/'source/source.json');attachment=load(folder/'source/attachment.json')
     rpc=report['source_rpc'];process=report['process']
@@ -941,35 +1281,32 @@ def verify_source(folder,report):
     assert readback['before']==readback['after']==report['desktop_capture_scenes']['8']['after']
     assert report['desktop_capture_times']['8']['finished_monotonic']<=readback['started_monotonic']
     assert readback['started_monotonic']<=readback['finished_monotonic']<=rpc['started_monotonic']
-    assert [row['point'] for row in readback['points']]==[list(point) for point in getpixel_points()]
-    for row in readback['points']:
-        value=row['colorref'];assert type(value) is int and 0<=value<2**32
-        assert row['rgb']==(None if value==0xffffffff else [value&255,(value>>8)&255,(value>>16)&255])
-    assert readback['available']==all(row['rgb'] is not None for row in readback['points'])
+    basis=verify_open_metadata(folder,report,2)
+    verify_pixel_points(readback,basis)
     source_files={path.name:info(path) for path in (folder/'source').iterdir() if path.is_file()}
     allowed={'attachment.json','source.json','owned-color.bgrx','owned-mask.bits','render-black.bgrx','render-white.bgrx'}
     assert {'attachment.json','source.json'}<=set(source_files)<=allowed
     assert all(row['bytes']<=65536 for row in source_files.values())
+    button=verify_button_metadata(source)
+    if 'toolbar_hwnd' in source:
+        # An early UNAVAILABLE packet must not acquire a fabricated association.
+        assert source['dialog_hwnd']==rpc['dialog_hwnd']==basis['dialog_hwnd']
+        for key in ('toolbar_hwnd','toolbar_parent_hwnd','toolbar_rect','toolbar_text'):
+            assert source[key]==basis[key],('source toolbar differs from external metadata',key)
+    else:
+        assert source['status']=='UNAVAILABLE' and not any(key in source for key in
+            ('toolbar_parent_hwnd','toolbar_rect','toolbar_text','button_count','buttons'))
     if source['status']=='OBSERVED_API_DERIVED_ICON':
         assert set(source_files)==allowed and source['reason']=='complete'
         assert source['finished_tick_ms']-source['started_tick_ms']<1800
         assert source['representation']=='API_DERIVED_NOT_CACHE_SOURCE_TRUTH'
         assert source['borrowed_bitmap_pixels_read'] is False and source['geticon_flags']==1
         assert source['dialog_hwnd']==rpc['dialog_hwnd'] and source['toolbar_hwnd']>0
-        assert 0<source['button_count']<=64 and len(source['buttons'])==source['button_count']
-        assert [row['index'] for row in source['buttons']]==list(range(source['button_count']))
-        normal=[row for row in source['buttons'] if not row['style']&1 and row['image']>=0]
-        assert len(normal)==1 and normal[0]['index']==source['selected_button']==0
-        assert all(row['image']!=-1 or row['style']&1 for row in source['buttons'])
-        button=normal[0]
-        assert source['hot_button']!=0 and button['state']&4 and not button['state']&(1|2|8)
+        assert button is not None
         assert 0<=source['image_index']==button['image']<source['image_count']<=4096
         assert source['image_index']<65536
         width,height=source['icon_width'],source['icon_height'];assert 0<width<=64 and 0<height<=64
         rect=source['borrowed_rect'];assert rect[2]-rect[0]==width and rect[3]-rect[1]==height
-        toolbar=[row for row in report['states']['open-2-initial']['state']['children']
-                 if row['id']==1001 and row['class']=='ToolbarWindow32' and row['visible'] and row['enabled']]
-        assert len(toolbar)==1 and source['toolbar_text']==toolbar[0]['text'] and source['toolbar_rect']==toolbar[0]['rect']
         for name,file,depth in [('owned_color','owned-color.bgrx',32),('owned_mask','owned-mask.bits',1)]:
             row=source[name]
             assert row['representation']=='API_DERIVED_OWNED_GETICONINFO_BITMAP' and row['never_selected_in_dc']
@@ -1039,6 +1376,7 @@ def verify_role(out,label,role,built,host,profile,expected_data):
         assert report['started_monotonic']<=action['started_monotonic']<=action['finished_monotonic']<=report['finished_monotonic']
         for sequence in range(index*3,(index+1)*3):
             assert report['desktop_capture_scenes'][str(sequence)]['before']['target_hwnd']==action['hwnd']
+        verify_open_metadata(folder,report,index)
         if index==2:assert action['hwnd']==report['source_rpc']['dialog_hwnd']
     assert report['actions'][0]['finished_monotonic']<=report['actions'][1]['started_monotonic']
     source,readback,source_files=verify_source(folder,report)
@@ -1093,6 +1431,8 @@ def verify_environment_outcome(out,result,host,built):
     assert name==f"open-{environment['open_index']}-initial" and environment['open_index'] in (1,2)
     assert name==list(report['states'])[-1] and environment['expected_inputs']==report['cwd']
     state=report['states'][name]['state']
+    for open_index in range(1,environment['open_index']+1):
+        verify_open_metadata(out/'observations'/label,report,open_index)
     try:shell.assert_input_folder(state,report['cwd'])
     except AssertionError:pass
     else:raise AssertionError('environment explanation not supported by actual folder')
@@ -1152,7 +1492,7 @@ def replay(out):
         assert len({json.dumps(row['report']['profile_after'],sort_keys=True) for row in records.values()})==1
         result['roles']={label:row['facts'] for label,row in records.items()}
         result['counts']={'launches':4,'ordinary_Open_Cancel':8,'states':20,'full_RGB_samples':60,
-            'full_BGRX_samples':60,'source_RPC':4,'GetPixel_points':4*len(getpixel_points())}
+            'full_BGRX_samples':60,'source_RPC':4,'GetPixel_points':4*260}
         pairs=[]
         for one,two in itertools.combinations(records,2):
             left,right=records[one],records[two];pair={'first':one,'second':two,'states':{},

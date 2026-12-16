@@ -242,14 +242,30 @@ inline LRESULT observe(State& state) {
         std::ostringstream button_rows;
         int selected = -1; TBBUTTON chosen{}; RECT chosen_rect{};
         bool callback = false, ambiguous = false;
+        const char* button_failure = nullptr;
         for (int i = 0; i < count; ++i) {
             TBBUTTON button{}; RECT rect{};
-            require(SendMessageW(toolbar, TB_GETBUTTON, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&button)) != 0, "button_read_failed");
-            require(SendMessageW(toolbar, TB_GETITEMRECT, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&rect)) != 0, "button_rect_failed");
+            const auto button_result = SendMessageW(toolbar, TB_GETBUTTON, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&button));
             if (i) button_rows << ',';
-            button_rows << "{\"index\":" << i << ",\"image\":" << button.iBitmap << ",\"command\":" << button.idCommand
+            button_rows << "{\"index\":" << i << ",\"button_read_result\":" << button_result
+                << ",\"button_available\":" << (button_result != 0 ? "true" : "false");
+            if (button_result == 0) {
+                button_rows << '}'; button_failure = "button_read_failed"; break;
+            }
+            const bool hidden = (button.fsState & TBSTATE_HIDDEN) != 0;
+            // TB_GETITEMRECT explicitly does not supply a rectangle for a
+            // TBSTATE_HIDDEN button. Preserve that button's metadata, without
+            // requesting or inventing its geometry or treating it as visible.
+            const auto rect_result = hidden ? LRESULT{0} : SendMessageW(toolbar, TB_GETITEMRECT,
+                static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&rect));
+            button_rows << ",\"image\":" << button.iBitmap << ",\"command\":" << button.idCommand
                 << ",\"state\":" << static_cast<unsigned>(button.fsState) << ",\"style\":" << static_cast<unsigned>(button.fsStyle)
-                << ",\"rect_client\":" << rectangle(rect) << '}';
+                << ",\"hidden\":" << (hidden ? "true" : "false")
+                << ",\"rect_query_called\":" << (hidden ? "false" : "true")
+                << ",\"rect_result\":" << (hidden ? "null" : std::to_string(rect_result))
+                << ",\"rect_client\":" << (!hidden && rect_result != 0 ? rectangle(rect) : "null") << '}';
+            if (hidden) continue;
+            if (rect_result == 0) { button_failure = "button_rect_failed"; break; }
             if ((button.fsStyle & BTNS_SEP) == 0 && button.iBitmap >= 0) {
                 if (selected != -1) ambiguous = true;
                 selected = i; chosen = button; chosen_rect = rect;
@@ -257,6 +273,7 @@ inline LRESULT observe(State& state) {
             if (button.iBitmap == I_IMAGECALLBACK && (button.fsStyle & BTNS_SEP) == 0) callback = true;
         }
         details << ",\"buttons\":[" << button_rows.str() << ']';
+        require(button_failure == nullptr, button_failure ? button_failure : "button_collection_failed");
         require(!callback, "callback_image_unavailable");
         require(!ambiguous, "multiple_image_buttons");
         require(selected == 0, "first_breadcrumb_image_unavailable");

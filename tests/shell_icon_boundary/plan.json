@@ -3544,30 +3544,6 @@
     ],
     "dpi": 96
   },
-  "getpixel_rect": [
-    202,
-    140,
-    218,
-    156
-  ],
-  "getpixel_background": [
-    [
-      220,
-      140
-    ],
-    [
-      220,
-      148
-    ],
-    [
-      220,
-      156
-    ],
-    [
-      202,
-      158
-    ]
-  ],
   "capture_order": "frame_before_triple_Open1_triple_Open2_triple_GetPixel_single_RPC_Open2_after_triple_frame_after_triple",
   "capture": "unchanged_external_static_protocol_WM_NULL_0.35s_redraw_DwmFlush_0.35s_caret_readback_full_desktop_BitBlt",
   "capture_conversion": "32_bit_BI_RGB_B_G_R_reserved_fourth_byte_retained_verbatim_RGB_projection_recorded",
@@ -3592,7 +3568,7 @@
   "borrowed_bitmap_policy": "metadata_only_never_selected_read_with_GetDIBits_changed_or_destroyed",
   "owned_icon_policy": "ImageList_GetIcon_GetIconInfo_only_owned_copies_GetDIBits_explicit_format_DrawIconEx_black_white_BGRX",
   "fpu_policy": "passive_metadata_only_no_change_filter_or_cause",
-  "getpixel_scope": "fixed_16x16_folder_rectangle_plus_four_adjacent_background_points",
+  "getpixel_scope": "fixed_16x16_toolbar_relative_rectangle_plus_four_relative_background_points",
   "jpeg_icon_scope": "descriptive_only_no_causal_attribution",
   "missing_variation": "INCONCLUSIVE_NO_VARIATION_NO_RETRY",
   "unavailable_image": "INCONCLUSIVE_ACTUAL_IMAGE_UNAVAILABLE_no_substitute_source",
@@ -3604,5 +3580,38 @@
   ],
   "current_original_self_proof_sha256": "c060190ee788bc14e11b2e81d96b4191b4ca02679ca5577aeb124135b1d9c20c",
   "qualification_claim": false,
-  "automatic_retries_authorized": false
+  "automatic_retries_authorized": false,
+  "getpixel_toolbar_offset_rect": [
+    2,
+    8,
+    18,
+    24
+  ],
+  "getpixel_toolbar_offset_background": [
+    [
+      20,
+      8
+    ],
+    [
+      20,
+      16
+    ],
+    [
+      20,
+      24
+    ],
+    [
+      2,
+      26
+    ]
+  ],
+  "getpixel_basis": "actual_unique_visible_enabled_ToolbarWindow32_id1001_parent_Breadcrumb_Parent_metadata_rectangle_no_pixel_selection",
+  "metadata_readiness": {
+    "seconds": 5,
+    "poll_seconds": 0.1,
+    "consecutive_complete": 3,
+    "children": 128,
+    "maximum_probes": 50
+  },
+  "button_geometry_policy": "retain_all_button_metadata_skip_TB_GETITEMRECT_only_for_TBSTATE_HIDDEN_visible_failure_remains_unavailable"
 }
