@@ -1,0 +1,58 @@
+name: 1.8.6.9 retained mixed profile diagnostic only
+on:
+  push:
+    branches: ['P7_Mixed_Profile_Diagnostic']
+    paths:
+      - 'tests/P7MixedProfileDiagnostic.py'
+      - 'docs/P7_MIXED_PROFILE_DIAGNOSTIC.md'
+      - '.github/workflows/native-mixed-profile-diagnostic.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  diagnose:
+    if: github.ref == 'refs/heads/P7_Mixed_Profile_Diagnostic'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      # Existing manifest readers import Pillow. The diagnostic never invokes
+      # their fixture generators or any image encoder.
+      - run: python -m pip install --disable-pip-version-check Pillow==11.3.0
+      - name: Record fixed per-profile work on the retained exact executables
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python tests/P7MixedProfileDiagnostic.py --arch ${{ matrix.arch }} --root _mixed_profile
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic evidence incomplete; acceptance remains unresolved' }
+          git diff --exit-code -- source tests docs/P7_MIXED_PROFILE_DIAGNOSTIC.md .github/workflows/native-mixed-profile-diagnostic.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic source changed during collection' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mixed-profile-diagnostic-${{ matrix.arch }}
+          if-no-files-found: error
+          path: _mixed_profile
