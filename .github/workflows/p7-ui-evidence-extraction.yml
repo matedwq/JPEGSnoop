@@ -39,14 +39,16 @@ jobs:
           gh api repos/matedwq/JPEGSnoop/actions/artifacts/${{ matrix.artifact }} > _ui-inspection-cache/artifact.json
           gh api repos/matedwq/JPEGSnoop/actions/runs/49750524877 > _ui-inspection-cache/run.json
           gh api repos/matedwq/JPEGSnoop/actions/jobs/${{ matrix.job }} > _ui-inspection-cache/job.json
-          gh api repos/matedwq/JPEGSnoop/actions/jobs/${{ matrix.job }}/logs > _ui-inspection-cache/job.log
+          # Preserve ANSI bytes in the retained log file; do not print it to a terminal.
+          gh api --allow-escape-sequences repos/matedwq/JPEGSnoop/actions/jobs/${{ matrix.job }}/logs > _ui-inspection-cache/job.log
           python tests/P7UiEvidenceExtraction.py --arch ${{ matrix.arch }} --cache _ui-inspection-cache --out _ui-inspection --verify-api-only
       - name: Download bound ZIP and copy all metadata without executing artifacts
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api repos/matedwq/JPEGSnoop/actions/artifacts/${{ matrix.artifact }}/zip > _ui-inspection-cache/source.zip
+          # The response is a binary file, verified before the ZIP reader opens it.
+          gh api --allow-escape-sequences repos/matedwq/JPEGSnoop/actions/artifacts/${{ matrix.artifact }}/zip > _ui-inspection-cache/source.zip
           python tests/P7UiEvidenceExtraction.py --arch ${{ matrix.arch }} --cache _ui-inspection-cache --out _ui-inspection
       - uses: actions/upload-artifact@v4
         if: always()
