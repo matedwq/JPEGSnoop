@@ -1,0 +1,31 @@
+name: Read actual mixed PNG stored data
+on:
+  push:
+    branches: ['P7_Mixed_Stored_Data_Inspection']
+    paths:
+      - '.github/workflows/mixed-stored-data-inspection.yml'
+      - 'tests/P7MixedStoredDataInspection.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect_x64_mixed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read retained mixed fixture PNG and preserve original timing failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -B tests/P7MixedStoredDataInspection.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inspected-mixed-stored-data-x64-49866208742
+          path: _mixed_data_inspection/
+          compression-level: 0
+          if-no-files-found: error
