@@ -1,0 +1,53 @@
+name: 1.8.6.9 original/native Shell appearance order diagnostic
+on:
+  push:
+    branches: ['P4.1d_Shell_Appearance_Control']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  order_control:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            first: legacy
+          - os: windows-2025-vs2026
+            arch: x64
+            first: native
+          - os: windows-11-arm
+            arch: ARM64
+            first: legacy
+          - os: windows-11-arm
+            arch: ARM64
+            first: native
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch == 'ARM64' && 'arm64' || 'x64' }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: p41-more-dialogs-${{ matrix.arch }}
+          path: _shell_control/source
+          run-id: 49715044624
+          github-token: ${{ github.token }}
+      - name: Observe actual unchanged hosts with reversed first launch
+        run: python tests/P41ShellAppearanceControl.py --evidence _shell_control/source --out _shell_control/observation --arch ${{ matrix.arch }} --first ${{ matrix.first }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p41-shell-order-${{ matrix.arch }}-${{ matrix.first }}
+          if-no-files-found: error
+          path: _shell_control/observation
