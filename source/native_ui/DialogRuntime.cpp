@@ -40,15 +40,73 @@ void center_dialog(HWND dialog, HWND owner)
 
 } // namespace
 
+// The old application installs a per-thread dialog-centering hook. MessageBox
+// and Shell dialogs do not inherit that policy from DialogBoxParam itself.
+// Keep it explicitly scoped to its owner, with no desktop/global hook.
+SystemDialogPlacement::SystemDialogPlacement(const DialogContext& context) noexcept
+    : owner_(context.owner), previous_(current_)
+{
+    if (!context.center_system_dialogs) return;
+    hook_ = SetWindowsHookExW(WH_CBT, &procedure, nullptr, GetCurrentThreadId());
+    if (!hook_) {
+        const auto error = GetLastError();
+        error_ = error ? error : ERROR_INVALID_HOOK_HANDLE;
+        return;
+    }
+    current_ = this;
+}
+
+SystemDialogPlacement::~SystemDialogPlacement()
+{
+    if (hook_) {
+        UnhookWindowsHookEx(hook_);
+        current_ = previous_;
+    }
+}
+
+LRESULT CALLBACK SystemDialogPlacement::procedure(int code, WPARAM wparam, LPARAM lparam) noexcept
+{
+    auto* state = current_;
+    if (code >= 0 && state) {
+        const auto window = reinterpret_cast<HWND>(wparam);
+        if (code == HCBT_CREATEWND) {
+            const auto* creation = reinterpret_cast<const CBT_CREATEWNDW*>(lparam);
+            const auto name = creation->lpcs->lpszClass;
+            const bool dialog = IS_INTRESOURCE(name)
+                ? reinterpret_cast<ULONG_PTR>(name) == 32770
+                : name && std::wcscmp(name, L"#32770") == 0;
+            HWND owner = creation->lpcs->hwndParent;
+            while (owner && owner != state->owner_) owner = GetWindow(owner, GW_OWNER);
+            if (dialog && owner && !SetPropW(window, pending_property, state)) {
+                const auto error = GetLastError();
+                state->error_ = error ? error : ERROR_NOT_ENOUGH_MEMORY;
+            }
+        } else if (code == HCBT_ACTIVATE && GetPropW(window, pending_property) == state) {
+            RemovePropW(window, pending_property);
+            try { center_dialog(window, GetWindow(window, GW_OWNER)); }
+            catch (const std::system_error& error) { state->error_ = static_cast<DWORD>(error.code().value()); }
+            catch (...) { state->error_ = ERROR_UNHANDLED_EXCEPTION; }
+        } else if (code == HCBT_DESTROYWND && GetPropW(window, pending_property) == state) {
+            RemovePropW(window, pending_property);
+        }
+    }
+    return CallNextHookEx(state ? state->hook_ : nullptr, code, wparam, lparam);
+}
+
+thread_local SystemDialogPlacement* SystemDialogPlacement::current_ = nullptr;
+
 ModalResult Session::run(WORD resource_id) noexcept
 {
     if (!context_.resources || (context_.owner && !IsWindow(context_.owner)) || !context_.application_caption)
         return {-1, ERROR_INVALID_PARAMETER};
+    SystemDialogPlacement placement(context_);
+    if (placement.error()) return {-1, placement.error()};
     SetLastError(ERROR_SUCCESS);
     const auto value = DialogBoxParamW(context_.resources, MAKEINTRESOURCEW(resource_id), context_.owner,
                                       &procedure, reinterpret_cast<LPARAM>(this));
     const auto last_error = GetLastError();
     if (error_) return {-1, error_};
+    if (placement.error()) return {-1, placement.error()};
     return {value, value == -1 ? last_error : ERROR_SUCCESS};
 }
 
@@ -115,6 +173,9 @@ HWND control(HWND dialog, int id)
 
 void set_text(HWND dialog, int id, const std::wstring& value)
 {
+    // Original DDX/AfxSetWindowText leaves an unchanged edit untouched. A
+    // redundant WM_SETTEXT would reset its selection and scroll position.
+    if (get_text(dialog, id) == value) return;
     if (!SetWindowTextW(control(dialog, id), value.c_str())) fail(ERROR_INVALID_DATA);
 }
 

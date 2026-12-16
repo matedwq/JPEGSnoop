@@ -5,6 +5,25 @@
 
 namespace jpeg_ui::detail {
 
+// Explicit, current-thread placement policy for system dialogs owned by the
+// supplied window. Also used by the native frame's Find and message dialogs.
+class SystemDialogPlacement final {
+public:
+    explicit SystemDialogPlacement(const DialogContext& context) noexcept;
+    ~SystemDialogPlacement();
+    SystemDialogPlacement(const SystemDialogPlacement&) = delete;
+    SystemDialogPlacement& operator=(const SystemDialogPlacement&) = delete;
+    DWORD error() const noexcept { return error_; }
+private:
+    HWND owner_ = nullptr;
+    SystemDialogPlacement* previous_ = nullptr;
+    HHOOK hook_ = nullptr;
+    DWORD error_ = ERROR_SUCCESS;
+    static thread_local SystemDialogPlacement* current_;
+    static constexpr wchar_t pending_property[] = L"JPEGsnoop.NativeUI.PendingDialogPlacement";
+    static LRESULT CALLBACK procedure(int, WPARAM, LPARAM) noexcept;
+};
+
 class Session {
 public:
     explicit Session(const DialogContext& context) noexcept : context_(context) {}

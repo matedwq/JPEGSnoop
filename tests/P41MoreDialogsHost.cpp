@@ -267,7 +267,7 @@ int RunP41MoreDialogs(int argc, wchar_t** argv)
 #endif
         p41_probe::Resources resources(argv[3]);
         p41_probe::Owner owner(GetModuleHandleW(nullptr), std::filesystem::path(argv[4]).parent_path());
-        const jpeg_ui::DialogContext context{resources.get(), owner.get()};
+        const jpeg_ui::DialogContext context{resources.get(), owner.get(), L"JPEGsnoop", true};
         CoreObservation core;
         const auto [result, model] = show(argv[2], std::wstring_view(argv[5]) == L"seeded", context, core);
         Json output;

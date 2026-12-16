@@ -515,9 +515,35 @@ class Probe:
         g, W = self.g, self.W
         self.own(picker)
         path = Path(path)
-        payload = (str(path) + '\0').encode('utf-16le')
         assert path.is_dir() and Path(fixture_root) in path.parents
-        assert '\0' not in str(path) and 2 < len(payload) <= 520
+        assert '\0' not in str(path) and len(str(path)) < 260
+        # Resolve the exact owned fixture independently, then select its
+        # filesystem PIDL and retain it until the Shell accepts selection.
+        # This changes only the test action, never the product picker, its
+        # state, pixels or the check of its actual returned filesystem path.
+        shell = C.WinDLL('shell32', use_last_error=True)
+        ole = C.WinDLL('ole32', use_last_error=True)
+        parse = g.api(shell, 'SHParseDisplayName', C.c_long, W.LPCWSTR, C.c_void_p,
+                      C.POINTER(C.c_void_p), W.ULONG, C.POINTER(W.ULONG))
+        size = g.api(shell, 'ILGetSize', W.UINT, C.c_void_p)
+        decode = g.api(shell, 'SHGetPathFromIDListW', W.BOOL, C.c_void_p, W.LPWSTR)
+        release = g.api(ole, 'CoTaskMemFree', None, C.c_void_p)
+        initialize = g.api(ole, 'CoInitializeEx', C.c_long, C.c_void_p, W.DWORD)
+        uninitialize = g.api(ole, 'CoUninitialize', None)
+        assert initialize(None, 2) >= 0, 'fixture PIDL resolution requires an STA'
+        item, attributes = C.c_void_p(), W.ULONG()
+        try:
+            assert parse(str(path), None, C.byref(item), 0x60000000, C.byref(attributes)) >= 0 and item.value
+            assert attributes.value & 0x60000000 == 0x60000000, 'fixture must be a filesystem folder'
+            decoded = C.create_unicode_buffer(260)
+            assert decode(item, decoded) and decoded.value == str(path), 'independent full PIDL path'
+            length = size(item)
+            assert 2 <= length <= 65536
+            payload = C.string_at(item, length)
+            assert payload[-2:] == b'\0\0'
+        finally:
+            release(item)
+            uninitialize()
         kernel = C.WinDLL('kernel32', use_last_error=True)
         open_process = g.api(kernel, 'OpenProcess', W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
         process_id = g.api(kernel, 'GetProcessId', W.DWORD, W.HANDLE)
@@ -538,8 +564,12 @@ class Probe:
             assert write(handle, address, C.addressof(buffer), len(payload), C.byref(written)) and written.value == len(payload)
             result = C.c_size_t()
             in_flight = True
-            assert g.send(self.own(picker), 0x400 + 103, 1, address, 0x23, 10000, C.byref(result)), 'folder selection timed out'
+            assert g.send(self.own(picker), 0x400 + 103, 0, address, 0x23, 10000, C.byref(result)), 'folder selection timed out'
             in_flight = False
+            # Keep the complete receiving-process PIDL alive until the tree
+            # has accepted the selection, including any deferred Shell work.
+            okay = self.own(g.getdlgitem(self.own(picker), 1))
+            g.wait(lambda: g.enabled(okay), 'folder PIDL accepted', 20)
         finally:
             try:
                 if in_flight:

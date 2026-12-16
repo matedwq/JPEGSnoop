@@ -20,6 +20,9 @@ struct DialogContext {
     HINSTANCE resources = nullptr;
     HWND owner = nullptr;
     const wchar_t* application_caption = L"JPEGsnoop";
+    // The complete application centers newly created system dialogs on their
+    // owner. Standalone resource hosts may retain the OS placement policy.
+    bool center_system_dialogs = false;
 };
 
 struct ModalResult {
