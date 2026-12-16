@@ -71,7 +71,7 @@ jobs:
           $reference = (Resolve-Path _r5_reference).Path
           cmake -G Ninja -S tests/native_r5 -B _native_r5/build -DCMAKE_BUILD_TYPE=Release "-DR5_REFERENCE_ROOT=$reference" *> _native_r5/configure.log
           if ($LASTEXITCODE -ne 0) { Get-Content _native_r5/configure.log -Tail 100; throw 'Native R5 configuration failed' }
-          cmake --build _native_r5/build --parallel 3 *> _native_r5/build.log
+          cmake --build _native_r5/build --parallel 3 --verbose *> _native_r5/build.log
           if ($LASTEXITCODE -ne 0) { Get-Content _native_r5/build.log -Tail 120; throw 'Native R5 build failed' }
       - uses: actions/download-artifact@v4
         id: reference

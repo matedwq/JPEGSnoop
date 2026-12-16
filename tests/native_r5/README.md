@@ -31,6 +31,33 @@ its SHA-256 must match. Missing reference evidence blocks qualification. The
 Linux table result is expressly limited to exact wire and missing-key behavior;
 it makes no Windows timing claim.
 
+### First final-candidate table result and scoped build correction
+
+Run [49750524877](https://github.com/matedwq/JPEGSnoop/actions/runs/49750524877),
+commit `00829f544efcfe0f548caa05d953dc423b5b84b8`, retained an ARM64 DICOM timing
+`REVIEW`: reference median `0.01233215` seconds, candidate `0.01361820` seconds,
+ratio `1.1042843299830118`. All 3730 tags, 38 UID rows, exact wire bytes and
+bounded missing-key checks passed. Signature timing passed at ratio
+`0.7709986419329341`; runtime modules, independent codecs and bounds passed.
+The combined ARM64 result remains `BLOCKED`, and cross-architecture replay
+remains `FAIL`. The original samples and verdict are not replaced by a retry.
+
+The actual compiler commands showed that the frozen reference entry and decoder
+were built with `/GL`, and linked with `/LTCG`, using the same MSVC 14.52.37025.
+The native forensic archive also used `/GL`, but the new timed adapter caller
+did not. Automatic LTCG on a `/GL` archive does not make a non-`/GL` caller
+eligible for cross-module optimization. The test-only `NativeR5TablesCli`
+Release target now enables IPO, matching the actual product entry and retained
+reference. No production source, lookup algorithm, timing oracle, iteration
+count, sample selection or 1.05 threshold changes. The effect on timings must
+be established by the next predefined qualification; the flags alone are not
+a performance pass.
+
+Windows table qualification retains and checks the actual verbose compiler
+commands for the caller, DICOM decoder and signature database, plus the explicit
+LTCG linker command, and binds them to the exact measured EXE. Cross-architecture
+replay rechecks those commands and hashes from the retained artifact.
+
 ## Bounds scope
 
 Sixteen independent positive seeds cover BMP, PNG/APNG, GIF, baseline and

@@ -27,6 +27,12 @@ endfunction()
 add_executable(NativeR5TablesCli "${R5_ROOT}/tests/NativeR5TablesCli.cpp")
 r5_options(NativeR5TablesCli)
 target_link_libraries(NativeR5TablesCli PRIVATE JpegsnoopNativeForensic)
+if(MSVC)
+  # The timed caller needs the same Release /GL eligibility as the actual
+  # product entry and frozen reference. /GL on the linked archive alone does
+  # not permit cross-module optimization into this caller translation unit.
+  set_property(TARGET NativeR5TablesCli PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+endif()
 add_executable(NativeR5CodecBounds "${R5_ROOT}/tests/NativeR5CodecBounds.cpp")
 r5_options(NativeR5CodecBounds)
 target_link_libraries(NativeR5CodecBounds PRIVATE JpegsnoopNativeTiffPages JpegsnoopNativePsd)
