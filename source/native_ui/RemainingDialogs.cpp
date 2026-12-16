@@ -180,7 +180,7 @@ private:
             for (int bit = 7; bit >= 0; --bit) current_binary_ += (bytes[i] & (1U << bit)) ? L'1' : L'0';
             current_binary_ += L' ';
         }
-        current_binary_ += L" ...";
+        current_binary_ += L"...";
         display();
     }
     bool initialize() override {
@@ -288,7 +288,7 @@ private:
         model_.formats = get_text(window_, IDC_EDIT_FORMATS);
         if (!get_unsigned(window_, IDC_EDIT_WORKERS, model_.workers, context_.application_caption)) return false;
         if (model_.workers < 1 || model_.workers > 128) {
-            message(L"Please enter an integer between 1 and 128.");
+            message(L"Enter an integer between 1 and 128.");
             const auto edit = control(window_, IDC_EDIT_WORKERS);
             SetFocus(edit); SendMessageW(edit, EM_SETSEL, 0, -1);
             return false;

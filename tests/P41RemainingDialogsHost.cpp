@@ -19,6 +19,7 @@
 #include "native_ui/FormatSelectDialog.h"
 #include "P41DialogProbeSupport.h"
 #include "resource.h"
+#include <oleacc.h>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -27,16 +28,129 @@ namespace {
 using p41_probe::Json;
 using p41_probe::require;
 constexpr UINT checklist_query = WM_APP + 0x55a;
+constexpr UINT checklist_accessibility_query = WM_APP + 0x55b;
+constexpr UINT checklist_accessibility_action = WM_APP + 0x55c;
+
+struct ChecklistObserver {
+    std::filesystem::path directory;
+};
+
+struct AccessibleRelease {
+    void operator()(IAccessible* value) const noexcept { if (value) value->Release(); }
+};
+struct AccessibleVariant {
+    VARIANT value{};
+    ~AccessibleVariant() { VariantClear(&value); }
+};
+struct AccessibleString {
+    BSTR value = nullptr;
+    ~AccessibleString() { SysFreeString(value); }
+};
+
+Json accessible_string(HRESULT result, BSTR value)
+{
+    Json out;
+    out.integer("hresult", result);
+    out.boolean("is_null", value == nullptr);
+    out.string("value", value ? std::wstring_view(value, SysStringLen(value)) : std::wstring_view());
+    return out;
+}
+
+Json accessible_variant(HRESULT result, const VARIANT& value)
+{
+    Json out;
+    out.integer("hresult", result);
+    out.integer("vartype", value.vt);
+    // Roles and state flags are scalar values. An unexpected representation is
+    // an observer error, never silently omitted or reduced to a pointer value.
+    if (value.vt == VT_I4) out.integer("value", value.lVal);
+    else if (value.vt == VT_BSTR) {
+        out.boolean("is_null", value.bstrVal == nullptr);
+        out.string("value", value.bstrVal ? std::wstring_view(value.bstrVal, SysStringLen(value.bstrVal)) : std::wstring_view());
+    } else require(value.vt == VT_EMPTY, "scalar accessibility property");
+    return out;
+}
+
+Json accessible_child(IAccessible& accessible, LONG id)
+{
+    VARIANT child{};
+    child.vt = VT_I4;
+    child.lVal = id;
+    Json out;
+    out.integer("child", id);
+    AccessibleString name, action;
+    AccessibleVariant role, state;
+    const auto name_result = accessible.get_accName(child, &name.value);
+    const auto role_result = accessible.get_accRole(child, &role.value);
+    const auto state_result = accessible.get_accState(child, &state.value);
+    const auto action_result = accessible.get_accDefaultAction(child, &action.value);
+    out.object("name", accessible_string(name_result, name.value));
+    out.object("role", accessible_variant(role_result, role.value));
+    out.object("state", accessible_variant(state_result, state.value));
+    out.object("default_action", accessible_string(action_result, action.value));
+    return out;
+}
+
+void capture_accessibility(HWND list, LPARAM sequence, const ChecklistObserver& observer)
+{
+    require(sequence > 0 && sequence <= 1000000, "positive accessibility capture sequence");
+    IAccessible* raw = nullptr;
+    const auto result = AccessibleObjectFromWindow(list, OBJID_CLIENT, __uuidof(IAccessible), reinterpret_cast<void**>(&raw));
+    std::unique_ptr<IAccessible, AccessibleRelease> accessible(raw);
+    require(SUCCEEDED(result) && accessible != nullptr, "actual checklist accessibility object");
+    LONG count = -1;
+    const auto count_result = accessible->get_accChildCount(&count);
+    require(SUCCEEDED(count_result) && count >= 0 && count <= 1024, "checklist accessibility child count");
+    Json out;
+    out.string("schema", L"jpeg-snoop-p41-checklist-accessibility-v1");
+    out.integer("control_id", GetDlgCtrlID(list));
+    out.integer("object_hresult", result);
+    out.integer("count_hresult", count_result);
+    out.integer("child_count", count);
+    out.object("self", accessible_child(*accessible, CHILDID_SELF));
+    out.key("rows");
+    out.data += '[';
+    for (LONG child = 1; child <= count; ++child) {
+        if (child != 1) out.data += ',';
+        out.data += accessible_child(*accessible, child).data + '}';
+    }
+    out.data += ']';
+    const auto filename = observer.directory / (L"checklist-accessibility-" + std::to_wstring(sequence) + L".json");
+    p41_probe::write_result(filename.c_str(), out);
+}
 
 LRESULT CALLBACK read_checklist(HWND owner, UINT message, WPARAM wparam, LPARAM lparam,
-                                 UINT_PTR, DWORD_PTR)
+                                 UINT_PTR, DWORD_PTR reference)
 {
-    if (message == checklist_query) {
+    if (message == checklist_query || message == checklist_accessibility_query || message == checklist_accessibility_action) {
         const auto list = reinterpret_cast<HWND>(wparam);
         DWORD pid = 0;
         require(GetWindowThreadProcessId(list, &pid) == GetCurrentThreadId() && pid == GetCurrentProcessId(), "owned checklist query");
         const int id = GetDlgCtrlID(list);
         require(id == IDC_LIST_FORMATS || id == IDC_LIST_RAW_FORMATS || id == IDC_LIST_VIDEO_FORMATS, "checklist resource ID");
+        if (message == checklist_accessibility_action) {
+            // Explicit input action, separate from the read-only observer.
+            IAccessible* raw = nullptr;
+            const auto status = AccessibleObjectFromWindow(list, OBJID_CLIENT, __uuidof(IAccessible), reinterpret_cast<void**>(&raw));
+            std::unique_ptr<IAccessible, AccessibleRelease> accessible(raw);
+            if (FAILED(status) || !accessible) return status;
+            LONG count = 0;
+            if (FAILED(accessible->get_accChildCount(&count)) || lparam < 1 || lparam > count) return E_INVALIDARG;
+            VARIANT child{};
+            child.vt = VT_I4;
+            child.lVal = static_cast<LONG>(lparam);
+            return accessible->accDoDefaultAction(child);
+        }
+        if (message == checklist_accessibility_query) {
+            try {
+                require(reference != 0, "accessibility observer output directory");
+                capture_accessibility(list, lparam, *reinterpret_cast<const ChecklistObserver*>(reference));
+                return 1;
+            } catch (const std::exception& error) {
+                std::fprintf(stderr, "P41 checklist accessibility observer failure: %s\n", error.what());
+                return 0;
+            }
+        }
         const int row = static_cast<int>(lparam >> 2);
         const int field = static_cast<int>(lparam & 3);
 #ifdef P41_REMAINING_LEGACY
@@ -230,8 +344,9 @@ int RunP41RemainingDialogs(int argc, wchar_t** argv)
         p41_probe::Apartment apartment;
 #endif
         p41_probe::Resources resources(argv[3]);
+        const ChecklistObserver observer{std::filesystem::path(argv[4]).parent_path()};
         p41_probe::Owner owner(GetModuleHandleW(nullptr),std::filesystem::path(argv[4]).parent_path());
-        require(SetWindowSubclass(owner.get(),read_checklist,0x41c,0)!=FALSE,"read-only checklist observer");
+        require(SetWindowSubclass(owner.get(),read_checklist,0x41c,reinterpret_cast<DWORD_PTR>(&observer))!=FALSE,"read-only checklist observer");
         const jpeg_ui::DialogContext context{resources.get(),owner.get(),L"JPEGsnoop",true};
         Effects effects;
         const auto [result,model]=show(argv[2],std::wstring_view(argv[5])==L"seeded",context,effects,argv[6]);

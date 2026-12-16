@@ -1,6 +1,6 @@
 """Independent actions and semantic checks for the remaining resource dialogs."""
 POSITIVE = 'Enter a positive integer.'
-WORKER_RANGE = 'Please enter an integer between 1 and 128.'
+WORKER_RANGE = 'Enter an integer between 1 and 128.'
 INPUT, LOGS, OUTPUT = '<input-directory>', '<log-directory>', '<extraction-directory>'
 CHILD, ALIAS = '<input-child>', '<input-alias>'
 FORMATS_ALL = 'JPG,PNG,APNG,BMP,HEIC,HEIF,AVIF,WEBP,TIFF,GIF,JP2,J2K,JXL,PSD,PSB,NEF,DNG,CR2,CR3,ARW,RAF,ORF,RW2,PEF,SRW,H264,H265,AV1,VP9,VP8,MPEG2,MPEG4,VC1,MJPEG,OTHER_VIDEO'
@@ -105,6 +105,10 @@ def cases():
     add('formats-text-click', 'formats', [{'kind': 'list-mouse', 'id': 1135, 'row': 1, 'checkbox': False}],
         seeded=True, model={'selection': CANONICAL_ALIASES})
     add('formats-space', 'formats', [{'kind': 'list-key', 'id': 1135, 'row': 1, 'key': 32}], seeded=True)
+    add('formats-accessible-action', 'formats', [{'kind': 'accessible-action', 'id': 1135, 'row': 1}], seeded=True,
+        model={'selection': 'JPG,PNG,TIFF,PSD,NEF,H264,H265,AV1,VP9'})
+    add('formats-accessible-action-twice', 'formats', [{'kind': 'accessible-action', 'id': 1135, 'row': 1}]*2,
+        seeded=True, model={'selection': CANONICAL_ALIASES})
     return rows
 
 

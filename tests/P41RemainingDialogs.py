@@ -4,7 +4,7 @@ DbSubmit, Terms, Note, Overlay, Batch and FormatSelect are exercised through rea
 owned controls. The reference retains actual dialog and CSnoopConfig bodies;
 only generated startup and a test observer change. Complete same-host dialog
 RGB, resource bytes, focus, selections, tab order, models and callback effects
-must match exactly. Persistence, the remaining dialogs and main frame are
+must match exactly. Persistence and the main frame are
 outside this cohort. No image masks, tolerance or global input are used.
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ COHORT = {'database-submit': (130, 'Submit Compression Signature to Database'),
           'overlay': (131, 'File Overlay Test'), 'batch': (117, 'Batch Processing'),
           'formats': (146, 'Recovery Formats')}
 POSITIVE = 'Enter a positive integer.'
-WORKER_RANGE = 'Please enter an integer between 1 and 128.'
+WORKER_RANGE = 'Enter an integer between 1 and 128.'
 INPUT, LOGS, OUTPUT = '<input-directory>', '<log-directory>', '<extraction-directory>'
 CHILD, ALIAS = '<input-child>', '<input-alias>'
 FORMATS_ALL = 'JPG,PNG,APNG,BMP,HEIC,HEIF,AVIF,WEBP,TIFF,GIF,JP2,J2K,JXL,PSD,PSB,NEF,DNG,CR2,CR3,ARW,RAF,ORF,RW2,PEF,SRW,H264,H265,AV1,VP9,VP8,MPEG2,MPEG4,VC1,MJPEG,OTHER_VIDEO'
@@ -170,7 +170,7 @@ def pe_imports(path, arch):
         names.append(raw[name_at:end].decode('ascii').lower())
     assert terminated and names and len(names) == len(set(names))
     allowed = {'kernel32.dll', 'user32.dll', 'shell32.dll', 'ole32.dll', 'advapi32.dll',
-               'gdi32.dll', 'comdlg32.dll', 'comctl32.dll', 'uxtheme.dll', 'shlwapi.dll', 'oleaut32.dll'}
+               'gdi32.dll', 'comdlg32.dll', 'comctl32.dll', 'uxtheme.dll', 'shlwapi.dll', 'oleaut32.dll', 'oleacc.dll'}
     assert set(names) <= allowed, ('unexpected runtime dependency', names)
     return sorted(names)
 
@@ -195,7 +195,7 @@ def build_native(out, arch, snapshot):
 <PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><PlatformToolset>v145</PlatformToolset><UseOfMfc>false</UseOfMfc><CharacterSet>Unicode</CharacterSet><UseDebugLibraries>false</UseDebugLibraries></PropertyGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props"/>
 <PropertyGroup><OutDir>$(ProjectDir)</OutDir><IntDir>$(ProjectDir)obj\host\</IntDir><TargetName>P41RemainingDialogs</TargetName></PropertyGroup>
-<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;_CONSOLE;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>{escape(str(ROOT / 'source'))};{escape(str(ROOT / 'tests'))};%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus /showIncludes %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{dependencies};UxTheme.lib;Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Ole32.lib;Shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies><GenerateDebugInformation>false</GenerateDebugInformation></Link><Manifest><EnableDpiAwareness>true</EnableDpiAwareness><AdditionalManifestFiles>{escape(str(snapshot / 'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
+<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;_CONSOLE;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>{escape(str(ROOT / 'source'))};{escape(str(ROOT / 'tests'))};%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus /showIncludes %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{dependencies};UxTheme.lib;Oleacc.lib;OleAut32.lib;Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Ole32.lib;Shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies><GenerateDebugInformation>false</GenerateDebugInformation></Link><Manifest><EnableDpiAwareness>true</EnableDpiAwareness><AdditionalManifestFiles>{escape(str(snapshot / 'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
 <ItemGroup><ClCompile Include="{escape(str(ROOT / 'tests/P41RemainingDialogsHost.cpp'))}"/></ItemGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets"/></Project>'''
     project_path = out / 'host.vcxproj'
@@ -255,6 +255,9 @@ def prepare_legacy_project(work, arch, snapshot):
         ('WarningLevel', 'Level4'), ('TreatWarningAsError', 'true'),
         ('AdditionalOptions', '/utf-8 /permissive- /Zc:__cplusplus %(AdditionalOptions)')):
         ET.SubElement(observer, f'{{{NS}}}{key}').text = value
+    definitions = ET.SubElement(tree.getroot(), f'{{{NS}}}ItemDefinitionGroup')
+    link = ET.SubElement(definitions, f'{{{NS}}}Link')
+    ET.SubElement(link, f'{{{NS}}}AdditionalDependencies').text = 'Oleacc.lib;OleAut32.lib;%(AdditionalDependencies)'
     tree.write(project, encoding='utf-8', xml_declaration=True)
     app = work / 'NativeBatchApp.cpp'
     text = app.read_text(encoding='utf-8-sig')
@@ -284,6 +287,7 @@ class Probe:
         self.process, self.folder, self.observation = process, folder, observation
         self.owner = None
         self.capture_sequence = 0
+        self.accessibility_sequence = 0
         self.get_next = g.api(g.U, 'GetNextDlgTabItem', W.HWND, W.HWND, W.HWND, W.BOOL)
         self.get_long = g.api(g.U, 'GetWindowLongPtrW', C.c_ssize_t, W.HWND, C.c_int)
         self.get_window = g.api(g.U, 'GetWindow', W.HWND, W.HWND, W.UINT)
@@ -367,9 +371,21 @@ class Probe:
                         assert 0 <= length < 4096
                         buffer = C.create_unicode_buffer(length + 2)
                         assert g.message(child, 0x189, index, C.addressof(buffer)) == length
+                        rectangle = self.W.RECT()
+                        rect_result = C.c_ssize_t(g.message(child, 0x198, index, C.addressof(rectangle))).value
+                        assert rect_result != -1 and rectangle.right > rectangle.left and rectangle.bottom > rectangle.top
                         row['items'].append({'text': buffer.value, 'data': g.message(self.owner, 0x8000 + 0x55a, child, (index << 2) | 1),
                                              'check': g.message(self.owner, 0x8000 + 0x55a, child, index << 2),
-                                             'check_style': g.message(self.owner, 0x8000 + 0x55a, child, (index << 2) | 2)})
+                                             'check_style': g.message(self.owner, 0x8000 + 0x55a, child, (index << 2) | 2),
+                                             'rect_result': rect_result,
+                                             'rect': [rectangle.left, rectangle.top, rectangle.right, rectangle.bottom]})
+                    self.accessibility_sequence += 1
+                    assert g.message(self.owner, 0x8000 + 0x55b, child, self.accessibility_sequence) == 1
+                    accessible_file = self.folder / f'checklist-accessibility-{self.accessibility_sequence}.json'
+                    row['accessibility'] = json.loads(accessible_file.read_text(encoding='utf-8'))
+                    assert row['accessibility']['schema'] == 'jpeg-snoop-p41-checklist-accessibility-v1'
+                    assert row['accessibility']['control_id'] == row['id']
+                    assert row['accessibility']['child_count'] == count
                 if kind == 'combobox':
                     row['selection'] = C.c_ssize_t(g.message(child,0x147)).value
                     count = C.c_ssize_t(g.message(child,0x146)).value
@@ -572,7 +588,8 @@ def perform(p, window, actions, environment, prefix='action'):
         elif kind in ('list-mouse','list-key'):
             assert g.txt(g.klass,item).lower()=='listbox'
             rectangle=p.W.RECT()
-            assert C.c_ssize_t(g.message(item,0x198,action['row'],C.addressof(rectangle))).value==0
+            assert C.c_ssize_t(g.message(item,0x198,action['row'],C.addressof(rectangle))).value!=-1
+            assert rectangle.right>rectangle.left and rectangle.bottom>rectangle.top
             if kind=='list-mouse':
                 x=rectangle.left+(3 if action['checkbox'] else 35); y=(rectangle.top+rectangle.bottom)//2
                 g.message(item,0x201,1,(y<<16)|(x&0xffff)); g.message(item,0x202,0,(y<<16)|(x&0xffff))
@@ -580,6 +597,11 @@ def perform(p, window, actions, environment, prefix='action'):
                 assert C.c_ssize_t(g.message(item,0x186,action['row'])).value==action['row']
                 g.message(window,0x28,item,1)
                 g.message(item,0x100,action['key'],1); g.message(item,0x101,action['key'],0xc0000001)
+        elif kind=='accessible-action':
+            assert g.txt(g.klass,item).lower()=='listbox'
+            result=C.c_int32(g.message(p.owner,0x8000+0x55c,item,action['row']+1)).value
+            assert result>=0, ('accessible default action failed',result)
+            p.observation.setdefault('accessible_actions',[]).append({'name':name,'id':cid,'row':action['row'],'hresult':result})
         elif kind=='browse': p.browse(window,action,environment,name)
         elif kind=='nested':
             p.press(window,cid)
@@ -617,7 +639,12 @@ def run_case(exe,product,folder,case,environment):
         perform(p,window,case['actions'],environment)
         observed['actions']=case['actions']
         p.snapshot(window,'edited')
-        p.press(window,1029 if case['close']=='apply' else 1 if case['close']=='ok' else 2)
+        if case['dialog']=='note' and case['close']=='cancel':
+            # This original resource has no Cancel button. Close the actual
+            # caption route, which the original modal loop maps to IDCANCEL.
+            assert g.post(window,0x10,0,0)
+        else:
+            p.press(window,1029 if case['close']=='apply' else 1 if case['close']=='ok' else 2)
         stdout,stderr=process.communicate(timeout=20)
         (folder/'host.stdout').write_bytes(stdout);(folder/'host.stderr').write_bytes(stderr)
         assert process.returncode==0 and not stdout and not stderr,(case['name'],process.returncode,stdout,stderr)
@@ -833,6 +860,7 @@ def verify(out):
             assert not (folder / 'host.stdout').read_bytes() and not (folder / 'host.stderr').read_bytes()
             assert observed['result'] == json.loads((folder / 'host-result.json').read_text(encoding='utf-8'))
             capture_sequence = 0
+            accessibility_sequence = 0
             for name, metadata in observed['snapshots'].items():
                 left, top, right, bottom = metadata['rect']
                 width, height = right - left, bottom - top
@@ -844,6 +872,14 @@ def verify(out):
                 assert trace['idle_seconds'] == first.CAPTURE_IDLE_SECONDS and trace['interval_seconds'] == first.CAPTURE_INTERVAL_SECONDS
                 state = {key: value for key, value in metadata.items() if key not in ('raw', 'stable_samples')}
                 assert trace['metadata_before_idle'] == state and len(trace['samples']) == first.CAPTURE_SAMPLES
+                states = [trace['metadata_before_idle']] + [s[key] for s in trace['samples'] for key in ('metadata_before','metadata_after')]
+                for current in states:
+                    for child in current['children']:
+                        if child['class'].lower() != 'listbox': continue
+                        accessibility_sequence += 1
+                        item_file = folder / f'checklist-accessibility-{accessibility_sequence}.json'
+                        assert json.loads(item_file.read_text(encoding='utf-8')) == child['accessibility']
+                        assert child['accessibility']['child_count'] == len(child['items'])
                 for index, extension in enumerate(('.sample-0.rgb', '.repeat.rgb', '.rgb')):
                     sample = trace['samples'][index]
                     assert sample['index'] == index and sample['file'] == name + extension
@@ -858,6 +894,8 @@ def verify(out):
                     assert image.mode == 'RGB' and image.size == (width, height) and image.tobytes() == raw
                 captures += 1
             assert {p.name for p in folder.glob('p41-ui-*.bin')} == {f'p41-ui-{i:06d}.bin' for i in range(capture_sequence)}
+            assert {p.name for p in folder.glob('checklist-accessibility-*.json')} == {
+                f'checklist-accessibility-{i}.json' for i in range(1,accessibility_sequence+1)}
             pair.append(observed)
         assert pair[0] == pair[1], ('exact legacy/native state differs', case['name'])
         for name in snapshot_names(case):
