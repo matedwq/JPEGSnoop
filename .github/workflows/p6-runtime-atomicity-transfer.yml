@@ -1,0 +1,78 @@
+name: Transfer fixed retained runtime diagnostic bytes
+on:
+  push:
+    branches: [P6_Runtime_Atomicity_Evidence_Transfer]
+    paths:
+      - tests/P6RuntimeAtomicityTransfer.py
+      - .github/workflows/p6-runtime-atomicity-transfer.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transfer_only:
+    if: github.ref == 'refs/heads/P6_Runtime_Atomicity_Evidence_Transfer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Retrieve and verify fixed failed source identities
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir _runtime-transfer-cache _runtime-transfer
+          gh api repos/matedwq/JPEGSnoop/actions/artifacts/17026669404 > _runtime-transfer-cache/artifact.json
+          gh api repos/matedwq/JPEGSnoop/actions/runs/49856046416 > _runtime-transfer-cache/run.json
+          gh api repos/matedwq/JPEGSnoop/actions/jobs/153627919882 > _runtime-transfer-cache/job.json
+          gh api --allow-escape-sequences repos/matedwq/JPEGSnoop/actions/jobs/153627919882/logs > _runtime-transfer-cache/job.log
+          env -u GH_TOKEN python -B tests/P6RuntimeAtomicityTransfer.py --cache _runtime-transfer-cache --out _runtime-transfer --verify-api-only
+      - name: Verify all source bytes and CRC; split without executing artifacts
+        id: transfer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --allow-escape-sequences repos/matedwq/JPEGSnoop/actions/artifacts/17026669404/zip > _runtime-transfer-cache/source.zip
+          env -u GH_TOKEN python -B tests/P6RuntimeAtomicityTransfer.py --cache _runtime-transfer-cache --out _runtime-transfer
+      - name: Retain identities, source errors and complete selected metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p6-runtime-atomicity-transfer-metadata
+          path: _runtime-transfer/meta
+          if-no-files-found: error
+          include-hidden-files: true
+      - name: Retain source ZIP part zero
+        if: always() && steps.transfer.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: p6-runtime-atomicity-transfer-part-0
+          path: _runtime-transfer/parts/part-000/source.part-000
+          compression-level: 0
+          if-no-files-found: error
+      - name: Retain source ZIP part one
+        if: always() && steps.transfer.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: p6-runtime-atomicity-transfer-part-1
+          path: _runtime-transfer/parts/part-001/source.part-001
+          compression-level: 0
+          if-no-files-found: error
+      - name: Retain source ZIP part two
+        if: always() && steps.transfer.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: p6-runtime-atomicity-transfer-part-2
+          path: _runtime-transfer/parts/part-002/source.part-002
+          compression-level: 0
+          if-no-files-found: error
