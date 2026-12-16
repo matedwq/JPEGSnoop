@@ -4,6 +4,7 @@
 #include "../source/resource.h"
 #include "P43FrameObserver.h"
 #include <cstdio>
+#include <ole2.h>
 #include <vector>
 
 namespace {
@@ -17,8 +18,9 @@ LRESULT CALLBACK EmptyPreview(HWND window, UINT message, WPARAM first, LPARAM se
 int wmain(int argc, wchar_t** argv)
 {
     if (argc != 2) return 2;
+    if (FAILED(OleInitialize(nullptr))) return 5;
     const HMODULE resources = LoadLibraryExW(argv[1], nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
-    if (!resources) return 3;
+    if (!resources) { OleUninitialize(); return 3; }
     int result = 0;
     {
         jpegsnoop::ui::MainFrame frame;
@@ -85,5 +87,6 @@ int wmain(int argc, wchar_t** argv)
         }
     }
     FreeLibrary(resources);
+    OleUninitialize();
     return result;
 }

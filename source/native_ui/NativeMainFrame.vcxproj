@@ -15,6 +15,6 @@
     <Optimization>MaxSpeed</Optimization><FunctionLevelLinking>true</FunctionLevelLinking><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError>
     <AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus /showIncludes %(AdditionalOptions)</AdditionalOptions>
   </ClCompile></ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="MainFrame.cpp" /><ClInclude Include="MainFrame.h" /></ItemGroup>
+  <ItemGroup><ClCompile Include="MainFrame.cpp" /><ClCompile Include="DialogRuntime.cpp" /><ClInclude Include="MainFrame.h" /></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

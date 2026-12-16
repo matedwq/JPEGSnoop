@@ -30,6 +30,7 @@ RESOURCE_PRODUCTS = {
     'ARM64': (5159424, 'ec338fe3eb4b6df133cb4fec18ae211daf63abaddc155861049d2bbc6bc0a44c'),
 }
 SOURCES = ('source/native_ui/MainFrame.h', 'source/native_ui/MainFrame.cpp',
+           'source/native_ui/Dialogs.h', 'source/native_ui/DialogRuntime.h', 'source/native_ui/DialogRuntime.cpp',
            'source/native_ui/NativeMainFrame.vcxproj', 'tests/P43FrameObserver.h',
            'tests/P43NativeMainFrameHost.cpp', 'tests/P43NativeMainFrame.py',
            'tests/P41UiCapture.h', 'tests/NativeUiDesktopRunner.cpp', '.github/workflows/native-main-frame.yml')
@@ -79,14 +80,15 @@ def build_legacy(folder, arch):
     run(['pwsh', '-NoProfile', '-File', snapshot/'Restore_WebP.ps1', '-Platform', arch], folder/'restore-webp.log', 900)
     framework = Path(os.environ['VCToolsInstallDir'])/'atlmfc/src/mfc'
     references = {}
-    for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp', 'winfrm.cpp'):
+    for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp', 'winfrm.cpp', 'viewrich.cpp'):
         path = framework/name
         if not path.is_file(): continue
         lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
         matches = [i for i, line in enumerate(lines) if any(word in line for word in
                    ('clrBtnDkShadow', 'clrWindowFrame', 'COLOR_3DDKSHADOW', 'TBSTYLE_TRANSPARENT',
                     'hIconSm', 'SM_CXSMICON', 'DrawGripper', 'DrawNCGripper',
-                    'DrawNonThemedGripper', 'DrawThemedGripper', 'm_cyTopBorder', 'RP_GRIPPER', 'OnDrawSplitter'))]
+                    'DrawNonThemedGripper', 'DrawThemedGripper', 'm_cyTopBorder', 'RP_GRIPPER', 'OnDrawSplitter',
+                    'OnEditFindReplace', 'OnFindNext', 'FindText(', 'OnEditRepeat', 'OnEditReplace', 'AdjustDialogPosition'))]
         selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+35))})
         references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
     save(folder/'framework-behavior.json', references)
@@ -122,7 +124,7 @@ def build_native(folder, arch):
 <PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><PlatformToolset>v145</PlatformToolset><UseOfMfc>false</UseOfMfc><UseOfAtl>false</UseOfAtl><UseDebugLibraries>false</UseDebugLibraries><CharacterSet>Unicode</CharacterSet></PropertyGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
 <PropertyGroup><OutDir>$(ProjectDir)</OutDir><IntDir>$(ProjectDir)host-objects\</IntDir><TargetName>P43NativeFrame</TargetName></PropertyGroup>
-<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{escape(str(library))};Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Comdlg32.lib;Uxtheme.lib;%(AdditionalDependencies)</AdditionalDependencies></Link><Manifest><EnableDpiAwareness>true</EnableDpiAwareness><AdditionalManifestFiles>{escape(str(ROOT/'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
+<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{escape(str(library))};Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Comdlg32.lib;Uxtheme.lib;Ole32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link><Manifest><EnableDpiAwareness>true</EnableDpiAwareness><AdditionalManifestFiles>{escape(str(ROOT/'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
 <ItemGroup><ClCompile Include="{escape(str(ROOT/'tests/P43NativeMainFrameHost.cpp'))}" /></ItemGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>''', encoding='utf-8')
@@ -141,9 +143,9 @@ def owned_observe(original, native, resources, folder, arch):
                '/Fo'+str(folder/'desktop.obj'), '/Fe'+str(executable), '/link', '/SUBSYSTEM:CONSOLE']
     run(command, folder/'desktop-build.log', 180)
     evidence = folder/'desktop.jsonl'
-    run([executable, evidence, '180', '--', sys.executable, Path(__file__).resolve(),
+    run([executable, evidence, '240', '--', sys.executable, Path(__file__).resolve(),
          '--observe-pair', original, native, '--resources', resources, '--arch', arch, '--out', folder],
-        folder/'desktop-observe.log', 210)
+        folder/'desktop-observe.log', 270)
     fields = {}
     for line in evidence.read_text(encoding='utf-8').splitlines(): fields.update(json.loads(line))
     assert fields['station'] == 'WinSta0' and int(fields['session']) != 0
@@ -182,6 +184,12 @@ def observe(exe, arguments, folder, arch):
     origin = g.api(g.U, 'ClientToScreen', W.BOOL, W.HWND, C.POINTER(W.POINT))
     get_blink = g.api(g.U, 'GetCaretBlinkTime', W.UINT)
     set_blink = g.api(g.U, 'SetCaretBlinkTime', W.BOOL, W.UINT)
+    open_clipboard = g.api(g.U, 'OpenClipboard', W.BOOL, W.HWND)
+    close_clipboard = g.api(g.U, 'CloseClipboard', W.BOOL)
+    get_clipboard = g.api(g.U, 'GetClipboardData', W.HANDLE, W.UINT)
+    global_lock = g.api(kernel, 'GlobalLock', C.c_void_p, W.HGLOBAL)
+    global_unlock = g.api(kernel, 'GlobalUnlock', W.BOOL, W.HGLOBAL)
+    global_size = g.api(kernel, 'GlobalSize', C.c_size_t, W.HGLOBAL)
     old_blink = get_blink()
     old_cursor = W.POINT(); assert g.getcursor(C.byref(old_cursor))
     report = {'status': 'FAIL', 'arch': arch, 'states': {}, 'exe': info(exe),
@@ -212,6 +220,12 @@ def observe(exe, arguments, folder, arch):
             font_bytes = C.create_string_buffer(92)
             assert get_object(font, 92, font_bytes) == 92
             row['font_hex'] = font_bytes.raw.hex()
+        if row['class'] == 'Button': row['check'] = g.message(window, 0xf0)
+        if row['class'] == 'Edit':
+            row['text'] = g.child_text(window)
+            selection = g.message(window, 0xb0)
+            row['edit_selection'] = [selection & 0xffff, (selection >> 16) & 0xffff]
+            row['edit_limit'] = g.message(window, 0xd5)
         if row['class'] == 'ToolbarWindow32':
             buttons = []
             for index in range(g.message(window, 0x418)):
@@ -259,8 +273,40 @@ def observe(exe, arguments, folder, arch):
             result[name] = unique(lambda window: g.controlid(window) == identifier)
         return result
 
-    def snapshot(frame, name, capture=True):
+    def capture_window(frame, window, name):
         nonlocal sequence
+        rectangle = g.coords(g.rect, window)
+        width, height = rectangle[2]-rectangle[0], rectangle[3]-rectangle[1]
+        record = {'samples': []}
+        for index in range(3):
+            assert g.message(frame, 0x8542, window, sequence) == 1
+            path = records/f'p41-ui-{sequence:06d}.bin'
+            raw = path.read_bytes()
+            assert raw[:8] == b'P41RGB01' and struct.unpack_from('<III', raw, 8) == (width, height, 7)
+            assert len(raw) == 20+width*height*3
+            pixels = raw[20:]
+            record['samples'].append({'record': path.relative_to(folder).as_posix(), 'fingerprint': info(path),
+                'rgb_sha256': hashlib.sha256(pixels).hexdigest(), 'dimensions': [width, height]})
+            if index == 0: Image.frombytes('RGB', (width, height), pixels).save(folder/(name+'.png'))
+            sequence += 1; time.sleep(.15)
+        record['repeatable'] = len({sample['rgb_sha256'] for sample in record['samples']}) == 1
+        return record
+
+    def dialogs():
+        return [window for window in g.owned(process.pid) if g.visible(window) and g.txt(g.klass, window) == '#32770']
+
+    def clipboard_text():
+        g.wait(lambda: open_clipboard(None), 'owned fixture clipboard open', 5)
+        try:
+            memory = get_clipboard(13); assert memory
+            size = global_size(memory); assert 0 < size <= 65536 and size % 2 == 0
+            pointer = global_lock(memory); assert pointer
+            try: raw = C.string_at(pointer, size)
+            finally: global_unlock(memory)
+            return raw.decode('utf-16-le').split('\0', 1)[0]
+        finally: assert close_clipboard()
+
+    def snapshot(frame, name, capture=True, clipboard=False):
         # SendMessage bypasses the application's message queue. Queue the same
         # harmless input barrier to both owners so their normal idle command
         # updates finish before collecting toolbar state or pixels.
@@ -270,22 +316,16 @@ def observe(exe, arguments, folder, arch):
         focused = g.message(frame, 0x8544)
         record = {'windows': {label: facts(window) for label, window in items.items()},
                   'menu': g.menurows(g.menu(frame)), 'focus': next((label for label, window in items.items() if window == focused), None),
-                  'samples': []}
+                  'samples': [], 'dialogs': []}
         if capture:
-            rectangle = g.coords(g.rect, frame)
-            width, height = rectangle[2]-rectangle[0], rectangle[3]-rectangle[1]
-            for index in range(3):
-                assert g.message(frame, 0x8542, frame, sequence) == 1
-                path = records/f'p41-ui-{sequence:06d}.bin'
-                raw = path.read_bytes()
-                assert raw[:8] == b'P41RGB01' and struct.unpack_from('<III', raw, 8) == (width, height, 7)
-                assert len(raw) == 20+width*height*3
-                pixels = raw[20:]
-                record['samples'].append({'record': path.relative_to(folder).as_posix(), 'fingerprint': info(path),
-                    'rgb_sha256': hashlib.sha256(pixels).hexdigest(), 'dimensions': [width, height]})
-                if index == 0: Image.frombytes('RGB', (width, height), pixels).save(folder/(name+'.png'))
-                sequence += 1; time.sleep(.15)
-            record['repeatable'] = len({sample['rgb_sha256'] for sample in record['samples']}) == 1
+            record.update(capture_window(frame, frame, name))
+            for index, dialog in enumerate(dialogs()):
+                children = g.collect(g.enumchild, dialog)
+                related = {'window': facts(dialog), 'children': [facts(window) for window in children],
+                           'focus': next((position for position, window in enumerate(children) if window == focused), None)}
+                related.update(capture_window(frame, dialog, name+'-dialog-'+str(index)))
+                record['dialogs'].append(related)
+        if clipboard: record['clipboard_text'] = clipboard_text()
         report['states'][name] = record; save(folder/'report.json', report)
 
     try:
@@ -341,6 +381,41 @@ def observe(exe, arguments, folder, arch):
         g.message(frame, 0x111, 0xe800); snapshot(frame, 'batch-blocked-command')
         assert g.message(frame, 0x8543, 4) == 1
         snapshot(frame, 'batch-end')
+        # Reachable CRichEditView keyboard/menu command contracts.
+        assert g.message(frame, 0x8545, controls['log']) == 1
+        g.message(controls['log'], 0xb1, 0, 8)
+        g.message(frame, 0x111, 0xe122)
+        assert clipboard_text() == 'JPEGsnoo'
+        snapshot(frame, 'clipboard-copy', clipboard=True)
+        g.message(frame, 0x111, 0xe123)
+        snapshot(frame, 'clipboard-cut-readonly', clipboard=True)
+        g.message(frame, 0x111, 0xe125)
+        snapshot(frame, 'clipboard-paste-readonly', clipboard=True)
+        g.message(controls['log'], 0xb1, 0, 0)
+        g.message(frame, 0x111, 0xe124)
+        find = g.wait(lambda: next((window for window in dialogs() if g.txt(g.title, window) == 'Find'), None), 'modeless Find')
+        snapshot(frame, 'find-open')
+        edit = g.getdlgitem(find, 1152); assert edit and g.txt(g.klass, edit) == 'Edit'
+        search = C.create_unicode_buffer('marker')
+        assert g.message(edit, 0xc, 0, C.addressof(search))
+        before = remote(controls['log'], 0x434, 0, 8)[1]
+        assert g.post(find, 0x111, 1, g.getdlgitem(find, 1))
+        g.wait(lambda: remote(controls['log'], 0x434, 0, 8)[1] != before, 'first real Find result')
+        snapshot(frame, 'find-first')
+        before = remote(controls['log'], 0x434, 0, 8)[1]
+        assert g.post(find, 0x111, 1, g.getdlgitem(find, 1))
+        g.wait(lambda: remote(controls['log'], 0x434, 0, 8)[1] != before, 'next real Find result')
+        snapshot(frame, 'find-next')
+        assert g.post(find, 0x111, 2, g.getdlgitem(find, 2))
+        g.wait(lambda: not g.iswindow(find), 'Find closed')
+        g.message(frame, 0x111, 0xe128)
+        snapshot(frame, 'find-repeat')
+        # Ctrl+H remains in the original accelerator table even though the
+        # log is read-only. Record the real inherited response in each owner.
+        g.message(frame, 0x111, 0xe129)
+        snapshot(frame, 'replace-command-readonly')
+        for dialog in dialogs(): g.post(dialog, 0x10, 0, 0)
+        g.wait(lambda: not dialogs(), 'modeless command dialogs closed')
         g.message(frame, 0x10)
         assert process.wait(timeout=20) == 0
         assert info(exe) == report['exe']
@@ -375,8 +450,8 @@ def compare(original_folder, native_folder, out):
                     differences.append([name, key, 'startup-size', a, b])
             continue
         counts['states'] += 1
-        for key in ['menu', 'focus']:
-            if left[key] != right[key]: differences.append([name, key, left[key], right[key]])
+        for key in ['menu', 'focus', 'clipboard_text']:
+            if left.get(key) != right.get(key): differences.append([name, key, left.get(key), right.get(key)])
         for label, a in left['windows'].items():
             b = right['windows'][label]
             # User-visible common controls must be the same actual Windows
@@ -392,6 +467,26 @@ def compare(original_folder, native_folder, out):
                 if key != 'class' and a.get(key) != b.get(key):
                     differences.append([name, label, key, a.get(key), b.get(key)])
             counts['window_contracts'] += 1
+        left_dialogs, right_dialogs = left.get('dialogs', []), right.get('dialogs', [])
+        if len(left_dialogs) != len(right_dialogs):
+            differences.append([name, 'dialog-count', len(left_dialogs), len(right_dialogs)])
+        for index, (a, b) in enumerate(zip(left_dialogs, right_dialogs)):
+            for field in ('window', 'children', 'focus'):
+                if a[field] != b[field]: differences.append([name, 'dialog-'+str(index), field, a[field], b[field]])
+            for role, record, folder in [('original', a, original_folder), ('native', b, native_folder)]:
+                if not record['repeatable']: differences.append([name, role, 'dialog-capture-not-repeatable', index])
+                assert len(record['samples']) == 3
+                for sample in record['samples']:
+                    path = folder/sample['record']; assert info(path) == sample['fingerprint']
+                    raw = path.read_bytes()
+                    width, height, flags = struct.unpack_from('<III', raw, 8)
+                    assert raw[:8] == b'P41RGB01' and flags == 7 and len(raw) == 20 + width*height*3
+                    assert sample['dimensions'] == [width, height]
+                    assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
+            a_raw = (original_folder/a['samples'][0]['record']).read_bytes()
+            b_raw = (native_folder/b['samples'][0]['record']).read_bytes()
+            if a_raw != b_raw: differences.append([name, 'dialog-'+str(index), 'complete-pixels', a['samples'][0]['rgb_sha256'], b['samples'][0]['rgb_sha256']])
+            counts['complete_pixel_pairs'] += 1
         for role, record, folder in [('original', left, original_folder), ('native', right, native_folder)]:
             if not record['repeatable']: differences.append([name, role, 'capture-not-repeatable'])
             assert len(record['samples']) == 3

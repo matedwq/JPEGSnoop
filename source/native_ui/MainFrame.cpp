@@ -2,6 +2,7 @@
 // Copyright (C) 2017 Calvin Hass. Copyright (C) 2026 matedwq.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "MainFrame.h"
+#include "DialogRuntime.h"
 #include "../resource.h"
 #include <commctrl.h>
 #include <richedit.h>
@@ -86,42 +87,6 @@ std::wstring WindowText(HWND window)
     return text;
 }
 
-// MFC's CWinThread centers system dialogs on their owner. This frame also
-// uses system Find/MessageBox windows, which need that same placement.
-class OwnedPrompt final {
-    HWND oldOwner_ = nullptr;
-    HHOOK hook_ = nullptr;
-    static thread_local HWND owner_;
-    static LRESULT CALLBACK Hook(int code, WPARAM first, LPARAM second)
-    {
-        if (code == HCBT_ACTIVATE && owner_) {
-            const HWND dialog = reinterpret_cast<HWND>(first);
-            wchar_t name[32]{};
-            if (GetClassNameW(dialog, name, 32) && wcscmp(name, L"#32770") == 0 &&
-                GetWindow(dialog, GW_OWNER) == owner_) {
-                RECT parent{}, child{}, available{};
-                GetWindowRect(owner_, &parent); GetWindowRect(dialog, &child);
-                MONITORINFO monitor{sizeof(monitor)};
-                if (GetMonitorInfoW(MonitorFromWindow(owner_, MONITOR_DEFAULTTONEAREST), &monitor))
-                    available = monitor.rcWork;
-                else SystemParametersInfoW(SPI_GETWORKAREA, 0, &available, 0);
-                int x = parent.left + (Width(parent) - Width(child)) / 2;
-                int y = parent.top + (Height(parent) - Height(child)) / 2;
-                x = std::max(static_cast<int>(available.left), std::min(x, static_cast<int>(available.right) - Width(child)));
-                y = std::max(static_cast<int>(available.top), std::min(y, static_cast<int>(available.bottom) - Height(child)));
-                SetWindowPos(dialog, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            }
-        }
-        return CallNextHookEx(nullptr, code, first, second);
-    }
-public:
-    explicit OwnedPrompt(HWND owner) : oldOwner_(owner_) {
-        owner_ = owner;
-        hook_ = SetWindowsHookExW(WH_CBT, Hook, nullptr, GetCurrentThreadId());
-    }
-    ~OwnedPrompt() { if (hook_) UnhookWindowsHookEx(hook_); owner_ = oldOwner_; }
-};
-thread_local HWND OwnedPrompt::owner_ = nullptr;
 } // namespace
 
 MainFrame::~MainFrame()
@@ -742,17 +707,10 @@ bool MainFrame::SetRecentFiles(std::span<const std::wstring> paths)
     return true;
 }
 
-UINT_PTR CALLBACK MainFrame::FindHook(HWND dialog, UINT message, WPARAM, LPARAM second)
+UINT_PTR CALLBACK MainFrame::FindHook(HWND, UINT, WPARAM, LPARAM)
 {
-    if (message == WM_INITDIALOG) {
-        const auto* request = reinterpret_cast<const FINDREPLACEW*>(second);
-        const auto* self = reinterpret_cast<const MainFrame*>(request->lCustData);
-        if (self) {
-            RECT parent{}, child{}; GetWindowRect(self->window_, &parent); GetWindowRect(dialog, &child);
-            SetWindowPos(dialog, nullptr, parent.left + (Width(parent) - Width(child)) / 2,
-                parent.top + (Height(parent) - Height(child)) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-    }
+    // Standard common-dialog initialization; the shared owner-scoped runtime
+    // supplies the original application placement policy.
     return 0;
 }
 
@@ -768,6 +726,8 @@ bool MainFrame::StartFind()
     find_.Flags = FR_ENABLEHOOK | (searchFlags ? searchFlags : FR_DOWN);
     find_.lpstrFindWhat = findText_.data(); find_.wFindWhatLen = static_cast<WORD>(findText_.size());
     find_.lpfnHook = FindHook; find_.lCustData = reinterpret_cast<LPARAM>(this);
+    const jpeg_ui::detail::SystemDialogPlacement placement({options_.resources, window_, L"JPEGsnoop", true});
+    if (placement.error()) return Fail(placement.error());
     findWindow_ = FindTextW(&find_);
     return findWindow_ != nullptr || Fail(CommDlgExtendedError());
 }
@@ -787,7 +747,7 @@ bool MainFrame::FindNext(bool down, bool matchCase, bool wholeWord)
     if (match == -1) {
         const auto prompt = std::wstring(L"Cannot find \"") + findText_.data() + L"\".";
         const HWND owner = findWindow_ ? findWindow_ : window_;
-        const OwnedPrompt placement(owner);
+        const jpeg_ui::detail::SystemDialogPlacement placement({options_.resources, owner, L"JPEGsnoop", true});
         MessageBoxW(owner, prompt.c_str(), L"JPEGsnoop", MB_OK | MB_ICONEXCLAMATION);
         return false;
     }
@@ -854,7 +814,7 @@ LRESULT MainFrame::Handle(UINT message, WPARAM first, LPARAM second)
     }
     case WM_CLOSE:
         if (batchRunning_) {
-            const OwnedPrompt placement(window_);
+            const jpeg_ui::detail::SystemDialogPlacement placement({options_.resources, window_, L"JPEGsnoop", true});
             MessageBoxW(window_, L"Batch processing is running. Please wait for completion before closing JPEGsnoop.",
                         L"JPEGsnoop", MB_OK | MB_ICONEXCLAMATION);
             return 0;
