@@ -253,7 +253,11 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
     old_cursor = W.POINT(); assert g.getcursor(C.byref(old_cursor))
     report = {'status': 'FAIL', 'arch': arch, 'states': {}, 'exe': info(exe),
               'caret_environment': {'original_interval_ms': old_blink, 'requested_interval_ms': 0xffffffff},
-              'captures': 'GUI_THREAD_BitBlt_ACTIVE_OWNED_DESKTOP_COMPLETE_RGB_NO_MASKS'}
+              'captures': 'GUI_THREAD_GetDC_NULL_BitBlt_CAPTUREBLT_OWNER_DWM_COMPLETE_RGB_NO_MASKS',
+              'selected_capture': {'source': 'GetDC(NULL)', 'raster_operation': 'SRCCOPY|CAPTUREBLT',
+                  'completion': 'owner GUI thread GdiFlush and DwmFlush',
+                  'stable_state_redraw_flags': 0x585, 'held_drag_redraw': False,
+                  'caret_setup': 'infinite reapplied after application startup, ordinary image-to-log focus'}}
 
     def remote(window, message, first, size, initial=b''):
         assert 0 < size <= 16384 and len(initial) <= size
@@ -354,7 +358,7 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
                       'rect': [gui.caret_rect.left, gui.caret_rect.top, gui.caret_rect.right, gui.caret_rect.bottom]}
                      if gui.caret else None}
 
-    def capture_screen(frame, mode=0):
+    def capture_screen(frame, mode=5):
         nonlocal sequence
         started = time.perf_counter_ns()
         before = thread_facts(frame)
@@ -430,6 +434,12 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
         # updates finish before collecting toolbar state or pixels.
         assert g.post(frame, 0, 0, 0)
         time.sleep(.35)
+        if capture:
+            # A fixed exposure of every visible owned surface removes old
+            # partial invalidation history. The real WM_PAINT/WM_NCPAINT run
+            # normally; the following read still takes the complete desktop.
+            for top in g.owned(process.pid):
+                if g.visible(top): assert redraw(top, None, None, 0x585)
         items = windows(frame)
         focused = g.message(frame, 0x8544)
         record = {'windows': {label: facts(window) for label, window in items.items()},
@@ -480,6 +490,7 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             for fraction in (.25, .5, .75, 1):
                 point = [round(start[i]+(target[i]-start[i])*fraction) for i in range(2)]
                 assert g.setcursor(*point); time.sleep(.09)
+                assert g.message(frame, 0x8548) == 1, 'owner completes previous physical tracking presentation'
             if tracker_name: capture_tracking(frame, tracker_name)
             if cancel:
                 g.keyboard(frame, [(0x1b, 0, 0), (0x1b, 0, 2)])
@@ -487,7 +498,8 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             g.wait(lambda: not captured(), 'toolbar drag capture released', 5)
             time.sleep(.35)
             report.setdefault('physical_drags', []).append({'start': start, 'target': target, 'cancelled': cancel,
-                                                            'capture_owner': 'toolbar', 'capture_released': True})
+                'capture_owner': 'toolbar', 'capture_released': True,
+                'owner_gdi_dwm_barrier_after_each_move': True})
         finally:
             if down: mouse_buttons((4,))
             assert g.setcursor(0, 0)
@@ -527,6 +539,9 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
         find = None
         for control in ('empty-rich-edit', 'find-edit'):
             if control == 'find-edit':
+                # The actual inherited Find handler requires searchable log
+                # text. Use the existing declared document AppendToLog fixture.
+                assert g.message(frame, 0x8543, 1) == 1
                 g.message(frame, 0x111, 0xe124)
                 find = g.wait(lambda: next((window for window in dialogs()
                     if g.txt(g.title, window) == 'Find'), None), 'diagnostic real Find')
@@ -607,6 +622,18 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             assert g.move(frame, None, 40, 40, 900, 700, 0x14)
             diagnose_capture(frame)
             return report
+        # Loading/initializing the real rich edit control resets the shared
+        # blink interval to the system setting. Apply the fixture only after
+        # startup, then use the real pane commands to create the visible caret
+        # in that established environment. No caret is hidden or repainted here.
+        assert set_blink(0xffffffff) and get_blink() == 0xffffffff
+        controls = windows(frame)
+        g.message(frame, 0x111, 0xe150)
+        assert g.message(frame, 0x8544) == controls['image']
+        g.message(frame, 0x111, 0xe151)
+        assert g.message(frame, 0x8544) == controls['log']
+        report['caret_environment']['actual_after_ready_reapply'] = thread_facts(frame)
+        assert report['caret_environment']['actual_after_ready_reapply']['owner_blink_ms'] == 0xffffffff
         snapshot(frame, 'startup', False)
         assert g.move(frame, None, 40, 40, 900, 700, 0x14)
         snapshot(frame, 'normalized')
@@ -770,8 +797,9 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
     native = json.loads((native_folder/'report.json').read_text())
     assert original['status'] == native['status'] == 'OBSERVED'
     assert original['arch'] == native['arch']
-    capture_method = 'GUI_THREAD_BitBlt_ACTIVE_OWNED_DESKTOP_COMPLETE_RGB_NO_MASKS'
+    capture_method = 'GUI_THREAD_GetDC_NULL_BitBlt_CAPTUREBLT_OWNER_DWM_COMPLETE_RGB_NO_MASKS'
     assert original['captures'] == native['captures'] == capture_method
+    assert original['selected_capture'] == native['selected_capture']
     assert set(original['states']) == set(native['states'])
     differences = []
     counts = {'states': 0, 'complete_desktop_pairs': 0, 'window_contracts': 0, 'dialog_contracts': 0}
@@ -780,7 +808,8 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
         path = folder/sample['record']; assert info(path) == sample['fingerprint']
         raw = path.read_bytes()
         width, height, flags = struct.unpack_from('<III', raw, 8)
-        assert raw[:8] == b'P43DSK01' and flags == 7 and len(raw) == 20+width*height*3
+        assert raw[:8] == b'P43DSK01' and flags == (7 | (5 << 8)) and len(raw) == 20+width*height*3
+        assert sample['capture_mode'] == 5 and sample['completed_ns'] >= sample['started_ns']
         assert sample['dimensions'] == [width, height]
         assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
         return raw
@@ -798,6 +827,9 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
                         differences.append([name, role, prefix+'-changed-during-read', before, after])
                     if before != first[prefix+'_before']:
                         differences.append([name, role, prefix+'-changed-between-reads'])
+                for when in ('gui_before', 'gui_after'):
+                    if any(sample[when][key] != 0xffffffff for key in ('owner_blink_ms', 'controller_blink_ms')):
+                        differences.append([name, role, 'actual-caret-interval', when, sample[when]])
                 assert sample['scene_before']['foreground_owned']
         a, b = left['samples'][0], right['samples'][0]
         for field in ('gui_before', 'scene_before'):

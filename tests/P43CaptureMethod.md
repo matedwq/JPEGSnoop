@@ -37,6 +37,19 @@ readback. Therefore a causal attribution to `PrintWindow` is not established.
 The observer now retains the actual controller and GUI-thread blink intervals
 and monotonic sample times. All historical failed results remain failed.
 
+[Run 49733278169](https://github.com/matedwq/JPEGSnoop/actions/runs/49733278169)
+then measured the missing condition: the requested interval read back as
+`INFINITE` before application launch, but after real rich edit initialization
+both the controller and owner read 530 ms. All 147 primary samples per process
+were therefore captured with a naturally blinking caret. The 36 completed rich
+edit diagnostic cases showed the same two complete RGB states at 530 ms for all
+three source APIs. Reapplying `INFINITE` after startup, followed by the same
+ordinary pane focus transition, produced one identical visible-caret RGB state
+in all 24 infinite-interval API/DWM/redraw combinations. The run's later Find
+diagnostic was blocked by its empty log; that fixture now appends real text
+before asking the inherited Find command to open. No historical failure is
+converted into a pass.
+
 A separate original A/A diagnostic matrix compares three complete-desktop
 source paths (`GetDCEx` with `DCX_LOCKWINDOWUPDATE`/`CAPTUREBLT`, `GetDC(NULL)`
 with `CAPTUREBLT`, and `GetDC(NULL)` with `SRCCOPY`), owner-thread `DwmFlush`
@@ -48,12 +61,24 @@ never product qualification. It neither hides the caret nor masks pixels.
 
 ## Current admission
 
-Every observed state uses the same complete desktop `BitBlt` path. There is no
+Every observed state uses `GetDC(NULL)` and complete desktop
+`BitBlt(SRCCOPY | CAPTUREBLT)`, after owner-thread `GdiFlush`/`DwmFlush`. There is no
 Find/caret special case, crop, pixel mask, tolerance or replacement reference.
 No control receives `WM_PRINT` or `PrintWindow` during this observation pass.
 Three complete RGB samples must be identical within each state. The independent
 original/original control must pass on both native architectures before the
 original/native comparison can qualify the frame.
+
+The fixture reapplies and reads back the infinite blink interval after the
+actual application is ready. Standard `ID_NEXT_PANE`/`ID_PREV_PANE` commands
+move focus image-to-log before observation; no private caret operation is used.
+Actual controller and owner interval getters must remain infinite before and
+after every complete read. Stable states receive the same full exposure through
+`RedrawWindow` with invalidation, erase, children, immediate update and nonclient
+frame flags. This asks the real controls to handle ordinary paint messages and
+removes partial invalidation history from earlier docking. Held drag feedback
+is observed without redraw, with owner presentation completion after each real
+pointer movement. No source pixels are changed, cropped or discarded.
 
 The observer verifies its GUI thread and process, an active input desktop
 created by `NativeUiDesktopRunner`, foreground ownership, and absence of other

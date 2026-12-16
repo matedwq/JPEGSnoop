@@ -148,9 +148,49 @@ DWORD CALLBACK ReadSourceLog(DWORD_PTR opaque, LPBYTE buffer, LONG count, LONG* 
     return 1;
 }
 
+class DialogOwner final {
+public:
+    explicit DialogOwner(HWND anchor, bool implicit = true) noexcept {
+        while (anchor && (GetWindowLongPtrW(anchor, GWL_STYLE) & WS_CHILD)) anchor = GetParent(anchor);
+        HWND top = anchor;
+        for (HWND next = anchor; next; next = GetParent(next)) top = next;
+        owner_ = implicit && anchor ? GetLastActivePopup(anchor) : anchor;
+        // CWnd::GetSafeOwner_(NULL, &top) chooses the last active popup,
+        // while also disabling the outer owner when it is a different HWND.
+        if (top && top != owner_ && IsWindowEnabled(top)) {
+            disabledTop_ = top;
+            EnableWindow(top, FALSE);
+        }
+    }
+    ~DialogOwner() { if (disabledTop_ && IsWindow(disabledTop_)) EnableWindow(disabledTop_, TRUE); }
+    DialogOwner(const DialogOwner&) = delete;
+    DialogOwner& operator=(const DialogOwner&) = delete;
+    HWND Window() const noexcept { return owner_; }
+    void PrepareMessage() const noexcept {
+        // The application message-box wrapper re-enables this selected
+        // popup before MessageBox disables it, preserving focus restoration.
+        if (owner_ != disabledTop_) EnableWindow(owner_, TRUE);
+    }
+private:
+    HWND owner_ = nullptr, disabledTop_ = nullptr;
+};
+
+class ModalContext final : public jpeg_ui::DialogContext {
+public:
+    ModalContext(HINSTANCE instance, HWND anchor, bool implicit = true) noexcept
+        : ownerScope_(anchor, implicit) {
+        resources = instance;
+        owner = ownerScope_.Window();
+        application_caption = L"JPEGsnoop";
+        center_system_dialogs = true;
+    }
+    void PrepareMessage() const noexcept { ownerScope_.PrepareMessage(); }
+private:
+    DialogOwner ownerScope_;
+};
+
 class FileDialogEvents final : public IFileDialogEvents, public IFileDialogControlEvents {
 public:
-    explicit FileDialogEvents(HWND owner) noexcept : owner_(owner) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) noexcept override {
         if (!object) return E_POINTER;
         *object = nullptr;
@@ -171,8 +211,13 @@ public:
             ComOwner<IFileSaveDialog> save;
             if (SUCCEEDED(dialog->QueryInterface(IID_IFileSaveDialog, reinterpret_cast<void**>(save.address())))) {
                 ComOwner<IPropertyStore> properties;
-                if (SUCCEEDED(save->GetProperties(properties.address())))
-                    save->ApplyProperties(item.operator->(), properties.operator->(), owner_, nullptr);
+                if (SUCCEEDED(save->GetProperties(properties.address()))) {
+                    ComOwner<IOleWindow> window;
+                    HWND dialogWindow = nullptr;
+                    if (SUCCEEDED(dialog->QueryInterface(IID_IOleWindow, reinterpret_cast<void**>(window.address()))))
+                        window->GetWindow(&dialogWindow);
+                    save->ApplyProperties(item.operator->(), properties.operator->(), dialogWindow, nullptr);
+                }
             }
         }
         return S_OK;
@@ -198,12 +243,11 @@ public:
 private:
     ~FileDialogEvents() = default;
     std::atomic<ULONG> references_{1};
-    HWND owner_;
 };
 
 class FileDialogSubscription final {
 public:
-    FileDialogSubscription(IFileDialog* dialog, HWND owner) : dialog_(dialog), events_(new FileDialogEvents(owner)) {
+    explicit FileDialogSubscription(IFileDialog* dialog) : dialog_(dialog), events_(new FileDialogEvents) {
         if (FAILED(dialog_->Advise(events_, &cookie_))) {
             events_->Release(); throw std::runtime_error("cannot connect file dialog events");
         }
@@ -226,15 +270,19 @@ public:
 
 class FileDialogOwner final {
 public:
-    explicit FileDialogOwner(HWND owner) : owner_(owner), focus_(GetFocus()), enabled_(owner && IsWindowEnabled(owner)) {
+    explicit FileDialogOwner(HWND anchor) : focus_(GetFocus()), ownerScope_(anchor), owner_(ownerScope_.Window()),
+                                          enabled_(owner_ && IsWindowEnabled(owner_)) {
         if (enabled_) EnableWindow(owner_, FALSE);
     }
     ~FileDialogOwner() {
         if (enabled_ && IsWindow(owner_)) EnableWindow(owner_, TRUE);
         if (IsWindow(focus_)) SetFocus(focus_);
     }
+    HWND Window() const noexcept { return owner_; }
 private:
-    HWND owner_, focus_;
+    HWND focus_;
+    DialogOwner ownerScope_;
+    HWND owner_;
     bool enabled_;
 };
 
@@ -250,8 +298,9 @@ bool ChooseFile(HWND owner, bool save, const wchar_t* caption, const wchar_t* ex
     ComOwner<IFileDialogCustomize> customize;
     result = dialog->QueryInterface(IID_IFileDialogCustomize, reinterpret_cast<void**>(customize.address()));
     if (FAILED(result)) throw std::runtime_error("cannot initialize file dialog controls");
-    const FileDialogSubscription subscription(dialog.operator->(), owner);
+    const FileDialogSubscription subscription(dialog.operator->());
     const FileDialogOwner modalOwner(owner);
+    owner = modalOwner.Window();
     const jpeg_ui::detail::SystemDialogPlacement placement({GetModuleHandleW(nullptr), owner, L"JPEGsnoop", true});
     // The shell creates parts of its window during these calls. Retain the
     // original common-dialog initialization order as well as its final flags.
@@ -320,12 +369,13 @@ struct Application::State {
         if (ole) OleUninitialize();
     }
 
-    jpeg_ui::DialogContext Context(HWND owner = nullptr) const {
-        return {instance, owner ? owner : frame.Window(), L"JPEGsnoop", true};
+    ModalContext Context(HWND owner = nullptr) const {
+        return {instance, owner ? owner : frame.Window(), owner == nullptr};
     }
     int Message(std::wstring_view text, unsigned flags = 0) const {
         const std::wstring terminated(text);
         const auto context = Context();
+        context.PrepareMessage();
         const jpeg_ui::detail::SystemDialogPlacement placement(context);
         if (!(flags & MB_ICONMASK)) {
             switch (flags & MB_TYPEMASK) {

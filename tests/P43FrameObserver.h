@@ -15,6 +15,7 @@ inline constexpr UINT focusMessage = WM_APP + 0x544;
 inline constexpr UINT activateMessage = WM_APP + 0x545;
 inline constexpr UINT desktopMessage = WM_APP + 0x546;
 inline constexpr UINT caretMessage = WM_APP + 0x547;
+inline constexpr UINT presentationMessage = WM_APP + 0x548;
 inline const std::array<std::pair<const wchar_t*, COLORREF>, 5> logFixture{{
     {L"JPEGsnoop frame fixture\r\n", RGB(1, 1, 1)},
     {L"Unicode: \u0416\u0443\u0440\u043d\u0430\u043b \u56fe\u50cf\r\n", RGB(128, 1, 1)},
@@ -115,7 +116,7 @@ inline LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM first, LPARA
     try {
         if (message == desktopMessage) {
             if (second < 0 || second >= 1000000) return 0;
-            if (first > 6 || (first & 3) == 3 || (first && !observer->diagnostics)) return 0;
+            if (first > 6 || (first & 3) == 3 || (!observer->diagnostics && first != 5)) return 0;
             observer->lastCapture = static_cast<std::uint32_t>(second);
             CaptureDesktop(window, observer->directory, static_cast<std::uint32_t>(second), static_cast<unsigned>(first));
             return 1;
@@ -125,6 +126,9 @@ inline LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM first, LPARA
                 if (!observer->diagnostics || !SetCaretBlinkTime(static_cast<UINT>(second))) return 0;
             } else if (first != 0) return 0;
             return static_cast<LRESULT>(GetCaretBlinkTime());
+        }
+        if (message == presentationMessage) {
+            return GdiFlush() != FALSE && SUCCEEDED(DwmFlush()) ? 1 : 0;
         }
         if (message == actionMessage) { observer->action(static_cast<unsigned>(first)); return 1; }
         if (message == focusMessage) return reinterpret_cast<LRESULT>(GetFocus());
