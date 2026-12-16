@@ -60,7 +60,7 @@ void PaneBorder(HDC dc, RECT rectangle)
 }
 
 bool Register(HINSTANCE instance, const wchar_t* name, WNDPROC procedure,
-              HCURSOR cursor, HBRUSH background, HICON icon = nullptr)
+              HCURSOR cursor, HBRUSH background, HICON icon = nullptr, HICON smallIcon = nullptr)
 {
     WNDCLASSEXW existing{sizeof(existing)};
     if (GetClassInfoExW(instance, name, &existing))
@@ -73,7 +73,7 @@ bool Register(HINSTANCE instance, const wchar_t* name, WNDPROC procedure,
     definition.hCursor = cursor;
     definition.hbrBackground = background;
     definition.lpszClassName = name;
-    definition.hIconSm = icon;
+    definition.hIconSm = smallIcon;
     return RegisterClassExW(&definition) != 0;
 }
 
@@ -168,7 +168,9 @@ bool MainFrame::Create(MainFrameOptions options, MainFrameHost host)
     if (!richEditModule_) return Fail(GetLastError());
     const HICON icon = static_cast<HICON>(LoadImageW(options_.resources, MAKEINTRESOURCEW(IDR_MAINFRAME),
         IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED));
-    if (!Register(options_.instance, frameClass, FrameProc, LoadCursorW(nullptr, IDC_ARROW), nullptr, icon) ||
+    const HICON smallIcon = static_cast<HICON>(LoadImageW(options_.resources, MAKEINTRESOURCEW(IDR_MAINFRAME),
+        IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+    if (!Register(options_.instance, frameClass, FrameProc, LoadCursorW(nullptr, IDC_ARROW), nullptr, icon, smallIcon) ||
         !Register(options_.instance, splitterClass, SplitterProc, LoadCursorW(nullptr, IDC_ARROW),
                   reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1)) ||
         !Register(options_.instance, dockClass, DockProc, LoadCursorW(nullptr, IDC_ARROW),
@@ -240,7 +242,7 @@ bool MainFrame::CreateChildren()
         const auto label = ResourceString(labels[index]);
         SIZE extent{};
         GetTextExtentPoint32W(screen, label.c_str(), static_cast<int>(label.size()), &extent);
-        statusWidths_[index] = extent.cx + 6;
+        statusWidths_[index] = extent.cx + 8;
     }
     SelectObject(screen, oldFont); ReleaseDC(status_, screen);
     SendMessageW(status_, SB_SETTEXTW, SBT_NOBORDERS, reinterpret_cast<LPARAM>(generalStatus_.c_str()));
@@ -332,6 +334,9 @@ bool MainFrame::CreateToolbar()
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, toolbar_, nullptr, options_.instance, nullptr);
     if (!tooltip) return Fail(GetLastError());
     SendMessageW(toolbar_, TB_SETTOOLTIPS, reinterpret_cast<WPARAM>(tooltip), 0);
+    // The common control initially adds TBSTYLE_TRANSPARENT internally.
+    // CToolBar removes it; retaining it exposes the white dock background.
+    SendMessageW(toolbar_, TB_SETSTYLE, 0, GetWindowLongPtrW(toolbar_, GWL_STYLE));
     return true;
 }
 
@@ -463,8 +468,8 @@ FrameCommandState MainFrame::CommandState(UINT id) const
     if (id == barStatus) return {true, statusVisible_};
     if (id == nextPane || id == previousPane || id == appExit) return {true};
     if (id == ID_FILE_STOPBATCHPROCESS) return {batchRunning_ && !stopRequested_};
-    if (id == editCut || id == editPaste || id == editUndo) return {};
-    if (id == editCopy) {
+    if (id == editPaste || id == editUndo) return {};
+    if (id == editCopy || id == editCut) {
         CHARRANGE selection{};
         if (activeView_ == log_) SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
         return {selection.cpMin != selection.cpMax};
@@ -484,7 +489,7 @@ void MainFrame::UpdateMenu(HMENU menu)
         const UINT id = GetMenuItemID(menu, position);
         if (id == 0 || id == static_cast<UINT>(-1)) continue;
         const auto state = CommandState(id);
-        EnableMenuItem(menu, id, MF_BYCOMMAND | (state.enabled ? MF_ENABLED : MF_GRAYED));
+        EnableMenuItem(menu, id, MF_BYCOMMAND | (state.enabled ? MF_ENABLED : MF_GRAYED | MF_DISABLED));
         CheckMenuItem(menu, id, MF_BYCOMMAND | (state.checked ? MF_CHECKED : MF_UNCHECKED));
         MENUITEMINFOW item{sizeof(item)};
         item.fMask = MIIM_FTYPE;
@@ -536,7 +541,7 @@ void MainFrame::Layout()
             std::max(0, height), SWP_NOZORDER | SWP_NOACTIVATE);
     };
     place(splitter_, 0, top, Width(client), bottom - top);
-    place(status_, 0, bottom, Width(client), statusHeight_);
+    if (statusVisible_) place(status_, 0, bottom, Width(client), statusHeight_);
     place(docks_[0], 0, 0, Width(client), top);
     place(docks_[1], 0, bottom, Width(client), 0);
     place(docks_[2], 0, top, 0, bottom - top);
@@ -672,7 +677,9 @@ void MainFrame::Execute(UINT id)
         Layout();
     } else if (id == nextPane || id == previousPane) SetActive(activeView_ == log_ ? image_ : log_);
     else if (id == appExit) SendMessageW(window_, WM_CLOSE, 0, 0);
-    else if (id == editCopy) { if (CommandState(id).enabled) SendMessageW(log_, WM_COPY, 0, 0); }
+    else if (id == editCopy || id == editCut) {
+        if (CommandState(id).enabled) SendMessageW(log_, id == editCopy ? WM_COPY : WM_CUT, 0, 0);
+    }
     else if (id == editSelectAll) {
         if (CommandState(id).enabled) { CHARRANGE all{0, -1}; SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&all)); }
     } else if (id == editFind) { if (CommandState(id).enabled) StartFind(); }
@@ -906,7 +913,10 @@ LRESULT CALLBACK MainFrame::DockProc(HWND window, UINT message, WPARAM first, LP
         RECT* rectangle = first ? &reinterpret_cast<NCCALCSIZE_PARAMS*>(second)->rgrc[0] : reinterpret_cast<RECT*>(second);
         const int id = GetDlgCtrlID(window);
         if (id == static_cast<int>(dockIds[1])) rectangle->bottom -= 2;
-        else rectangle->top += 2;
+        else {
+            rectangle->top += 2;
+            if (id != static_cast<int>(dockIds[0])) rectangle->bottom -= 2;
+        }
         return 0;
     }
     if (message == WM_NCPAINT) {

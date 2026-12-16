@@ -76,6 +76,17 @@ def build_legacy(folder, arch):
     app.write_text(text, encoding='utf-8-sig')
     shutil.copyfile(app, folder/'observed-JPEGsnoop.cpp')
     run(['pwsh', '-NoProfile', '-File', snapshot/'Restore_WebP.ps1', '-Platform', arch], folder/'restore-webp.log', 900)
+    framework = Path(os.environ['VCToolsInstallDir'])/'atlmfc/src/mfc'
+    references = {}
+    for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'bartool.cpp', 'winfrm.cpp'):
+        path = framework/name
+        if not path.is_file(): continue
+        lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
+        matches = [i for i, line in enumerate(lines) if any(word in line for word in
+                   ('clrBtnDkShadow', 'COLOR_3DDKSHADOW', 'TBSTYLE_TRANSPARENT', 'hIconSm', 'SM_CXSMICON'))]
+        selected = sorted({j for i in matches for j in range(max(0, i-5), min(len(lines), i+6))})
+        references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
+    save(folder/'framework-behavior.json', references)
     product = folder/'product'; product.mkdir()
     command = ['msbuild', snapshot/'JPEGsnoop.vcxproj', '/m:2', '/p:Configuration=Release', '/p:Platform='+arch,
                '/p:OutDir='+str(product)+os.sep, '/p:IntDir='+str(folder/'objects')+os.sep,
@@ -108,7 +119,7 @@ def build_native(folder, arch):
 <PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><PlatformToolset>v145</PlatformToolset><UseOfMfc>false</UseOfMfc><UseOfAtl>false</UseOfAtl><UseDebugLibraries>false</UseDebugLibraries><CharacterSet>Unicode</CharacterSet></PropertyGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
 <PropertyGroup><OutDir>$(ProjectDir)</OutDir><IntDir>$(ProjectDir)host-objects\</IntDir><TargetName>P43NativeFrame</TargetName></PropertyGroup>
-<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{escape(str(library))};Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Comdlg32.lib;Uxtheme.lib;%(AdditionalDependencies)</AdditionalDependencies></Link><Manifest><AdditionalManifestFiles>{escape(str(ROOT/'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
+<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{escape(str(library))};Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Comdlg32.lib;Uxtheme.lib;%(AdditionalDependencies)</AdditionalDependencies></Link><Manifest><EnableDpiAwareness>true</EnableDpiAwareness><AdditionalManifestFiles>{escape(str(ROOT/'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
 <ItemGroup><ClCompile Include="{escape(str(ROOT/'tests/P43NativeMainFrameHost.cpp'))}" /></ItemGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>''', encoding='utf-8')
@@ -226,6 +237,10 @@ def observe(exe, arguments, folder, arch):
 
     def snapshot(frame, name, capture=True):
         nonlocal sequence
+        # SendMessage bypasses the application's message queue. Queue the same
+        # harmless input barrier to both owners so their normal idle command
+        # updates finish before collecting toolbar state or pixels.
+        assert g.post(frame, 0, 0, 0)
         time.sleep(.35)
         items = windows(frame)
         focused = g.message(frame, 0x8544)
