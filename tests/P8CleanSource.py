@@ -46,6 +46,8 @@ NOTICES = (
     'source/native_codecs/patches/originals/jpeg_idct.cpp',
     'source/native_codecs/patches/png-crc-table.patch',
     'source/native_codecs/patches/originals/png.cpp',
+    'source/native_codecs/patches/deflate-stored-block.patch',
+    'source/native_codecs/patches/originals/deflate.cpp',
     'source/native_codecs/tiff_pages/PROVENANCE.json',
     'source/native_codecs/psd/PROVENANCE.json',
     'source/native_forensic/Provenance.json',

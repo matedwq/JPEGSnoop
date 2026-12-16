@@ -20,12 +20,16 @@ PNG = 'source/native_codecs/upstream/png.cpp'
 PROVENANCE = 'source/native_codecs/PROVENANCE.json'
 ORIGINAL = 'source/native_codecs/patches/originals/png.cpp'
 PATCH = 'source/native_codecs/patches/png-crc-table.patch'
-SOURCE_PATHS = {'source/native_codecs/Validation.cpp', PNG, PROVENANCE}
+DEFLATE = 'source/native_codecs/upstream/deflate.cpp'
+DEFLATE_ORIGINAL = 'source/native_codecs/patches/originals/deflate.cpp'
+DEFLATE_PATCH = 'source/native_codecs/patches/deflate-stored-block.patch'
+LOCAL_PATCHES = {PNG: (ORIGINAL, PATCH), DEFLATE: (DEFLATE_ORIGINAL, DEFLATE_PATCH)}
+SOURCE_PATHS = {'source/native_codecs/Validation.cpp', PNG, DEFLATE, PROVENANCE}
 DRIVER_REVISIONS = {
     'tests/P51NativeCodecs.py': {
         'historical_sha256': '1fec02b286c5f827d3058d9a84b5c66ba11731a5f256fe4d20e20f7d03dc4063',
-        'candidate_sha256': '8350ed7fec5973f45dba51d67f428354db2e9c65a3b0b0c83f8033bb7a913468',
-        'change': 'Explicit current provenance/run/report admission; original vectors and build flags unchanged',
+        'candidate_sha256': '0f546eb90f66b20724678160319ad99b7230a441e12cafbbc6c0cac577df204f',
+        'change': 'Explicit current PNG/DEFLATE provenance/run/report admission; original vectors and build flags unchanged',
     },
     'tests/P51FoundationEvidence.py': {
         'historical_sha256': 'fa150a33e5753c12454bbdd5b6f46c377af5fc2a876931689217546276bccd0f',
@@ -67,11 +71,11 @@ def _baseline(root):
     return baseline
 
 
-def _png_provenance(root):
+def _patched_provenance(root):
     current_raw = (root / PROVENANCE).read_bytes()
     actual = json.loads(current_raw)
-    # The independent replay checkout is shallow. Reconstruct only the known
-    # three-field PNG-row transition and require the exact historical bytes.
+    # The independent replay checkout is shallow. Reverse only the declared
+    # PNG and DEFLATE row transitions and require the exact historical bytes.
     old = json.loads(current_raw)
     rows = [row for row in old['files'] if row['destination'] == PNG]
     assert len(rows) == 1
@@ -80,6 +84,13 @@ def _png_provenance(root):
     assert row['patch'] == PATCH and row['original_snapshot'] == ORIGINAL
     row.update(local_sha256=ownership.CODEC_REVISIONS[PNG]['historical_sha256'], patch=None)
     del row['original_snapshot']
+    deflate_rows = [item for item in old['files'] if item['destination'] == DEFLATE]
+    assert len(deflate_rows) == 1
+    deflate_row = deflate_rows[0]
+    assert deflate_row['local_sha256'] == ownership.CODEC_REVISIONS[DEFLATE]['candidate_sha256']
+    assert deflate_row['patch'] == DEFLATE_PATCH and deflate_row['original_snapshot'] == DEFLATE_ORIGINAL
+    deflate_row.update(local_sha256=ownership.CODEC_REVISIONS[DEFLATE]['historical_sha256'], patch=None)
+    del deflate_row['original_snapshot']
     old_raw = (json.dumps(old, indent=2) + '\n').encode('utf-8')
     assert digest(old_raw) == ownership.CODEC_REVISIONS[PROVENANCE]['historical_sha256']
     assert old['schema'] == 1 and old['upstream_commit'] == UPSTREAM_PIN
@@ -91,7 +102,16 @@ def _png_provenance(root):
     assert digest(b'blob ' + str(len(original)).encode('ascii') + b'\0' + original) == row['upstream_git_blob_sha256']
     row.update(local_sha256=ownership.CODEC_REVISIONS[PNG]['candidate_sha256'],
                patch=PATCH, original_snapshot=ORIGINAL)
-    assert actual == old, 'only the exact PNG local hash/patch/original_snapshot row may change'
+    assert deflate_row['patch'] is None and deflate_row['upstream_path'] == 'src/deflate.cpp'
+    assert deflate_row['upstream_sha256'] == ownership.CODEC_REVISIONS[DEFLATE]['historical_sha256']
+    deflate_original = (root / DEFLATE_ORIGINAL).read_bytes()
+    assert len(deflate_original) == deflate_row['upstream_bytes'] == 11899
+    assert digest(deflate_original) == deflate_row['upstream_sha256']
+    assert digest(b'blob ' + str(len(deflate_original)).encode('ascii') + b'\0' +
+                  deflate_original) == deflate_row['upstream_git_blob_sha256']
+    deflate_row.update(local_sha256=ownership.CODEC_REVISIONS[DEFLATE]['candidate_sha256'],
+                       patch=DEFLATE_PATCH, original_snapshot=DEFLATE_ORIGINAL)
+    assert actual == old, 'only the exact PNG/DEFLATE local hash/patch/original_snapshot rows may change'
     assert len(actual['files']) == 88 and len(actual['production_cpp']) == 27 and len(actual['upstream_tests']) == 34
     after = (root / PNG).read_bytes()
     assert len(after) == 7424
@@ -99,14 +119,24 @@ def _png_provenance(root):
         original.decode('utf-8').splitlines(True), after.decode('utf-8').splitlines(True),
         fromfile='a/upstream/png.cpp', tofile='b/upstream/png.cpp')).encode('utf-8')
     assert (root / PATCH).read_bytes() == expected_patch, 'PNG patch does not reproduce the exact source delta'
+    deflate_after = (root / DEFLATE).read_bytes()
+    assert len(deflate_after) == 12104
+    expected_deflate_patch = ''.join(difflib.unified_diff(
+        deflate_original.decode('utf-8').splitlines(True), deflate_after.decode('utf-8').splitlines(True),
+        fromfile='a/upstream/deflate.cpp', tofile='b/upstream/deflate.cpp')).encode('utf-8')
+    assert (root / DEFLATE_PATCH).read_bytes() == expected_deflate_patch, 'DEFLATE patch does not reproduce the exact source delta'
     return {
         'upstream_commit': UPSTREAM_PIN, 'upstream_path': row['upstream_path'],
         'upstream_git_blob_sha256': row['upstream_git_blob_sha256'],
         'historical_manifest_sha256': digest(old_raw),
         'current_manifest_sha256': sha(root / PROVENANCE),
         'historical_png_sha256': digest(original), 'current_png_sha256': digest(after),
+        'historical_deflate_sha256': digest(deflate_original), 'current_deflate_sha256': digest(deflate_after),
+        'deflate_upstream_path': deflate_row['upstream_path'],
+        'deflate_upstream_git_blob_sha256': deflate_row['upstream_git_blob_sha256'],
         'historical_portability_patched_files': 2, 'current_local_png_patched_files': 1,
-        'patched_upstream_files': 3, 'source_files': 51, 'manifest_rows': 88,
+        'current_local_deflate_patched_files': 1,
+        'patched_upstream_files': 4, 'source_files': 51, 'manifest_rows': 88,
     }
 
 
@@ -118,7 +148,7 @@ def current(root):
     assert set(DRIVER_REVISIONS) == {'tests/P51NativeCodecs.py', 'tests/P51FoundationEvidence.py'}
     baseline = _baseline(root)
     revisions = {**ownership.CODEC_REVISIONS, **DRIVER_REVISIONS}
-    assert len(revisions) == 5
+    assert len(revisions) == 6
     observed = {}
     for path, historical in baseline['files'].items():
         assert not Path(path).is_absolute() and '..' not in Path(path).parts
@@ -132,7 +162,7 @@ def current(root):
         assert observed[path] == expected, ('unknown current codec/source-driver revision', path)
     assert set(revisions) <= set(baseline['files'])
     support = {}
-    assert set(ownership.CODEC_LOCAL_SUPPORT) == {ORIGINAL, PATCH}
+    assert set(ownership.CODEC_LOCAL_SUPPORT) == {ORIGINAL, PATCH, DEFLATE_ORIGINAL, DEFLATE_PATCH}
     for path, expected in HISTORICAL_SUPPORT.items():
         raw = (root / path).read_bytes()
         assert digest(raw) == expected
@@ -140,15 +170,15 @@ def current(root):
     for path, expected in ownership.CODEC_LOCAL_SUPPORT.items():
         raw = (root / path).read_bytes()
         support[path] = {'bytes': len(raw), 'sha256': digest(raw)}
-        assert support[path] == expected, ('current PNG support identity changed', path)
+        assert support[path] == expected, ('current codec support identity changed', path)
     return {
         'schema': 2, 'historical_commit': PIN,
         'source_changes': ownership.CODEC_REVISIONS,
         'qualification_driver_changes': DRIVER_REVISIONS,
         'baseline_sha256': BASELINE_SHA256, 'baseline_paths': 106,
-        'exact_revision_paths': 5, 'unchanged_baseline_paths': 101,
+        'exact_revision_paths': 6, 'unchanged_baseline_paths': 100,
         'observed_baseline_manifest_sha256': digest(json.dumps(observed, sort_keys=True).encode('utf-8')),
-        'provenance': _png_provenance(root), 'support_files': support,
+        'provenance': _patched_provenance(root), 'support_files': support,
         'source_revision': subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
         'policy_sources': {name: sha(root / name) for name in POLICY_FILES},

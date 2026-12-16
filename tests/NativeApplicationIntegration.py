@@ -40,11 +40,17 @@ CODEC_REVISIONS = {
         'kind': 'upstream-local-patch',
         'change': 'Equivalent IEEE CRC32 lookup table in the bounded PNG decoder',
     },
+    'source/native_codecs/upstream/deflate.cpp': {
+        'historical_sha256': '576aa05751e8bdfa678018a46f82e6e04442dec04c71c505334d1139b9907760',
+        'candidate_sha256': 'a7bb21e11cff5ce6e4dabf63f039bb744d70607570f58c2a44e890eaacda6188',
+        'kind': 'upstream-local-patch',
+        'change': 'Bounded contiguous copy of already byte-aligned stored DEFLATE payloads',
+    },
     'source/native_codecs/PROVENANCE.json': {
         'historical_sha256': '2151c3578086e47ee44d4873a8a1bd579ef55c70061f0172c1b9b02dd690eb59',
-        'candidate_sha256': 'd8aa91b6284caa0dbb30dcba311fdccf4c967b405cf4fc27677f6fc475e15989',
+        'candidate_sha256': 'cd056b0a62dfaad19ff6804f7975277cb0c17b65aa1d59c887e55bad1f284405',
         'kind': 'provenance-metadata',
-        'change': 'Only the PNG row declares its local hash, patch and original snapshot',
+        'change': 'Only PNG and DEFLATE rows declare their local hashes, patches and original snapshots',
     },
 }
 CODEC_LOCAL_SUPPORT = {
@@ -52,6 +58,10 @@ CODEC_LOCAL_SUPPORT = {
         'bytes': 7160, 'sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865'},
     'source/native_codecs/patches/png-crc-table.patch': {
         'bytes': 774, 'sha256': 'c5dc77addcd59e770605e5fec1acd0dc8099f37e980cea4733c0a3f459de1df3'},
+    'source/native_codecs/patches/originals/deflate.cpp': {
+        'bytes': 11899, 'sha256': '576aa05751e8bdfa678018a46f82e6e04442dec04c71c505334d1139b9907760'},
+    'source/native_codecs/patches/deflate-stored-block.patch': {
+        'bytes': 972, 'sha256': 'd46d387dd8d2654e8d372cb65effed2cfc536d3bfadca5f7c45e2b54a9d0bc38'},
 }
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -69,7 +79,7 @@ def imported_identity():
     result = {}
     assert set(CODEC_REVISIONS) == {
         'source/native_codecs/Validation.cpp', 'source/native_codecs/upstream/png.cpp',
-        'source/native_codecs/PROVENANCE.json'}
+        'source/native_codecs/upstream/deflate.cpp', 'source/native_codecs/PROVENANCE.json'}
     for label, pin in CODEC_PINS.items():
         prefix = 'source/native_codecs/' + ('' if label == 'foundation' else label + '/')
         files = subprocess.check_output(['git', '-C', ROOT, 'ls-tree', '-r', '--name-only', pin, '--', prefix]).decode().splitlines()
@@ -93,12 +103,12 @@ def imported_identity():
             for relative, expected in CODEC_LOCAL_SUPPORT.items():
                 raw = (ROOT / relative).read_bytes()
                 actual = {'bytes': len(raw), 'sha256': sha(raw)}
-                assert actual == expected, ('current PNG provenance support changed', relative)
+                assert actual == expected, ('current codec provenance support changed', relative)
                 support[relative] = actual
             result[label].update(source_changes=changes, local_provenance_support=support,
                 current_source_tests_required=True,
-                identity_scope='58 unchanged foundation files and exactly three declared revisions '
-                    '(adapter, PNG decoder, PNG provenance); both eight-file extensions unchanged. '
+                identity_scope='57 unchanged foundation files and exactly four declared revisions '
+                    '(adapter, PNG decoder, DEFLATE decoder, provenance); both eight-file extensions unchanged. '
                     'Historical qualification does not qualify these current bytes.')
     return result
 

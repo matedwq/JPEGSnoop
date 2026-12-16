@@ -91,7 +91,11 @@ def run_with_windows_memory(command, timeout, metrics, private_limit):
                 raise ctypes.WinError(ctypes.get_last_error())
             if time.perf_counter() - started > timeout:
                 raise subprocess.TimeoutExpired(command, timeout)
-            time.sleep(0.01)
+            # Keep the memory-sample interval, but let process exit end the wait.
+            try:
+                process.wait(timeout=0.01)
+            except subprocess.TimeoutExpired:
+                pass
         stdout, stderr = process.communicate()
     except BaseException:
         if process.poll() is None:

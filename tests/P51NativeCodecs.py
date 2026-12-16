@@ -81,10 +81,11 @@ def verify_provenance(current_codec_revision: bool = False) -> dict:
         assert len(original) == row["upstream_bytes"] and sha(original) == row["upstream_sha256"]
         assert sha(b"blob " + str(len(original)).encode("ascii") + b"\0" + original) == row["upstream_git_blob_sha256"]
         if row["patch"]:
-            if destination.name == "png.cpp":
-                assert current_codec_revision and row["patch"] == codec_revision.PATCH
-                assert row["original_snapshot"] == codec_revision.ORIGINAL
-                current_patches.append((destination.name, original, data))
+            if row["destination"] in codec_revision.LOCAL_PATCHES:
+                original_path, patch_path = codec_revision.LOCAL_PATCHES[row["destination"]]
+                assert current_codec_revision and row["patch"] == patch_path
+                assert row["original_snapshot"] == original_path
+                current_patches.append((destination.name, original, data, patch_path))
             else:
                 assert destination.name in {"build_architecture.hpp", "jpeg_idct.cpp"}
                 patches.append((destination.name, original, data))
@@ -92,7 +93,7 @@ def verify_provenance(current_codec_revision: bool = False) -> dict:
             selected.add(destination.name)
             assert not re.search(rb"#\s*include\s*[<\"](?:windows\.h|atl|afx|wincodec)", data, re.I)
     assert len(selected) == 51 and len(patches) == 2
-    assert len(current_patches) == int(current_codec_revision)
+    assert len(current_patches) == 2 * int(current_codec_revision)
     actual = {p.name for p in (CODECS / "upstream").iterdir() if p.is_file()}
     assert actual == selected
     # Exact dependency closure: every local include is in the selected set.
@@ -104,12 +105,11 @@ def verify_provenance(current_codec_revision: bool = False) -> dict:
         fromfile="a/upstream/" + name, tofile="b/upstream/" + name))
         for name, before, after in sorted(patches))
     assert (CODECS / "patches/arm64-portability.patch").read_text(encoding="utf-8") == expected_patch
-    if current_codec_revision:
-        name, before, after = current_patches[0]
+    for name, before, after, patch_path in current_patches:
         expected_current_patch = "".join(difflib.unified_diff(
             before.decode("utf-8").splitlines(True), after.decode("utf-8").splitlines(True),
             fromfile="a/upstream/" + name, tofile="b/upstream/" + name)).encode("utf-8")
-        assert (ROOT / codec_revision.PATCH).read_bytes() == expected_current_patch
+        assert (ROOT / patch_path).read_bytes() == expected_current_patch
     return manifest
 
 
@@ -141,10 +141,11 @@ def verify(report: dict, current_codec_revision: bool = False) -> None:
     codec_revision.verify_report(ROOT, report, current_codec_revision)
     assert report["upstream_commit"] == PIN
     assert report["product_integration"] is False and report["product_files_changed"] is False
-    assert report["source_files"] == 51 and report["patched_upstream_files"] == 2 + int(current_codec_revision)
+    assert report["source_files"] == 51 and report["patched_upstream_files"] == 2 + 2 * int(current_codec_revision)
     if current_codec_revision:
         assert report["historical_portability_patched_files"] == 2
         assert report["current_local_png_patched_files"] == 1
+        assert report["current_local_deflate_patched_files"] == 1
     assert len(report["upstream_tests"]) == 34 and all(row["exit"] == 0 for row in report["upstream_tests"])
     assert len({row["test"] for row in report["upstream_tests"]}) == 34
     assert report["archive"]["bytes"] > 0 and len(report["archive"]["sha256"]) == 64
@@ -267,8 +268,9 @@ def run(out: Path, arch: str, scalar: bool = False, sanitize: bool = False, jobs
         "product_integration": False, "product_files_changed": False,
         "architecture": arch, "platform": platform.system(), "avx2_objects": use_avx,
         "sanitizers": "undefined (non-recovering)" if sanitize else "none",
-        "source_files": 51, "patched_upstream_files": 2 + int(current_codec_revision),
+        "source_files": 51, "patched_upstream_files": 2 + 2 * int(current_codec_revision),
         "historical_portability_patched_files": 2, "current_local_png_patched_files": int(current_codec_revision),
+        **({"current_local_deflate_patched_files": 1} if current_codec_revision else {}),
         "unchanged_tracked_source_files": len(product_paths),
         "unchanged_tracked_source_manifest_sha256": sha(json.dumps(product_before, sort_keys=True).encode("utf-8")),
         "provenance_sha256": sha((CODECS / "PROVENANCE.json").read_bytes()),

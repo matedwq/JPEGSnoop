@@ -253,7 +253,7 @@ def observe(job):
                     views = [h for h in g.collect(g.enumchild, window) if g.visible(h)
                              and g.txt(g.klass, h).upper() == 'RICHEDIT50W' and g.controlid(h) == 59648]
                     assert len(views) <= 1
-                    text = g.full_analysis_text(window) if views and g.message(views[0], 0xe) else ''
+                    text = (g.full_analysis_text(window, allow_missing=True) or '') if views and g.message(views[0], 0xe) else ''
                     if 'Batch processing started...' in text and expected in text:
                         report['start_observed_seconds'] = time.perf_counter() - started
                 if time.perf_counter() - started >= 30:
@@ -272,7 +272,7 @@ def observe(job):
                              if g.visible(w) and g.txt(g.klass, w) == 'Static']
                     assert 'Batch processing failed. Check the log.' not in texts, texts
                     if 'Batch Processing Complete!' in texts: completion = candidate; break
-                if completion: break
+                if completion and 'start_observed_seconds' in report: break
                 time.sleep(.01)
             assert completion, 'actual Batch completion timeout'
             assert 'setup_closed_seconds' in report and 'start_observed_seconds' in report

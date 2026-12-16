@@ -204,7 +204,15 @@ Bytes inflate_zlib(View input,std::size_t expected){
     bool final=false;
     while(!final){
         final=r.get(1)!=0;auto type=r.get(2);
-        if(type==0){r.align();unsigned n=r.get(16),inv=r.get(16);if((n^65535u)!=inv||n>expected-out.size())bad();for(unsigned i=0;i<n;++i)out.push_back(static_cast<std::uint8_t>(r.get(8)));}
+        if(type==0){
+            r.align();unsigned n=r.get(16),inv=r.get(16);
+            if((n^65535u)!=inv||n>expected-out.size())bad();
+            const auto offset=r.p/8;
+            if(offset>r.b.size()||n>r.b.size()-offset)bad();
+            const auto bytes=r.b.subspan(offset,n);
+            out.insert(out.end(),bytes.begin(),bytes.end());
+            r.p+=std::size_t(n)*8;
+        }
         else if(type==1){Tree lit(fixedLit()),dist(std::vector<unsigned>(32,5));decodeBlock(r,lit,dist,out,expected,window);}
         else if(type==2)dynamicBlock(r,out,expected,window);
         else bad();

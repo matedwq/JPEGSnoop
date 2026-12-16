@@ -160,8 +160,9 @@
       "upstream_git_blob_sha256": "4d9b3a8deaea782099ac12036b4d2991220ad5ac6094f69a2bf282146c6054c8",
       "upstream_bytes": 11899,
       "upstream_sha256": "576aa05751e8bdfa678018a46f82e6e04442dec04c71c505334d1139b9907760",
-      "local_sha256": "576aa05751e8bdfa678018a46f82e6e04442dec04c71c505334d1139b9907760",
-      "patch": null
+      "local_sha256": "a7bb21e11cff5ce6e4dabf63f039bb744d70607570f58c2a44e890eaacda6188",
+      "patch": "source/native_codecs/patches/deflate-stored-block.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/deflate.cpp"
     },
     {
       "upstream_path": "src/deflate.hpp",
