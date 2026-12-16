@@ -20,11 +20,13 @@
 #include <commctrl.h>
 #include <richedit.h>
 #include <shobjidl.h>
+#include <propsys.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cwchar>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <thread>
@@ -129,33 +131,133 @@ DWORD CALLBACK StreamLog(DWORD_PTR opaque, LPBYTE buffer, LONG count, LONG* proc
     *processed = count; return 0;
 }
 
+class FileDialogEvents final : public IFileDialogEvents, public IFileDialogControlEvents {
+public:
+    explicit FileDialogEvents(HWND owner) noexcept : owner_(owner) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) noexcept override {
+        if (!object) return E_POINTER;
+        *object = nullptr;
+        if (id == IID_IUnknown || id == IID_IFileDialogEvents) *object = static_cast<IFileDialogEvents*>(this);
+        else if (id == IID_IFileDialogControlEvents) *object = static_cast<IFileDialogControlEvents*>(this);
+        else return E_NOINTERFACE;
+        AddRef(); return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++references_; }
+    ULONG STDMETHODCALLTYPE Release() noexcept override {
+        const ULONG remaining = --references_;
+        if (!remaining) delete this;
+        return remaining;
+    }
+    HRESULT STDMETHODCALLTYPE OnFileOk(IFileDialog* dialog) noexcept override {
+        ComOwner<IShellItem> item;
+        if (SUCCEEDED(dialog->GetResult(item.address()))) {
+            ComOwner<IFileSaveDialog> save;
+            if (SUCCEEDED(dialog->QueryInterface(IID_IFileSaveDialog, reinterpret_cast<void**>(save.address())))) {
+                ComOwner<IPropertyStore> properties;
+                if (SUCCEEDED(save->GetProperties(properties.address())))
+                    save->ApplyProperties(item.operator->(), properties.operator->(), owner_, nullptr);
+            }
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnFolderChanging(IFileDialog*, IShellItem*) noexcept override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnFolderChange(IFileDialog*) noexcept override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnSelectionChange(IFileDialog*) noexcept override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnShareViolation(IFileDialog*, IShellItem*, FDE_SHAREVIOLATION_RESPONSE* response) noexcept override {
+        if (!response) return E_POINTER;
+        *response = FDESVR_DEFAULT; return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnTypeChange(IFileDialog* dialog) noexcept override {
+        UINT selected = 0; dialog->GetFileTypeIndex(&selected); return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnOverwrite(IFileDialog*, IShellItem*, FDE_OVERWRITE_RESPONSE* response) noexcept override {
+        if (!response) return E_POINTER;
+        *response = FDEOR_DEFAULT; return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnItemSelected(IFileDialogCustomize*, DWORD, DWORD) noexcept override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnButtonClicked(IFileDialogCustomize*, DWORD) noexcept override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnCheckButtonToggled(IFileDialogCustomize*, DWORD, BOOL) noexcept override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnControlActivating(IFileDialogCustomize*, DWORD) noexcept override { return S_OK; }
+private:
+    ~FileDialogEvents() = default;
+    std::atomic<ULONG> references_{1};
+    HWND owner_;
+};
+
+class FileDialogSubscription final {
+public:
+    FileDialogSubscription(IFileDialog* dialog, HWND owner) : dialog_(dialog), events_(new FileDialogEvents(owner)) {
+        if (FAILED(dialog_->Advise(events_, &cookie_))) {
+            events_->Release(); throw std::runtime_error("cannot connect file dialog events");
+        }
+    }
+    ~FileDialogSubscription() { dialog_->Unadvise(cookie_); events_->Release(); }
+private:
+    IFileDialog* dialog_;
+    FileDialogEvents* events_;
+    DWORD cookie_ = 0;
+};
+
+class FileDialogApartment final {
+public:
+    FileDialogApartment() {
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
+            throw std::runtime_error("file dialog requires the owner COM apartment");
+    }
+    ~FileDialogApartment() { CoUninitialize(); }
+};
+
+class FileDialogOwner final {
+public:
+    explicit FileDialogOwner(HWND owner) : owner_(owner), focus_(GetFocus()), enabled_(owner && IsWindowEnabled(owner)) {
+        if (enabled_) EnableWindow(owner_, FALSE);
+    }
+    ~FileDialogOwner() {
+        if (enabled_ && IsWindow(owner_)) EnableWindow(owner_, TRUE);
+        if (IsWindow(focus_)) SetFocus(focus_);
+    }
+private:
+    HWND owner_, focus_;
+    bool enabled_;
+};
+
 bool ChooseFile(HWND owner, bool save, const wchar_t* caption, const wchar_t* extension,
                 std::span<const COMDLG_FILTERSPEC> filters, std::wstring& path)
 {
+    const FileDialogApartment apartment;
     ComOwner<IFileDialog> dialog;
     HRESULT result = CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr,
         CLSCTX_INPROC_SERVER, IID_IFileDialog, reinterpret_cast<void**>(dialog.address()));
     if (FAILED(result)) throw std::runtime_error("cannot create file dialog");
-    FILEOPENDIALOGOPTIONS options{};
-    result = dialog->GetOptions(&options);
-    if (SUCCEEDED(result)) result = dialog->SetOptions(options | FOS_FORCEFILESYSTEM |
-        (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
-    if (SUCCEEDED(result)) result = dialog->SetTitle(caption);
-    if (SUCCEEDED(result)) result = dialog->SetDefaultExtension(extension);
+    ComOwner<IFileDialogCustomize> customize;
+    result = dialog->QueryInterface(IID_IFileDialogCustomize, reinterpret_cast<void**>(customize.address()));
+    if (FAILED(result)) throw std::runtime_error("cannot initialize file dialog controls");
+    const FileDialogSubscription subscription(dialog.operator->(), owner);
+    const FileDialogOwner modalOwner(owner);
+    const jpeg_ui::detail::SystemDialogPlacement placement({GetModuleHandleW(nullptr), owner, L"JPEGsnoop", true});
+    // The shell creates parts of its window during these calls. Retain the
+    // original common-dialog initialization order as well as its final flags.
+    if (caption) result = dialog->SetTitle(caption);
+    if (SUCCEEDED(result) && extension) result = dialog->SetDefaultExtension(extension);
     if (SUCCEEDED(result)) result = dialog->SetFileTypes(static_cast<UINT>(filters.size()), filters.data());
     if (SUCCEEDED(result)) result = dialog->SetFileTypeIndex(1);
-    if (SUCCEEDED(result) && !path.empty()) {
-        const std::filesystem::path initial(path);
-        if (initial.has_parent_path()) {
-            ComOwner<IShellItem> directory;
-            if (SUCCEEDED(SHCreateItemFromParsingName(initial.parent_path().c_str(), nullptr,
-                    IID_IShellItem, reinterpret_cast<void**>(directory.address()))))
-                dialog->SetFolder(directory.operator->());
-        }
-        result = dialog->SetFileName(initial.filename().c_str());
+    const std::filesystem::path initial(path);
+    if (SUCCEEDED(result)) result = dialog->SetFileName(initial.filename().c_str());
+    if (SUCCEEDED(result) && initial.has_parent_path()) {
+        ComOwner<IShellItem> directory;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initial.parent_path().c_str(), nullptr,
+                IID_IShellItem, reinterpret_cast<void**>(directory.address()))))
+            result = dialog->SetFolder(directory.operator->());
     }
+    FILEOPENDIALOGOPTIONS options{};
+    if (SUCCEEDED(result)) result = dialog->GetOptions(&options);
+    constexpr DWORD mapped = FOS_ALLOWMULTISELECT | FOS_CREATEPROMPT | FOS_DONTADDTORECENT |
+        FOS_FILEMUSTEXIST | FOS_FORCESHOWHIDDEN | FOS_NOCHANGEDIR | FOS_NODEREFERENCELINKS |
+        FOS_NOREADONLYRETURN | FOS_NOTESTFILECREATE | FOS_NOVALIDATE | FOS_OVERWRITEPROMPT |
+        FOS_PATHMUSTEXIST | FOS_SHAREAWARE | FOS_HIDEPINNEDPLACES | FOS_PICKFOLDERS;
+    if (SUCCEEDED(result)) result = dialog->SetOptions((options & ~mapped) | FOS_FORCEFILESYSTEM |
+        (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
     if (FAILED(result)) throw std::runtime_error("cannot configure file dialog");
-    const jpeg_ui::detail::SystemDialogPlacement placement({GetModuleHandleW(nullptr), owner, L"JPEGsnoop", true});
     result = dialog->Show(owner);
     if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return false;
     if (FAILED(result)) throw std::runtime_error("file dialog failed");
@@ -308,7 +410,14 @@ struct Application::State {
         SetCursor(previous);
         FlushLog(true);
         if (okay) {
-            frame.SetTitle(std::filesystem::path(path).filename().wstring() + L" - JPEGsnoop");
+            // GetFileTitle follows the shell's display-name preference,
+            // including whether known extensions are shown on this host.
+            std::wstring title(path.size() + 1, L'\0');
+            if (title.size() <= std::numeric_limits<WORD>::max() &&
+                GetFileTitleW(path.c_str(), title.data(), static_cast<WORD>(title.size())) == 0)
+                title.resize(wcslen(title.c_str()));
+            else title = std::filesystem::path(path).filename().wstring();
+            frame.SetTitle(title + L" - JPEGsnoop");
             AddRecent(path);
         }
     }

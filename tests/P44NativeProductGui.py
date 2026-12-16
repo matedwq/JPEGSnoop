@@ -25,11 +25,14 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 PIN = 'a3b71686340c479512bf4e1a47ba5fc873fcc6d7'
 SCHEMA = 'jpeg-snoop-p44-actual-product-gui-v1'
-SCOPE = 'ACTUAL_COMPLETE_APPLICATION_GUI_DOCUMENT_AND_EXPORT_ROUTING'
-MODES = ('first-run-decline', 'first-run-accept', 'document')
+SCOPE = 'ACTUAL_COMPLETE_APPLICATION_GUI_COMMAND_ROUTING'
+SHELL_MODES = ('shell-cold', 'shell-control-a', 'shell-control-b')
+MODES = ('first-run-decline', 'first-run-accept', *SHELL_MODES, 'document', 'batch-complete', 'batch-stop')
+PHASES = {'startup-shell': MODES[:5], 'document-batch': MODES[5:]}
 JPEG_SHA = '19bcaa9c56b61f56caff21f19bb216e3bb0bf09db2459e8449968353f917461b'
 TIFF_SHA = '7f22c9177a7918ebb6fa6a226cd3f9878af3850eab98a681767b6580f47965f3'
-SUPPORT = ('tests/P44NativeProductGui.py', 'tests/P44UiObserver.h', 'tests/P41UiCapture.h',
+SUPPORT = ('tests/P44NativeProductGui.py', 'tests/P44ProductRoutes.py', 'tests/P44ProductBatch.py',
+           'tests/P44UiObserver.h', 'tests/P41UiCapture.h',
            'tests/NativeUiDesktopRunner.cpp', 'tests/P122RuntimeBaseline.py', 'tests/P122CommandBaseline.py',
            'tests/P24ProductBitmapGui.py', 'tests/P44NativeProductResources.py')
 
@@ -151,16 +154,22 @@ def build(out, arch):
 
 def fixtures(folder):
     from PIL import Image
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
     image = Image.new('RGB', (64, 48))
     image.putdata([((x * 3) % 256, (y * 5) % 256, ((x + y) * 2) % 256)
                    for y in range(48) for x in range(64)])
     path = folder / 'p44-fixture.jpg'
-    image.save(path, format='JPEG', quality=90, subsampling=0, progressive=False)
-    raw = path.read_bytes()
+    encoded = io.BytesIO()
+    image.save(encoded, format='JPEG', quality=90, subsampling=0, progressive=False)
+    raw = encoded.getvalue()
     assert digest(raw)['sha256'] == JPEG_SHA
+    if path.exists(): assert path.read_bytes() == raw
+    else: path.write_bytes(raw)
     joined = folder / 'p44-concatenated.jpg'
-    joined.write_bytes(raw + b'\0' * 32 + raw)
+    expected = raw + b'\0' * 32 + raw
+    if joined.exists(): assert joined.read_bytes() == expected
+    else: joined.write_bytes(expected)
+    assert {item.name for item in folder.iterdir()} == {path.name, joined.name}
     return {'jpeg': info(path), 'concatenated': info(joined), 'second_offset': len(raw) + 32}
 
 
@@ -195,6 +204,7 @@ class Probe:
         self.parent = g.api(g.U, 'GetParent', W.HWND, W.HWND)
         self.get_object = g.api(g.G, 'GetObjectW', C.c_int, W.HANDLE, C.c_int, C.c_void_p)
         self.redraw = g.api(g.U, 'RedrawWindow', W.BOOL, W.HWND, C.c_void_p, W.HANDLE, W.UINT)
+        self.next_tab = g.api(g.U, 'GetNextDlgTabItem', W.HWND, W.HWND, W.HWND, W.BOOL)
 
     def own(self, window):
         pid = self.W.DWORD()
@@ -269,6 +279,17 @@ class Probe:
             selected = g.message(window, 0xb0)
             row['selection'] = [selected & 65535, (selected >> 16) & 65535]
         if kind in ('edit', 'richedit50w'): row['first_line'] = g.message(window, 0xce)
+        if kind == 'listbox':
+            count = g.message(window, 0x18b)
+            assert 0 <= count <= 300
+            row['current_selection'] = g.message(window, 0x188)
+            row['items'] = []
+            for index in range(count):
+                length = g.message(window, 0x18a, index)
+                assert 0 <= length < 4096
+                value = C.create_unicode_buffer(length + 1)
+                assert g.message(window, 0x189, index, C.addressof(value)) == length
+                row['items'].append({'text': value.value, 'data': g.message(window, 0x199, index)})
         font = g.message(window, 0x31)
         if font:
             raw = C.create_string_buffer(92)
@@ -281,9 +302,25 @@ class Probe:
         focused = g.message(window, 0x8544)
         children = g.collect(g.enumchild, self.own(window))
         parent_index = {window: -1, **{child: index for index, child in enumerate(children)}}
+        tab_order, child = [], focused if focused in children else None
+        if g.txt(g.klass, window) == '#32770':
+            if child is None:
+                child = next((candidate for candidate in children if g.visible(candidate) and g.enabled(candidate)
+                              and self.get_long(candidate, -16) & 0x10000), None)
+            while child is not None:
+                child = self.next_tab(window, child, False)
+                assert child, 'GetNextDlgTabItem failed for a valid dialog child'
+                assert child in parent_index, 'dialog tab target outside observed hierarchy'
+                index = parent_index[child]
+                if index in tab_order:
+                    assert index == tab_order[0]
+                    break
+                tab_order.append(index)
+                assert len(tab_order) <= len(children)
         return {'window': self.facts(window),
                 'children': [dict(self.facts(child), parent_index=parent_index.get(self.parent(child), -2)) for child in children],
                 'focus_index': parent_index.get(focused, -2),
+                'tab_order': tab_order,
                 'menu': g.menurows(g.menu(window)) if g.menu(window) else []}
 
     def capture(self, window, name):
@@ -386,7 +423,7 @@ def read_capture(raw):
 
 def document_scenario(probe, frame, work, fixture):
     p, g = probe, probe.g
-    source = work / 'p44-fixture.jpg'
+    source = work / 'inputs/p44-fixture.jpg'
     targets = work / 'outputs'
     header = (ROOT / 'source/resource.h').read_text(encoding='utf-8-sig')
     ids = {name: int(value) for name, value in re.findall(r'^#define\s+(\w+)\s+(\d+)\s*$', header, re.M)}
@@ -474,9 +511,12 @@ def document_scenario(probe, frame, work, fixture):
     assert info(tiff)['sha256'] == TIFF_SHA
     steady('tiff-exported')
 
+    from P44ProductRoutes import document_routes
+    document_routes(p, frame, work, ids)
+
     # Find actual successive JPEGs and inspect the resulting offset via the
     # real dialog. Addressed commands do not substitute a search result.
-    joined = work / 'p44-concatenated.jpg'
+    joined = work / 'inputs/p44-concatenated.jpg'
     opened_file(joined, 'open-concatenated')
     p.command(frame, ids['ID_TOOLS_SEARCHFORWARD'])
     steady('search-forward')
@@ -525,24 +565,25 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
     default = Path(os.environ['APPDATA']) / 'JPEGsnoop'
     default_existed = default.exists()
     default_before = {p.relative_to(default).as_posix(): info(p) for p in default.rglob('*') if p.is_file()} if default_existed else None
-    report = {'schema': SCHEMA, 'scope': SCOPE, 'mode': mode, 'status': 'FAIL', 'states': {},
+    report = {'schema': SCHEMA, 'scope': SCOPE, 'mode': mode, 'status': 'FAIL', 'states': {}, 'application_results': {},
               'exe': info(executable), 'actual_dpi_required': expected_dpi, 'inputs': fixture, 'database_before': before_db}
     process, created = None, False
+    accepted_profile = not mode.startswith('first-run-')
     try:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG): created = True
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG + r'\General') as key:
-            for name, value in [('EulaAccepted', int(mode == 'document')), ('UpdateAuto', 0), ('DbSubmitNet', 0)]:
+            for name, value in [('EulaAccepted', int(accepted_profile)), ('UpdateAuto', 0), ('DbSubmitNet', 0)]:
                 winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, value)
             winreg.SetValueEx(key, 'UserDbPath', 0, winreg.REG_SZ, str(db) + os.sep)
-        if mode == 'document':
+        if accepted_profile:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG + r'\Coach') as key:
                 for name in ('DecodeIdct', 'ReprocessAuto'): winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, 0)
         report['profile_before'] = registry_snapshot()
         environment = dict(os.environ, P44_CAPTURE_DIRECTORY=str(folder / 'records'))
         with (folder / 'stdout.log').open('wb') as stdout, (folder / 'stderr.log').open('wb') as stderr:
-            process = subprocess.Popen([str(executable)], cwd=work, env=environment, stdout=stdout, stderr=stderr)
+            process = subprocess.Popen([str(executable)], cwd=work / 'inputs', env=environment, stdout=stdout, stderr=stderr)
             p = Probe(process, folder, report, expected_dpi)
-            if mode != 'document':
+            if not accepted_profile:
                 license_window = p.opened('JPEGsnoop License Agreement')
                 p.capture(license_window, 'license-initial')
                 if mode == 'first-run-accept':
@@ -561,6 +602,24 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
                 assert g.move(frame, None, 40, 40, 900, 700, 0x14)
                 p.capture(frame, 'frame-at-test-viewport')
                 if mode == 'document': document_scenario(p, frame, work, fixture)
+                elif mode in SHELL_MODES:
+                    p.choose(frame, 'Open Image / Video file', work / 'inputs/p44-fixture.jpg', 'control-load', 0xe101)
+                    p.capture(frame, 'control-loaded')
+                    # Fixed repetitions, never retry-until-equal. The first
+                    # process pair retains the cold presentation; the next
+                    # two pairs prove original A/A and native B/B at exactly
+                    # the same immutable folder, file, profile and viewport.
+                    for repeat in range(3):
+                        p.choose(frame, 'Open Image / Video file', None, f'control-open-{repeat}', 0xe101, cancel=True)
+                        p.choose(frame, 'Save JPEGsnoop Log File', None, f'control-save-{repeat}', 0xe104, cancel=True)
+                elif mode.startswith('batch-'):
+                    from P44ProductBatch import batch_scenario
+                    header = (ROOT / 'source/resource.h').read_text(encoding='utf-8-sig')
+                    ids = {name: int(value) for name, value in re.findall(r'^#define\s+(\w+)\s+(\d+)\s*$', header, re.M)}
+                    p.choose(frame, 'Open Image / Video file', work / 'inputs/p44-fixture.jpg', 'batch-preexisting-document', 0xe101)
+                    g.wait(lambda: g.enabled(frame), 'preexisting document loaded', 40)
+                    p.capture(frame, 'batch-preexisting-analysis')
+                    batch_scenario(p, frame, work, ids, mode == 'batch-stop')
                 assert g.post(frame, 0x10, 0, 0)
             report['exit_code'] = process.wait(timeout=30)
             # The original MFC startup path retains IDCANCEL as its process
@@ -568,13 +627,35 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
             # observed application contract, not a generic zero-exit rule.
             report['profile_after'] = registry_snapshot()
             assert report['exit_code'] == (2 if mode == 'first-run-decline' else 0)
+            if mode == 'first-run-accept':
+                # A second real process consumes the accepted profile written
+                # by the first. No registry or configuration value changes
+                # between these launches.
+                before_restart = registry_snapshot()
+                prior_sequence = p.sequence
+                process = subprocess.Popen([str(executable)], cwd=work / 'inputs', env=environment, stdout=stdout, stderr=stderr)
+                p = Probe(process, folder, report, expected_dpi)
+                p.sequence = prior_sequence
+                def accepted_restart():
+                    assert not p.dialog('JPEGsnoop License Agreement'), 'accepted license not persisted'
+                    return p.frame()
+                frame = g.wait(accepted_restart, 'actual second launch with accepted profile', 40)
+                report['relaunch_startup'] = p.state(frame)
+                g.activate(frame, report)
+                assert g.move(frame, None, 40, 40, 900, 700, 0x14)
+                p.capture(frame, 'accepted-profile-relaunch')
+                assert g.post(frame, 0x10, 0, 0)
+                code = process.wait(timeout=30)
+                assert code == 0
+                report['application_results']['accepted_relaunch'] = {
+                    'exit_code': code, 'profile_before': before_restart, 'profile_after': registry_snapshot()}
         assert not (folder / 'stderr.log').read_bytes() and not (folder / 'stdout.log').read_bytes()
         assert info(executable) == report['exe']
         report['profile_after'] = registry_snapshot()
         report['database_after'] = info(database)
         assert report['database_after'] == before_db
-        assert info(work / 'p44-fixture.jpg') == fixture['jpeg']
-        assert info(work / 'p44-concatenated.jpg') == fixture['concatenated']
+        assert info(work / 'inputs/p44-fixture.jpg') == fixture['jpeg']
+        assert info(work / 'inputs/p44-concatenated.jpg') == fixture['concatenated']
         outputs = work / 'outputs'
         expected = {'exported-rgb8.tif', 'exported.jpg', 'saved-report.txt'} if mode == 'document' else set()
         assert {p.name for p in outputs.iterdir()} == expected
@@ -610,13 +691,14 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
     return report
 
 
-def observe_pair(original, native, out, arch, expected_dpi):
+def observe_pair(original, native, out, arch, expected_dpi, phase):
     import ctypes as C
     from ctypes import wintypes as W
     import P122RuntimeBaseline as g
     work = out / 'workspace'
-    fixture = fixtures(work)
-    (work / 'outputs').mkdir()
+    fixture = fixtures(work / 'inputs')
+    (work / 'outputs').mkdir(exist_ok=True)
+    assert not any((work / 'outputs').iterdir())
     get_blink = g.api(g.U, 'GetCaretBlinkTime', W.UINT)
     set_blink = g.api(g.U, 'SetCaretBlinkTime', W.BOOL, W.UINT)
     before_blink = get_blink()
@@ -628,13 +710,18 @@ def observe_pair(original, native, out, arch, expected_dpi):
         # No product pixels are removed, altered or replaced.
         assert set_blink(0xffffffff)
         assert g.setcursor(0, 0)
-        for mode in MODES:
+        for mode in PHASES[phase]:
+            if mode.startswith('batch-'):
+                from P44ProductBatch import create_fixture
+                create_fixture(work / mode, mode == 'batch-stop')
+                for name in ('logs', 'recovered'): (work / mode / name).mkdir(exist_ok=True)
             for variant, executable in [('original', original), ('native', native)]:
                 try: observe(executable, mode, out / variant / mode, work, fixture, expected_dpi)
                 except Exception: failures.append({'mode': mode, 'variant': variant, 'error': traceback.format_exc()})
     finally:
         assert set_blink(before_blink) and g.setcursor(before_cursor.x, before_cursor.y)
-        save(out / 'environment.json', {'arch': arch, 'expected_dpi': expected_dpi,
+        save(out / ('environment-' + phase + '.json'), {'arch': arch, 'expected_dpi': expected_dpi,
+             'phase': phase, 'modes': list(PHASES[phase]),
              'caret_before': before_blink, 'caret_during': 0xffffffff,
              'caret_restored': get_blink() == before_blink, 'failures': failures, 'fixtures': fixture})
     assert not failures, failures
@@ -660,6 +747,75 @@ def contract(state, legacy):
     value = json.loads(json.dumps(state))
     for row in [value['window'], *value['children']]: row['class'] = class_kind(row, legacy)
     return value
+
+
+def is_shell_dialog(state):
+    return state['window']['class'] == '#32770' and any(row['class'] == 'SHELLDLL_DefView' for row in state['children'])
+
+
+def shell_contract(state, legacy):
+    """Exact properties/hierarchy, actual tab sequence and overlapping order.
+
+    The unsorted enumeration remains in every raw observation. A disjoint or
+    hidden HWND's creation sequence has no layout/keyboard meaning. This
+    representation is used only if fixed original A/A controls independently
+    demonstrate that sequence can change while these complete facts and RGB
+    bytes stay identical. It retains every node and every property.
+    """
+    value = contract(state, legacy)
+    assert is_shell_dialog(value)
+    rows = value.pop('children')
+    parents = [row.pop('parent_index') for row in rows]
+    assert all(-1 <= parent < index for index, parent in enumerate(parents))
+    groups = {-1: []}
+    for index, parent in enumerate(parents): groups.setdefault(parent, []).append(index)
+    def chain(index):
+        if index < 0: return {'outside': index}
+        items = []
+        while index >= 0:
+            items.append(rows[index]); index = parents[index]
+        return list(reversed(items))
+    def stable(item): return json.dumps(item, sort_keys=True, ensure_ascii=True)
+    def tree(index):
+        return {'properties': rows[index], 'children': sorted([tree(child) for child in groups.get(index, [])], key=stable)}
+    overlaps = []
+    for siblings in groups.values():
+        for position, first in enumerate(siblings):
+            a = rows[first]
+            if not a['visible']: continue
+            for second in siblings[position + 1:]:
+                b = rows[second]
+                if not b['visible']: continue
+                ar, br = a['rect'], b['rect']
+                if max(ar[0], br[0]) < min(ar[2], br[2]) and max(ar[1], br[1]) < min(ar[3], br[3]):
+                    overlaps.append([chain(first), chain(second)])
+    value['hierarchy'] = sorted([tree(child) for child in groups[-1]], key=stable)
+    value['focus'] = chain(value.pop('focus_index'))
+    value['tab_order'] = [chain(index) for index in value['tab_order']]
+    value['overlapping_sibling_order'] = sorted(overlaps, key=stable)
+    return value
+
+
+def shell_controls(out):
+    evidence = {'original': {'same_input_pairs': 0, 'enumeration_permutations': []},
+                'native': {'same_input_pairs': 0, 'enumeration_permutations': []}}
+    for variant in ('original', 'native'):
+        runs = [json.loads((out / variant / mode / 'report.json').read_text()) for mode in ('shell-control-a', 'shell-control-b')]
+        assert all(report['status'] == 'OBSERVED' for report in runs)
+        assert set(runs[0]['states']) == set(runs[1]['states'])
+        for name, first in runs[0]['states'].items():
+            second = runs[1]['states'][name]
+            if not is_shell_dialog(first['state']): continue
+            a = (out / variant / 'shell-control-a' / first['samples'][0]['file']).read_bytes()
+            b = (out / variant / 'shell-control-b' / second['samples'][0]['file']).read_bytes()
+            assert a == b, ('fixed same-input Shell A/A pixels differ', variant, name)
+            assert shell_contract(first['state'], variant == 'original') == shell_contract(second['state'], variant == 'original'), (
+                'fixed same-input Shell A/A semantic or tab-order contract differs', variant, name)
+            evidence[variant]['same_input_pairs'] += 1
+            if contract(first['state'], variant == 'original') != contract(second['state'], variant == 'original'):
+                evidence[variant]['enumeration_permutations'].append(name)
+    save(out / 'shell-control.json', evidence)
+    return evidence
 
 
 def verify_build(out, arch):
@@ -702,8 +858,13 @@ def verify_build(out, arch):
             actual = {tuple(keys): digest(value) for keys, value, codepage in pe_resources(raw) if keys[0] not in (16, 24)}
             assert actual == resources
     assert info(out / 'build/NativeUiDesktopRunner.exe') == evidence['desktop_runner']
+    for phase in PHASES: verify_desktop(out / ('desktop-' + phase + '.jsonl'))
+    return evidence
+
+
+def verify_desktop(path):
     desktop = {}
-    for line in (out / 'desktop.jsonl').read_text().splitlines():
+    for line in path.read_text().splitlines():
         row = json.loads(line)
         assert len(row) == 1 and not set(row) & set(desktop)
         desktop.update(row)
@@ -711,15 +872,21 @@ def verify_build(out, arch):
     assert desktop['station'] == 'WinSta0' and int(desktop['session']) > 0 and int(desktop['station_flags']) & 1
     assert all(desktop[key] == '0' for key in ('observer_exit', 'cleanup_error', 'owned_processes_remaining'))
     assert desktop['kill_owned_descendants_on_close'] == '1'
-    return evidence
+    return desktop
 
 
 def compare(out, arch):
     from PIL import Image
     build_evidence = verify_build(out, arch)
     differences, counts = [], {'scenarios': 0, 'states': 0, 'complete_pixel_pairs': 0}
-    environment = json.loads((out / 'environment.json').read_text())
-    assert environment['arch'] == arch and environment['caret_restored'] and not environment['failures']
+    environments = [json.loads((out / ('environment-' + phase + '.json')).read_text()) for phase in PHASES]
+    assert all(value['arch'] == arch and value['caret_restored'] and not value['failures'] for value in environments)
+    assert [name for value in environments for name in value['modes']] == list(MODES)
+    assert len({value['expected_dpi'] for value in environments}) == 1
+    assert environments[0]['fixtures'] == environments[1]['fixtures']
+    shell_evidence = shell_controls(out)
+    shell_permutations_proven = bool(shell_evidence['original']['enumeration_permutations'])
+    cold_differences = []
     for mode in MODES:
         reports = [json.loads((out / variant / mode / 'report.json').read_text()) for variant in ('original', 'native')]
         left, right = reports
@@ -742,12 +909,15 @@ def compare(out, arch):
                 assert records[-1][0] == records[-1][2]
         assert set(left['states']) == set(right['states'])
         for key in ('exit_code', 'inputs', 'actual_dpi_required', 'profile_before', 'profile_after', 'outputs',
-                    'database_before', 'database_after'):
+                    'database_before', 'database_after', 'application_results'):
             if left[key] != right[key]: differences.append({'mode': mode, 'property': key, 'original': left[key], 'native': right[key]})
         for name, first in left['states'].items():
             second = right['states'][name]
-            if contract(first['state'], True) != contract(second['state'], False):
-                differences.append({'mode': mode, 'state': name, 'property': 'complete-control-state'})
+            is_cold_shell = mode == 'shell-cold' and is_shell_dialog(first['state']) and is_shell_dialog(second['state'])
+            state_differences = cold_differences if is_cold_shell else differences
+            compare_state = shell_contract if shell_permutations_proven and is_shell_dialog(first['state']) else contract
+            if compare_state(first['state'], True) != compare_state(second['state'], False):
+                state_differences.append({'mode': mode, 'state': name, 'property': 'complete-control-state'})
             captures = []
             for index, (variant, record) in enumerate(zip(('original', 'native'), (first, second))):
                 folder = out / variant / mode
@@ -766,27 +936,50 @@ def compare(out, arch):
                     assert image.mode == 'RGB' and image.size == (width, height) and image.tobytes() == raw_images[0][20:]
                 captures.append(raw_images[0])
             if captures[0] != captures[1]:
-                differences.append({'mode': mode, 'state': name, 'property': 'complete-RGB',
+                state_differences.append({'mode': mode, 'state': name, 'property': 'complete-RGB',
                                     'original': digest(captures[0]), 'native': digest(captures[1])})
-            counts['states'] += 1
-            counts['complete_pixel_pairs'] += 1
+            if not is_cold_shell:
+                counts['states'] += 1
+                counts['complete_pixel_pairs'] += 1
         for name, expected in left['outputs'].items():
             a = out / 'original' / mode / 'outputs' / name
             b = out / 'native' / mode / 'outputs' / name
             assert info(a) == expected and info(b) == right['outputs'][name]
             if a.read_bytes() != b.read_bytes(): differences.append({'mode': mode, 'property': 'exact-output', 'file': name})
         if mode == 'document':
+            from P44ProductRoutes import verify_document_routes
             for variant, report in zip(('original', 'native'), reports):
                 directory = out / variant / mode / 'outputs'
+                verify_document_routes(directory.parent, report)
                 assert report['outputs']['exported.jpg']['sha256'] == JPEG_SHA
                 assert report['outputs']['exported-rgb8.tif']['sha256'] == TIFF_SHA
                 with Image.open(directory / 'exported-rgb8.tif') as image:
                     image.load()
                     assert image.size == (64, 48) and image.format == 'TIFF'
+        elif mode.startswith('batch-'):
+            from P44ProductBatch import verify_batch
+            batches = [verify_batch(out / variant / mode, report) for variant, report in zip(('original', 'native'), reports)]
+            for key in ('fixture', 'workers', 'stop_requested', 'title_before', 'final_status'):
+                if batches[0][key] != batches[1][key]:
+                    differences.append({'mode': mode, 'property': 'batch-' + key,
+                                        'original': batches[0][key], 'native': batches[1][key]})
+            if mode == 'batch-complete':
+                if batches[0]['outputs'] != batches[1]['outputs']:
+                    differences.append({'mode': mode, 'property': 'exact-completed-batch-output-manifest'})
+                for kind in ('logs', 'recovered'):
+                    original = out / 'original' / mode / 'batch' / kind
+                    native = out / 'native' / mode / 'batch' / kind
+                    for path in original.rglob('*'):
+                        if path.is_file():
+                            relative = path.relative_to(original)
+                            if not (native / relative).is_file() or path.read_bytes() != (native / relative).read_bytes():
+                                differences.append({'mode': mode, 'property': 'exact-completed-batch-file', 'file': str(relative)})
         counts['scenarios'] += 1
-    report = {'schema': SCHEMA, 'scope': SCOPE, 'arch': arch, 'actual_dpi': environment['expected_dpi'],
+    report = {'schema': SCHEMA, 'scope': SCOPE, 'arch': arch, 'actual_dpi': environments[0]['expected_dpi'],
               'status': 'FAIL' if differences else 'PASS', 'comparison': 'EXACT_FULL_RGB_AND_APPLICATION_OBSERVATIONS',
-              'counts': counts, 'differences': differences}
+              'counts': counts, 'differences': differences,
+              'shell_fixed_controls': shell_evidence, 'shell_cold_diagnostic_differences': cold_differences,
+              'batch_dynamic_scope': 'Whole live frames and logs retained; actual scheduling, timings and Stop subset independently validated against real outputs. Static dialogs and completed deterministic output bytes compare exactly.'}
     save(out / 'comparison.json', report)
     assert not differences, ('actual application parity', len(differences), str(out / 'comparison.json'))
     return report
@@ -798,18 +991,13 @@ def native(out, arch, expected_dpi):
     assert not out.exists(), 'exclusive artifact directory'
     out.mkdir(parents=True)
     executables, runner = build(out, arch)
-    run([runner, out / 'desktop.jsonl', '600', '--', sys.executable, Path(__file__).resolve(),
-         '--observe-pair', executables['original'], executables['native'], '--out', out,
-         '--arch', arch, '--expected-dpi', str(expected_dpi)], out / 'observe.log', 630)
-    facts = {}
-    for line in (out / 'desktop.jsonl').read_text().splitlines():
-        row = json.loads(line)
-        assert len(row) == 1 and not set(row) & set(facts)
-        facts.update(row)
-    assert facts['input_active'] == facts['created'] and facts['input_restored'] == facts['input_before']
-    assert facts['station'] == 'WinSta0' and int(facts['session']) > 0 and int(facts['station_flags']) & 1
-    assert all(facts[key] == '0' for key in ('observer_exit', 'cleanup_error', 'owned_processes_remaining'))
-    assert facts['kill_owned_descendants_on_close'] == '1'
+    for phase in PHASES:
+        desktop = out / ('desktop-' + phase + '.jsonl')
+        run([runner, desktop, '600', '--', sys.executable, Path(__file__).resolve(),
+             '--observe-pair', executables['original'], executables['native'], '--out', out,
+             '--arch', arch, '--expected-dpi', str(expected_dpi), '--phase', phase],
+            out / ('observe-' + phase + '.log'), 630)
+        verify_desktop(desktop)
     return compare(out, arch)
 
 
@@ -817,6 +1005,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--native', choices=['x64', 'ARM64'])
     parser.add_argument('--observe-pair', nargs=2, type=Path)
+    parser.add_argument('--phase', choices=list(PHASES))
     parser.add_argument('--verify', type=Path)
     parser.add_argument('--arch', choices=['x64', 'ARM64'])
     parser.add_argument('--expected-dpi', type=int, choices=[96, 120, 144, 192], default=96)
@@ -826,8 +1015,8 @@ def main():
         assert args.out
         result = native(args.out, args.native, args.expected_dpi)
     elif args.observe_pair:
-        assert args.out and args.arch
-        observe_pair(*args.observe_pair, args.out, args.arch, args.expected_dpi)
+        assert args.out and args.arch and args.phase
+        observe_pair(*args.observe_pair, args.out, args.arch, args.expected_dpi, args.phase)
         result = {'status': 'OBSERVED'}
     elif args.verify:
         assert args.arch

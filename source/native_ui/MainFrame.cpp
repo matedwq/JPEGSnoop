@@ -449,6 +449,7 @@ FrameCommandState MainFrame::CommandState(UINT id) const
 
 void MainFrame::UpdateMenu(HMENU menu)
 {
+    if (menu == GetSubMenu(menu_, 0)) RebuildRecentMenu();
     const int count = GetMenuItemCount(menu);
     for (int position = 0; position < count; ++position) {
         const UINT id = GetMenuItemID(menu, position);
@@ -681,19 +682,28 @@ bool MainFrame::SetRecentFiles(std::span<const std::wstring> paths)
 {
     if (!OnOwnerThread() || !menu_) return false;
     if (paths.size() > recentFiles_.size()) return Fail(ERROR_INVALID_PARAMETER);
+    for (auto& entry : recentFiles_) entry.clear();
+    for (std::size_t index = 0; index < paths.size(); ++index) recentFiles_[index] = paths[index];
+    // The inherited command updater inserts MRU items when File is opened.
+    // Keeping the resource placeholder until then is observable even after
+    // the application's recent-file list has already changed.
+    return true;
+}
+
+void MainFrame::RebuildRecentMenu()
+{
     const HMENU file = GetSubMenu(menu_, 0);
     int position = -1;
     for (int index = 0; index < GetMenuItemCount(file); ++index) {
         const UINT id = GetMenuItemID(file, index);
         if (id >= fileRecent && id < fileRecent + recentFiles_.size()) { position = index; break; }
     }
-    if (position == -1) return Fail(ERROR_INVALID_DATA);
+    if (position == -1) { Fail(ERROR_INVALID_DATA); return; }
     for (UINT index = 0; index < recentFiles_.size(); ++index) DeleteMenu(file, fileRecent + index, MF_BYCOMMAND);
-    for (auto& entry : recentFiles_) entry.clear();
-    if (paths.empty()) InsertMenuW(file, position, MF_BYPOSITION | MF_GRAYED, fileRecent, L"Recent File");
-    else for (std::size_t index = 0; index < paths.size(); ++index) {
-        recentFiles_[index] = paths[index];
-        std::wstring display = paths[index];
+    if (recentFiles_[0].empty())
+        InsertMenuW(file, position, MF_BYPOSITION | MF_GRAYED | MF_DISABLED, fileRecent, L"Recent File");
+    else for (std::size_t index = 0; index < recentFiles_.size() && !recentFiles_[index].empty(); ++index) {
+        std::wstring display = recentFiles_[index];
         if (display.size() > 64) {
             const auto slash = display.find_last_of(L"\\/");
             if (slash != std::wstring::npos) display = display.substr(0, 3) + L"...\\" + display.substr(slash + 1);
@@ -702,9 +712,8 @@ bool MainFrame::SetRecentFiles(std::span<const std::wstring> paths)
         for (const wchar_t character : display) { escaped += character; if (character == L'&') escaped += L'&'; }
         const auto label = L"&" + std::to_wstring(index + 1) + L" " + escaped;
         if (!InsertMenuW(file, static_cast<UINT>(position + index), MF_BYPOSITION | MF_STRING,
-                         fileRecent + index, label.c_str())) return Fail(GetLastError());
+                         fileRecent + index, label.c_str())) { Fail(GetLastError()); return; }
     }
-    return true;
 }
 
 UINT_PTR CALLBACK MainFrame::FindHook(HWND, UINT, WPARAM, LPARAM)
