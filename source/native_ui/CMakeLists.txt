@@ -84,7 +84,7 @@ if(NOT JPEGSNOOP_PGO_MODE STREQUAL "OFF")
   endif()
   if(JPEGSNOOP_PGO_MODE STREQUAL "INSTRUMENT")
     target_link_options(JPEGsnoopNativeGUI PRIVATE
-      "$<$<CONFIG:Release>:/GENPROFILE:EXACT,PGD=${JPEGSNOOP_PGO_DATABASE}>")
+      "$<$<CONFIG:Release>:/GENPROFILE:EXACT,COUNTER32,PGD=${JPEGSNOOP_PGO_DATABASE}>")
   else()
     if(NOT EXISTS "${JPEGSNOOP_PGO_DATABASE}")
       message(FATAL_ERROR "The native product training database does not exist")

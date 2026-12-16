@@ -134,7 +134,8 @@ def process_meter(process):
         current = Memory(); current.cb = C.sizeof(current)
         assert memory(int(process._handle), C.byref(current), current.cb)
         return {'cpu_seconds': sum((v.dwHighDateTime << 32) | v.dwLowDateTime for v in values[2:]) / 1e7,
-                'private_bytes': current.PrivateUsage, 'peak_working_set': current.PeakWorkingSetSize}
+                'private_bytes': current.PrivateUsage, 'peak_pagefile_bytes': current.PeakPagefileUsage,
+                'peak_working_set': current.PeakWorkingSetSize}
     return sample
 
 
@@ -232,7 +233,7 @@ def observe(job):
             g.activate(dialog, report)
             report['start_foreground'] = g.foreground_info()
             meter = process_meter(process)
-            before = meter(); peak = before['private_bytes']; samples = 0
+            before = meter(); peak = max(before['private_bytes'], before['peak_pagefile_bytes']); samples = 0
             started = time.perf_counter()
             assert g.post(control(1), 0xf5, 0, 0)
             expected_workers = min(job['workers'], job['fixture']['input_count'])
@@ -241,12 +242,18 @@ def observe(job):
             next_progress = 0.
             while time.perf_counter() - started < completion_limit:
                 assert process.poll() is None, ('batch process exited', process.returncode)
-                current = meter(); samples += 1; peak = max(peak, current['private_bytes'])
+                current = meter(); samples += 1; peak = max(peak, current['private_bytes'], current['peak_pagefile_bytes'])
                 assert peak <= LIMIT, ('actual product private memory', peak)
                 if 'setup_closed_seconds' not in report and not modal('Batch Processing'):
                     report['setup_closed_seconds'] = time.perf_counter() - started
                 if 'setup_closed_seconds' in report and 'start_observed_seconds' not in report:
-                    text = g.full_analysis_text(window)
+                    # Setup can hide before RichEdit redraw exposes its
+                    # first nonempty log. Only this bounded startup poll
+                    # admits zero views/text; duplicates and final logs fail.
+                    views = [h for h in g.collect(g.enumchild, window) if g.visible(h)
+                             and g.txt(g.klass, h).upper() == 'RICHEDIT50W' and g.controlid(h) == 59648]
+                    assert len(views) <= 1
+                    text = g.full_analysis_text(window) if views and g.message(views[0], 0xe) else ''
                     if 'Batch processing started...' in text and expected in text:
                         report['start_observed_seconds'] = time.perf_counter() - started
                 if time.perf_counter() - started >= 30:
@@ -272,7 +279,8 @@ def observe(job):
             seconds = time.perf_counter() - started
             after = meter()
             report['measurement'] = {'seconds': seconds, 'cpu_seconds': after['cpu_seconds'] - before['cpu_seconds'],
-                                     'peak_private_bytes': max(peak, after['private_bytes']),
+                                     'peak_private_bytes': max(peak, after['private_bytes'], after['peak_pagefile_bytes']),
+                                     'peak_pagefile_bytes': after['peak_pagefile_bytes'],
                                      'peak_working_set': after['peak_working_set'], 'samples': samples, 'poll_seconds': .01}
             # All disk reads and hash comparisons occur after real completion.
             text = g.full_analysis_text(window)
@@ -309,7 +317,7 @@ def observe(job):
         if process is not None and process.poll() is None:
             if meter is not None and before is not None:
                 try:
-                    current = meter(); peak = max(peak, current['private_bytes'])
+                    current = meter(); peak = max(peak, current['private_bytes'], current['peak_pagefile_bytes'])
                 except Exception: report['failure_meter_error'] = traceback.format_exc()
             for key, read in (
                 ('failure_windows', lambda: g.startup_windows(process.pid)),
@@ -380,17 +388,23 @@ def invoke(runner, exe, source, fixture, work, out, workers, repair, training_di
     return result
 
 
-def link_inputs(build):
+def link_inputs(build, product_source):
     result = {p.relative_to(build).as_posix(): info(p) for p in sorted(build.rglob('*'))
               if p.is_file() and p.suffix.lower() in ('.obj', '.res', '.pch', '.lib')}
     assert len(result) > 30 and any(name.endswith('.res') for name in result)
+    # The preserved fallback archives live outside the CMake binary folder.
+    # They are real link inputs and must be identical across all three links.
+    external = {p.relative_to(product_source).as_posix(): info(p)
+                for p in sorted((product_source / 'third_party/libwebp/lib').rglob('*.lib'))}
+    assert external and any(name.endswith('/libwebp.lib') for name in external)
+    result.update({'external/' + name: value for name, value in external.items()})
     return result
 
 
-def build_mode(out, mode, database):
+def build_mode(out, mode, database, product_source):
     print('P6 product link', mode, flush=True)
     build = out / 'build'
-    run(['cmake', '-G', 'Ninja', '-S', ROOT / 'source/native_ui', '-B', build,
+    run(['cmake', '-G', 'Ninja', '-S', product_source / 'source/native_ui', '-B', build,
          '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
          '-DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON', '-DJPEGSNOOP_LINK_EVIDENCE=ON',
          '-DJPEGSNOOP_PGO_MODE=' + mode,
@@ -414,11 +428,12 @@ def build_mode(out, mode, database):
     flags = links[0] + '\n' + response
     assert '/LTCG' in flags.upper()
     assert ('/GENPROFILE:' in flags.upper()) == (mode == 'INSTRUMENT')
+    if mode == 'INSTRUMENT': assert '/GENPROFILE:EXACT,COUNTER32,PGD=' in flags.upper()
     assert ('/USEPROFILE:' in flags.upper()) == (mode == 'USE')
     compiler = load(build / 'compile_commands.json')
     assert compiler and all('/GL' in row['command'] for row in compiler if '/source/native_' in row['file'].replace('\\', '/'))
     save(out / (mode + '-compiler.json'), compiler)
-    inputs = link_inputs(build); save(out / (mode + '-inputs.json'), inputs)
+    inputs = link_inputs(build, product_source); save(out / (mode + '-inputs.json'), inputs)
     return build / 'product/JPEGsnoop.exe', compiler, inputs
 
 
@@ -472,7 +487,7 @@ def analyze(blocks):
             'same_binary_median_spread': spreads, 'slowdown_gate_pass': speed, 'control_gate_pass': control}
 
 
-def pipeline(out, arch, feasibility=False):
+def pipeline(out, arch, feasibility=False, clean_source=None):
     from P14PgoPipeline import install_profiler, profile_usage
     from P44NativeProductResources import inspect
     from P121UiResourceBaseline import pe_resources
@@ -480,6 +495,19 @@ def pipeline(out, arch, feasibility=False):
     assert os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
     assert os.environ.get('RUNNER_ARCH', '').upper() == arch.upper()
     out = out.resolve(); out.mkdir(parents=True, exist_ok=False)
+    product_source = ROOT
+    clean_manifest = None
+    if clean_source is not None:
+        from P8CleanSource import verify
+        clean_source = clean_source.resolve()
+        clean_manifest = verify(clean_source)
+        product_source = clean_source / 'source'
+        assert clean_manifest['commit'] == subprocess.check_output(
+            ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+        for name, expected in clean_manifest['files'].items():
+            if (ROOT / name).is_file() and 'clean release build documentation' not in expected['reasons']:
+                assert info(ROOT / name) == {key: expected[key] for key in ('bytes', 'sha256')}
+        save(out / 'clean-source-manifest.json', clean_manifest)
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     names = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
     sources = {name: info(ROOT / name) for name in names if name}
@@ -487,10 +515,11 @@ def pipeline(out, arch, feasibility=False):
     report = {'status': 'RUNNING', 'scope': 'FRESH_UNMODIFIED_NATIVE_PRODUCT_PGO', 'arch': arch,
               'commit': revision, 'release_ready': False, 'training_seed': TRAIN_SEED, 'holdout_seed': HOLD_SEED,
               'feasibility_only': feasibility,
+              'clean_source_build': clean_manifest is not None,
               'completion_limits': {'instrumented_training': TRAINING_COMPLETION_SECONDS,
                                     'ordinary_reference_and_optimized': PRODUCT_COMPLETION_SECONDS}}
     save(out / 'report.json', report)
-    run(['pwsh', '-NoProfile', '-File', ROOT / 'Restore_WebP.ps1', '-Platform', arch], out / 'restore.log')
+    run(['pwsh', '-NoProfile', '-File', product_source / 'Restore_WebP.ps1', '-Platform', arch], out / 'restore.log')
     runner = out / 'NativeUiDesktopRunner.exe'
     run(['cl', '/nologo', '/std:c++latest', '/EHsc', '/MT', '/W4', '/WX', '/utf-8', '/permissive-',
          '/DJPEGSNOOP_PROFILE_COLLECTION_DESKTOP=1',
@@ -501,11 +530,21 @@ def pipeline(out, arch, feasibility=False):
     assert set(row['sha256'] for group in train.values() for row in group['streams']).isdisjoint(
         row['sha256'] for group in held.values() for row in group['streams'])
     database = out / 'JPEGsnoop.pgd'
-    exe, compiler, objects = build_mode(out, 'OFF', database)
+    exe, compiler, objects = build_mode(out, 'OFF', database, product_source)
+    if clean_manifest is not None:
+        from P8CleanSource import compiler_closure
+        actual_closure = compiler_closure(compiler, (out / 'OFF-dependencies.txt').read_text(encoding='utf-8-sig'))
+        for name in actual_closure['translation_units'] + actual_closure['headers']:
+            assert name in clean_manifest['files'], ('clean build used undeclared source', name)
+        report['clean_source_closure'] = actual_closure
+        report['clean_source_manifest'] = info(out / 'clean-source-manifest.json')
+        save(out / 'report.json', report)
     reference = out / 'reference/JPEGsnoop.exe'; reference.parent.mkdir(); shutil.copyfile(exe, reference)
     admission = inspect(reference, arch, out / 'reference-admission.json')
-    exe, second_compiler, second_objects = build_mode(out, 'INSTRUMENT', database)
+    exe, second_compiler, second_objects = build_mode(out, 'INSTRUMENT', database, product_source)
     assert compiler == second_compiler and objects == second_objects, 'instrumentation changed an input object'
+    instrumented = out / 'instrumented/JPEGsnoop.exe'
+    instrumented.parent.mkdir(); shutil.copyfile(exe, instrumented)
     assert database.is_file() and database.stat().st_size > 0
     initial = info(database)
     profile_folder = out / 'collected'; profile_folder.mkdir()
@@ -538,8 +577,14 @@ def pipeline(out, arch, feasibility=False):
     assert not list(out.rglob('*.pgc'))
     summary = out / 'summary'; summary.mkdir(); shutil.copyfile(database, summary / database.name)
     run(['pgomgr', '/summary', '/detail', summary / database.name], out / 'profile-detail.log', cwd=summary)
+    detail = (out / 'profile-detail.log').read_text(encoding='utf-8-sig', errors='strict')
+    counter_values = re.findall(r'Max Probe Counter:\s*0x([0-9a-fA-F]+)', detail)
+    assert len(counter_values) == 1
+    maximum_counter = int(counter_values[0], 16)
+    assert 0 < maximum_counter < 0xffffffff // 2, ('profile counter headroom', maximum_counter)
+    assert not re.search(r'(?i)counter.*overflow|overflow.*counter', detail)
     assert info(database) == merged == info(retained / 'merged.pgd.evidence')
-    exe, final_compiler, final_objects = build_mode(out, 'USE', database)
+    exe, final_compiler, final_objects = build_mode(out, 'USE', database, product_source)
     assert compiler == final_compiler and objects == final_objects, 'profile relink changed an input object'
     build_log = (out / 'USE-build.log').read_text(errors='replace')
     assert not re.search(r'(?i)LNK(?:1268|1257|1269|1270|1271|1272|1273|1274|1275)|profile.*(?:ignored|not found|mismatch|out of date|invalid)', build_log)
@@ -554,6 +599,7 @@ def pipeline(out, arch, feasibility=False):
         out / (mode + '-build.log'), arch, out / (role + '-dependencies.json'))
         for role, mode, image in (('reference', 'OFF', reference), ('optimized', 'USE', optimized))}
     report.update(profile_use=usage, initial_pgd=initial, merged_pgd=merged, pgc=pgc,
+                  instrumented=info(instrumented), profile_counter_bits=32, maximum_profile_counter=maximum_counter,
                   input_objects_unchanged=True, compiler_commands_unchanged=True,
                   executables={role: info(path) for role, path in images.items()},
                   training=training, dependencies=dependencies, holdout={}, performance={})
@@ -591,6 +637,9 @@ def pipeline(out, arch, feasibility=False):
         timing.update(analyze(timing['blocks']))
         save(out / 'report.json', report)
     assert sources == {name: info(ROOT / name) for name in sources}
+    if clean_manifest is not None:
+        assert all(info(product_source / name) == {key: row[key] for key in ('bytes', 'sha256')}
+                   for name, row in clean_manifest['files'].items())
     assert train == load(out / 'training-input/fixtures.json') and held == load(out / 'holdout-input/fixtures.json')
     for corpus in ('jpeg', 'mixed'):
         assert train[corpus]['inputs'] == manifest(out / 'training-input' / corpus)
@@ -623,6 +672,18 @@ def replay(out):
     assert report['compiler_commands_unchanged'] and report['input_objects_unchanged']
     assert load(out / 'OFF-compiler.json') == load(out / 'INSTRUMENT-compiler.json') == load(out / 'USE-compiler.json')
     assert load(out / 'OFF-inputs.json') == load(out / 'INSTRUMENT-inputs.json') == load(out / 'USE-inputs.json')
+    if report.get('clean_source_build'):
+        from P8CleanSource import compiler_closure
+        assert info(out / 'clean-source-manifest.json') == report['clean_source_manifest']
+        clean_manifest = load(out / 'clean-source-manifest.json')
+        assert clean_manifest['commit'] == report['commit']
+        closure = compiler_closure(load(out / 'OFF-compiler.json'),
+                                   (out / 'OFF-dependencies.txt').read_text(encoding='utf-8-sig'))
+        assert closure == report['clean_source_closure']
+        assert set(closure['translation_units'] + closure['headers']) <= set(clean_manifest['files'])
+        for name, row in clean_manifest['files'].items():
+            if 'clean release build documentation' not in row['reasons']:
+                assert info(ROOT / name) == {key: row[key] for key in ('bytes', 'sha256')}
     for role in ROLES: assert info(out / role / 'JPEGsnoop.exe') == report['executables'][role]
     for role, mode in (('reference', 'OFF'), ('optimized', 'USE')):
         dependency = report['dependencies'][role]
@@ -631,6 +692,11 @@ def replay(out):
         assert dependency['link_log'] == info(out / (mode + '-build.log'))
         assert dependency['exe'] == report['executables'][role]
     assert info(out / 'profile-evidence/merged.pgd.evidence') == report['merged_pgd']
+    assert info(out / 'instrumented/JPEGsnoop.exe') == report['instrumented']
+    assert report['profile_counter_bits'] == 32 and 0 < report['maximum_profile_counter'] < 0xffffffff // 2
+    detail = (out / 'profile-detail.log').read_text(encoding='utf-8-sig')
+    maximum = re.findall(r'Max Probe Counter:\s*0x([0-9a-fA-F]+)', detail)
+    assert len(maximum) == 1 and int(maximum[0], 16) == report['maximum_profile_counter']
     for index, value in enumerate(report['pgc'].values()): assert info(out / 'profile-evidence' / f'{index:03}.pgc.evidence') == value
     for name, _, _, _ in MODES:
         reference, optimized = (report['holdout'][name][role] for role in ROLES)
@@ -700,6 +766,7 @@ if __name__ == '__main__':
     parser.add_argument('--out', type=Path)
     parser.add_argument('--arch', choices=('x64', 'ARM64'))
     parser.add_argument('--feasibility', action='store_true')
+    parser.add_argument('--clean-source', type=Path, help='P8 prepared tree; all actual product compilation uses its source subdirectory')
     args = parser.parse_args()
     if args.preflight: preflight()
     elif args.observe: observe(load(args.observe))
@@ -707,7 +774,7 @@ if __name__ == '__main__':
     else:
         assert args.out and args.arch
         try:
-            result = pipeline(args.out, args.arch, args.feasibility)
+            result = pipeline(args.out, args.arch, args.feasibility, args.clean_source)
         except Exception:
             path = args.out.resolve() / 'report.json'
             if path.exists():

@@ -134,3 +134,40 @@ Microsoft's primary references:
 - [/USEPROFILE](https://learn.microsoft.com/en-us/cpp/build/reference/useprofile)
 - [BM_CLICK activation requirement](https://learn.microsoft.com/en-us/windows/win32/controls/bm-click)
 - [CMake VisualStudioLink/RunCommand source](https://github.com/Kitware/CMake/blob/master/Source/cmcmd.cxx)
+
+## Bounded startup observation correction
+
+[Run 49728502010](https://github.com/matedwq/JPEGSnoop/actions/runs/49728502010)
+completed ARM64 training and the profile-use link, then its first uninstrumented
+held-out process hit a controller race 16 ms after setup closed. The RichEdit
+view was temporarily hidden during its first redraw. At 22 ms the preserved
+failure evidence already contained the exact worker header and normal active
+Batch state. The old run remains failed.
+
+Only the existing 30-second start poll now waits for a single visible, nonempty
+analysis view. Multiple views, message errors, missing startup header at the
+deadline and every final log still fail. No timing interval or completion
+limit changes. Memory checks also retain the OS peak pagefile counter, so
+short allocations between the 10 ms samples remain bounded.
+
+## Counter-width qualification
+
+The preserved x64 64-bit-counter attempt in run 49728502010 reached only
+two completed inputs in 900 seconds (894.55 seconds CPU), with normal active
+progress and unchanged source/database bytes. Increasing training time again
+is not the next experiment. The successful ARM64 profile from run 49724606787
+reported `Max Probe Counter: 0x00000000094FC384 (3.64%)` and explicitly
+recommended `COUNTER32` for training performance.
+
+The next instrumented link therefore uses `/GENPROFILE:EXACT,COUNTER32` on both
+architectures. Thread-safe interlocked counting, PATH/TRACKEH defaults, all four
+complete training modes, seeds, memory bounds, the 900-second training limit
+and all ordinary product gates remain. The instrumented EXE is retained for
+inspection. The merged maximum counter must retain at least 50% headroom and
+no counter-overflow diagnostic may occur. This is instrumentation only;
+reference/optimized links have no profiler runtime. It makes no speed claim
+for the delivered product until held-out comparison and balanced timing pass.
+
+Microsoft's primary option reference defines these independent counter-width
+and thread-safety options:
+https://learn.microsoft.com/en-us/cpp/build/reference/genprofile-fastgenprofile-generate-profiling-instrumented-build
