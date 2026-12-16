@@ -22,6 +22,8 @@ import zipfile
 REPO = "matedwq/JPEGSnoop"
 SOURCE = "6a1120d8450ddd5f404ed5cfab4a6072c38a32d2"
 SOURCE_TREE = "b58c5b20957e89604f33ff17404831a78bc77ccf"
+CONTROLLER_PARENT = "083e573342cf0d0c1290a81f972ec7f6e71a7280"
+PINNED_EXPANDED_BYTES = 70022965  # Observed in failed inspection 49886379213.
 RUN = 49881042943
 JOB = 153716412251
 JOB_NAME = "native_r5 / portable"
@@ -212,9 +214,9 @@ def inspect():
     controller = os.environ["GITHUB_SHA"]
     base = "/repos/" + REPO
     commit = api(base + "/git/commits/" + controller)
-    require([row["sha"] for row in commit["parents"]] == [SOURCE], "inspection parent changed")
+    require([row["sha"] for row in commit["parents"]] == [CONTROLLER_PARENT], "inspection parent changed")
     comparison = api(base + "/compare/" + SOURCE + "..." + controller)
-    require(comparison["total_commits"] == 1 and comparison["status"] == "ahead", "inspection commit count")
+    require(comparison["total_commits"] == 2 and comparison["status"] == "ahead", "inspection commit count")
     require({row["filename"]: row["status"] for row in comparison["files"]} == {name: "added" for name in NEW_FILES},
             "inspection changes more than its two support files")
     run = api(base + "/actions/runs/" + str(RUN))
@@ -261,7 +263,19 @@ def inspect():
     zipped = download()
     with zipfile.ZipFile(OUT / "original-artifact.zip") as archive:
         inventory = inspect_zip(archive)
-        retained = {name: read_member(archive, inventory, name) for name in TARGETS}
+        require(sum(row["bytes"] for row in inventory.values()) == PINNED_EXPANDED_BYTES,
+                "exact original expanded size changed")
+        emit("target_inventory", targets={name: inventory[name] for name in TARGETS})
+        p53_raw = read_member(archive, inventory, "codecs/P53.log")
+        require(len(p53_raw) <= RAW_PRINT_LIMIT, "P53 exact raw log cap")
+        raw_log("codecs/P53.log", p53_raw)
+        # The first inspection verified all CRCs, but its 4 MiB JSON read cap was
+        # smaller than this retained report. Bound parsing by that exact ZIP's
+        # observed total expanded size; this is not a qualification threshold.
+        retained = {"codecs/P53.log": p53_raw,
+                    "codecs/report.json": read_member(archive, inventory, "codecs/report.json",
+                                                      cap=PINNED_EXPANDED_BYTES),
+                    "qualification.json": read_member(archive, inventory, "qualification.json")}
         codecs = parse(retained["codecs/report.json"])
         qualification = parse(retained["qualification.json"])
         require(codecs["schema"] == 1 and codecs["phase"] == "independent-codecs"
@@ -303,11 +317,24 @@ def inspect():
                 "retained component failure classification")
         require(qualification["status"] == "BLOCKED" and qualification["checks"]["codecs"] is False,
                 "failed R5 qualification must remain blocked")
-        require(sum(len(raw) for raw in retained.values()) <= RAW_PRINT_LIMIT, "exact raw reports log cap")
-        for name in TARGETS:
-            raw_log(name, retained[name])
+        require(len(p53_raw) + len(retained["qualification.json"]) <= RAW_PRINT_LIMIT,
+                "small exact raw reports log cap")
+        raw_log("qualification.json", retained["qualification.json"])
         summary = {name: {key: value for key, value in row.items() if key != "component_report"}
                    for name, row in codecs["cases"].items()}
+        # The full large report remains byte-exact in the retained original ZIP.
+        # These are selected parsed values, never a replacement raw report.
+        emit("bound_codec_report_summary", member="codecs/report.json",
+             identity=digest(retained["codecs/report.json"]), status=codecs["status"],
+             source_revision=codecs["source_revision"], source_unchanged=codecs["source_unchanged"],
+             tested_sources_count=len(snapshot),
+             tested_sources_canonical_json=digest(json.dumps(codecs["tested_sources"],
+                 sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")),
+             current_revision_canonical_json=digest(json.dumps(current, sort_keys=True,
+                 separators=(",", ":"), ensure_ascii=True).encode("ascii")),
+             policy_sources=current["policy_sources"],
+             component_statuses={name: row["status"] for name, row in codecs["cases"].items()},
+             P53=summary["P53"], P53_component_report_present="component_report" in failed)
         result = {"status": "INSPECTION_COMPLETE_R5_FAILURE_PRESERVED", "release_ready": False,
             "product_executions": 0, "project_test_imports": 0, "compiler_executions": 0, "replay_executions": 0,
             "original_run": RUN, "original_attempt": 1, "original_source": SOURCE, "original_job": JOB,
