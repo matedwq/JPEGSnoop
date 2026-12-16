@@ -52,3 +52,79 @@ this changed file. Fresh complete P43 original/native observations and an
 independent replay are required, followed by the actual ordinary application's
 RTF save comparison and the complete final candidate workflow. No earlier
 failure is relabelled and no Stable publication is authorized by this change.
+
+## First fresh component observation: FAIL
+
+[Run 49778248416](https://github.com/matedwq/JPEGSnoop/actions/runs/49778248416)
+compiled and observed this exact changed source on both architectures. Both
+jobs remain FAIL and the independent replay did not run. Every declared
+observation completed: 49 states, 58 full-desktop pairs, 512 window contracts
+and 81 dialog contracts per comparison.
+
+On ARM64 all original/native pairs are exact, but original-repeat controls
+differ in three held floating-resize captures (732 pixels each). On x64 the
+original/native differences are the floating-resize and target-held captures
+(368 pixels each); original-repeat controls differ in 17 captures (173 pixels
+each). No control-state contract differs. The original-repeat variation needs
+diagnosis and does not authorize accepting the native differences.
+
+The artifact identities were checked against the Actions metadata, including
+complete ZIP CRC verification of all 673 members on each architecture:
+
+| Architecture | Artifact | ZIP bytes | ZIP SHA-256 |
+| --- | ---: | ---: | --- |
+| AMD64 | 16988729519 | 19017423 | `019a1eecd64a2a6c00bfe0bf76b33129f72e6e87b812071954757f2658292b05` |
+| ARM64 | 16989970321 | 21819234 | `c6f3f0b15b8f2818cfbd4571423d029a42a7d0e51754b3167e9c1dc0cc9f624e` |
+
+This is not a new P43 qualification. The 16-file final binding remains on the
+prior qualified source until a corrected component gate and independent replay
+actually pass. Ordinary-product saved RTF equality also remains unverified.
+
+## Retained XOR diagnosis and prospective input preparation
+
+The complete raw images localize the differences without editing any pixels.
+The initial floating outline occupies `[359,258,548,319)` and the resized
+outline `[359,258,444,375)`. With the observed three-pixel checker border they
+contain 732 and 588 inverted pixels; their intersection contains 220 pixels.
+On AMD64 the native target retains only those 220 intersection pixels: the
+368 missing pixels are exactly the new outline outside the old outline.
+The original-repeat stripe is at x47, y302..475 except y468. These 173 pixels
+all lie on the initial left-docked toolbar's inset left drag edge; the toolbar
+rectangle is `[46,300,73,477)` and its one-pixel-inset drag rectangle is
+`[47,301,72,476)`. The whole image first differs after the left-to-bottom drag,
+and the later ordinary frame redraws do not clear this visible border stripe.
+
+On ARM64 the original-repeat initial-held image is byte-for-byte equal to its
+preceding static floating image: the initial 732-pixel outline is absent.
+Its target contains the symmetric difference of old and new outlines (880
+pixels), while original and native contain the expected new 588-pixel outline.
+Every changed pixel is an exact RGB complement. All held triples within each
+process are stable, all recorded caret intervals are infinite, and the caret
+is offscreen. Thus these are retained tracking-outline states, not evidence
+of a changed control layout or a blinking caret. The reason the outline was
+lost is still unproved; queued pointer-triggered presentation is a hypothesis.
+
+The prior controller placed the pointer at the grip or resize border and
+immediately sent button-down. Its first owner GDI/DWM barrier occurred only
+after the actual drag had captured the mouse and locked desktop updates.
+The prospective controller change adds the same fixed 350 ms pointer-at-start
+settle and owner presentation barrier before each of the 12 existing drags.
+It then retains one complete desktop read before button-down, with before/after
+scene, GUI, pointer, hit-window and actual owner-thread capture facts. Raw
+HWND/PID/thread identities remain in each record and are checked before role
+contracts are compared. A monotonic timestamp chain binds that exact read to
+the corresponding button-down, initial held barrier and physical target move.
+
+The 12 additional pre-down pairs are mandatory in both original-repeat and
+original/native comparisons. Existing 49 states, 52 primary desktop pairs,
+six held preparation pairs, 512 window contracts and 81 dialog contracts are
+unchanged. The prospective totals are 70 full-desktop pairs and 174 distinct
+raw records per observed process. All prior held triples and full-byte
+repeatability checks remain mandatory. No new redraw occurs before or during
+the held gesture; capture API, coordinates and one target move are unchanged.
+No production or observer source is changed by this controller correction.
+
+This is a prospective measurement correction, **not a PASS or an established
+causal fix**. The failed run and its raw files remain unchanged. A fresh bounded
+observation and independent full replay are still required, with no automatic
+repeat or pixel exception if the hypothesis fails.

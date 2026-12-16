@@ -52,6 +52,65 @@ def save(path, data):
     Path(path).write_text(json.dumps(data, ensure_ascii=True, indent=2) + '\n', encoding='utf-8')
 
 
+def drag_input_contract(proof, binding):
+    """Validate retained process-local identities before comparing role facts."""
+    roles = binding['role_hwnds']
+    assert roles and len(set(roles.values())) == len(roles)
+    assert all(type(value) is int and value > 0 for value in roles.values())
+    assert type(binding['process_id']) is int and binding['process_id'] > 0
+    assert type(binding['thread_id']) is int and binding['thread_id'] > 0
+    assert binding['target_role'] in ('toolbar', 'floating_frame')
+    assert proof['owner_thread_id'] == proof['hit_thread_id'] == binding['thread_id']
+    assert proof['hit_process_id'] == binding['process_id']
+    names = {value: name for name, value in roles.items()}
+    actual = {}
+    for key in ('hit', 'active', 'focus', 'capture', 'menu_owner', 'move_size', 'caret'):
+        value = proof[key + '_hwnd']
+        assert type(value) is int and value >= 0
+        assert value == 0 or value in names, (key, value, roles)
+        actual[key] = names[value] if value else None
+    assert actual['hit'] == binding['target_role']
+    assert proof['capture_hwnd'] == 0 and proof['left_button_down'] is False
+    assert proof['target_visible'] is True and proof['target_enabled'] is True
+    assert len(proof['pointer']) == 2 and all(type(value) is int for value in proof['pointer'])
+    return {'pointer': proof['pointer'], 'windows': actual, 'gui_flags': proof['gui_flags'],
+            'left_button_down': proof['left_button_down'],
+            'target_rect': proof['target_rect'], 'target_client': proof['target_client'],
+            'target_visible': proof['target_visible'], 'target_enabled': proof['target_enabled']}
+
+
+def verify_drag_preparations(report):
+    preparations, drags = report['drag_preparations'], report['physical_drags']
+    assert len(preparations) == len(drags) == 12
+    assert type(report['observed_process_id']) is int and report['observed_process_id'] > 0
+    assert type(report['observed_thread_id']) is int and report['observed_thread_id'] > 0
+    contracts = []
+    for index, (preparation, drag) in enumerate(zip(preparations, drags, strict=True)):
+        assert preparation['index'] == drag['preparation_index'] == index
+        for key in ('start', 'target', 'cancelled', 'tracker_name'):
+            assert preparation[key] == drag[key]
+        binding = preparation['binding']
+        assert binding['process_id'] == report['observed_process_id']
+        assert binding['thread_id'] == report['observed_thread_id']
+        before = drag_input_contract(preparation['before'], binding)
+        after = drag_input_contract(preparation['after'], binding)
+        assert before == after and before['pointer'] == drag['start']
+        sample, times = preparation['sample'], preparation['timestamps_ns']
+        assert preparation['pointer_settle_ms'] == 350
+        assert preparation['owner_presentation_barrier'] is True
+        assert preparation['redraw'] is False
+        assert times['pointer_set'] <= times['settle_started'] <= times['settle_completed'] <= times['presentation_started'] <= times['presentation_completed'] <= times['before_facts_started'] <= times['before_facts_completed'] <= sample['started_ns'] <= sample['completed_ns'] <= times['after_facts_started'] <= times['after_facts_completed']
+        assert times['settle_completed'] - times['settle_started'] >= 350000000
+        presentation = drag['presentation_timestamps_ns']
+        assert times['after_facts_completed'] <= presentation['button_down_started'] <= presentation['button_down_completed'] <= presentation['initial_started']
+        assert sample['gui_before']['flags'] == sample['gui_after']['flags'] == before['gui_flags']
+        scene = sample['scene_before']['visible_windows_in_z_order']
+        assert any(row['role'] == binding['target_role'] or
+                   binding['target_role'] == 'toolbar' and row['role'] == 'frame' for row in scene)
+        contracts.append(before)
+    return contracts
+
+
 def run(command, log, timeout=600, cwd=None):
     result = subprocess.run([str(x) for x in command], capture_output=True, timeout=timeout, cwd=cwd)
     Path(log).parent.mkdir(parents=True, exist_ok=True)
@@ -250,6 +309,7 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
                     ('capture', W.HWND), ('menu_owner', W.HWND), ('move_size', W.HWND), ('caret', W.HWND),
                     ('caret_rect', W.RECT)]
     gui_info = g.api(g.U, 'GetGUIThreadInfo', W.BOOL, W.DWORD, C.POINTER(GuiThreadInfo))
+    async_key = g.api(g.U, 'GetAsyncKeyState', C.c_short, C.c_int)
     old_blink = get_blink()
     old_cursor = W.POINT(); assert g.getcursor(C.byref(old_cursor))
     report = {'status': 'FAIL', 'arch': arch, 'states': {}, 'exe': info(exe),
@@ -261,6 +321,9 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
                   'stable_state_prepaint_settle_ms': 350, 'stable_state_postpaint_settle_ms': 350,
                   'physical_tracking': 'single target move with initial and target owner presentation barriers',
                   'tracking_preparatory_complete_reads': ['initial-held', 'target-held'],
+                  'before_button_down': {'pointer_settle_ms': 350,
+                      'owner_presentation_barrier': True, 'redraw': False,
+                      'complete_desktop_reads_per_drag': 1, 'physical_drags': 12},
                   'prelaunch_infinite_interval': True,
                   'caret_setup': 'controller infinite applied after route/focus completion before every observation series'}}
 
@@ -510,15 +573,65 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
 
     def drag_toolbar(frame, toolbar, window, start, target, cancel=False, tracker_name=None):
         assert g.setcursor(*start)
+        pointer_set = time.perf_counter_ns()
         assert g.window_at(W.POINT(*start)) == window, 'drag begins on the actual toolbar/caption'
         thread = g.pidof(toolbar, None)
+        roles = windows(frame)
+        target_role = next(name for name, handle in roles.items() if handle == window)
+        preparation = {'index': len(report.setdefault('drag_preparations', [])),
+            'start': start, 'target': target, 'cancelled': cancel, 'tracker_name': tracker_name,
+            'pointer_settle_ms': 350, 'owner_presentation_barrier': False, 'redraw': False,
+            'binding': {'process_id': process.pid, 'thread_id': thread,
+                        'target_role': target_role, 'role_hwnds': roles},
+            'timestamps_ns': {'pointer_set': pointer_set}}
+        report['drag_preparations'].append(preparation)
+        timing = preparation['timestamps_ns']
+
+        def input_facts():
+            point = W.POINT(); assert g.getcursor(C.byref(point))
+            hit = g.window_at(point)
+            hit_process = W.DWORD()
+            hit_thread = g.pidof(hit, C.byref(hit_process))
+            state = GuiThreadInfo(); state.size = C.sizeof(state)
+            assert gui_info(thread, C.byref(state))
+            return {'pointer': [point.x, point.y], 'owner_thread_id': thread,
+                'hit_hwnd': int(hit or 0), 'hit_thread_id': hit_thread,
+                'hit_process_id': hit_process.value, 'gui_flags': state.flags,
+                **{key + '_hwnd': int(getattr(state, key) or 0) for key in
+                   ('active', 'focus', 'capture', 'menu_owner', 'move_size', 'caret')},
+                'left_button_down': bool(async_key(1) & 0x8000),
+                'target_rect': g.coords(g.rect, window), 'target_client': g.coords(g.client, window),
+                'target_visible': bool(g.visible(window)), 'target_enabled': bool(g.enabled(window))}
+
+        # Let pointer-triggered ordinary owner presentation finish before the
+        # desktop becomes locked by the real drag. Never redraw while held.
+        timing['settle_started'] = time.perf_counter_ns(); time.sleep(.35)
+        timing['settle_completed'] = time.perf_counter_ns()
+        timing['presentation_started'] = time.perf_counter_ns()
+        preparation['owner_presentation_barrier'] = g.message(frame, 0x8548) == 1
+        timing['presentation_completed'] = time.perf_counter_ns()
+        timing['before_facts_started'] = time.perf_counter_ns()
+        preparation['before'] = input_facts()
+        timing['before_facts_completed'] = time.perf_counter_ns()
+        preparation['sample'] = capture_screen(frame)
+        timing['after_facts_started'] = time.perf_counter_ns()
+        preparation['after'] = input_facts()
+        timing['after_facts_completed'] = time.perf_counter_ns()
+        save(folder/'report.json', report)
+        assert preparation['owner_presentation_barrier']
+        assert drag_input_contract(preparation['before'], preparation['binding']) == drag_input_contract(
+            preparation['after'], preparation['binding'])
+        assert preparation['after']['pointer'] == start
+
         def captured():
             state = GuiThreadInfo(); state.size = C.sizeof(state)
             assert gui_info(thread, C.byref(state))
             return state.capture == toolbar
         down = False
         try:
+            down_started = time.perf_counter_ns()
             mouse_buttons((2,)); down = True
+            down_completed = time.perf_counter_ns()
             g.wait(captured, 'real toolbar drag capture', 5)
             initial_started = time.perf_counter_ns()
             assert g.message(frame, 0x8548) == 1, 'owner presents initial held tracking outline'
@@ -544,10 +657,12 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             time.sleep(.35)
             report.setdefault('physical_drags', []).append({'start': start, 'target': target, 'cancelled': cancel,
                 'tracker_name': tracker_name,
+                'preparation_index': preparation['index'],
                 'capture_owner': 'toolbar', 'capture_released': True,
                 'physical_target_moves': 1, 'owner_gdi_dwm_barrier_before_first_move': True,
                 'owner_gdi_dwm_barrier_after_each_move': True,
-                'presentation_timestamps_ns': {'initial_started': initial_started,
+                'presentation_timestamps_ns': {'button_down_started': down_started,
+                    'button_down_completed': down_completed, 'initial_started': initial_started,
                     'initial_completed': initial_completed, 'target_started': move_started,
                     'target_completed': move_completed}})
         finally:
@@ -669,6 +784,8 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             return next((window for window in g.owned(process.pid) if g.visible(window) and g.menu(window) and
                          [row['text'] for row in g.menurows(g.menu(window))] == g.ROOTS), None)
         frame = g.wait(find_frame, 'P43 real frame', 45)
+        report['observed_process_id'] = process.pid
+        report['observed_thread_id'] = g.pidof(frame, None)
         handle = open_process(0x438, False, process.pid); assert handle
         g.activate(frame, report)
         report['caret_environment']['actual_after_activation'] = thread_facts(frame)
@@ -851,6 +968,9 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
     capture_method = 'GUI_THREAD_GetDC_NULL_BitBlt_CAPTUREBLT_OWNER_DWM_COMPLETE_RGB_NO_MASKS'
     assert original['captures'] == native['captures'] == capture_method
     assert original['selected_capture'] == native['selected_capture']
+    assert original['selected_capture']['before_button_down'] == {
+        'pointer_settle_ms': 350, 'owner_presentation_barrier': True, 'redraw': False,
+        'complete_desktop_reads_per_drag': 1, 'physical_drags': 12}
     assert set(original['states']) == set(native['states'])
     assert len(original['physical_drags']) == len(native['physical_drags']) == 12
     for first, second in zip(original['physical_drags'], native['physical_drags'], strict=True):
@@ -861,6 +981,7 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
             assert timestamps['initial_started'] <= timestamps['initial_completed'] <= timestamps['target_started'] <= timestamps['target_completed']
         assert {key: value for key, value in first.items() if key != 'presentation_timestamps_ns'} == {
             key: value for key, value in second.items() if key != 'presentation_timestamps_ns'}
+    input_contracts = [verify_drag_preparations(report) for report in (original, native)]
     for report in (original, native):
         named_drags = [row for row in report['physical_drags'] if row['tracker_name'] is not None]
         assert len(named_drags) == 3 and {row['tracker_name'] for row in named_drags} == {
@@ -875,7 +996,8 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
         samples = [sample for state in report['states'].values() for sample in state['samples']]
         samples += [sample for track in report['tracking_surfaces'].values() for sample in track['samples']]
         samples += [sample for preparation in report['tracking_preparatory_surfaces'].values() for sample in preparation.values()]
-        assert len(samples) == 162 and len({sample['record'] for sample in samples}) == 162
+        samples += [preparation['sample'] for preparation in report['drag_preparations']]
+        assert len(samples) == 174 and len({sample['record'] for sample in samples}) == 174
         phases = set(report['states']) | {'held-' + name for name in report.get('tracking_surfaces', {})}
         preparations = report['capture_environment_preparations']
         assert len(preparations) == len(phases) and {row['phase'] for row in preparations} == phases
@@ -885,7 +1007,8 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
             assert row['after']['owner_blink_ms'] == row['after']['controller_blink_ms'] == 0xffffffff
     differences = []
     counts = {'states': 0, 'complete_desktop_pairs': 0, 'preparatory_desktop_pairs': 0,
-              'all_complete_desktop_pairs': 0, 'window_contracts': 0, 'dialog_contracts': 0}
+              'pre_down_desktop_pairs': 0, 'all_complete_desktop_pairs': 0,
+              'window_contracts': 0, 'dialog_contracts': 0}
 
     def desktop_record(sample, folder):
         path = folder/sample['record']; assert info(path) == sample['fingerprint']
@@ -897,7 +1020,8 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
         assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
         return raw
 
-    def compare_surface(name, left, right, preparatory=False):
+    def compare_surface(name, left, right, preparatory=False, pre_down=False):
+        assert not pre_down or preparatory
         for role, record, folder in [('original', left, original_folder), ('native', right, native_folder)]:
             assert len(record['samples']) == (1 if preparatory else 3)
             first = record['samples'][0]
@@ -931,8 +1055,17 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
             changed = sum(a_raw[index:index+3] != b_raw[index:index+3]
                           for index in range(20, min(len(a_raw), len(b_raw)), 3))
             differences.append([name, 'complete-desktop-pixels', changed, a['rgb_sha256'], b['rgb_sha256']])
-        counts['preparatory_desktop_pairs' if preparatory else 'complete_desktop_pairs'] += 1
+        counts['pre_down_desktop_pairs' if pre_down else
+               'preparatory_desktop_pairs' if preparatory else 'complete_desktop_pairs'] += 1
         counts['all_complete_desktop_pairs'] += 1
+
+    for index, (left, right) in enumerate(zip(original['drag_preparations'], native['drag_preparations'], strict=True)):
+        name = 'drag-' + str(index).zfill(2) + ':before-down'
+        if input_contracts[0][index] != input_contracts[1][index]:
+            differences.append([name, 'input-contract', input_contracts[0][index], input_contracts[1][index]])
+        assert set(left['binding']['role_hwnds']) == set(right['binding']['role_hwnds'])
+        compare_surface(name, {'samples': [left['sample']]}, {'samples': [right['sample']]},
+                        preparatory=True, pre_down=True)
 
     left_tracks, right_tracks = original.get('tracking_surfaces', {}), native.get('tracking_surfaces', {})
     if set(left_tracks) != set(right_tracks):
@@ -992,7 +1125,8 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
             counts['dialog_contracts'] += 1+len(a['children'])
         compare_surface(name, left, right)
     assert counts == {'states': 49, 'complete_desktop_pairs': 52, 'preparatory_desktop_pairs': 6,
-                      'all_complete_desktop_pairs': 58, 'window_contracts': 512, 'dialog_contracts': 81}
+                      'pre_down_desktop_pairs': 12, 'all_complete_desktop_pairs': 70,
+                      'window_contracts': 512, 'dialog_contracts': 81}
     result = {'status': 'PASS' if not differences else 'FAIL',
               'scope': 'FRAME_EMPTY_PREVIEW_COMPONENT_ONLY_FULL_APPLICATION_PENDING',
               'comparison': 'EXACT_RAW_COMPLETE_DESKTOP_RGB_AND_CONTROL_CONTRACTS',
