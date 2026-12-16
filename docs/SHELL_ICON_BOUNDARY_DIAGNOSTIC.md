@@ -1,6 +1,7 @@
 # Fixed Shell icon boundary diagnostic
 
-Status: **PREPARED / WINDOWS NOT RUN / DIAGNOSTIC_ONLY**.
+Status: **FIRST WINDOWS BUILD FAILED / QUALIFIED-CALL CORRECTION PREPARED /
+UI RUNTIME NOT RUN / DIAGNOSTIC_ONLY**.
 Every outcome keeps `release_ready=false` and `never_release_product=true`.
 The two observer EXEs are diagnostic products and cannot be selected, packaged
 or published as JPEGsnoop 1.8.6.9 Stable.
@@ -182,3 +183,55 @@ The observer EXEs are never user release deliverables. Actual 125%, 150% and
 - [GetDIBits: conversion and bitmap selection requirements](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-getdibits)
 - [DrawIconEx: icon drawing and raster-operation behavior](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-drawiconex)
 - [GetPixel: RGB screen readback](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-getpixel)
+
+## Preserved first diagnostic attempt
+
+[Run 49850064506](https://github.com/matedwq/JPEGSnoop/actions/runs/49850064506),
+attempt 1, used controller commit
+`a8b627bbb217db204eaef951f8b36c373532f8dc`, tree
+`d4336f15ab8fe1e635d7f08d174cc7b38167008c`. Its Windows portable preflight
+passed all 39 checks. The subsequent original-A diagnostic build failed after
+44.11 seconds with two MSVC C2678 errors at observer header lines 237 and 313.
+The compiler diagnosed `std::ostringstream` receiving
+`std::_Quote_out<wchar_t,...>`.
+
+Both calls used the unqualified expression `quoted(std::wstring)`.
+Argument-dependent lookup found `std::quoted`, whose direct `std::wstring`
+overload took precedence over the conversion to this observer's
+`std::wstring_view` parameter. The prepared correction explicitly names
+`shell_icon_boundary::quoted` at exactly those two call sites. The formatter
+body, source API order, ownership, timing, captures, limits and comparison
+rules are unchanged. The portable preflight's single reviewed-header hash
+changes to
+`40c4781197a6d4247a9e061373bc67d4b153c92244cc83836a00a01eb37f9a40`.
+
+The failure happened before the B build, desktop runner, application profile
+or CommonDialog fixture setup. Product launches, desktop launches, full RGB
+samples, GetPixel reads and source RPCs were all zero. There is therefore no
+folder image association, icon representation, render or FPU observation
+from this attempt, and no evidence about the earlier Shell pixel variation.
+
+The complete build log is retained as `build/A/build.log` in the Windows
+artifact. All downloaded archive sizes, SHA256 values and member CRCs were
+independently verified:
+
+| Artifact | ID | ZIP bytes | ZIP SHA256 |
+| --- | --- | ---: | --- |
+| Windows partial evidence | 17024281376 | 129237 | `7ed4b52dce06df90cec3790eabb42e3dbfb50df99a47dd39a8c0ca4d111b9083` |
+| Windows portable preflight | 17022409291 | 2057 | `d32cdabd5f163189e9dfcc7a2fdf18c6db5bc2552a903e4faecf8cd8dedbf53e` |
+| Linux failure replay | 17022759762 | 730 | `51fd19959297b4b598b5eb1ddc0a90db229b542e403c0d9e6634afece4589d26` |
+
+Independent source replay verified all seven sealed evidence files, the 872
+current tracked-file identities, the 522-file original source manifest and
+the exact declared version/observer additions. It reproduced
+`FAIL_DIAGNOSTIC_REPLAY`: the failed build has no successful build status.
+The subsequent strict Windows/Linux report equality also fails because
+their retained exception tracebacks have different platform paths. The
+Linux report was nevertheless saved before that equality assertion, as
+required; neither failure is suppressed.
+
+The independent audit record is 3,761 bytes with SHA256
+`ed8dfc3fe58b9830c588c31035edbcae098263c8f8d2213b028af51fcb20eeca`.
+The original run and all failed reports remain unchanged. The prepared
+qualified-call correction has no Windows result yet and does not authorize
+automatic retries or change any release qualification.

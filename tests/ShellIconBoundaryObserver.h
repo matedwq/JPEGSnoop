@@ -234,7 +234,7 @@ inline LRESULT observe(State& state) {
         RECT toolbar_rect{}; require(GetWindowRect(toolbar, &toolbar_rect) != FALSE, "toolbar_rect");
         details << ",\"dialog_hwnd\":" << number(dialog) << ",\"toolbar_hwnd\":" << number(toolbar)
             << ",\"toolbar_parent_hwnd\":" << number(GetParent(toolbar))
-            << ",\"toolbar_rect\":" << rectangle(toolbar_rect) << ",\"toolbar_text\":" << quoted(text(toolbar));
+            << ",\"toolbar_rect\":" << rectangle(toolbar_rect) << ",\"toolbar_text\":" << shell_icon_boundary::quoted(text(toolbar));
         const auto count = SendMessageW(toolbar, TB_BUTTONCOUNT, 0, 0);
         const auto hot = SendMessageW(toolbar, TB_GETHOTITEM, 0, 0);
         require(count > 0 && count <= max_buttons, "button_count_limit");
@@ -310,7 +310,7 @@ inline LRESULT observe(State& state) {
     try {
         std::ostringstream row;
         row << "{\"schema\":\"shell-icon-boundary-source-v1\",\"status\":\"" << status
-            << "\",\"reason\":" << quoted(std::wstring(reason.begin(), reason.end()))
+            << "\",\"reason\":" << shell_icon_boundary::quoted(std::wstring(reason.begin(), reason.end()))
             << ",\"diagnostic_only\":true,\"never_release_product\":true,\"request_sequence\":1,\"request_message\":" << request_message
             << ",\"pid\":" << GetCurrentProcessId() << ",\"creation_filetime\":" << creation()
             << ",\"thread\":" << GetCurrentThreadId() << ",\"frame_hwnd\":" << number(state.frame)

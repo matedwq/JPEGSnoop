@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 import ShellIconBoundaryDiagnostic as diagnostic
 from P7ShellEnvironmentPreflight import MemoryRegistry, tree, value
 
-OBSERVER_SHA256 = '7a34f6138f49a5497e1f81e8533d4e38189bb9f140d41240b1cb27c29b871845'
+OBSERVER_SHA256 = '40c4781197a6d4247a9e061373bc67d4b153c92244cc83836a00a01eb37f9a40'
 
 
 def approved_observer(raw):
