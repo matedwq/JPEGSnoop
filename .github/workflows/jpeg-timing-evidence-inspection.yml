@@ -1,0 +1,35 @@
+name: Read retained JPEG timing evidence
+on:
+  push:
+    branches: [P7_Jpeg_Timing_Evidence_Inspection]
+    paths:
+      - tests/P7JpegTimingEvidenceInspection.py
+      - .github/workflows/jpeg-timing-evidence-inspection.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Inspect pinned completed data without project or product execution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B tests/P7JpegTimingEvidenceInspection.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jpeg-timing-retained-data-inspection
+          path: _jpeg_timing_inspection/artifact/
+          if-no-files-found: error
