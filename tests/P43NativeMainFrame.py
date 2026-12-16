@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+"""Actual original/native frame owner comparison on one disposable Windows host.
+
+The original is the full frozen application plus one declared test observer.
+The native archive is MFC/ATL-free and uses the exact admitted EXE as resource
+data only. Full window RGB records are captured on each window's GUI thread,
+with no cropping, masks, allowances, replacement captures or reference replay.
+This is a frame/empty-preview component gate, not full frontend qualification.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import tarfile
+import time
+from xml.sax.saxutils import escape
+
+ROOT = Path(__file__).resolve().parents[1]
+PIN = 'a3b71686340c479512bf4e1a47ba5fc873fcc6d7'
+RESOURCE_PRODUCTS = {
+    'x64': (4528640, 'c42132faf4254a6677b0463b01514bc5d8268a05d6735ab44c0234502df80f25'),
+    'ARM64': (5159424, 'ec338fe3eb4b6df133cb4fec18ae211daf63abaddc155861049d2bbc6bc0a44c'),
+}
+SOURCES = ('source/native_ui/MainFrame.h', 'source/native_ui/MainFrame.cpp',
+           'source/native_ui/NativeMainFrame.vcxproj', 'tests/P43FrameObserver.h',
+           'tests/P43NativeMainFrameHost.cpp', 'tests/P43NativeMainFrame.py',
+           'tests/P41UiCapture.h', '.github/workflows/native-main-frame.yml')
+
+
+def info(path):
+    raw = Path(path).read_bytes()
+    return {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+
+def save(path, data):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(data, ensure_ascii=True, indent=2) + '\n', encoding='utf-8')
+
+
+def run(command, log, timeout=600, cwd=None):
+    result = subprocess.run([str(x) for x in command], capture_output=True, timeout=timeout, cwd=cwd)
+    Path(log).parent.mkdir(parents=True, exist_ok=True)
+    Path(log).write_bytes(result.stdout + result.stderr)
+    assert result.returncode == 0, (result.returncode, str(log), command)
+    return (result.stdout + result.stderr).decode('utf-8', errors='replace')
+
+
+def build_legacy(folder, arch):
+    snapshot = folder/'source'; snapshot.mkdir(parents=True)
+    archive = subprocess.check_output(['git', '-C', str(ROOT), 'archive', PIN])
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        frozen = {member.name: {'bytes': member.size, 'sha256': hashlib.sha256(tar.extractfile(member).read()).hexdigest()}
+                  for member in tar.getmembers() if member.isfile()}
+        tar.extractall(snapshot, filter='data')
+    actual = {p.relative_to(snapshot).as_posix(): info(p) for p in snapshot.rglob('*') if p.is_file()}
+    assert actual == frozen
+    save(folder/'original-source.json', {'pin': PIN, 'files': frozen})
+    app = snapshot/'source/JPEGsnoop.cpp'
+    original = app.read_text(encoding='utf-8-sig')
+    anchor = 'BOOL CJPEGsnoopApp::InitInstance()'
+    assert original.count(anchor) == 1
+    include = '#define P43_FRAME_LEGACY\n#include "' + (ROOT/'tests/P43FrameObserver.h').as_posix() + '"\n'
+    text = original.replace(anchor, include + anchor)
+    anchor = '\tif (DEBUG_EN) m_pAppConfig->DebugLogAdd(_T("CJPEGsnoopApp::InitInstance() End"));'
+    assert text.count(anchor) == 1
+    insertion = '\n\tp43::AttachLegacy(m_pMainWnd);'
+    text = text.replace(anchor, anchor + insertion)
+    assert text.replace(include, '').replace(insertion, '') == original
+    app.write_text(text, encoding='utf-8-sig')
+    shutil.copyfile(app, folder/'observed-JPEGsnoop.cpp')
+    run(['pwsh', '-NoProfile', '-File', snapshot/'Restore_WebP.ps1', '-Platform', arch], folder/'restore-webp.log', 900)
+    product = folder/'product'; product.mkdir()
+    command = ['msbuild', snapshot/'JPEGsnoop.vcxproj', '/m:2', '/p:Configuration=Release', '/p:Platform='+arch,
+               '/p:OutDir='+str(product)+os.sep, '/p:IntDir='+str(folder/'objects')+os.sep,
+               '/p:TargetName=P43OriginalFrame', '/v:normal']
+    run(command, folder/'build.log', 1200, snapshot)
+    exe = product/'P43OriginalFrame.exe'; assert exe.is_file()
+    # Only the observer inclusion/attach changed actual product source.
+    for name, digest in frozen.items():
+        if name != 'source/JPEGsnoop.cpp': assert info(snapshot/name) == digest, name
+    return exe, {'pin': PIN, 'exe': info(exe), 'source_manifest': info(folder/'original-source.json'),
+                 'observer_app': info(folder/'observed-JPEGsnoop.cpp'), 'command': [str(x) for x in command]}
+
+
+def build_native(folder, arch):
+    folder.mkdir(parents=True)
+    command = ['msbuild', ROOT/'source/native_ui/NativeMainFrame.vcxproj', '/m:2',
+               '/p:Configuration=Release', '/p:Platform='+arch, '/p:OutDir='+str(folder)+os.sep,
+               '/p:IntDir='+str(folder/'objects')+os.sep, '/v:normal']
+    output = run(command, folder/'build.log', 900)
+    assert not re.search(r'[/\\](?:atlmfc|afx\w*)[/\\.]', output, re.I), 'framework header in native frame build'
+    library = folder/'JpegsnoopNativeMainFrame.lib'
+    symbols = run(['dumpbin', '/nologo', '/symbols', library], folder/'symbols.txt')
+    assert not re.search(r'\b(?:CWnd|CFrameWnd|CRichEditView|CToolBar|CStatusBar|CSplitterWnd|CWinApp|ATL|MFC)\b', symbols)
+    project = folder/'NativeFrameHost.vcxproj'
+    project.write_text(rf'''<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+<ItemGroup Label="ProjectConfigurations"><ProjectConfiguration Include="Release|{arch}"><Configuration>Release</Configuration><Platform>{arch}</Platform></ProjectConfiguration></ItemGroup>
+<PropertyGroup Label="Globals"><ProjectGuid>{{7A411ADB-99B6-4EAB-AECF-DBEC0ABCD743}}</ProjectGuid><WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion></PropertyGroup>
+<Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+<PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><PlatformToolset>v145</PlatformToolset><UseOfMfc>false</UseOfMfc><UseOfAtl>false</UseOfAtl><UseDebugLibraries>false</UseDebugLibraries><CharacterSet>Unicode</CharacterSet></PropertyGroup>
+<Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+<PropertyGroup><OutDir>$(ProjectDir)</OutDir><IntDir>$(ProjectDir)host-objects\</IntDir><TargetName>P43NativeFrame</TargetName></PropertyGroup>
+<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{escape(str(library))};Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Comdlg32.lib;Uxtheme.lib;%(AdditionalDependencies)</AdditionalDependencies></Link><Manifest><AdditionalManifestFiles>{escape(str(ROOT/'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
+<ItemGroup><ClCompile Include="{escape(str(ROOT/'tests/P43NativeMainFrameHost.cpp'))}" /></ItemGroup>
+<Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>''', encoding='utf-8')
+    run(['msbuild', project, '/m:2', '/p:Configuration=Release', '/p:Platform='+arch, '/v:normal'], folder/'host-build.log', 600)
+    exe = folder/'P43NativeFrame.exe'
+    imports = run(['dumpbin', '/nologo', '/imports', exe], folder/'imports.txt')
+    libraries = sorted(set(re.findall(r'^\s+([\w.\-]+\.dll)\s*$', imports, re.M | re.I)))
+    assert libraries and not re.search(r'(?:mfc|atl|msvcp|vcruntime|ucrtbase|api-ms-win-crt)', '\n'.join(libraries), re.I), libraries
+    return exe, {'exe': info(exe), 'library': info(library), 'imports': libraries, 'command': [str(x) for x in command]}
+
+
+def observe(exe, arguments, folder, arch):
+    import ctypes as C
+    from ctypes import wintypes as W
+    import winreg
+    from PIL import Image
+    import P122RuntimeBaseline as g
+
+    folder.mkdir(parents=True); records = folder/'records'; records.mkdir()
+    db = folder/'db'; db.mkdir(); g.seed_database(ROOT, db)
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, g.REG): pass
+    except FileNotFoundError: pass
+    else: raise AssertionError('refuse to alter an existing product profile')
+    process = None; handle = None; created = False; sequence = 0
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    close = g.api(kernel, 'CloseHandle', W.BOOL, W.HANDLE)
+    open_process = g.api(kernel, 'OpenProcess', W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
+    allocate = g.api(kernel, 'VirtualAllocEx', C.c_void_p, W.HANDLE, C.c_void_p, C.c_size_t, W.DWORD, W.DWORD)
+    release = g.api(kernel, 'VirtualFreeEx', W.BOOL, W.HANDLE, C.c_void_p, C.c_size_t, W.DWORD)
+    write = g.api(kernel, 'WriteProcessMemory', W.BOOL, W.HANDLE, C.c_void_p, C.c_void_p, C.c_size_t, C.POINTER(C.c_size_t))
+    read = g.api(kernel, 'ReadProcessMemory', W.BOOL, W.HANDLE, C.c_void_p, C.c_void_p, C.c_size_t, C.POINTER(C.c_size_t))
+    get_long = g.api(g.U, 'GetWindowLongPtrW', C.c_ssize_t, W.HWND, C.c_int)
+    parent = g.api(g.U, 'GetParent', W.HWND, W.HWND)
+    get_object = g.api(g.G, 'GetObjectW', C.c_int, W.HANDLE, C.c_int, C.c_void_p)
+    origin = g.api(g.U, 'ClientToScreen', W.BOOL, W.HWND, C.POINTER(W.POINT))
+    get_blink = g.api(g.U, 'GetCaretBlinkTime', W.UINT)
+    set_blink = g.api(g.U, 'SetCaretBlinkTime', W.BOOL, W.UINT)
+    old_blink = get_blink()
+    old_cursor = W.POINT(); assert g.getcursor(C.byref(old_cursor))
+    report = {'status': 'FAIL', 'arch': arch, 'states': {}, 'exe': info(exe),
+              'caret_environment': {'original_interval_ms': old_blink, 'test_interval_ms': 0xffffffff},
+              'captures': 'GUI_THREAD_PrintWindow_GdiFlush_COMPLETE_RGB_NO_MASKS'}
+
+    def remote(window, message, first, size, initial=b''):
+        assert 0 < size <= 16384 and len(initial) <= size
+        memory = allocate(handle, None, size, 0x3000, 4); assert memory
+        try:
+            buffer = C.create_string_buffer(initial.ljust(size, b'\0'), size)
+            transferred = C.c_size_t()
+            assert write(handle, memory, buffer, size, C.byref(transferred)) and transferred.value == size
+            result = g.message(window, message, first, memory)
+            assert read(handle, memory, buffer, size, C.byref(transferred)) and transferred.value == size
+            return result, buffer.raw
+        finally: assert release(handle, memory, 0, 0x8000)
+
+    def facts(window):
+        point = W.POINT(); assert origin(window, C.byref(point))
+        row = {'id': g.controlid(window), 'class': g.txt(g.klass, window), 'text': g.txt(g.title, window),
+               'rect': g.coords(g.rect, window), 'client': g.coords(g.client, window), 'origin': [point.x, point.y],
+               'style': get_long(window, -16) & 0xffffffff, 'exstyle': get_long(window, -20) & 0xffffffff,
+               'visible': bool(g.visible(window)), 'enabled': bool(g.enabled(window)), 'dpi': g.dpi(window),
+               'dialog_code': g.message(window, 0x87)}
+        font = g.message(window, 0x31)
+        if font:
+            font_bytes = C.create_string_buffer(92)
+            assert get_object(font, 92, font_bytes) == 92
+            row['font_hex'] = font_bytes.raw.hex()
+        if row['class'] == 'ToolbarWindow32':
+            buttons = []
+            for index in range(g.message(window, 0x418)):
+                ok, raw = remote(window, 0x417, index, 32); assert ok
+                image, command, state, style, data, string = struct.unpack('<iiBB6xQQ', raw)
+                ok, rectangle = remote(window, 0x41d, index, 16); assert ok
+                buttons.append([image, command, state, style, data, string, *struct.unpack('<4i', rectangle)])
+            row['toolbar'] = {'buttons': buttons, 'size': g.message(window, 0x43a), 'padding': g.message(window, 0x456),
+                              'style': g.message(window, 0x439), 'rows': g.message(window, 0x428)}
+        if row['class'] == 'msctls_statusbar32':
+            count = g.message(window, 0x406)
+            _, raw = remote(window, 0x406, count, count * 4)
+            row['status'] = {'parts': list(struct.unpack('<'+'i'*count, raw)), 'panes': []}
+            _, raw = remote(window, 0x407, 0, 12)
+            row['status']['borders'] = list(struct.unpack('<3i', raw))
+            for index in range(count):
+                length = g.message(window, 0x40c, index)
+                _, raw = remote(window, 0x40d, index, ((length & 0xffff)+1)*2)
+                ok, rectangle = remote(window, 0x40a, index, 16); assert ok
+                row['status']['panes'].append({'text': raw.decode('utf-16-le').split('\0', 1)[0],
+                    'flags': length >> 16, 'rect': list(struct.unpack('<4i', rectangle))})
+        if row['class'] == 'RICHEDIT50W':
+            mask, raw = remote(window, 0x43a, 0, 92, struct.pack('<I', 92))
+            _, selection = remote(window, 0x434, 0, 8)
+            rectangle = W.RECT(); g.message(window, 0xb2, 0, C.addressof(rectangle))
+            row['rich_edit'] = {'format_hex': raw.hex(), 'mask': mask, 'events': g.message(window, 0x43b),
+                               'selection': list(struct.unpack('<2i', selection)),
+                               'text_rect': [rectangle.left, rectangle.top, rectangle.right, rectangle.bottom],
+                               'line_count': g.message(window, 0xba), 'first_line': g.message(window, 0xce)}
+        return row
+
+    def windows(frame):
+        children = g.collect(g.enumchild, frame)
+        def unique(predicate):
+            matches = [window for window in children if predicate(window)]
+            assert len(matches) == 1, matches
+            return matches[0]
+        result = {'frame': frame,
+                  'log': unique(lambda window: g.txt(g.klass, window) == 'RICHEDIT50W'),
+                  'image': unique(lambda window: g.controlid(window) == 0xe910),
+                  'toolbar': unique(lambda window: g.controlid(window) == 0xe800),
+                  'status': unique(lambda window: g.controlid(window) == 0xe801)}
+        result['splitter'] = parent(result['log'])
+        for name, identifier in [('dock_top', 0xe81b), ('dock_bottom', 0xe81e), ('dock_left', 0xe81c), ('dock_right', 0xe81d)]:
+            result[name] = unique(lambda window: g.controlid(window) == identifier)
+        return result
+
+    def snapshot(frame, name, capture=True):
+        nonlocal sequence
+        time.sleep(.35)
+        items = windows(frame)
+        focused = g.message(frame, 0x8544)
+        record = {'windows': {label: facts(window) for label, window in items.items()},
+                  'menu': g.menurows(g.menu(frame)), 'focus': next((label for label, window in items.items() if window == focused), None),
+                  'samples': []}
+        if capture:
+            rectangle = g.coords(g.rect, frame)
+            width, height = rectangle[2]-rectangle[0], rectangle[3]-rectangle[1]
+            for index in range(3):
+                assert g.message(frame, 0x8542, frame, sequence) == 1
+                path = records/f'p41-ui-{sequence:06d}.bin'
+                raw = path.read_bytes()
+                assert raw[:8] == b'P41RGB01' and struct.unpack_from('<III', raw, 8) == (width, height, 7)
+                assert len(raw) == 20+width*height*3
+                pixels = raw[20:]
+                record['samples'].append({'record': path.relative_to(folder).as_posix(), 'fingerprint': info(path),
+                    'rgb_sha256': hashlib.sha256(pixels).hexdigest(), 'dimensions': [width, height]})
+                if index == 0: Image.frombytes('RGB', (width, height), pixels).save(folder/(name+'.png'))
+                sequence += 1; time.sleep(.15)
+            record['repeatable'] = len({sample['rgb_sha256'] for sample in record['samples']}) == 1
+        report['states'][name] = record; save(folder/'report.json', report)
+
+    try:
+        assert set_blink(0xffffffff), 'set deterministic hosted desktop caret interval'
+        assert g.setcursor(0, 0)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG): created = True
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG+r'\General') as key:
+            for name, value in [('EulaAccepted', 1), ('UpdateAuto', 0), ('DbSubmitNet', 0)]:
+                winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, value)
+            winreg.SetValueEx(key, 'UserDbPath', 0, winreg.REG_SZ, str(db)+os.sep)
+        environment = dict(os.environ, P43_CAPTURE_DIRECTORY=str(records))
+        process = subprocess.Popen([str(exe), *[str(x) for x in arguments]], cwd=folder, env=environment,
+                                   stdout=(folder/'stdout.log').open('wb'), stderr=(folder/'stderr.log').open('wb'))
+        def find_frame():
+            assert process.poll() is None, ('frame exited', process.returncode)
+            return next((window for window in g.owned(process.pid) if g.visible(window) and g.menu(window) and
+                         [row['text'] for row in g.menurows(g.menu(window))] == g.ROOTS), None)
+        frame = g.wait(find_frame, 'P43 real frame', 45)
+        handle = open_process(0x438, False, process.pid); assert handle
+        g.activate(frame, report)
+        snapshot(frame, 'startup', False)
+        assert g.move(frame, None, 40, 40, 900, 700, 0x14)
+        snapshot(frame, 'normalized')
+        for index in range(g.count(g.menu(frame))):
+            popup = g.submenu(g.menu(frame), index)
+            if popup: g.message(frame, 0x117, popup, index)
+        snapshot(frame, 'menu-updated')
+        for name, command in [('toolbar', 0xe800), ('status', 0xe801)]:
+            g.message(frame, 0x111, command); snapshot(frame, name+'-hidden')
+            g.message(frame, 0x111, command); snapshot(frame, name+'-restored')
+        assert g.move(frame, None, 40, 40, 700, 540, 0x14); snapshot(frame, 'resized-small')
+        assert g.move(frame, None, 40, 40, 900, 700, 0x14); snapshot(frame, 'resized-restored')
+        controls = windows(frame)
+        assert g.message(frame, 0x8543, 1) == 1
+        snapshot(frame, 'colored-log')
+        g.message(controls['log'], 0xb1, 10, 28)
+        snapshot(frame, 'log-selection')
+        g.message(frame, 0x111, 0xe150); snapshot(frame, 'next-pane')
+        g.message(frame, 0x111, 0xe151); snapshot(frame, 'previous-pane')
+        g.message(frame, 0x111, 0xe12a); snapshot(frame, 'select-all')
+        # Actual splitter drag messages, addressed to each implementation.
+        log_rect = g.coords(g.rect, controls['log'])
+        y = log_rect[3]-log_rect[1]+5
+        g.message(controls['splitter'], 0x201, 1, (y << 16) | 250)
+        g.message(controls['splitter'], 0x200, 1, ((y-80) << 16) | 250)
+        g.message(controls['splitter'], 0x202, 0, ((y-80) << 16) | 250)
+        snapshot(frame, 'splitter-drag')
+        assert g.message(frame, 0x8543, 2) == 1
+        snapshot(frame, 'scrolling-log')
+        g.message(controls['log'], 0x115, 3, 0); snapshot(frame, 'page-down')
+        assert g.message(frame, 0x8543, 3) == 1
+        snapshot(frame, 'batch-start')
+        g.message(frame, 0x111, 0xe800); snapshot(frame, 'batch-blocked-command')
+        assert g.message(frame, 0x8543, 4) == 1
+        snapshot(frame, 'batch-end')
+        g.message(frame, 0x10)
+        assert process.wait(timeout=20) == 0
+        assert info(exe) == report['exe']
+        report['status'] = 'OBSERVED'
+    except Exception as error:
+        report['error'] = repr(error); raise
+    finally:
+        if handle: assert close(handle)
+        if process is not None and process.poll() is None: process.kill(); process.wait(timeout=20)
+        if created: g.erase(g.REG)
+        assert set_blink(old_blink)
+        assert g.setcursor(old_cursor.x, old_cursor.y)
+        report['host_caret_restored'] = get_blink() == old_blink
+        save(folder/'report.json', report)
+    return report
+
+
+def compare(original_folder, native_folder, out):
+    original = json.loads((original_folder/'report.json').read_text())
+    native = json.loads((native_folder/'report.json').read_text())
+    assert original['status'] == native['status'] == 'OBSERVED'
+    assert original['arch'] == native['arch']
+    assert set(original['states']) == set(native['states'])
+    differences = []
+    counts = {'states': 0, 'complete_pixel_pairs': 0, 'window_contracts': 0}
+    for name, left in original['states'].items():
+        right = native['states'][name]
+        if name == 'startup':
+            for key in ['frame', 'log']:
+                a, b = left['windows'][key]['rect'], right['windows'][key]['rect']
+                if [a[2]-a[0], a[3]-a[1]] != [b[2]-b[0], b[3]-b[1]]:
+                    differences.append([name, key, 'startup-size', a, b])
+            continue
+        counts['states'] += 1
+        for key in ['menu', 'focus']:
+            if left[key] != right[key]: differences.append([name, key, left[key], right[key]])
+        for label, a in left['windows'].items():
+            b = right['windows'][label]
+            # User-visible common controls must be the same actual Windows
+            # class. The replaced framework owner classes have explicit names.
+            if label in ['toolbar', 'status', 'log']:
+                assert a['class'] == b['class']
+            else:
+                assert a['class'].startswith('Afx'), (label, a['class'])
+                expected = {'frame': 'JPEGsnoop.Native.MainFrame', 'splitter': 'JPEGsnoop.Native.Splitter',
+                            'image': 'P43.Empty.Native.Preview'}.get(label, 'JPEGsnoop.Native.DockBar')
+                assert b['class'] == expected, (label, b['class'])
+            for key in set(a) | set(b):
+                if key != 'class' and a.get(key) != b.get(key):
+                    differences.append([name, label, key, a.get(key), b.get(key)])
+            counts['window_contracts'] += 1
+        for role, record, folder in [('original', left, original_folder), ('native', right, native_folder)]:
+            if not record['repeatable']: differences.append([name, role, 'capture-not-repeatable'])
+            assert len(record['samples']) == 3
+            for sample in record['samples']:
+                path = folder/sample['record']; assert info(path) == sample['fingerprint']
+                raw = path.read_bytes()
+                width, height, flags = struct.unpack_from('<III', raw, 8)
+                assert raw[:8] == b'P41RGB01' and flags == 7 and len(raw) == 20 + width*height*3
+                assert sample['dimensions'] == [width, height]
+                assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
+        a = (original_folder/left['samples'][0]['record']).read_bytes()
+        b = (native_folder/right['samples'][0]['record']).read_bytes()
+        if a != b:
+            changed = sum(a[index:index+3] != b[index:index+3] for index in range(20, min(len(a), len(b)), 3))
+            differences.append([name, 'complete-pixels', changed, left['samples'][0]['rgb_sha256'], right['samples'][0]['rgb_sha256']])
+        counts['complete_pixel_pairs'] += 1
+    result = {'status': 'PASS' if not differences else 'FAIL',
+              'scope': 'FRAME_EMPTY_PREVIEW_COMPONENT_ONLY_FULL_APPLICATION_PENDING',
+              'comparison': 'EXACT_RAW_COMPLETE_RGB_AND_CONTROL_CONTRACTS',
+              'arch': original['arch'], 'counts': counts, 'differences': differences}
+    save(out, result)
+    assert not differences, ('frame parity mismatches', len(differences), str(out))
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--resources', type=Path)
+    parser.add_argument('--arch', choices=RESOURCE_PRODUCTS)
+    parser.add_argument('--replay', type=Path)
+    args = parser.parse_args()
+    if args.replay:
+        compare(args.replay/'original-ui', args.replay/'native-ui', args.out)
+        return
+    assert os.name == 'nt' and args.arch and args.resources
+    assert os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+    assert os.environ['RUNNER_ARCH'].upper() == args.arch.upper()
+    resources = args.resources.resolve()
+    identity = info(resources)
+    assert (identity['bytes'], identity['sha256']) == RESOURCE_PRODUCTS[args.arch]
+    out = args.out.resolve(); out.mkdir(parents=True, exist_ok=False)
+    report = {'status': 'FAIL', 'arch': args.arch, 'resources': identity,
+              'sources': {name: info(ROOT/name) for name in SOURCES}, 'original_pin': PIN}
+    try:
+        native, report['native_build'] = build_native(out/'native', args.arch)
+        original, report['original_build'] = build_legacy(out/'original', args.arch)
+        observe(original, [], out/'original-ui', args.arch)
+        observe(native, [resources], out/'native-ui', args.arch)
+        report['comparison'] = compare(out/'original-ui', out/'native-ui', out/'comparison.json')
+        assert info(resources) == identity
+        report['status'] = 'PASS'
+    except Exception as error:
+        report['error'] = repr(error); raise
+    finally: save(out/'report.json', report)
+
+
+if __name__ == '__main__': main()

@@ -1,4 +1,4 @@
-name: 1.8.6.9 P4.3 native main frame reference
+name: 1.8.6.9 P4.3 native main frame qualification
 on:
   push:
     branches: [P4.3_Native_Main_Frame]
@@ -11,6 +11,92 @@ env:
   GIT_CONFIG_KEY_0: core.autocrlf
   GIT_CONFIG_VALUE_0: 'false'
 jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            developer: amd64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            developer: arm64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49553552414
+          github-token: ${{ github.token }}
+          name: p22g-md5-final-${{ matrix.arch }}
+          path: _inputs/md5
+      - name: Build real original and native frame and compare complete observations
+        shell: pwsh
+        run: |
+          $frameProducts = @(Get-ChildItem -LiteralPath _inputs/md5/adopted/product -Filter *.exe -File)
+          if ($frameProducts.Count -ne 1) { throw 'Expected one admitted resource EXE' }
+          python -W error -m py_compile tests/P43NativeMainFrame.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/P43NativeMainFrame.py --resources $frameProducts[0].FullName --arch ${{ matrix.arch }} --out _p43
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --exit-code -- source tests .github/workflows/native-main-frame.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Qualification modified checked-in source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p43-native-main-frame-${{ matrix.arch }}
+          if-no-files-found: error
+          include-hidden-files: true
+          path: |
+            _p43
+            !_p43/native/objects/**
+            !_p43/native/host-objects/**
+            !_p43/original/objects/**
+            !_p43/original/source/**
+            !_p43/original/product/*.pdb
+            !_p43/original/product/*.ilk
+  replay:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p43-native-main-frame-x64
+          path: _p43_replay/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p43-native-main-frame-ARM64
+          path: _p43_replay/ARM64
+      - name: Independently replay every raw frame pixel and control contract
+        run: |
+          python tests/P43NativeMainFrame.py --replay _p43_replay/x64 --out _p43_replay/x64-comparison.json
+          python tests/P43NativeMainFrame.py --replay _p43_replay/ARM64 --out _p43_replay/ARM64-comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p43-native-main-frame-replay
+          path: _p43_replay/*-comparison.json
+          if-no-files-found: error
   reference:
     strategy:
       fail-fast: false
