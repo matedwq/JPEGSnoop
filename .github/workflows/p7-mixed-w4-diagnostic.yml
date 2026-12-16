@@ -1,0 +1,47 @@
+name: 1.8.6.9 retained ARM64 mixed w4 diagnostic only
+on:
+  push:
+    branches: ['P7_Mixed_W4_Diagnostic']
+    paths:
+      - 'tests/P7MixedW4Diagnostic.py'
+      - 'docs/P7_MIXED_W4_DIAGNOSTIC.md'
+      - '.github/workflows/p7-mixed-w4-diagnostic.yml'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  diagnose:
+    if: github.ref == 'refs/heads/P7_Mixed_W4_Diagnostic' && github.run_attempt == 1
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      # Imported exact manifest readers require Pillow; no encoder is called.
+      - run: python -m pip install --disable-pip-version-check Pillow==11.3.0
+      - name: Execute the single fixed retained-pair diagnostic
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -B tests/P7MixedW4Diagnostic.py run --root _mixed_w4
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic evidence incomplete; acceptance remains unresolved' }
+          git diff --exit-code -- source tests docs/P7_MIXED_W4_DIAGNOSTIC.md .github/workflows/p7-mixed-w4-diagnostic.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic source changed during collection' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mixed-w4-diagnostic-ARM64
+          if-no-files-found: error
+          path: _mixed_w4
