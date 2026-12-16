@@ -1,0 +1,35 @@
+name: Inspect retained ordinary-product fixture mismatch
+on:
+  push:
+    branches: ['P7_Functional_Fixture_Inspection']
+    paths:
+      - '.github/workflows/functional-fixture-inspection.yml'
+      - 'tests/P7FunctionalFixtureInspection.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect_functional_fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Compare the retained inputs with one original Linux fixture generation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python -B tests/P7FunctionalFixtureInspection.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inspected-functional-fixtures-x64-49881042943
+          path: _functional_fixture_inspection/
+          compression-level: 0
+          if-no-files-found: error
