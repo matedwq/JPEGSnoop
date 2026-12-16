@@ -95,7 +95,7 @@ void capture_accessibility(HWND list, LPARAM sequence, const ChecklistObserver& 
 {
     require(sequence > 0 && sequence <= 1000000, "positive accessibility capture sequence");
     IAccessible* raw = nullptr;
-    const auto result = AccessibleObjectFromWindow(list, OBJID_CLIENT, __uuidof(IAccessible), reinterpret_cast<void**>(&raw));
+    const auto result = AccessibleObjectFromWindow(list, static_cast<DWORD>(OBJID_CLIENT), __uuidof(IAccessible), reinterpret_cast<void**>(&raw));
     std::unique_ptr<IAccessible, AccessibleRelease> accessible(raw);
     require(SUCCEEDED(result) && accessible != nullptr, "actual checklist accessibility object");
     LONG count = -1;
@@ -131,7 +131,7 @@ LRESULT CALLBACK read_checklist(HWND owner, UINT message, WPARAM wparam, LPARAM 
         if (message == checklist_accessibility_action) {
             // Explicit input action, separate from the read-only observer.
             IAccessible* raw = nullptr;
-            const auto status = AccessibleObjectFromWindow(list, OBJID_CLIENT, __uuidof(IAccessible), reinterpret_cast<void**>(&raw));
+            const auto status = AccessibleObjectFromWindow(list, static_cast<DWORD>(OBJID_CLIENT), __uuidof(IAccessible), reinterpret_cast<void**>(&raw));
             std::unique_ptr<IAccessible, AccessibleRelease> accessible(raw);
             if (FAILED(status) || !accessible) return status;
             LONG count = 0;
