@@ -5,6 +5,7 @@
 #include "../source/native_forensic/CpuFeatures.h"
 #include "../source/native_core/AnalysisLog.h"
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -22,21 +23,35 @@ void require(bool value, const char* message) {
 }
 class Wire {
 public:
-    explicit Wire(const std::filesystem::path& path) : stream_(path, std::ios::binary) {
+    explicit Wire(const std::filesystem::path& path) {
+#ifdef _WIN32
+        // The frozen table oracle times FILE/fwrite serialization as well as
+        // lookups. Preserve that test-only transport, including empty writes.
+        require(_wfopen_s(&file_, path.c_str(), L"wb") == 0 && file_, "cannot open table output");
+#else
+        stream_.open(path, std::ios::binary);
         require(stream_.is_open(), "cannot open table output");
         stream_.exceptions(std::ios::badbit | std::ios::failbit);
+#endif
+    }
+    Wire(const Wire&) = delete;
+    Wire& operator=(const Wire&) = delete;
+    ~Wire() {
+#ifdef _WIN32
+        if (file_) std::fclose(file_);
+#endif
     }
     void Number(std::uint32_t value) {
         const char bytes[]{static_cast<char>(value), static_cast<char>(value >> 8),
             static_cast<char>(value >> 16), static_cast<char>(value >> 24)};
-        stream_.write(bytes, 4);
+        Write(bytes, 4, 1);
     }
     void String(std::wstring_view value) {
         // The frozen Windows oracle serializes UTF-16 code units. Do not use
         // sizeof(wchar_t), which would silently change that wire on Linux.
         if constexpr (sizeof(wchar_t) == 2) {
             Number(static_cast<std::uint32_t>(value.size()));
-            stream_.write(reinterpret_cast<const char*>(value.data()), static_cast<std::streamsize>(value.size() * 2));
+            Write(value.data(), 2, value.size());
             return;
         }
         std::vector<std::uint16_t> units;
@@ -54,30 +69,52 @@ public:
         Number(static_cast<std::uint32_t>(units.size()));
         for (auto unit : units) {
             const char bytes[]{static_cast<char>(unit), static_cast<char>(unit >> 8)};
-            stream_.write(bytes, 2);
+            Write(bytes, 2, 1);
         }
     }
-    void Close() { stream_.close(); }
+    void Close() {
+#ifdef _WIN32
+        require(file_ != nullptr, "table output already closed");
+        auto* file = file_;
+        file_ = nullptr;
+        require(std::fclose(file) == 0, "cannot close table output");
+#else
+        stream_.close();
+#endif
+    }
 private:
+    void Write(const void* data, std::size_t size, std::size_t count) {
+#ifdef _WIN32
+        require(std::fwrite(data, size, count, file_) == count, "cannot write table output");
+#else
+        stream_.write(static_cast<const char*>(data), static_cast<std::streamsize>(size * count));
+#endif
+    }
+#ifdef _WIN32
+    std::FILE* file_ = nullptr;
+#else
     std::ofstream stream_;
+#endif
 };
 
 void Signature(const std::filesystem::path& path) {
     const f::SignatureDatabase db;
-    require(db.GetNumSigsInternal() == 3347, "unexpected built-in signature count");
+    const unsigned count = db.GetNumSigsInternal();
+    require(count == 3347, "unexpected built-in signature count");
     Wire wire(path);
-    wire.Number(db.GetNumSigsInternal());
-    for (unsigned i = 0; i < db.GetNumSigsInternal(); ++i) {
+    wire.Number(count);
+    for (unsigned i = 0; i < count; ++i) {
         f::CompSig row;
         require(db.GetDBEntry(i, &row), "missing signature row");
         wire.Number(static_cast<unsigned>(row.eEditor));
         for (const auto* text : {&row.strXMake, &row.strXModel, &row.strUmQual, &row.strCSig,
                  &row.strCSigRot, &row.strXSubsamp, &row.strMSwTrim, &row.strMSwDisp})
             wire.String(*text);
-        const unsigned found = (db.SearchSignatureExactInternal(row.strXMake, row.strXModel, row.strCSig) ? 1 : 0) |
-            (db.SearchSignatureExactInternal(row.strXMake, row.strXModel, row.strCSigRot) ? 2 : 0);
-        require(found == 3, "signature orientation lookup changed");
+        const bool normal = db.SearchSignatureExactInternal(row.strXMake, row.strXModel, row.strCSig);
+        const bool rotated = db.SearchSignatureExactInternal(row.strXMake, row.strXModel, row.strCSigRot);
+        const unsigned found = (normal ? 1 : 0) | (rotated ? 2 : 0);
         wire.Number(found);
+        require(found == 3, "signature orientation lookup changed");
     }
     wire.Close();
 }

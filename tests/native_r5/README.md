@@ -58,6 +58,30 @@ commands for the caller, DICOM decoder and signature database, plus the explicit
 LTCG linker command, and binds them to the exact measured EXE. Cross-architecture
 replay rechecks those commands and hashes from the retained artifact.
 
+The predefined IPO correction ran in
+[49753227416](https://github.com/matedwq/JPEGSnoop/actions/runs/49753227416),
+commit `1aac27d716dc4d3a3dc6afdd079f1972773820a0`. Its actual caller/library `/GL`
+and linker `/LTCG` commands passed independent replay. ARM64 passed every phase;
+DICOM timing passed at `1.010484634867204`. On x64 DICOM passed at
+`0.9111154991514478`, but signature wall time retained a new `REVIEW`:
+reference median `0.03735865` seconds, candidate `0.04132010` seconds, ratio
+`1.1060383605935893`. All exact table bytes and other phases passed. The x64
+combined result remains `BLOCKED`, and cross-architecture replay remains
+`FAIL`. Neither this result nor the earlier ARM64 failure is discarded.
+
+One subsequent adapter alignment is defined before measurement. The timed
+caller keeps IPO and gains the documented Release `/Gy /Gw` policy, with `/Os`
+only on x64, as used by the actual forensic/runtime callers and frozen entry.
+This does not claim that the GUI entry uses `/Os`. The Windows wire adapter
+also uses the frozen `DumpSignatureDb` transport: `_wfopen_s`, `fwrite` and
+`fclose`, including the same number/item sizes and empty-string writes, instead
+of timing a separate C++ stream serializer. It still executes all 3347 rows
+and 6694 real signature lookups and writes the identical UTF-16 wire. The
+portable UTF-16 conversion remains unchanged. Actual compiler/link commands
+must satisfy and replay the architecture policy. This is a single documented
+adapter correction, without production changes, flag searches, new thresholds,
+different sample counts or selection of successful retries.
+
 ## Bounds scope
 
 Sixteen independent positive seeds cover BMP, PNG/APNG, GIF, baseline and

@@ -32,6 +32,12 @@ if(MSVC)
   # product entry and frozen reference. /GL on the linked archive alone does
   # not permit cross-module optimization into this caller translation unit.
   set_property(TARGET NativeR5TablesCli PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+  # Match the actual table/runtime callers and frozen entry's documented
+  # Release policy. /Os belongs to that x64 policy, not to the GUI entry.
+  target_compile_options(NativeR5TablesCli PRIVATE $<$<CONFIG:Release>:/Gy> $<$<CONFIG:Release>:/Gw>)
+  if(JPEGSNOOP_CODEC_X64)
+    target_compile_options(NativeR5TablesCli PRIVATE $<$<CONFIG:Release>:/Os>)
+  endif()
 endif()
 add_executable(NativeR5CodecBounds "${R5_ROOT}/tests/NativeR5CodecBounds.cpp")
 r5_options(NativeR5CodecBounds)
