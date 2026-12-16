@@ -115,6 +115,9 @@ private:
     void SetActive(HWND);
     bool StartFind(bool replace = false);
     bool FindNext(bool down, bool matchCase, bool wholeWord);
+    bool FindMatch(bool down, bool matchCase, bool wholeWord);
+    void ReplaceFound(bool all);
+    std::wstring SelectedText() const;
     void AdjustFindPosition();
     std::wstring ResourceString(UINT) const;
     void RequestIdle();
@@ -135,6 +138,7 @@ private:
     int upperHeight_ = 0, toolbarWidth_ = 0, statusHeight_ = 0;
     std::array<int, 3> statusWidths_{};
     bool toolbarVisible_ = true, statusVisible_ = true, idlePending_ = false;
+    bool toolbarHelpActive_ = false;
     bool batchRunning_ = false, stopRequested_ = false;
     bool tracking_ = false;
     int trackerPosition_ = 0, savedUpperHeight_ = 0;
@@ -144,6 +148,10 @@ private:
     FINDREPLACEW find_{};
     std::array<wchar_t, 128> findText_{}, replacementText_{};
     bool findOnly_ = true;
+    bool searchDown_ = true, searchCase_ = false, searchWord_ = false;
+    bool firstSearch_ = false, changedFindRange_ = false;
+    LONG initialSearchPosition_ = 0;
+    std::wstring searchText_, replaceText_;
     UINT findMessage_ = 0;
 };
 

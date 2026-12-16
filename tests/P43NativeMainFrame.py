@@ -81,7 +81,8 @@ def build_legacy(folder, arch):
     framework = Path(os.environ['VCToolsInstallDir'])/'atlmfc/src/mfc'
     references = {}
     for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp',
-                 'winfrm.cpp', 'viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp'):
+                 'winfrm.cpp', 'winfrm2.cpp', 'viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp',
+                 'winmini.cpp', 'oledata.cpp', '../../include/afxcmn.h'):
         path = framework/name
         if not path.is_file(): continue
         lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
@@ -90,10 +91,12 @@ def build_legacy(folder, arch):
                     'hIconSm', 'SM_CXSMICON', 'DrawGripper', 'DrawNCGripper',
                     'DrawNonThemedGripper', 'DrawThemedGripper', 'm_cyTopBorder', 'RP_GRIPPER', 'OnDrawSplitter',
                     'OnEditFindReplace', 'OnFindNext', 'FindText(', 'OnEditRepeat', 'OnEditReplace', 'AdjustDialogPosition',
-                    'CFindReplaceDialog::Create', 'OnInitDialog', 'OnUpdateNeedClipboard', 'OnEditPaste', 'FindTextSimple',
+                    'CFindReplaceDialog::Create', 'OnInitDialog', 'OnUpdateEditPaste', 'CanPaste(', 'OnEditPaste', 'FindTextSimple',
                     'StartDrag', 'ToggleDocking', 'FloatControlBar', 'DockControlBar', 'StartResize', 'CanDock',
                     'CalcFixedLayout', 'CalcDynamicLayout', 'SizeToolBar', 'WrapToolBar', 'OnNcHitTest',
-                    'OnNcLButtonDblClk', 'OnLButtonDblClk', 'EndDrag', 'Move(CPoint', 'OnBarStyleChange'))]
+                    'OnNcLButtonDblClk', 'OnLButtonDblClk', 'EndDrag', 'Move(CPoint', 'OnBarStyleChange',
+                    'DrawFocusRect', 'OnSelChange', 'CMiniDockFrameWnd::Create', 'CalcBorders',
+                    'ReplaceSel(', 'OnUpdateEditUndo', 'cfRichTextFormat', 'cfFileName', '_AfxAdjustRectangle'))]
         after = 110 if name in ('viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp') else 35
         selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+after))})
         references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
@@ -192,10 +195,16 @@ def observe(exe, arguments, folder, arch):
     set_blink = g.api(g.U, 'SetCaretBlinkTime', W.BOOL, W.UINT)
     open_clipboard = g.api(g.U, 'OpenClipboard', W.BOOL, W.HWND)
     close_clipboard = g.api(g.U, 'CloseClipboard', W.BOOL)
+    empty_clipboard = g.api(g.U, 'EmptyClipboard', W.BOOL)
     get_clipboard = g.api(g.U, 'GetClipboardData', W.HANDLE, W.UINT)
     global_lock = g.api(kernel, 'GlobalLock', C.c_void_p, W.HGLOBAL)
     global_unlock = g.api(kernel, 'GlobalUnlock', W.BOOL, W.HGLOBAL)
     global_size = g.api(kernel, 'GlobalSize', C.c_size_t, W.HGLOBAL)
+    class GuiThreadInfo(C.Structure):
+        _fields_ = [('size', W.DWORD), ('flags', W.DWORD), ('active', W.HWND), ('focus', W.HWND),
+                    ('capture', W.HWND), ('menu_owner', W.HWND), ('move_size', W.HWND), ('caret', W.HWND),
+                    ('caret_rect', W.RECT)]
+    gui_info = g.api(g.U, 'GetGUIThreadInfo', W.BOOL, W.DWORD, C.POINTER(GuiThreadInfo))
     old_blink = get_blink()
     old_cursor = W.POINT(); assert g.getcursor(C.byref(old_cursor))
     report = {'status': 'FAIL', 'arch': arch, 'states': {}, 'exe': info(exe),
@@ -260,7 +269,12 @@ def observe(exe, arguments, folder, arch):
             row['rich_edit'] = {'format_hex': raw.hex(), 'mask': mask, 'events': g.message(window, 0x43b),
                                'selection': list(struct.unpack('<2i', selection)),
                                'text_rect': [rectangle.left, rectangle.top, rectangle.right, rectangle.bottom],
-                               'line_count': g.message(window, 0xba), 'first_line': g.message(window, 0xce)}
+                               'line_count': g.message(window, 0xba), 'first_line': g.message(window, 0xce),
+                               'modified': bool(g.message(window, 0xb8))}
+            length = g.message(window, 0xe); assert 0 <= length < 65536
+            text_buffer = C.create_unicode_buffer(length+1)
+            g.message(window, 0xd, length+1, C.addressof(text_buffer))
+            row['rich_edit']['text'] = text_buffer.value
         return row
 
     def windows(frame):
@@ -357,9 +371,55 @@ def observe(exe, arguments, folder, arch):
         time.sleep(.35)
         assert g.setcursor(0, 0)
 
+    def drag_toolbar(frame, toolbar, window, start, target, cancel=False):
+        assert g.setcursor(*start)
+        assert g.window_at(W.POINT(*start)) == window, 'drag begins on the actual toolbar/caption'
+        thread = g.pidof(toolbar, None)
+        def captured():
+            state = GuiThreadInfo(); state.size = C.sizeof(state)
+            assert gui_info(thread, C.byref(state))
+            return state.capture == toolbar
+        down = False
+        try:
+            mouse_buttons((2,)); down = True
+            g.wait(captured, 'real toolbar drag capture', 5)
+            for fraction in (.25, .5, .75, 1):
+                point = [round(start[i]+(target[i]-start[i])*fraction) for i in range(2)]
+                assert g.setcursor(*point); time.sleep(.09)
+            if cancel:
+                g.keyboard(frame, [(0x1b, 0, 0), (0x1b, 0, 2)])
+            mouse_buttons((4,)); down = False
+            g.wait(lambda: not captured(), 'toolbar drag capture released', 5)
+            time.sleep(.35)
+            report.setdefault('physical_drags', []).append({'start': start, 'target': target, 'cancelled': cancel,
+                                                            'capture_owner': 'toolbar', 'capture_released': True})
+        finally:
+            if down: mouse_buttons((4,))
+            assert g.setcursor(0, 0)
+
+    def toolbar_grip(toolbar):
+        bounds = g.coords(g.rect, toolbar)
+        vertical = g.controlid(parent(toolbar)) in (0xe81c, 0xe81d)
+        return [(bounds[0]+bounds[2])//2, bounds[1]+5] if vertical else [bounds[0]+5, (bounds[1]+bounds[3])//2]
+
+    def floating_caption(toolbar):
+        floating = g.getancestor(toolbar, 2)
+        bounds = g.coords(g.rect, floating)
+        point = [bounds[0]+(bounds[2]-bounds[0])//3, bounds[1]+12]
+        assert g.message(floating, 0x84, 0, (point[0]&0xffff)|((point[1]&0xffff)<<16)) == 2
+        return floating, point
+
     try:
         assert set_blink(0xffffffff), 'set deterministic hosted desktop caret interval'
         assert g.setcursor(0, 0)
+        # Each real process starts with the same empty fixture clipboard. The
+        # original exits after Copy and may leave rendered OLE data behind;
+        # carrying that into only the native run changes real command state.
+        assert os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+        g.wait(lambda: open_clipboard(None), 'empty fixture clipboard owner', 5)
+        try: assert empty_clipboard()
+        finally: assert close_clipboard()
+        report['clipboard_fixture'] = 'EMPTY_BEFORE_EACH_PROCESS'
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG): created = True
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG+r'\General') as key:
             for name, value in [('EulaAccepted', 1), ('UpdateAuto', 0), ('DbSubmitNet', 0)]:
@@ -443,8 +503,24 @@ def observe(exe, arguments, folder, arch):
         # log is read-only. Record the real inherited response in each owner.
         g.message(frame, 0x111, 0xe129)
         snapshot(frame, 'replace-command-readonly')
+        replace = g.wait(lambda: next((window for window in dialogs() if g.txt(g.title, window) == 'Replace'), None), 'modeless Replace')
+        replacement = C.create_unicode_buffer('token')
+        assert g.message(g.getdlgitem(replace, 1153), 0xc, 0, C.addressof(replacement))
+        assert g.post(replace, 0x111, 1024, g.getdlgitem(replace, 1024))
+        g.wait(lambda: 'token' in facts(controls['log'])['rich_edit']['text'], 'real Replace current result')
+        snapshot(frame, 'replace-current')
+        assert g.post(replace, 0x111, 1025, g.getdlgitem(replace, 1025))
+        g.wait(lambda: 'marker' not in facts(controls['log'])['rich_edit']['text'].lower(), 'real Replace All result')
+        snapshot(frame, 'replace-all')
         for dialog in dialogs(): g.post(dialog, 0x10, 0, 0)
         g.wait(lambda: not dialogs(), 'modeless command dialogs closed')
+        g.message(frame, 0x111, 0xe12b)
+        snapshot(frame, 'replace-undo')
+        # This owner-component fixture uses the public append path, which
+        # clears the GUI document's modified flag in the actual original.
+        # Full document save/close prompts belong to the P44 product cohort.
+        assert g.message(frame, 0x8543, 1) == 1
+        snapshot(frame, 'append-after-replace')
         g.activate(frame, report)
         toolbar = windows(frame)['toolbar']
         bounds = g.coords(g.rect, toolbar)
@@ -452,12 +528,30 @@ def observe(exe, arguments, folder, arch):
         g.wait(lambda: g.getancestor(toolbar, 2) != frame, 'toolbar floating after physical gripper double-click')
         snapshot(frame, 'toolbar-floating')
         floating = g.getancestor(toolbar, 2)
-        bounds = g.coords(g.rect, floating)
-        point = [bounds[0]+(bounds[2]-bounds[0])//3, bounds[1]+12]
-        assert g.message(floating, 0x84, 0, (point[0]&0xffff)|((point[1]&0xffff)<<16)) == 2
+        floating, point = floating_caption(toolbar)
         double_click(floating, point)
         g.wait(lambda: g.getancestor(toolbar, 2) == frame, 'toolbar redocked after physical caption double-click')
         snapshot(frame, 'toolbar-redocked')
+        drag_toolbar(frame, toolbar, toolbar, toolbar_grip(toolbar), [370, 300])
+        g.wait(lambda: g.getancestor(toolbar, 2) != frame, 'toolbar floats after real drag')
+        snapshot(frame, 'toolbar-drag-floating')
+        floating, point = floating_caption(toolbar)
+        drag_toolbar(frame, toolbar, floating, point, [50, 300])
+        g.wait(lambda: g.controlid(parent(toolbar)) == 0xe81c, 'toolbar docks left')
+        snapshot(frame, 'toolbar-docked-left')
+        drag_toolbar(frame, toolbar, toolbar, toolbar_grip(toolbar), [400, 710])
+        g.wait(lambda: g.controlid(parent(toolbar)) == 0xe81e, 'toolbar docks bottom')
+        snapshot(frame, 'toolbar-docked-bottom')
+        drag_toolbar(frame, toolbar, toolbar, toolbar_grip(toolbar), [930, 320])
+        g.wait(lambda: g.controlid(parent(toolbar)) == 0xe81d, 'toolbar docks right')
+        snapshot(frame, 'toolbar-docked-right')
+        drag_toolbar(frame, toolbar, toolbar, toolbar_grip(toolbar), [400, 93])
+        g.wait(lambda: g.controlid(parent(toolbar)) == 0xe81b, 'toolbar docks top')
+        snapshot(frame, 'toolbar-docked-top')
+        before = g.coords(g.rect, toolbar)
+        drag_toolbar(frame, toolbar, toolbar, toolbar_grip(toolbar), [400, 420], cancel=True)
+        assert g.coords(g.rect, toolbar) == before
+        snapshot(frame, 'toolbar-drag-cancelled')
         g.message(frame, 0x10)
         assert process.wait(timeout=20) == 0
         assert info(exe) == report['exe']

@@ -437,7 +437,19 @@ FrameCommandState MainFrame::CommandState(UINT id) const
     if (id == barStatus) return {true, statusVisible_};
     if (id == nextPane || id == previousPane || id == appExit) return {true};
     if (id == ID_FILE_STOPBATCHPROCESS) return {batchRunning_ && !stopRequested_};
-    if (id == editPaste) return {activeView_ == log_ && SendMessageW(log_, EM_CANPASTE, 0, 0) != 0};
+    if (id == editPaste) {
+        // The inherited rich-edit owner accepts these formats even when its
+        // read-only control reports EM_CANPASTE false. The command itself
+        // still goes through the control's ordinary WM_PASTE processing.
+        static const std::array<UINT, 9> formats{CF_TEXT,
+            RegisterClipboardFormatW(L"Rich Text Format"), RegisterClipboardFormatW(L"Embed Source"),
+            RegisterClipboardFormatW(L"Embedded Object"), RegisterClipboardFormatW(L"FileName"),
+            RegisterClipboardFormatW(L"FileNameW"), CF_METAFILEPICT, CF_DIB, CF_BITMAP};
+        return {activeView_ == log_ && CountClipboardFormats() != 0 &&
+            (std::any_of(formats.begin(), formats.end(), [](UINT format) {
+                return format && IsClipboardFormatAvailable(format);
+            }) || SendMessageW(log_, EM_CANPASTE, 0, 0) != 0)};
+    }
     if (id == editUndo) return {activeView_ == log_ && SendMessageW(log_, EM_CANUNDO, 0, 0) != 0};
     if (id == editCopy || id == editCut) {
         CHARRANGE selection{};
@@ -664,10 +676,7 @@ void MainFrame::Execute(UINT id)
         if (CommandState(id).enabled) { CHARRANGE all{0, -1}; SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&all)); }
     } else if (id == editFind || id == editReplace) { if (CommandState(id).enabled) StartFind(id == editReplace); }
     else if (id == editRepeat) {
-        if (CommandState(id).enabled) {
-            if (!findText_[0]) StartFind();
-            else FindNext((find_.Flags & FR_DOWN) != 0, (find_.Flags & FR_MATCHCASE) != 0, (find_.Flags & FR_WHOLEWORD) != 0);
-        }
+        if (CommandState(id).enabled) FindNext(searchDown_, searchCase_, searchWord_);
     } else if (id == editPaste || id == editUndo) {
         if (CommandState(id).enabled) SendMessageW(log_, id == editPaste ? WM_PASTE : EM_UNDO, 0, 0);
     }
@@ -724,17 +733,20 @@ UINT_PTR CALLBACK MainFrame::FindHook(HWND, UINT, WPARAM, LPARAM)
 
 bool MainFrame::StartFind(bool replace)
 {
+    firstSearch_ = true;
     if (findWindow_) {
         if (findOnly_ != replace) { SetActiveWindow(findWindow_); ShowWindow(findWindow_, SW_SHOW); return true; }
         SendMessageW(findWindow_, WM_CLOSE, 0, 0);
     }
-    CHARRANGE selection{}; SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
-    if (selection.cpMax > selection.cpMin && selection.cpMax - selection.cpMin < static_cast<LONG>(findText_.size()))
-        SendMessageW(log_, EM_GETSELTEXT, 0, reinterpret_cast<LPARAM>(findText_.data()));
-    const DWORD searchFlags = find_.Flags & (FR_DOWN | FR_MATCHCASE | FR_WHOLEWORD);
+    auto selected = SelectedText();
+    if (selected.empty() || selected.find_first_of(L"\n\r") != std::wstring::npos) selected = searchText_;
+    wcsncpy_s(findText_.data(), findText_.size(), selected.c_str(), _TRUNCATE);
+    wcsncpy_s(replacementText_.data(), replacementText_.size(), replaceText_.c_str(), _TRUNCATE);
+    const DWORD searchFlags = (searchDown_ ? FR_DOWN : 0u) | (searchCase_ ? FR_MATCHCASE : 0u) |
+        (searchWord_ ? FR_WHOLEWORD : 0u);
     find_ = {};
     find_.lStructSize = sizeof(find_); find_.hwndOwner = log_;
-    find_.Flags = FR_ENABLEHOOK | (searchFlags ? searchFlags : FR_DOWN);
+    find_.Flags = FR_ENABLEHOOK | searchFlags;
     find_.lpstrFindWhat = findText_.data(); find_.wFindWhatLen = static_cast<WORD>(findText_.size());
     find_.lpstrReplaceWith = replacementText_.data(); find_.wReplaceWithLen = static_cast<WORD>(replacementText_.size());
     find_.lpfnHook = FindHook; find_.lCustData = reinterpret_cast<LPARAM>(this);
@@ -750,24 +762,80 @@ bool MainFrame::StartFind(bool replace)
 
 bool MainFrame::FindNext(bool down, bool matchCase, bool wholeWord)
 {
+    if (FindMatch(down, matchCase, wholeWord)) return true;
+    firstSearch_ = true;
+    MessageBeep(MB_ICONHAND);
+    return false;
+}
+
+std::wstring MainFrame::SelectedText() const
+{
     CHARRANGE selection{}; SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    if (selection.cpMax <= selection.cpMin) return {};
+    std::wstring text(static_cast<std::size_t>(selection.cpMax - selection.cpMin) + 1, L'\0');
+    const auto length = SendMessageW(log_, EM_GETSELTEXT, 0, reinterpret_cast<LPARAM>(text.data()));
+    text.resize(static_cast<std::size_t>(length));
+    return text;
+}
+
+bool MainFrame::FindMatch(bool down, bool matchCase, bool wholeWord)
+{
     FINDTEXTEXW query{};
-    query.chrg = {down ? selection.cpMax : selection.cpMin, down ? -1 : 0};
-    query.lpstrText = findText_.data();
+    SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&query.chrg));
+    if (firstSearch_) {
+        initialSearchPosition_ = down ? query.chrg.cpMin : query.chrg.cpMax;
+        firstSearch_ = false; changedFindRange_ = false;
+    }
+    const LONG length = GetWindowTextLengthW(log_);
+    if (query.chrg.cpMin != query.chrg.cpMax)
+        query.chrg.cpMin = down ? std::min(query.chrg.cpMin + 1, length) : std::max(query.chrg.cpMin - 1, 0L);
+    query.chrg.cpMax = down ? length : 0;
+    query.lpstrText = searchText_.data();
     const DWORD flags = (down ? FR_DOWN : 0u) | (matchCase ? FR_MATCHCASE : 0u) | (wholeWord ? FR_WHOLEWORD : 0u);
-    LRESULT match = SendMessageW(log_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&query));
-    if (match == -1) {
-        query.chrg = {down ? 0 : GetWindowTextLengthW(log_), down ? selection.cpMin : selection.cpMax};
-        match = SendMessageW(log_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&query));
+    const auto select = [&] {
+        if (SendMessageW(log_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&query)) == -1) return false;
+        SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&query.chrgText));
+        SendMessageW(log_, EM_SCROLLCARET, 0, 0); RequestIdle();
+        return true;
+    };
+    if (select()) { changedFindRange_ = true; return true; }
+    if (changedFindRange_) return false;
+    changedFindRange_ = true;
+    const auto textLength = static_cast<LONG>(searchText_.size());
+    if (down) {
+        query.chrg = {0, std::min(initialSearchPosition_ + textLength, length)};
+        initialSearchPosition_ = 0;
+    } else {
+        query.chrg = {length, std::max(initialSearchPosition_ - textLength, 0L)};
+        initialSearchPosition_ = length;
     }
-    if (match == -1) {
-        MessageBeep(MB_ICONHAND);
-        return false;
+    return select();
+}
+
+void MainFrame::ReplaceFound(bool all)
+{
+    if (!all) {
+        const auto selected = SelectedText();
+        const bool matches = searchCase_ ? lstrcmpW(selected.c_str(), searchText_.c_str()) == 0 :
+            lstrcmpiW(selected.c_str(), searchText_.c_str()) == 0;
+        if (matches) SendMessageW(log_, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(replaceText_.c_str()));
+        if (FindNext(searchDown_, searchCase_, searchWord_)) AdjustFindPosition();
+        return;
     }
-    SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&query.chrgText));
-    SendMessageW(log_, EM_SCROLLCARET, 0, 0);
-    RequestIdle();
-    return true;
+    searchDown_ = true;
+    CHARRANGE selection{}; SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    LONG initial = selection.cpMin;
+    SendMessageW(log_, EM_HIDESELECTION, TRUE, FALSE);
+    selection = {0, 0}; SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    while (FindMatch(true, searchCase_, searchWord_)) {
+        SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+        SendMessageW(log_, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(replaceText_.c_str()));
+        if (selection.cpMin < initial)
+            initial += static_cast<LONG>(replaceText_.size()) - static_cast<LONG>(searchText_.size());
+    }
+    firstSearch_ = true; MessageBeep(MB_ICONHAND);
+    selection = {initial, initial}; SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    SendMessageW(log_, EM_HIDESELECTION, FALSE, FALSE); RequestIdle();
 }
 
 void MainFrame::AdjustFindPosition()
@@ -850,9 +918,17 @@ LRESULT MainFrame::Handle(UINT message, WPARAM first, LPARAM second)
         const auto* request = reinterpret_cast<const FINDREPLACEW*>(second);
         if (request == &find_) {
             if (request->Flags & FR_DIALOGTERM) findWindow_ = nullptr;
-            else if (request->Flags & FR_FINDNEXT) {
-                if (FindNext((request->Flags & FR_DOWN) != 0, (request->Flags & FR_MATCHCASE) != 0,
-                             (request->Flags & FR_WHOLEWORD) != 0)) AdjustFindPosition();
+            else {
+                searchText_ = findText_.data();
+                searchDown_ = (request->Flags & FR_DOWN) != 0;
+                searchCase_ = (request->Flags & FR_MATCHCASE) != 0;
+                searchWord_ = (request->Flags & FR_WHOLEWORD) != 0;
+                if (request->Flags & FR_FINDNEXT) {
+                    if (FindNext(searchDown_, searchCase_, searchWord_)) AdjustFindPosition();
+                } else if (request->Flags & (FR_REPLACE | FR_REPLACEALL)) {
+                    replaceText_ = replacementText_.data();
+                    ReplaceFound((request->Flags & FR_REPLACEALL) != 0);
+                }
             }
         }
         return 0;
@@ -879,7 +955,8 @@ LRESULT MainFrame::Handle(UINT message, WPARAM first, LPARAM second)
         } else if (notice->hwndFrom == log_ && notice->code == EN_SELCHANGE) RequestIdle();
         else if (notice->hwndFrom == toolbar_ && notice->code == TBN_HOTITEMCHANGE) {
             const auto* hot = reinterpret_cast<const NMTBHOTITEM*>(second);
-            if (hot->dwFlags & HICF_LEAVING) SetStatus(FrameStatusPart::general, L"Ready");
+            toolbarHelpActive_ = (hot->dwFlags & HICF_LEAVING) == 0;
+            if (!toolbarHelpActive_) SetStatus(FrameStatusPart::general, L"Ready");
             else MenuHelp(MAKEWPARAM(hot->idNew, 0), 0);
         }
         return 0;
@@ -1020,6 +1097,14 @@ LRESULT CALLBACK MainFrame::ToolbarProc(HWND window, UINT message, WPARAM first,
         return 0;
     }
     if (message == WM_NCHITTEST) return HTCLIENT;
+    if (message == WM_MOUSEMOVE) {
+        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, window, 0};
+        TrackMouseEvent(&tracking);
+    }
+    if (message == WM_MOUSELEAVE && self->toolbarHelpActive_) {
+        self->toolbarHelpActive_ = false;
+        self->SetStatus(FrameStatusPart::general, L"Ready");
+    }
     if (message == WM_LBUTTONDBLCLK) {
         POINT point{GET_X_LPARAM(second), GET_Y_LPARAM(second)};
         if (SendMessageW(window, TB_HITTEST, 0, reinterpret_cast<LPARAM>(&point)) < 0) {
