@@ -26,9 +26,12 @@ ROOT = Path(__file__).resolve().parents[1]
 PIN = 'a3b71686340c479512bf4e1a47ba5fc873fcc6d7'
 SCHEMA = 'jpeg-snoop-p44-actual-product-gui-v1'
 SCOPE = 'ACTUAL_COMPLETE_APPLICATION_GUI_COMMAND_ROUTING'
-SHELL_MODES = ('shell-cold', 'shell-control-a', 'shell-control-b')
+SHELL_PREPARATIONS = ('shell-cold', 'shell-preparation')
+SHELL_CONTROLS = ('shell-control-a', 'shell-control-b')
+SHELL_MODES = (*SHELL_PREPARATIONS, *SHELL_CONTROLS)
 MODES = ('first-run-decline', 'first-run-accept', *SHELL_MODES, 'document', 'batch-complete', 'batch-stop')
-PHASES = {'startup-shell': MODES[:5], 'document-batch': MODES[5:]}
+PHASES = {'startup-shell': ('first-run-decline', 'first-run-accept', *SHELL_MODES),
+          'document-batch': ('document', 'batch-complete', 'batch-stop')}
 JPEG_SHA = '19bcaa9c56b61f56caff21f19bb216e3bb0bf09db2459e8449968353f917461b'
 TIFF_SHA = '7f22c9177a7918ebb6fa6a226cd3f9878af3850eab98a681767b6580f47965f3'
 SUPPORT = ('tests/P44NativeProductGui.py', 'tests/P44ProductRoutes.py', 'tests/P44ProductBatch.py',
@@ -605,10 +608,11 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
                 elif mode in SHELL_MODES:
                     p.choose(frame, 'Open Image / Video file', work / 'inputs/p44-fixture.jpg', 'control-load', 0xe101)
                     p.capture(frame, 'control-loaded')
-                    # Fixed repetitions, never retry-until-equal. The first
-                    # process pair retains the cold presentation; the next
-                    # two pairs prove original A/A and native B/B at exactly
-                    # the same immutable folder, file, profile and viewport.
+                    # Fixed repetitions, never retry-until-equal. Two process
+                    # pairs retain the observed Shell cache preparation. Two
+                    # further pairs must prove exact original A/A and native
+                    # B/B at the same immutable folder, file, profile and
+                    # viewport, including the complete HWND enumeration.
                     for repeat in range(3):
                         p.choose(frame, 'Open Image / Video file', None, f'control-open-{repeat}', 0xe101, cancel=True)
                         p.choose(frame, 'Save JPEGsnoop Log File', None, f'control-save-{repeat}', 0xe104, cancel=True)
@@ -753,54 +757,12 @@ def is_shell_dialog(state):
     return state['window']['class'] == '#32770' and any(row['class'] == 'SHELLDLL_DefView' for row in state['children'])
 
 
-def shell_contract(state, legacy):
-    """Exact properties/hierarchy, actual tab sequence and overlapping order.
-
-    The unsorted enumeration remains in every raw observation. A disjoint or
-    hidden HWND's creation sequence has no layout/keyboard meaning. This
-    representation is used only if fixed original A/A controls independently
-    demonstrate that sequence can change while these complete facts and RGB
-    bytes stay identical. It retains every node and every property.
-    """
-    value = contract(state, legacy)
-    assert is_shell_dialog(value)
-    rows = value.pop('children')
-    parents = [row.pop('parent_index') for row in rows]
-    assert all(-1 <= parent < index for index, parent in enumerate(parents))
-    groups = {-1: []}
-    for index, parent in enumerate(parents): groups.setdefault(parent, []).append(index)
-    def chain(index):
-        if index < 0: return {'outside': index}
-        items = []
-        while index >= 0:
-            items.append(rows[index]); index = parents[index]
-        return list(reversed(items))
-    def stable(item): return json.dumps(item, sort_keys=True, ensure_ascii=True)
-    def tree(index):
-        return {'properties': rows[index], 'children': sorted([tree(child) for child in groups.get(index, [])], key=stable)}
-    overlaps = []
-    for siblings in groups.values():
-        for position, first in enumerate(siblings):
-            a = rows[first]
-            if not a['visible']: continue
-            for second in siblings[position + 1:]:
-                b = rows[second]
-                if not b['visible']: continue
-                ar, br = a['rect'], b['rect']
-                if max(ar[0], br[0]) < min(ar[2], br[2]) and max(ar[1], br[1]) < min(ar[3], br[3]):
-                    overlaps.append([chain(first), chain(second)])
-    value['hierarchy'] = sorted([tree(child) for child in groups[-1]], key=stable)
-    value['focus'] = chain(value.pop('focus_index'))
-    value['tab_order'] = [chain(index) for index in value['tab_order']]
-    value['overlapping_sibling_order'] = sorted(overlaps, key=stable)
-    return value
-
-
 def shell_controls(out):
-    evidence = {'original': {'same_input_pairs': 0, 'enumeration_permutations': []},
-                'native': {'same_input_pairs': 0, 'enumeration_permutations': []}}
+    evidence = {'preparatory_pairs': list(SHELL_PREPARATIONS), 'hot_pairs': list(SHELL_CONTROLS),
+                'original': {'same_input_pairs': 0, 'complete_hwnd_order_exact': True},
+                'native': {'same_input_pairs': 0, 'complete_hwnd_order_exact': True}}
     for variant in ('original', 'native'):
-        runs = [json.loads((out / variant / mode / 'report.json').read_text()) for mode in ('shell-control-a', 'shell-control-b')]
+        runs = [json.loads((out / variant / mode / 'report.json').read_text()) for mode in SHELL_CONTROLS]
         assert all(report['status'] == 'OBSERVED' for report in runs)
         assert set(runs[0]['states']) == set(runs[1]['states'])
         for name, first in runs[0]['states'].items():
@@ -809,11 +771,9 @@ def shell_controls(out):
             a = (out / variant / 'shell-control-a' / first['samples'][0]['file']).read_bytes()
             b = (out / variant / 'shell-control-b' / second['samples'][0]['file']).read_bytes()
             assert a == b, ('fixed same-input Shell A/A pixels differ', variant, name)
-            assert shell_contract(first['state'], variant == 'original') == shell_contract(second['state'], variant == 'original'), (
-                'fixed same-input Shell A/A semantic or tab-order contract differs', variant, name)
+            assert contract(first['state'], variant == 'original') == contract(second['state'], variant == 'original'), (
+                'fixed same-input Shell A/A complete HWND or tab-order contract differs', variant, name)
             evidence[variant]['same_input_pairs'] += 1
-            if contract(first['state'], variant == 'original') != contract(second['state'], variant == 'original'):
-                evidence[variant]['enumeration_permutations'].append(name)
     save(out / 'shell-control.json', evidence)
     return evidence
 
@@ -885,7 +845,6 @@ def compare(out, arch):
     assert len({value['expected_dpi'] for value in environments}) == 1
     assert environments[0]['fixtures'] == environments[1]['fixtures']
     shell_evidence = shell_controls(out)
-    shell_permutations_proven = bool(shell_evidence['original']['enumeration_permutations'])
     cold_differences = []
     for mode in MODES:
         reports = [json.loads((out / variant / mode / 'report.json').read_text()) for variant in ('original', 'native')]
@@ -913,10 +872,9 @@ def compare(out, arch):
             if left[key] != right[key]: differences.append({'mode': mode, 'property': key, 'original': left[key], 'native': right[key]})
         for name, first in left['states'].items():
             second = right['states'][name]
-            is_cold_shell = mode == 'shell-cold' and is_shell_dialog(first['state']) and is_shell_dialog(second['state'])
+            is_cold_shell = mode in SHELL_PREPARATIONS and is_shell_dialog(first['state']) and is_shell_dialog(second['state'])
             state_differences = cold_differences if is_cold_shell else differences
-            compare_state = shell_contract if shell_permutations_proven and is_shell_dialog(first['state']) else contract
-            if compare_state(first['state'], True) != compare_state(second['state'], False):
+            if contract(first['state'], True) != contract(second['state'], False):
                 state_differences.append({'mode': mode, 'state': name, 'property': 'complete-control-state'})
             captures = []
             for index, (variant, record) in enumerate(zip(('original', 'native'), (first, second))):
@@ -959,7 +917,7 @@ def compare(out, arch):
         elif mode.startswith('batch-'):
             from P44ProductBatch import verify_batch
             batches = [verify_batch(out / variant / mode, report) for variant, report in zip(('original', 'native'), reports)]
-            for key in ('fixture', 'workers', 'stop_requested', 'title_before', 'final_status'):
+            for key in ('fixture', 'workers', 'stop_requested', 'input_directory', 'title_before', 'final_status'):
                 if batches[0][key] != batches[1][key]:
                     differences.append({'mode': mode, 'property': 'batch-' + key,
                                         'original': batches[0][key], 'native': batches[1][key]})
@@ -978,7 +936,7 @@ def compare(out, arch):
     report = {'schema': SCHEMA, 'scope': SCOPE, 'arch': arch, 'actual_dpi': environments[0]['expected_dpi'],
               'status': 'FAIL' if differences else 'PASS', 'comparison': 'EXACT_FULL_RGB_AND_APPLICATION_OBSERVATIONS',
               'counts': counts, 'differences': differences,
-              'shell_fixed_controls': shell_evidence, 'shell_cold_diagnostic_differences': cold_differences,
+              'shell_fixed_controls': shell_evidence, 'shell_preparatory_diagnostic_differences': cold_differences,
               'batch_dynamic_scope': 'Whole live frames and logs retained; actual scheduling, timings and Stop subset independently validated against real outputs. Static dialogs and completed deterministic output bytes compare exactly.'}
     save(out / 'comparison.json', report)
     assert not differences, ('actual application parity', len(differences), str(out / 'comparison.json'))

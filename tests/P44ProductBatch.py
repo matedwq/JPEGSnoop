@@ -99,8 +99,34 @@ def progress(text, total):
         assert count == total and 1 <= number <= total
         assert percent == f'{100.0 * number / total:.2f}'
         result.append({'number': number, 'total': count, 'filename': name})
-    assert [row['number'] for row in result] == list(range(1, len(result) + 1))
+    # The actual original PostBatchThrottled coalesces completion notices at
+    # 150 ms. A single worker delivers increasing counters, not one event per
+    # input. The final joined summary and complete output inventory below
+    # establish how many inputs really completed.
+    numbers = [row['number'] for row in result]
+    assert numbers == sorted(set(numbers))
+    assert len({row['filename'] for row in result}) == len(result)
     return result
+
+
+def validate_completion(text, fixture, completed, outputs, input_directory):
+    events = progress(text, fixture['total'])
+    assert events and events[-1]['number'] <= completed
+    root = PureWindowsPath(input_directory)
+    for event in events:
+        relative = PureWindowsPath(event['filename']).relative_to(root).as_posix()
+        assert relative in fixture['files']
+        assert PurePosixPath(relative).name in outputs['completed_sources']
+    # Both immutable valid fixtures have the same number of images in every
+    # input. Empty inputs are excluded from the original catalog's total.
+    images = {row['images'] for row in fixture['files'].values()}
+    assert len(images) == 1
+    expected_images = completed * images.pop()
+    summaries = re.findall(r'^Batch summary: [^\r\n]*; files (\d+), modern JPEG (\d+), '
+                           r'legacy JPEG (\d+), repaired (\d+)\r?$', text, re.M)
+    assert len(summaries) == 1
+    assert tuple(map(int, summaries[0])) == (completed, expected_images, expected_images, 0)
+    return events
 
 
 def validate_outputs(folder, fixture, completed):
@@ -142,6 +168,7 @@ def batch_scenario(p, frame, work, ids, stop):
         target.mkdir(exist_ok=True)
         assert not any(target.iterdir()), 'exclusive owned output directories'
     state = p.report['batch'] = {'status': 'RUNNING', 'fixture': fixture, 'workers': 1, 'stop_requested': stop,
+                                'input_directory': str(root / 'input'),
                                 'transitions': [], 'dynamic_observations': {}}
     artifact = p.folder / 'batch'
     artifact.mkdir()
@@ -216,7 +243,7 @@ def batch_scenario(p, frame, work, ids, stop):
                 assert not p.dialog('JPEGsnoop'), 'batch completed before active Stop observation'
                 text = p.text(log)
                 done = progress(text, total)
-                return text if worker_line in text and done and len(done) < total and stop_enabled() else None
+                return text if worker_line in text and done and done[-1]['number'] < total and stop_enabled() else None
             started = g.wait(running, 'real batch with at least one completed input', 90)
             (artifact / 'running.utf8').write_bytes(started.encode('utf-8'))
             state['running_log'] = fingerprint(started.encode('utf-8'))
@@ -231,7 +258,9 @@ def batch_scenario(p, frame, work, ids, stop):
             text = p.text(log)
             (artifact / 'before-stop.utf8').write_bytes(text.encode('utf-8'))
             state['before_stop_log'] = fingerprint(text.encode('utf-8'))
-            count = len(progress(text, total))
+            events = progress(text, total)
+            assert events
+            count = events[-1]['number']
             assert 0 < count < total and stop_enabled()
             state['completed_before_stop'] = count
             start = time.monotonic()
@@ -269,7 +298,8 @@ def batch_scenario(p, frame, work, ids, stop):
         assert final.startswith('Batch processing started...') and worker_line in final
         assert 'Marker: SOI' not in final and 'p44-fixture.jpg' not in final, 'old document report was not cleared'
         finished = progress(final, total)
-        assert len(finished) == completed
+        assert finished and finished[-1]['number'] <= completed
+        if not stop: assert finished[-1]['number'] == completed
         state['completed'] = completed
         state['finished'] = finished
         state['final_log'] = fingerprint(final.encode('utf-8'))
@@ -280,13 +310,23 @@ def batch_scenario(p, frame, work, ids, stop):
         state['final_status'] = p.text(bars[0])
         dynamic('final')
         state['outputs'] = validate_outputs(root, fixture, completed)
-        assert {PureWindowsPath(row['filename']).name for row in finished} == set(state['outputs']['completed_sources'])
+        assert validate_completion(final, fixture, completed, state['outputs'], state['input_directory']) == finished
         window = setup('batch-reopened-after-finish', False)
         p.press(window, 2)
         p.closed('Batch Processing', frame)
         state['input_manifest_after'] = manifest(root / 'input')
         assert state['input_manifest_after'] == fixture['input_manifest']
         state['status'] = 'OBSERVED'
+    except Exception:
+        # Retain the actual live text before requesting cleanup, including
+        # coalesced counters, so a failed transition remains diagnosable.
+        try:
+            observed = p.text(log).encode('utf-8')
+            (artifact / 'failure.utf8').write_bytes(observed)
+            state['failure_log'] = fingerprint(observed)
+        except Exception as error:
+            state['failure_log_error'] = repr(error)
+        raise
     finally:
         quiescent = state['status'] == 'OBSERVED' or p.process.poll() is not None
         if not quiescent:
@@ -346,8 +386,8 @@ def verify_batch(folder, report):
     assert fingerprint(raw) == state['final_log']
     text = raw.decode('utf-8')
     assert text.startswith('Batch processing started...') and 'Marker: SOI' not in text
-    assert state['finished'] == progress(text, fixture['total'])
-    assert len(state['finished']) == state['completed']
+    assert state['finished'] == validate_completion(text, fixture, state['completed'],
+                                                    state['outputs'], state['input_directory'])
     assert all(row['response_ms'] <= 5000 for row in state['transitions'])
     if state['stop_requested']:
         assert fixture['total'] == 512 and 0 < state['completed_before_stop'] <= state['completed'] < 512
@@ -360,12 +400,14 @@ def verify_batch(folder, report):
             raw = (artifact / name).read_bytes()
             assert fingerprint(raw) == state[key]
             observed = progress(raw.decode('utf-8'), fixture['total'])
-            assert 0 < len(observed) <= state['completed_before_stop'] < fixture['total']
-            if name == 'before-stop.utf8': assert len(observed) == state['completed_before_stop']
+            assert observed and 0 < observed[-1]['number'] <= state['completed_before_stop'] < fixture['total']
+            if name == 'before-stop.utf8': assert observed[-1]['number'] == state['completed_before_stop']
+            assert state['finished'][:len(observed)] == observed
         assert f"Stopped by user after {state['completed']} of 512 input files. Existing exports and reports were preserved." in text
         assert 'Batch processing complete' not in text
     else:
         assert fixture['total'] == state['completed'] == 2
+        assert state['finished'][-1]['number'] == state['completed']
         assert [row['name'] for row in state['transitions']] == ['completed']
         assert state['final_status'] == 'Batch processing complete'
     for item in state['dynamic_observations'].values():
@@ -375,5 +417,4 @@ def verify_batch(folder, report):
         assert read_capture(raw) == (900, 700, 7) and fingerprint(raw) == item['raw']
     final = state['dynamic_observations']['final']
     assert final['before']['window']['text'] == final['after']['window']['text'] == state['title_before']
-    assert {PureWindowsPath(row['filename']).name for row in state['finished']} == set(state['outputs']['completed_sources'])
     return state

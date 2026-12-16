@@ -690,6 +690,56 @@ bool MainFrame::SetRecentFiles(std::span<const std::wstring> paths)
     return true;
 }
 
+namespace {
+bool RecentDirectoryMatches(std::wstring_view left, std::wstring_view right)
+{
+    const std::wstring a(left), b(right);
+    if (lstrcmpiW(a.c_str(), b.c_str()) != 0) return false;
+    if (!GetSystemMetrics(SM_DBCSENABLED)) return true;
+    if (a.size() != b.size()) return false;
+    std::vector<WORD> first(a.size() + 1), third(a.size() + 1), second(b.size() + 1);
+    const LCID locale = GetThreadLocale();
+    if (!GetStringTypeExW(locale, CT_CTYPE1, a.c_str(), -1, first.data()) ||
+        !GetStringTypeExW(locale, CT_CTYPE3, a.c_str(), -1, third.data()) ||
+        !GetStringTypeExW(locale, CT_CTYPE1, b.c_str(), -1, second.data())) return false;
+    for (std::size_t index = 0; index < a.size(); ++index)
+        if ((third[index] & C3_FULLWIDTH) && first[index] != second[index]) return false;
+    return true;
+}
+
+std::wstring RecentDisplayName(const std::wstring& path, std::wstring_view currentDirectory)
+{
+    const auto separator = path.find_last_of(L"\\/:");
+    const std::size_t filename = separator == std::wstring::npos ? 0 : separator + 1;
+    std::array<wchar_t, MAX_PATH> title{};
+    std::wstring name = GetFileTitleW(path.c_str() + filename, title.data(), static_cast<WORD>(title.size())) == 0 ?
+        title.data() : path.substr(filename);
+    if (filename == currentDirectory.size() && RecentDirectoryMatches(std::wstring_view(path).substr(0, filename), currentDirectory))
+        return name;
+
+    std::wstring display = path.substr(0, filename) + name;
+    // The inherited MRU preserves the first directory on a local drive, or
+    // the server/share prefix for UNC paths, and then fits trailing folders.
+    constexpr std::size_t maximum = 30;
+    if (display.size() <= maximum) return display;
+    if (name.size() > maximum || filename <= 3 || display.size() < 3) return name;
+    std::size_t prefix = 2;
+    if (display.starts_with(L"\\\\")) {
+        prefix = display.find(L'\\', prefix);
+        if (prefix == std::wstring::npos) return name;
+    }
+    if (display[prefix] != L'\\') return name;
+    prefix = display.find(L'\\', prefix + 1);
+    if (prefix == std::wstring::npos || maximum < prefix + 5 + name.size()) return name;
+    std::size_t tail = prefix;
+    while (prefix + 4 + display.size() - tail > maximum) {
+        tail = display.find(L'\\', tail + 1);
+        if (tail == std::wstring::npos) return name;
+    }
+    return display.substr(0, prefix) + L"\\..." + display.substr(tail);
+}
+}
+
 void MainFrame::RebuildRecentMenu()
 {
     const HMENU file = GetSubMenu(menu_, 0);
@@ -700,14 +750,17 @@ void MainFrame::RebuildRecentMenu()
     }
     if (position == -1) { Fail(ERROR_INVALID_DATA); return; }
     for (UINT index = 0; index < recentFiles_.size(); ++index) DeleteMenu(file, fileRecent + index, MF_BYCOMMAND);
-    if (recentFiles_[0].empty())
+    if (recentFiles_[0].empty()) {
         InsertMenuW(file, position, MF_BYPOSITION | MF_GRAYED | MF_DISABLED, fileRecent, L"Recent File");
-    else for (std::size_t index = 0; index < recentFiles_.size() && !recentFiles_[index].empty(); ++index) {
-        std::wstring display = recentFiles_[index];
-        if (display.size() > 64) {
-            const auto slash = display.find_last_of(L"\\/");
-            if (slash != std::wstring::npos) display = display.substr(0, 3) + L"...\\" + display.substr(slash + 1);
-        }
+        return;
+    }
+    std::array<wchar_t, MAX_PATH + 1> current{};
+    const DWORD length = GetCurrentDirectoryW(MAX_PATH, current.data());
+    if (!length || length >= MAX_PATH) return;
+    current[length] = L'\\';
+    const std::wstring_view directory(current.data(), static_cast<std::size_t>(length) + 1);
+    for (std::size_t index = 0; index < recentFiles_.size() && !recentFiles_[index].empty(); ++index) {
+        const std::wstring display = RecentDisplayName(recentFiles_[index], directory);
         std::wstring escaped;
         for (const wchar_t character : display) { escaped += character; if (character == L'&') escaped += L'&'; }
         const auto label = L"&" + std::to_wstring(index + 1) + L" " + escaped;
