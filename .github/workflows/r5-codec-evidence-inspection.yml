@@ -1,0 +1,31 @@
+name: Read retained portable R5 codec failure
+on:
+  push:
+    branches: ['P7_R5_Codec_Evidence_Inspection']
+    paths:
+      - '.github/workflows/r5-codec-evidence-inspection.yml'
+      - 'tests/P7R5CodecEvidenceInspection.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect_portable_r5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read exact failed P53 log and preserve the original R5 verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -B tests/P7R5CodecEvidenceInspection.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inspected-r5-codecs-portable-49881042943
+          path: _r5_codec_inspection/
+          compression-level: 0
+          if-no-files-found: error
