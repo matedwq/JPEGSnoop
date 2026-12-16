@@ -354,7 +354,10 @@ def observe(exe, arguments, folder, arch):
                   'samples': [], 'dialogs': [], 'surfaces': {}}
         if capture:
             record.update(capture_window(frame, frame, name))
-            if 'floating_frame' in items:
+            # A hidden floating owner has no rendered surface: the actual
+            # original rejects PrintWindow for it. Retain its complete window
+            # facts above, and capture every floating surface while visible.
+            if 'floating_frame' in items and g.visible(items['floating_frame']):
                 record['surfaces']['floating_frame'] = capture_window(frame, items['floating_frame'], name+'-floating')
             for index, dialog in enumerate(dialogs()):
                 children = g.collect(g.enumchild, dialog)
