@@ -115,10 +115,13 @@ frame flags. This asks the real controls to handle ordinary paint messages and
 removes partial invalidation history from earlier docking. Held drag feedback
 is observed without redraw, with owner presentation completion after each real
 pointer movement. The physical gesture now uses one deliberate target move,
-with an initial owner presentation barrier after capture acquisition and a
-second barrier after the target movement. Capture ownership, physical source,
-target and release remain asserted. No source pixels are changed, cropped or
-discarded.
+with an initial owner presentation barrier and complete read after capture
+acquisition, followed by a second barrier and complete read after the target
+movement. These six additional full-desktop observations of the three existing
+gestures are retained and independently compared in A/A and A/B, in addition to
+the existing three final samples per held state. Capture ownership, physical
+source, target and release remain asserted. No source pixels are changed,
+cropped or discarded.
 
 The full-route integration in run 49740096518 stopped before its first normalized
 RGB observation: after the first resize, an immediate preparation readback did
@@ -159,13 +162,31 @@ within every selected state were identical. Complete images show the actual
 floating, docked and resized feedback outlines.
 
 `P43TrackingSetupEvidence.json` records the diagnostic artifacts, all outcomes
-and selected full-RGB hashes. The diagnosis also captured intermediate full
-screens for localization. The strict gate keeps only the initial/target owner
-barriers and its existing three held samples; it does not add those diagnostic
-reads or new states. A sent owner barrier is not claimed to prove removal of a
-queued WM_MOUSEMOVE. The unchanged strict original A/A gate validates this
-complete primary protocol before any original/native admission. Historical
-failed runs remain failed, and the diagnostic run is not product qualification.
+and selected full-RGB hashes. Its exact read sequence matters: the first
+transfer in [49745781553](https://github.com/matedwq/JPEGSnoop/actions/runs/49745781553)
+kept only the initial/target barriers and omitted the intervening complete
+reads. That run passed every original/native comparison on both architectures
+and original A/A on x64, including all Find states. ARM64 original A/A still
+lost the complete 753-pixel floating drag outline in one process; all other
+51 primary surfaces and all 512/81 contracts matched. This is retained as a
+failed control, not relabelled qualification.
+
+The strict gate therefore retains the complete diagnosed sequence: initial
+barrier, full initial read, single physical target move, target barrier, full
+target read, then the existing three final held reads. All six preparatory
+full-desktop pairs are now mandatory in both A/A and A/B. The report separates
+the existing 52 complete desktop pairs and six preparatory pairs, with 58 in
+total; the same 49 states, 512 window contracts and 81 dialog contracts remain.
+Replay directly recomputes equality of all three final raw byte strings, rather
+than trusting the observer's repeatability flag. Each preparatory read is bound
+by its gesture name and monotonic timestamps to the corresponding initial
+barrier, target movement/barrier and final triple. The 162 raw record paths per
+process must be unique, and every declared comparison count is asserted.
+A sent owner barrier is not claimed to prove removal of a queued WM_MOUSEMOVE,
+and observer/compositor interaction remains a hypothesis. The strict original
+A/A gate validates the complete primary protocol before any original/native
+admission. Historical failed runs remain failed, and the diagnostic run is not
+product qualification.
 
 The observer verifies its GUI thread and process, an active input desktop
 created by `NativeUiDesktopRunner`, foreground ownership, and absence of other

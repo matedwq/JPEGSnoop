@@ -260,7 +260,7 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
                   'stable_state_redraw_flags': 0x585, 'held_drag_redraw': False,
                   'stable_state_prepaint_settle_ms': 350, 'stable_state_postpaint_settle_ms': 350,
                   'physical_tracking': 'single target move with initial and target owner presentation barriers',
-                  'tracking_diagnostic_only_intermediate_captures': False,
+                  'tracking_preparatory_complete_reads': ['initial-held', 'target-held'],
                   'prelaunch_infinite_interval': True,
                   'caret_setup': 'controller infinite applied after route/focus completion before every observation series'}}
 
@@ -523,6 +523,8 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             initial_started = time.perf_counter_ns()
             assert g.message(frame, 0x8548) == 1, 'owner presents initial held tracking outline'
             initial_completed = time.perf_counter_ns()
+            if tracker_name:
+                report.setdefault('tracking_preparatory_surfaces', {}).setdefault(tracker_name, {})['initial-held'] = capture_screen(frame)
             # One deliberate physical move preserves the same real drag,
             # target, capture and release. The bounded original A/A experiment
             # retained unstable intermediate XOR trails with four moves.
@@ -532,6 +534,8 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             move_completed = time.perf_counter_ns()
             cursor = W.POINT(); assert g.getcursor(C.byref(cursor))
             assert [cursor.x, cursor.y] == target and captured()
+            if tracker_name:
+                report['tracking_preparatory_surfaces'][tracker_name]['target-held'] = capture_screen(frame)
             if tracker_name: capture_tracking(frame, tracker_name)
             if cancel:
                 g.keyboard(frame, [(0x1b, 0, 0), (0x1b, 0, 2)])
@@ -539,6 +543,7 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             g.wait(lambda: not captured(), 'toolbar drag capture released', 5)
             time.sleep(.35)
             report.setdefault('physical_drags', []).append({'start': start, 'target': target, 'cancelled': cancel,
+                'tracker_name': tracker_name,
                 'capture_owner': 'toolbar', 'capture_released': True,
                 'physical_target_moves': 1, 'owner_gdi_dwm_barrier_before_first_move': True,
                 'owner_gdi_dwm_barrier_after_each_move': True,
@@ -857,6 +862,20 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
         assert {key: value for key, value in first.items() if key != 'presentation_timestamps_ns'} == {
             key: value for key, value in second.items() if key != 'presentation_timestamps_ns'}
     for report in (original, native):
+        named_drags = [row for row in report['physical_drags'] if row['tracker_name'] is not None]
+        assert len(named_drags) == 3 and {row['tracker_name'] for row in named_drags} == {
+            'floating-drag', 'left-dock-drag', 'floating-resize'}
+        for drag in named_drags:
+            name = drag['tracker_name']
+            initial = report['tracking_preparatory_surfaces'][name]['initial-held']
+            target = report['tracking_preparatory_surfaces'][name]['target-held']
+            final = report['tracking_surfaces'][name]['samples'][0]
+            times = drag['presentation_timestamps_ns']
+            assert times['initial_completed'] <= initial['started_ns'] <= initial['completed_ns'] <= times['target_started'] <= times['target_completed'] <= target['started_ns'] <= target['completed_ns'] <= final['started_ns']
+        samples = [sample for state in report['states'].values() for sample in state['samples']]
+        samples += [sample for track in report['tracking_surfaces'].values() for sample in track['samples']]
+        samples += [sample for preparation in report['tracking_preparatory_surfaces'].values() for sample in preparation.values()]
+        assert len(samples) == 162 and len({sample['record'] for sample in samples}) == 162
         phases = set(report['states']) | {'held-' + name for name in report.get('tracking_surfaces', {})}
         preparations = report['capture_environment_preparations']
         assert len(preparations) == len(phases) and {row['phase'] for row in preparations} == phases
@@ -865,7 +884,8 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
             assert row['setter_succeeded'] and row['controller_immediate_readback_ms'] == 0xffffffff
             assert row['after']['owner_blink_ms'] == row['after']['controller_blink_ms'] == 0xffffffff
     differences = []
-    counts = {'states': 0, 'complete_desktop_pairs': 0, 'window_contracts': 0, 'dialog_contracts': 0}
+    counts = {'states': 0, 'complete_desktop_pairs': 0, 'preparatory_desktop_pairs': 0,
+              'all_complete_desktop_pairs': 0, 'window_contracts': 0, 'dialog_contracts': 0}
 
     def desktop_record(sample, folder):
         path = folder/sample['record']; assert info(path) == sample['fingerprint']
@@ -877,13 +897,18 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
         assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
         return raw
 
-    def compare_surface(name, left, right):
+    def compare_surface(name, left, right, preparatory=False):
         for role, record, folder in [('original', left, original_folder), ('native', right, native_folder)]:
-            if not record['repeatable']: differences.append([name, role, 'desktop-capture-not-repeatable'])
-            assert len(record['samples']) == 3
+            assert len(record['samples']) == (1 if preparatory else 3)
             first = record['samples'][0]
+            first_raw = desktop_record(first, folder)
+            repeatable = True
+            previous_completed = first['started_ns']
             for sample in record['samples']:
-                desktop_record(sample, folder)
+                raw = desktop_record(sample, folder)
+                repeatable = repeatable and raw == first_raw
+                assert sample['started_ns'] >= previous_completed
+                previous_completed = sample['completed_ns']
                 for prefix in ('gui', 'scene'):
                     before, after = sample[prefix+'_before'], sample[prefix+'_after']
                     if before != after:
@@ -894,6 +919,10 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
                     if any(sample[when][key] != 0xffffffff for key in ('owner_blink_ms', 'controller_blink_ms')):
                         differences.append([name, role, 'actual-caret-interval', when, sample[when]])
                 assert sample['scene_before']['foreground_owned']
+            if not preparatory:
+                if not repeatable: differences.append([name, role, 'desktop-capture-not-repeatable'])
+                if record['repeatable'] != repeatable:
+                    differences.append([name, role, 'recorded-repeatability-disagrees-with-full-raw-bytes'])
         a, b = left['samples'][0], right['samples'][0]
         for field in ('gui_before', 'scene_before'):
             if a[field] != b[field]: differences.append([name, field, a[field], b[field]])
@@ -902,13 +931,23 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
             changed = sum(a_raw[index:index+3] != b_raw[index:index+3]
                           for index in range(20, min(len(a_raw), len(b_raw)), 3))
             differences.append([name, 'complete-desktop-pixels', changed, a['rgb_sha256'], b['rgb_sha256']])
-        counts['complete_desktop_pairs'] += 1
+        counts['preparatory_desktop_pairs' if preparatory else 'complete_desktop_pairs'] += 1
+        counts['all_complete_desktop_pairs'] += 1
 
     left_tracks, right_tracks = original.get('tracking_surfaces', {}), native.get('tracking_surfaces', {})
     if set(left_tracks) != set(right_tracks):
         differences.append(['tracking-surface-roles', sorted(left_tracks), sorted(right_tracks)])
     for name, left in left_tracks.items():
         if name in right_tracks: compare_surface(name, left, right_tracks[name])
+    left_preparations = original['tracking_preparatory_surfaces']
+    right_preparations = native['tracking_preparatory_surfaces']
+    assert set(left_preparations) == set(right_preparations) == set(left_tracks) == {
+        'floating-drag', 'left-dock-drag', 'floating-resize'}
+    for name in left_preparations:
+        assert set(left_preparations[name]) == set(right_preparations[name]) == {'initial-held', 'target-held'}
+        for stage in ('initial-held', 'target-held'):
+            compare_surface(name + ':' + stage, {'samples': [left_preparations[name][stage]]},
+                {'samples': [right_preparations[name][stage]]}, preparatory=True)
     for name, left in original['states'].items():
         right = native['states'][name]
         if name == 'startup':
@@ -952,6 +991,8 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
                 if a[field] != b[field]: differences.append([name, 'dialog-'+str(index), field, a[field], b[field]])
             counts['dialog_contracts'] += 1+len(a['children'])
         compare_surface(name, left, right)
+    assert counts == {'states': 49, 'complete_desktop_pairs': 52, 'preparatory_desktop_pairs': 6,
+                      'all_complete_desktop_pairs': 58, 'window_contracts': 512, 'dialog_contracts': 81}
     result = {'status': 'PASS' if not differences else 'FAIL',
               'scope': 'FRAME_EMPTY_PREVIEW_COMPONENT_ONLY_FULL_APPLICATION_PENDING',
               'comparison': 'EXACT_RAW_COMPLETE_DESKTOP_RGB_AND_CONTROL_CONTRACTS',

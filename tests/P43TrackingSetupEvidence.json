@@ -3,7 +3,7 @@
   "run_id": 49745088008,
   "commit": "261fcff53dfe571b003c1485bc9c576168584170",
   "selected_protocol": "single-target-initial-barrier",
-  "primary_keeps_diagnostic_intermediate_captures": false,
+  "primary_keeps_diagnostic_intermediate_captures": true,
   "original_source_run_id": 49742249903,
   "architectures": {
     "x64": {
@@ -746,5 +746,10 @@
         }
       ]
     }
+  },
+  "primary_required_desktop_pairs": {
+    "existing": 52,
+    "preparatory": 6,
+    "total": 58
   }
 }
