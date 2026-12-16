@@ -58,6 +58,13 @@ mandatory. The scope is only profile collection. Ordinary OFF/USE held-out
 runs and all performance runs remain at 300/420 seconds and retain the 5%
 regression/control thresholds. The timeout failures are not relabelled PASS.
 
+Run 49727054494 then exposed the separate desktop controller's original
+600-second argument cap before either observer could start. Its failure is
+retained as infrastructure evidence. Only the separately compiled PGO desktop
+controller now defines `JPEGSNOOP_PROFILE_COLLECTION_DESKTOP`, admitting the
+fixed 1,020-second training bound. Every ordinary UI controller build keeps its
+600-second maximum, and PGO OFF/USE invocations still request only 420 seconds.
+
 CMake's Windows linker wrapper requires the `VERBOSE` environment variable to
 retain successful linker output. Every link runs with `VERBOSE=1`; the USE link
 must contain MSVC's affirmative count of functions optimized with profile data.

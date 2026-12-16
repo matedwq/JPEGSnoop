@@ -264,7 +264,16 @@ int wmain(int argc, wchar_t** argv)
                 "usage: EVIDENCE.jsonl TIMEOUT_SECONDS -- OBSERVER [ARGUMENTS]");
         wchar_t* end = nullptr;
         const unsigned long seconds = wcstoul(argv[2], &end, 10);
+#if defined(JPEGSNOOP_PROFILE_COLLECTION_DESKTOP)
+        // Only the separate PGO controller is built with this switch. Its
+        // EXACT-instrumented training keeps the full corpus and can take
+        // longer than an ordinary UI observation. All other builds retain
+        // the original 600-second maximum; the actual requested bound is
+        // always retained in the desktop evidence.
+        require(end && !*end && seconds >= 10 && seconds <= 1020, "bounded profile-collection observer timeout 10..1020 seconds");
+#else
         require(end && !*end && seconds >= 10 && seconds <= 600, "bounded observer timeout 10..600 seconds");
+#endif
         Evidence evidence(argv[1]);
         Desktop desktop(evidence);
         DWORD result = 241;

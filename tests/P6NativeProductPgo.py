@@ -493,6 +493,7 @@ def pipeline(out, arch, feasibility=False):
     run(['pwsh', '-NoProfile', '-File', ROOT / 'Restore_WebP.ps1', '-Platform', arch], out / 'restore.log')
     runner = out / 'NativeUiDesktopRunner.exe'
     run(['cl', '/nologo', '/std:c++latest', '/EHsc', '/MT', '/W4', '/WX', '/utf-8', '/permissive-',
+         '/DJPEGSNOOP_PROFILE_COLLECTION_DESKTOP=1',
          ROOT / 'tests/NativeUiDesktopRunner.cpp', 'user32.lib', '/Fo' + str(out / 'desktop.obj'),
          '/Fe' + str(runner), '/link', '/SUBSYSTEM:CONSOLE'], out / 'desktop-build.log', 180)
     train = fixtures(out / 'training-input', TRAIN_SEED)
