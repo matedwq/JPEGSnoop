@@ -1,8 +1,9 @@
 // Native production Batch orchestration. GPL-2.0-or-later.
 // Mechanical migration of JPEGsnoopDoc.cpp / JPEGsnoopCore.cpp behavior from
 // P3.5 (0b258c42b4465ef6a43637399e17c08e1aa28b15). The original product files
-// remain frozen as the Windows comparison oracle. Native codec acceptance is
-// deliberately not substituted for any existing recovery/repair decision.
+// remain frozen as the Windows comparison oracle. Complete, bounded native
+// pixel verification may replace a supported verifier; every noncomplete
+// result retains the original fallback, and recovery/repair stays unchanged.
 #include "Batch.h"
 #include "BatchCatalog.h"
 #include "LegacyBatchDecoder.h"
@@ -73,6 +74,7 @@ struct BatchPool
 {
     BatchActiveStages<std::wstring> activeStages;
 	BatchWorkerContext& job;
+	ImageValidation validation;
 	BatchCatalog& catalog;
 	unsigned total;
 	bool extractJpg;
@@ -211,7 +213,8 @@ struct BatchPool
 	double repairMs;
 
 	BatchPool(BatchWorkerContext& owner, BatchCatalog& core)
-		: job(owner), catalog(core), total(core.Count()),
+		: job(owner), validation({owner.observer.context, owner.observer.validation}),
+          catalog(core), total(core.Count()),
 		  extractJpg(false), extractPng(false), extractApng(false), extractWebp(false),
 		  extractTiff(false), extractDng(false),
 		  unifiedReport(NULL), unifiedScanned(0), unifiedFallbacks(0),
@@ -822,8 +825,12 @@ void InspectAndRepairPng(BatchPool& pool,
 	bool decoded = false;
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.pngIntegrityMs);
-		decoded = modernpng::VerifyDefaultImage(image.path,
-			image.inspection.width, image.inspection.height, decodeDetail);
+		const auto verified = pool.validation.Verify(image.path, ValidationFamily::png, [&] {
+            return modernpng::VerifyDefaultImage(image.path, image.inspection.width,
+                image.inspection.height, decodeDetail) ? "DECODE_OK" : "DECODE_FAILED";
+        }, image.inspection.width, image.inspection.height);
+        decoded = verified.status == "DECODE_OK";
+        if (!verified.usedFallback) decodeDetail = "Native PNG/APNG complete visual content decoded";
 	}
 	modernpng::RepairResult repair;
 	if (!image.inspection.complete || image.inspection.crcErrors) {
@@ -884,9 +891,10 @@ void InspectAndRepairWebp(BatchPool& pool,
 	std::string decoded;
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.webpIntegrityMs);
-		decoded = modernwebp::VerifyImage(image.path,
-			image.inspection.width, image.inspection.height,
-			image.inspection.animated, image.inspection.frames);
+		decoded = pool.validation.Verify(image.path, ValidationFamily::webp, [&] {
+            return modernwebp::VerifyImage(image.path, image.inspection.width,
+                image.inspection.height, image.inspection.animated, image.inspection.frames);
+        }, image.inspection.width, image.inspection.height).status;
 	}
 	modernwebp::RepairResult repair;
 	if (image.inspection.riffLengthMismatch && image.inspection.containerOk) {
@@ -951,8 +959,10 @@ void InspectAndRepairTiffDng(BatchPool& pool,
 	std::string decoded;
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.tiffIntegrityMs);
-		decoded = moderntiff::VerifyImage(image.path,
-			image.inspection.width, image.inspection.height);
+		decoded = pool.validation.Verify(image.path,
+            image.inspection.dng ? ValidationFamily::excluded : ValidationFamily::tiff, [&] {
+                return moderntiff::VerifyImage(image.path, image.inspection.width, image.inspection.height);
+            }).status;
 	}
 	moderntiff::RepairResult repair;
 	if (image.inspection.invalidNextIfd) {
@@ -1143,7 +1153,13 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 	std::string decoded;
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.extraIntegrityMs);
-		decoded = modernextra::VerifyImage(image.path);
+		const auto& format = image.inspection.format;
+        const auto family = format == "BMP" ? ValidationFamily::bmp :
+            format == "GIF" ? ValidationFamily::gif : format == "PSD" ? ValidationFamily::psd :
+            format == "PSB" ? ValidationFamily::psb : ValidationFamily::excluded;
+        decoded = pool.validation.Verify(image.path, family, [&] {
+            return modernextra::VerifyImage(image.path);
+        }).status;
 	}
 	modernextra::RepairResult repaired;
 	if (image.inspection.repairable) {
@@ -2221,6 +2237,7 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
 		const unsigned completedSummaryFiles = pool.finished.load();
         result.inputFiles = pool.total;
         result.completedFiles = completedSummaryFiles;
+        result.validation = pool.validation.Statistics();
         result.startedWorkers = pool.startedWorkers;
 		stopped = job->stopRequested && job->stopRequested->load();
 		FinishBatchManifest(pool, stopped,

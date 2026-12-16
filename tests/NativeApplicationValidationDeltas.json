@@ -1,0 +1,35 @@
+{
+  "scope": "Bounded P5 validation during the original Batch automatic-repair inspection; recovery writers and source files are unchanged",
+  "public_per_input_logs": "No content changes are allowed; compare original and candidate bytes at identical input/output paths",
+  "public_semantic_summary": "No changes are allowed to extraction, repair, size-limit, stage-work and worker counts",
+  "timing_and_progress": "Keep complete original/candidate status files. Compare counts separately from measured seconds and throttled progress delivery, which are inherently time-dependent",
+  "latent_reports": [
+    {
+      "record": "RecordPng decode field",
+      "when": "Native result is FULL_DECODE; no fallback was called",
+      "original": "WIC default image fully decoded",
+      "candidate": "Native PNG/APNG complete visual content decoded",
+      "reason": "The selected native backend verified every declared visual frame and any separate poster",
+      "production_visibility": "The inherited pngReport pointer remains null; no optional CSV is enabled by this change"
+    },
+    {
+      "record": "RecordExtraImage decode/detail fields",
+      "when": "PSD/PSB with complete merged-only coverage; native result is FULL_DECODE",
+      "original": "An absent platform codec may report CODEC_UNAVAILABLE and structural-only detail",
+      "candidate": "DECODE_OK and the unchanged structural inspection detail",
+      "reason": "Qualified native merged RGB/gray pixels are now actually decoded; layers, extra channels, opaque resources and trailing data do not receive this improvement",
+      "production_visibility": "The inherited extraReport pointer remains null; no optional CSV is enabled by this change"
+    }
+  ],
+  "test_observer_only": [
+    "NATIVE_CODEC_VALIDATION aggregate counter line",
+    "Optional JPEGSNOOP_TEST_VALIDATION_EVIDENCE JSONL copied from actual Batch validation callbacks",
+    "NATIVE_PRESERVED_TLS line proving original PNG/extra factories precede the JPEG cache in the normal-return regression"
+  ],
+  "forbidden": [
+    "Dropping or normalizing public file log content",
+    "Accepting a partial result as native FULL_DECODE",
+    "Changing a recovery output path, count, source offset or byte",
+    "Using this ledger to tolerate an unlisted semantic diagnostic change"
+  ]
+}

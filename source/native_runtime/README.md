@@ -28,9 +28,13 @@ the different modern GUI Batch defaults or format selection.
 
 P5.1, P5.2 and P5.3 sources, provenance and tests are exact imports from their
 qualified branches. They build in one aggregate without edits to their historical
-build files. Their bounded/partial decoding results do not replace established
-recovery acceptance. WIC, restored static libwebp, and the original HEIF fallback
-remain available. Missing libwebp archives stop Windows configuration explicitly.
+build files. The actual Batch now uses complete bounded P5 pixel checks through
+`app::ImageValidation`; every partial/unavailable/failed or busy result retains
+the original verifier, and all recovery/repair decisions remain unchanged. See
+[ImageValidation.md](ImageValidation.md) for admission, coverage, exact product
+evidence and deliberate diagnostic differences. WIC, restored static libwebp, and
+the original HEIF fallback remain available. Missing libwebp archives stop Windows
+configuration explicitly.
 
 ## Frontend ownership
 
@@ -105,6 +109,12 @@ are retained, and all recovered bytes/counts/paths are checked on every run.
 The native candidate's normal CRT shutdown is included in the measurement.
 Cross-architecture comparison checks corpus/output identity; it does not combine
 machine timings into a synthetic performance verdict.
+The two short repair-off 24-input modes at four and 16 workers also have a fixed
+larger-workload confirmation: four complete processes per observation with every
+output checked, retaining all original raw measurements and verdicts. This
+prospective control addresses noise observed in run 49716550543 without changing
+the 5% thresholds, selecting outliers, retrying until success, or excusing an
+observed slowdown.
 
 The full recovery follow-up checks missing-DHT/EOI repair at 1/2/4 workers,
 standalone repair reruns, exact independent RGB truth, all stored video fixtures,

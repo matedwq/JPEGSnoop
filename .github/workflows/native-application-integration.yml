@@ -152,6 +152,7 @@ jobs:
             !_native_app/recovery-work/**/inputs/**
   cross-architecture:
     needs: native
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -171,6 +172,8 @@ jobs:
         run: python tests/NativeApplicationTiming.py --cross-arch _native_app_cross _native_app_cross/cross-architecture.json
       - name: Compare Stop replay bytes across architectures
         run: python tests/NativeApplicationActiveStop.py --cross-arch _native_app_cross _native_app_cross/cross-stop.json
+      - name: Compare actual native codec dispatch coverage and pixels
+        run: python tests/NativeApplicationValidation.py --cross-arch _native_app_cross _native_app_cross/cross-validation.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -178,4 +181,5 @@ jobs:
           path: |
             _native_app_cross/cross-architecture.json
             _native_app_cross/cross-stop.json
+            _native_app_cross/cross-validation.json
           if-no-files-found: error

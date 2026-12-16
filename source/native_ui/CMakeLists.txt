@@ -62,3 +62,29 @@ set_target_properties(JPEGsnoopNativeGUI PROPERTIES
   OUTPUT_NAME JPEGsnoop
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/product"
   INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+
+# A fresh profile belongs to this exact complete executable. These are link
+# options only: reference, instrumented and optimized links reuse the same
+# /GL objects. Ordinary builds remain LTCG unless explicitly requested.
+set(JPEGSNOOP_PGO_MODE "OFF" CACHE STRING "OFF, INSTRUMENT or USE")
+set_property(CACHE JPEGSNOOP_PGO_MODE PROPERTY STRINGS OFF INSTRUMENT USE)
+set(JPEGSNOOP_PGO_DATABASE "" CACHE FILEPATH "Absolute database for this product profile")
+if(NOT JPEGSNOOP_PGO_MODE MATCHES "^(OFF|INSTRUMENT|USE)$")
+  message(FATAL_ERROR "Unsupported native product PGO mode")
+endif()
+if(NOT JPEGSNOOP_PGO_MODE STREQUAL "OFF")
+  if(NOT IS_ABSOLUTE "${JPEGSNOOP_PGO_DATABASE}" OR
+     JPEGSNOOP_PGO_DATABASE MATCHES "[;,\n\r]")
+    message(FATAL_ERROR "PGO requires one absolute database filename")
+  endif()
+  if(JPEGSNOOP_PGO_MODE STREQUAL "INSTRUMENT")
+    target_link_options(JPEGsnoopNativeGUI PRIVATE
+      "$<$<CONFIG:Release>:/GENPROFILE:EXACT,PGD=${JPEGSNOOP_PGO_DATABASE}>")
+  else()
+    if(NOT EXISTS "${JPEGSNOOP_PGO_DATABASE}")
+      message(FATAL_ERROR "The native product training database does not exist")
+    endif()
+    target_link_options(JPEGsnoopNativeGUI PRIVATE
+      "$<$<CONFIG:Release>:/USEPROFILE:PGD=${JPEGSNOOP_PGO_DATABASE}>")
+  endif()
+endif()

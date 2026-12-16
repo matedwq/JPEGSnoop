@@ -100,13 +100,19 @@ def ordinary_return_lifetimes(candidate, root):
     root.mkdir()
     inputs = root / 'inputs'
     inputs.mkdir()
-    for family, payload in batch.fixture_images().items():
+    images = batch.fixture_images()
+    for family, payload in images.items():
         if family in ('jpeg', 'png', 'webp', 'tiff', 'extra'):
             (inputs / (family + '_pixels.bin')).write_bytes(b'PREFIX' + payload + b'GAP' + payload)
-    names = ('JPEGSNOOP_TEST_CALLER_APARTMENT', 'JPEGSNOOP_TEST_SHUTDOWN_OUTCOME')
+    tls = root / 'tls-fixtures'; tls.mkdir()
+    (tls / 'png.png').write_bytes(images['png'])
+    (tls / 'extra.gif').write_bytes(images['extra'])
+    names = ('JPEGSNOOP_TEST_CALLER_APARTMENT', 'JPEGSNOOP_TEST_SHUTDOWN_OUTCOME',
+             'JPEGSNOOP_TEST_TLS_FIXTURES')
     previous = {name: os.environ.get(name) for name in names}
     observations = {}
     try:
+        os.environ[names[2]] = str(tls)
         for apartment in ('sta', 'mta', 'none'):
             for terminal in ('success', 'cancel', 'failure'):
                 os.environ[names[0]] = apartment
@@ -114,10 +120,13 @@ def ordinary_return_lifetimes(candidate, root):
                 label = apartment + '-' + terminal
                 _, _, text = batch.invoke(candidate, inputs, root / label, auto_repair=True, workers=1)
                 assert 'NATIVE_SHUTDOWN_OUTCOME ' + terminal + ' PASS' in text, text
+                assert 'NATIVE_PRESERVED_TLS png=1 extra=1' in text, text
                 assert 'JPEG Integrity Analysis: checked 4, decoder OK 4, review 0' in text, text
                 assert 'PNG/APNG: PNG 2, APNG 0, deep checked 2' in text, text
                 assert 'GIF/BMP/PSD/JPEG2000/JXL: extracted 2, checked 2' in text, text
                 observations[label] = {'status': 'PASS', 'process_exit_code': 0}
+                assert (tls / 'png.png').read_bytes() == images['png']
+                assert (tls / 'extra.gif').read_bytes() == images['extra']
     finally:
         for name, value in previous.items():
             if value is None: os.environ.pop(name, None)
@@ -129,6 +138,7 @@ def windows_checks(build, arch, out):
     import P34NativeForensic as forensic
     import WindowsNativeBatchRegression as batch
     from NativeApplicationCommandLine import compare as compare_cli
+    from NativeApplicationValidation import compare as compare_validation
     candidate = build / 'NativeApplicationBatchCli.exe'
     result = {'binary': native_binary(candidate, arch, out)}
     for archive in build.rglob('*.lib'):
@@ -140,6 +150,8 @@ def windows_checks(build, arch, out):
         ('exact_batch', lambda: exact_batch(reference, candidate, out / 'batch')),
         ('jpeg2000_repeat', lambda: batch.jp2_repeat(candidate, out / 'jp2')),
         ('all_format_repair', lambda: batch.wic_batch(reference, candidate, out / 'repair')),
+        ('product_native_validation', lambda: compare_validation(reference,candidate,out / 'validation',
+            out / 'product-validation')),
         ('ordinary_return_lifetimes', lambda: ordinary_return_lifetimes(candidate, out / 'lifetimes')),
         ('large_sparse_both_jpeg_routes', lambda: batch.large_sparse_batch(candidate, out / 'large_sparse')),
         ('remaining_worker_stage', lambda: batch.native_remaining_stage(candidate, out / 'remaining_stage')),
@@ -168,7 +180,7 @@ def main():
     out, build = args.out.resolve(), args.build.resolve()
     out.mkdir(parents=True, exist_ok=True)
     report = {'status': 'RUNNING', 'release_ready': False,
-        'scope': 'Native ownership composition and original production Batch; standalone codec dispatch remains unchanged',
+        'scope': 'Native ownership and original Batch with bounded complete P5 pixel verification and unchanged fallback/recovery',
         'remaining_release_gates': ['full GUI parity', 'balanced performance', 'packaged executable integration']}
     save(out / 'report.json', report)
     try:
@@ -177,6 +189,11 @@ def main():
         report['fixtures_before'] = owner_fixtures(fixtures)
         executable = build / ('NativeApplicationOwnerTest.exe' if os.name == 'nt' else 'NativeApplicationOwnerTest')
         report['owner_output'] = run([executable, fixtures], out / 'owner.log')
+        validator = build / ('NativeApplicationValidationTest.exe' if os.name == 'nt' else 'NativeApplicationValidationTest')
+        report['validation_output'] = run([validator, out / 'validation'], out / 'validation.log')
+        report['validation_contract'] = [json.loads(line) for line in
+            (out / 'validation/validation.jsonl').read_text(encoding='utf-8').splitlines()]
+        assert report['validation_contract'][-1]['summary'] == 'PASS'
         for relative, expected in report['fixtures_before'].items():
             assert sha((fixtures / relative).read_bytes()) == expected, ('source fixture changed', relative)
         if os.name == 'nt':
