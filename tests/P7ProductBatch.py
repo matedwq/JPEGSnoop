@@ -18,6 +18,9 @@ import sys
 import time
 import traceback
 
+from P7HistoricalContracts import (DIAGNOSTIC_COUNTS, require_fixture,
+                                   require_diagnostics, stream_inventory)
+
 ROOT = Path(__file__).resolve().parents[1]
 PRIVATE_LIMIT = 768 * 1024**2
 
@@ -102,6 +105,13 @@ def observe(job):
     work.mkdir(parents=True, exist_ok=True)
     assert registry_snapshot() is None, 'refuse to replace an existing user profile'
     assert manifest(source) == job['inputs']
+    cohort = job.get('diagnostic_cohort')
+    if cohort is not None:
+        assert cohort in DIAGNOSTIC_COUNTS
+        require_fixture(cohort, job['inputs'])
+        assert job['options']['repair'] and not job['options']['standalone']
+        assert job['options']['workers'] in (1, 2, 4)
+        assert job['options']['formats'] == ('*' if cohort == 'deep-damaged' else 'JPG')
     database = work / 'database'; database.mkdir(exist_ok=True)
     if not (database / 'JPEGsnoop_db.dat').exists(): g.seed_database(ROOT, database)
     database_before = manifest(database)
@@ -114,6 +124,7 @@ def observe(job):
         directory.mkdir(exist_ok=True)
     report = {'status': 'FAIL', 'scope': 'UNMODIFIED_ORDINARY_GUI_EXE',
               'exe': info(exe), 'inputs': job['inputs'], 'options': job['options'],
+              'diagnostic_cohort': cohort,
               'paths': {key: job[key] for key in ('exe', 'source', 'work')},
               'outputs_before': manifest(work / 'exports'), 'logs_before': manifest(work / 'logs')}
     process, frame, created = None, None, False
@@ -244,7 +255,12 @@ def observe(job):
             assert g.post(frame, 0x10, 0, 0)
             report['exit_code'] = process.wait(timeout=60)
             assert report['exit_code'] == 0
-        assert not (out / 'stdout.log').read_bytes() and not (out / 'stderr.log').read_bytes()
+        # These handles belong exclusively to the actual product Popen above;
+        # Python/oracle stderr is retained separately in .controller.log.
+        report['standard_streams'] = {name: info(out / (name + '.log')) for name in ('stdout', 'stderr')}
+        report['diagnostics'] = stream_inventory((out / 'stdout.log').read_bytes(),
+                                                (out / 'stderr.log').read_bytes())
+        require_diagnostics(cohort, job['inputs'], report['diagnostics'])
         assert manifest(source) == job['inputs'] and manifest(database) == database_before
         assert info(exe) == report['exe']
         report['exports'] = retain(work / 'exports', blobs)
@@ -307,11 +323,12 @@ def desktop_facts(path):
 
 def invoke(runner, exe, source, work, out, blobs, *, workers=1, repair=False,
            standalone=False, formats='*', minimum=(2048, 0), maximum=(200, 2),
-           video_minimum=(2048, 0), video_maximum=(20, 3), preserve_outputs=False):
+           video_minimum=(2048, 0), video_maximum=(20, 3), preserve_outputs=False,
+           diagnostic_cohort=None):
     assert 1 <= workers <= 128 and not (repair and standalone)
     job = {key: str(value.resolve()) for key, value in
            dict(exe=exe, source=source, work=work, out=out, blobs=blobs).items()}
-    job.update(inputs=manifest(source), preserve_outputs=preserve_outputs,
+    job.update(inputs=manifest(source), preserve_outputs=preserve_outputs, diagnostic_cohort=diagnostic_cohort,
         options=dict(workers=workers, repair=repair, standalone=standalone, formats=formats,
                      minimum=minimum, maximum=maximum, video_minimum=video_minimum, video_maximum=video_maximum))
     job_path = sidecar(out, '.job.json'); save(job_path, job)

@@ -95,6 +95,7 @@ File-error qualification also compares every 16-bit Win32 error code with the
 frozen `CFileException` cause mapper and all 15 message resources on named,
 unnamed, and truncated long paths. Native owners retain these original messages
 without an MFC runtime or resource dependency.
+
 Ordinary-return regression covers existing STA, existing MTA, and uninitialized
 caller threads after a real mixed-codec success followed by success, pre-stopped
 Batch, or an actual output I/O failure. All nine processes must exit normally;
@@ -138,3 +139,31 @@ still requires the full frontend comparison, balanced reference performance,
 complete stage/Stop stress and packaged release checks. The existing
 P3 TIFF encoder's 512 MiB output bound remains explicit; the wider product profile
 must be checked before a final unqualified compatibility statement.
+
+### Retained CLI version failure and prospective correction
+
+Run [49763644698](https://github.com/matedwq/JPEGSnoop/actions/runs/49763644698)
+at `465cdbe205af5295933c15f18132eb94ac66aa56` remains failed on both architectures.
+All 34 CLI cases and their 68 raw state records per architecture were inspected.
+The eight failed execution cases were `help`, `single`, `offset-search`,
+`offset-position`, `all`, `batch`, `recursive-all`, and `unicode`. Help differed
+only at raw-state byte 148 (`1.8.6.8` versus `1.8.6.9`); nine text outputs differed
+only at byte 18 of their version header. The other seven output pairs, including
+all four extracted JPEGs, were byte-identical. All parser states and other
+execution-state fields matched. Later recovery, Stop and timing steps were
+skipped; this diagnosis does not qualify those steps.
+
+The prospective correction changes only the frozen CLI observer build's single
+`VERSION_STR` declaration to the validated four-part native version. The helper
+first verifies the entire original header against the frozen commit, retains
+the raw before/applied headers and records their identities, and restores the
+original header in `finally`, including failed builds. It checks the already
+copied primary `LegacyForensic.exe` and the native header before and after; both
+must remain unchanged. `reference-version.json` records build/restoration status.
+The complete CLI state and output comparisons remain literal equality, with no
+output normalization or product change. Fresh Windows qualification is pending.
+
+The skipped tail continues to use the unchanged primary 1.8.6.8 oracle. Its
+modern per-input JPEG reports use the fixed `JPEGsnoop Modern 64-bit JPEG recovery`
+header and do not contain `VERSION_STR`; mixed-family log equality, recovery,
+Stop, export-byte checks and existing timing thresholds remain unchanged.

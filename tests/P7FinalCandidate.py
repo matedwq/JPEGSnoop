@@ -89,6 +89,7 @@ def functional(root, selected):
 
 def aggregate(root, out):
     from P8CleanSource import verify
+    import NativeApplicationQualification as ownership
     clean = verify(root / 'clean')
     assert clean['commit'] == revision() and clean['version'] == '1.8.6.9'
     for name, expected in clean['files'].items():
@@ -97,6 +98,7 @@ def aggregate(root, out):
     modules = load(root / 'r5/comparison.json')
     assert modules['status'] == 'PASS_NATIVE_R5_CROSS_ARCHITECTURE'
     assert modules['source_revision'] == revision()
+    ownership_gate = ownership.verify_bundle(root / 'ownership')
     batch = load(root / 'functional.json')
     assert batch['status'] == 'PASS_FULL_ORDINARY_FUNCTIONAL_CROSS_REPLAY'
     assert batch['commit'] == revision() and batch['cases_per_product'] == 49
@@ -133,6 +135,9 @@ def aggregate(root, out):
     result = {'status': 'AUTOMATED_GATES_PASSED_PENDING_OWNER_DPI', 'release_ready': False,
         'version': '1.8.6.9', 'commit': revision(), 'products': products,
         'clean_source': info(out / archive), 'native_r5': info(root / 'r5/comparison.json'),
+        'native_ownership': {'qualification': info(root / 'ownership/qualification.json'),
+                             'context': ownership_gate['context'], 'status': ownership_gate['status'],
+                             'lanes': ownership_gate['lanes'], 'cross_reports': ownership_gate['cross_reports']},
         'advanced_frame': frame, 'functional': batch,
         'owner_kit': {name: info(out / name) for name in owner_files},
         'owner_dpi': {'status': 'PENDING_OWNER', 'required_dpi': [120, 144, 192],

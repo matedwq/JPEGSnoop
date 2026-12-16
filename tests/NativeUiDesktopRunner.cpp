@@ -193,6 +193,56 @@ public:
         if (information_.hThread) CloseHandle(information_.hThread);
         for (const auto handle : standard_) if (handle) CloseHandle(handle);
     }
+    // Keep an actual all-descendants readback on error and timeout too. The
+    // outer Shell-fixture owner must not restore shared state while a GUI
+    // child can still write it. Normal run() assertions remain unchanged.
+    DWORD drain(Evidence& evidence) noexcept {
+        DWORD error = ERROR_SUCCESS;
+        const auto lastError = []() { const auto value = GetLastError(); return value ? value : ERROR_INVALID_DATA; };
+        bool terminated = false;
+        DWORD remaining = 0;
+        if (job_) {
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+            if (!QueryInformationJobObject(job_, JobObjectBasicAccountingInformation,
+                                           &accounting, sizeof(accounting), nullptr)) error = lastError();
+            else {
+                remaining = accounting.ActiveProcesses;
+                if (remaining) {
+                    terminated = true;
+                    if (!TerminateJobObject(job_, ERROR_CANCELLED)) error = lastError();
+                    const auto deadline = GetTickCount64() + 5000;
+                    do {
+                        if (!QueryInformationJobObject(job_, JobObjectBasicAccountingInformation,
+                                                       &accounting, sizeof(accounting), nullptr)) {
+                            if (!error) error = lastError();
+                            break;
+                        }
+                        remaining = accounting.ActiveProcesses;
+                        if (!remaining) break;
+                        Sleep(10);
+                    } while (GetTickCount64() < deadline);
+                }
+            }
+        }
+        // Before assignment the only possible owned process is suspended;
+        // it cannot have started a descendant. Retain its wait result too.
+        if (information_.hProcess) {
+            auto wait = WaitForSingleObject(information_.hProcess, 0);
+            if (wait == WAIT_TIMEOUT && !assigned_) {
+                terminated = true;
+                if (!TerminateProcess(information_.hProcess, ERROR_CANCELLED) && !error) error = lastError();
+                wait = WaitForSingleObject(information_.hProcess, 5000);
+            }
+            if (wait != WAIT_OBJECT_0 && !error) error = wait == WAIT_TIMEOUT ? ERROR_TIMEOUT : lastError();
+        }
+        if (remaining && !error) error = ERROR_TIMEOUT;
+        try {
+            evidence.number("owned_cleanup_terminated", terminated ? 1 : 0);
+            evidence.number("owned_cleanup_processes_remaining", remaining);
+            evidence.number("owned_cleanup_error", error);
+        } catch (...) { if (!error) error = ERROR_WRITE_FAULT; }
+        return error;
+    }
     DWORD run(const std::wstring& desktop, int argc, wchar_t** argv, DWORD timeout, Evidence& evidence) {
         std::wstring command;
         for (int index = 0; index < argc; ++index) {
@@ -222,6 +272,7 @@ public:
                             nullptr, nullptr, &startup, &information_))
             fail("start observer on owned desktop");
         if (!AssignProcessToJobObject(job_, information_.hProcess)) fail("assign owned observer job");
+        assigned_ = true;
         if (ResumeThread(information_.hThread) == static_cast<DWORD>(-1)) fail("resume owned observer");
         evidence.number("observer_process", information_.dwProcessId);
         evidence.number("kill_owned_descendants_on_close", 1);
@@ -251,6 +302,7 @@ public:
     }
 private:
     HANDLE job_ = nullptr;
+    bool assigned_ = false;
     PROCESS_INFORMATION information_{};
     std::array<HANDLE, 3> standard_{};
 };
@@ -277,19 +329,23 @@ int wmain(int argc, wchar_t** argv)
         Evidence evidence(argv[1]);
         Desktop desktop(evidence);
         DWORD result = 241;
-        try {
-            desktop.open();
-            // The observed process must exit before the input desktop is
-            // restored, including every error/timeout path.
+        {
             Process observer;
-            result = observer.run(desktop.name(), argc - 4, argv + 4, seconds * 1000, evidence);
-        } catch (const std::system_error& error) {
-            evidence.number("operation_error", static_cast<DWORD>(error.code().value()));
-            std::fprintf(stderr, "FAIL native UI desktop: %s\n", error.what());
-        } catch (const std::exception& error) {
-            evidence.number("operation_error", ERROR_UNHANDLED_EXCEPTION);
-            std::fprintf(stderr, "FAIL native UI desktop: %s\n", error.what());
-        }
+            try {
+                desktop.open();
+                // The observed process must exit before the input desktop is
+                // restored, including every error/timeout path.
+                result = observer.run(desktop.name(), argc - 4, argv + 4, seconds * 1000, evidence);
+            } catch (const std::system_error& error) {
+                evidence.number("operation_error", static_cast<DWORD>(error.code().value()));
+                std::fprintf(stderr, "FAIL native UI desktop: %s\n", error.what());
+            } catch (const std::exception& error) {
+                evidence.number("operation_error", ERROR_UNHANDLED_EXCEPTION);
+                std::fprintf(stderr, "FAIL native UI desktop: %s\n", error.what());
+            }
+            const auto ownedCleanup = observer.drain(evidence);
+            if (ownedCleanup) result = 244;
+        } // Release the dead process/thread handles before closing its desktop.
         const auto cleanup = desktop.close();
         if (cleanup) {
             std::fprintf(stderr, "FAIL native UI desktop cleanup: %lu\n", cleanup);

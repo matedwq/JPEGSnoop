@@ -16,6 +16,7 @@ import threading
 
 import P51NativeCodecs as foundation
 from P51FoundationEvidence import imports as pe_imports
+import NativeCodecRevision as codec_revision
 
 ROOT = Path(__file__).resolve().parents[1]
 CODECS = ROOT / "source/native_codecs"
@@ -42,14 +43,16 @@ def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def sources() -> dict:
-    result = foundation.verify_provenance()
+def sources(current_codec_revision: bool = False) -> dict:
+    result = foundation.verify_provenance(current_codec_revision)
     baseline = json.loads((ROOT / "tests/P52Baseline.json").read_text(encoding="utf-8"))
     assert baseline["schema"] == 1 and baseline["commit"] == "ee002543e5672a1790c9c090aea155ae9cc8d294"
     assert len(baseline["files"]) == 106
+    revision = codec_revision.admitted(ROOT, baseline, current_codec_revision)
     for path, digest in baseline["files"].items():
         assert ".." not in Path(path).parts and not Path(path).is_absolute()
-        assert sha((ROOT / path).read_bytes()) == digest, ("frozen P51 file changed", path)
+        assert sha((ROOT / path).read_bytes()) == codec_revision.expected_digest(path, digest, revision), (
+            "frozen P51 file changed", path)
     manifest = json.loads((PAGES / "PROVENANCE.json").read_text(encoding="utf-8"))
     assert manifest["upstream_commit"] == foundation.PIN
     original = (CODECS / "upstream/tiff.cpp").read_bytes()
@@ -111,9 +114,10 @@ def verify_adapter(report: dict) -> None:
         assert lookup[key]["summary"]["untraversed_image_graph"]
 
 
-def verify(report: dict) -> None:
-    assert report["schema"] == 1 and report["status"] == "PASS_TIFF_PAGES"
-    assert not report["product_integration"] and not report["frozen_P51_changed"]
+def verify(report: dict, current_codec_revision: bool = False) -> None:
+    assert report["schema"] == 1 and report["status"] == codec_revision.status("PASS_TIFF_PAGES", current_codec_revision)
+    assert not report["product_integration"]
+    codec_revision.verify_report(ROOT, report, current_codec_revision)
     assert report["platform"] in {"Linux", "Windows"} and report["architecture"] in {"x64", "ARM64"}
     assert report["architecture"] != "ARM64" or not report["avx2_objects"]
     verify_adapter(report["adapter"])
@@ -144,8 +148,10 @@ def binary_manifest(folder: Path, arch: str, system: str) -> dict:
     return result
 
 
-def run(out: Path, arch: str, scalar: bool, sanitize: bool, jobs: int) -> dict:
-    manifest = sources()
+def run(out: Path, arch: str, scalar: bool, sanitize: bool, jobs: int,
+        current_codec_revision: bool = False) -> dict:
+    manifest = sources(current_codec_revision)
+    revision_before = codec_revision.current(ROOT) if current_codec_revision else None
     source_before = own_manifest()
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "source"], cwd=ROOT).decode().split("\0")
     protected = [p for p in tracked if p and not p.startswith("source/native_codecs/tiff_pages/")]
@@ -245,26 +251,27 @@ def run(out: Path, arch: str, scalar: bool, sanitize: bool, jobs: int) -> dict:
         suites.append({"test": name, "exit": 0, "stdout_sha256": sha(text.encode())})
     assert source_before == own_manifest()
     assert before == {p: sha((ROOT / p).read_bytes()) for p in protected}
-    sources()
-    report = {"schema": 1, "status": "PASS_TIFF_PAGES", "source_revision": subprocess.check_output(
+    sources(current_codec_revision)
+    assert revision_before == (codec_revision.current(ROOT) if current_codec_revision else None)
+    report = {"schema": 1, "status": codec_revision.status("PASS_TIFF_PAGES", current_codec_revision), "source_revision": subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "platform": platform.system(), "architecture": arch,
         "avx2_objects": automatic, "sanitizers": "undefined (non-recovering)" if sanitize else "none",
-        "product_integration": False, "frozen_P51_changed": False, "source_files": source_before,
+        "product_integration": False, **codec_revision.report_fields(ROOT, current_codec_revision), "source_files": source_before,
         "protected_source_sha256": sha(json.dumps(before, sort_keys=True).encode()),
         "baseline_sha256": sha((ROOT / "tests/P52Baseline.json").read_bytes()),
         "archives": [{"name": p.name, "bytes": p.stat().st_size, "sha256": sha(p.read_bytes())} for p in archives],
         "binaries": binary_manifest(out, arch, platform.system()),
         "adapter": adapter, "upstream_tests": suites}
-    verify(report)
+    verify(report, current_codec_revision)
     (out / "report.json").write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    replay(out)
+    replay(out, current_codec_revision)
     return report
 
 
-def replay(folder: Path) -> dict:
-    sources()
+def replay(folder: Path, current_codec_revision: bool = False) -> dict:
+    sources(current_codec_revision)
     report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
-    verify(report)
+    verify(report, current_codec_revision)
     assert report["source_files"] == own_manifest()
     assert report["baseline_sha256"] == sha((ROOT / "tests/P52Baseline.json").read_bytes())
     assert json.loads((folder / "adapter.json").read_text(encoding="utf-8")) == report["adapter"]
@@ -282,18 +289,20 @@ def replay(folder: Path) -> dict:
     return report
 
 
-def compare(folders: list[Path], out: Path) -> dict:
+def compare(folders: list[Path], out: Path, current_codec_revision: bool = False) -> dict:
     assert len(folders) >= 2
-    rows = [replay(p) for p in folders]
+    rows = [replay(p, current_codec_revision) for p in folders]
     first = rows[0]
     for row in rows[1:]:
         for key in ("source_revision", "source_files", "protected_source_sha256", "baseline_sha256", "adapter"):
             assert row[key] == first[key], (key, row["architecture"])
-    result = {"status": "PASS_EXACT_TIFF_PAGES_PARITY", "source_revision": first["source_revision"],
+    result = {"status": codec_revision.status("PASS_EXACT_TIFF_PAGES_PARITY", current_codec_revision), "source_revision": first["source_revision"],
         "configurations": [{k: r[k] for k in ("platform", "architecture", "sanitizers", "avx2_objects")} for r in rows],
         "cases": 48, "independent_pixels": 8393, "truncated_prefixes": 3106,
         "upstream_suites_per_configuration": 6, "product_integration": False,
         "native_arm64_present": any(r["platform"] == "Windows" and r["architecture"] == "ARM64" for r in rows)}
+    if current_codec_revision:
+        result.update(codec_revision.report_fields(ROOT, True))
     out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result
 
@@ -308,11 +317,14 @@ def main():
     replay_parser = sub.add_parser("replay"); replay_parser.add_argument("folder", type=Path)
     compare_parser = sub.add_parser("compare"); compare_parser.add_argument("folders", nargs="+", type=Path)
     compare_parser.add_argument("--out", required=True, type=Path)
+    for command in (build, replay_parser, compare_parser):
+        command.add_argument("--current-codec-revision", action="store_true",
+            help="Require the exact current R5 codec revision and fresh component evidence")
     args = parser.parse_args()
     if args.action == "run":
-        result = run(args.out, args.arch, args.scalar, args.sanitize, args.jobs)
-    elif args.action == "replay": result = replay(args.folder.resolve())
-    else: result = compare([p.resolve() for p in args.folders], args.out.resolve())
+        result = run(args.out, args.arch, args.scalar, args.sanitize, args.jobs, args.current_codec_revision)
+    elif args.action == "replay": result = replay(args.folder.resolve(), args.current_codec_revision)
+    else: result = compare([p.resolve() for p in args.folders], args.out.resolve(), args.current_codec_revision)
     print(json.dumps({k: v for k, v in result.items() if k in {"status", "configurations", "architecture", "platform", "cases", "truncated_prefixes", "native_arm64_present"}}))
 
 

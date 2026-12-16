@@ -20,6 +20,8 @@ import shutil
 import subprocess
 import sys
 
+import NativeCodecRevision as codec_revision
+
 PIN = "a7a1686ba4ae2ded83943b6e7d5843cebe4f386cd328723a7e88f4b6e6199437"
 ROOT = Path(__file__).resolve().parents[1]
 CODECS = ROOT / "source/native_codecs"
@@ -53,7 +55,14 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def verify_provenance() -> dict:
+def verify_provenance(current_codec_revision: bool = False) -> dict:
+    assert type(current_codec_revision) is bool
+    if current_codec_revision:
+        codec_revision.current(ROOT)
+    else:
+        assert sha((CODECS / "PROVENANCE.json").read_bytes()) == \
+            "2151c3578086e47ee44d4873a8a1bd579ef55c70061f0172c1b9b02dd690eb59", \
+            "current codec provenance requires explicit admission"
     manifest = json.loads((CODECS / "PROVENANCE.json").read_text(encoding="utf-8"))
     assert manifest["schema"] == 1 and manifest["upstream_commit"] == PIN
     assert manifest["upstream_git_object_format"] == "sha256"
@@ -61,6 +70,7 @@ def verify_provenance() -> dict:
     assert len(rows) == 88 and len({r["destination"] for r in rows}) == 88
     assert len(manifest["production_cpp"]) == 27 and len(manifest["upstream_tests"]) == 34
     patches = []
+    current_patches = []
     selected = set()
     for row in rows:
         destination = ROOT / row["destination"]
@@ -71,12 +81,18 @@ def verify_provenance() -> dict:
         assert len(original) == row["upstream_bytes"] and sha(original) == row["upstream_sha256"]
         assert sha(b"blob " + str(len(original)).encode("ascii") + b"\0" + original) == row["upstream_git_blob_sha256"]
         if row["patch"]:
-            assert destination.name in {"build_architecture.hpp", "jpeg_idct.cpp"}
-            patches.append((destination.name, original, data))
+            if destination.name == "png.cpp":
+                assert current_codec_revision and row["patch"] == codec_revision.PATCH
+                assert row["original_snapshot"] == codec_revision.ORIGINAL
+                current_patches.append((destination.name, original, data))
+            else:
+                assert destination.name in {"build_architecture.hpp", "jpeg_idct.cpp"}
+                patches.append((destination.name, original, data))
         if row["role"] == "codec-source":
             selected.add(destination.name)
             assert not re.search(rb"#\s*include\s*[<\"](?:windows\.h|atl|afx|wincodec)", data, re.I)
     assert len(selected) == 51 and len(patches) == 2
+    assert len(current_patches) == int(current_codec_revision)
     actual = {p.name for p in (CODECS / "upstream").iterdir() if p.is_file()}
     assert actual == selected
     # Exact dependency closure: every local include is in the selected set.
@@ -88,6 +104,12 @@ def verify_provenance() -> dict:
         fromfile="a/upstream/" + name, tofile="b/upstream/" + name))
         for name, before, after in sorted(patches))
     assert (CODECS / "patches/arm64-portability.patch").read_text(encoding="utf-8") == expected_patch
+    if current_codec_revision:
+        name, before, after = current_patches[0]
+        expected_current_patch = "".join(difflib.unified_diff(
+            before.decode("utf-8").splitlines(True), after.decode("utf-8").splitlines(True),
+            fromfile="a/upstream/" + name, tofile="b/upstream/" + name)).encode("utf-8")
+        assert (ROOT / codec_revision.PATCH).read_bytes() == expected_current_patch
     return manifest
 
 
@@ -114,19 +136,25 @@ def verify_adapter(report: dict) -> None:
     assert lookup["gif-second-frame-entropy"]["status"] == "CODEC_UNAVAILABLE"
 
 
-def verify(report: dict) -> None:
-    assert report["schema"] == 1 and report["status"] == "PASS_FOUNDATION"
+def verify(report: dict, current_codec_revision: bool = False) -> None:
+    assert report["schema"] == 1 and report["status"] == codec_revision.status("PASS_FOUNDATION", current_codec_revision)
+    codec_revision.verify_report(ROOT, report, current_codec_revision)
     assert report["upstream_commit"] == PIN
     assert report["product_integration"] is False and report["product_files_changed"] is False
-    assert report["source_files"] == 51 and report["patched_upstream_files"] == 2
+    assert report["source_files"] == 51 and report["patched_upstream_files"] == 2 + int(current_codec_revision)
+    if current_codec_revision:
+        assert report["historical_portability_patched_files"] == 2
+        assert report["current_local_png_patched_files"] == 1
     assert len(report["upstream_tests"]) == 34 and all(row["exit"] == 0 for row in report["upstream_tests"])
     assert len({row["test"] for row in report["upstream_tests"]}) == 34
     assert report["archive"]["bytes"] > 0 and len(report["archive"]["sha256"]) == 64
     verify_adapter(report["adapter"])
 
 
-def run(out: Path, arch: str, scalar: bool = False, sanitize: bool = False, jobs: int = 4) -> dict:
-    manifest = verify_provenance()
+def run(out: Path, arch: str, scalar: bool = False, sanitize: bool = False, jobs: int = 4,
+        current_codec_revision: bool = False) -> dict:
+    manifest = verify_provenance(current_codec_revision)
+    revision_before = codec_revision.current(ROOT) if current_codec_revision else None
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "source"], cwd=ROOT).decode("utf-8").split("\0")
     product_paths = [p for p in tracked if p and not p.startswith("source/native_codecs/")]
     product_before = {p: sha((ROOT / p).read_bytes()) for p in product_paths}
@@ -229,14 +257,18 @@ def run(out: Path, arch: str, scalar: bool = False, sanitize: bool = False, jobs
     adapter = json.loads(text)
     verify_adapter(adapter)
     assert product_before == {p: sha((ROOT / p).read_bytes()) for p in product_paths}, "existing tracked source changed"
-    verify_provenance()
+    verify_provenance(current_codec_revision)
+    assert revision_before == (codec_revision.current(ROOT) if current_codec_revision else None)
     (out / "adapter.json").write_text(json.dumps(adapter, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     report = {
-        "schema": 1, "status": "PASS_FOUNDATION", "upstream_commit": PIN,
+        "schema": 1, "status": codec_revision.status("PASS_FOUNDATION", current_codec_revision), "upstream_commit": PIN,
+        "source_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        **codec_revision.report_fields(ROOT, current_codec_revision),
         "product_integration": False, "product_files_changed": False,
         "architecture": arch, "platform": platform.system(), "avx2_objects": use_avx,
         "sanitizers": "undefined (non-recovering)" if sanitize else "none",
-        "source_files": 51, "patched_upstream_files": 2,
+        "source_files": 51, "patched_upstream_files": 2 + int(current_codec_revision),
+        "historical_portability_patched_files": 2, "current_local_png_patched_files": int(current_codec_revision),
         "unchanged_tracked_source_files": len(product_paths),
         "unchanged_tracked_source_manifest_sha256": sha(json.dumps(product_before, sort_keys=True).encode("utf-8")),
         "provenance_sha256": sha((CODECS / "PROVENANCE.json").read_bytes()),
@@ -252,7 +284,7 @@ def run(out: Path, arch: str, scalar: bool = False, sanitize: bool = False, jobs
             "Upstream JPEG oracle tolerances are unchanged; no new tolerance or mask is introduced.",
         ],
     }
-    verify(report)
+    verify(report, current_codec_revision)
     (out / "report.json").write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return report
 
@@ -266,16 +298,20 @@ def main():
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--verify", type=Path)
     parser.add_argument("--provenance-only", action="store_true")
+    parser.add_argument("--current-codec-revision", action="store_true",
+        help="Require the exact current codec revision and fresh component evidence")
     args = parser.parse_args()
     if args.provenance_only:
-        manifest = verify_provenance()
-        print(json.dumps({"status":"PASS", "files":len(manifest["files"]), "upstream_commit":PIN}))
+        manifest = verify_provenance(args.current_codec_revision)
+        print(json.dumps({"status":codec_revision.status("PASS", args.current_codec_revision),
+                          "files":len(manifest["files"]), "upstream_commit":PIN,
+                          **codec_revision.report_fields(ROOT, args.current_codec_revision)}))
     elif args.verify:
-        verify(json.loads(args.verify.read_text(encoding="utf-8")))
+        verify(json.loads(args.verify.read_text(encoding="utf-8")), args.current_codec_revision)
         print("PASS independent report replay")
     else:
         assert args.out, "--out required"
-        report = run(args.out, args.arch, args.scalar, args.sanitize, args.jobs)
+        report = run(args.out, args.arch, args.scalar, args.sanitize, args.jobs, args.current_codec_revision)
         print(json.dumps({"status":report["status"], "upstream_tests":len(report["upstream_tests"]),
                           "adapter_cases":len(report["adapter"]["cases"]), "report":str(args.out / "report.json")}))
 

@@ -4,10 +4,10 @@
   "scope": "FRAME_EMPTY_PREVIEW_COMPONENT_WITH_RICHEDIT_FIND_REPLACE_CLIPBOARD_AND_PHYSICAL_DOCKING",
   "full_application_qualification": "Separate exact ordinary product P7 gate remains mandatory.",
   "repository": "matedwq/JPEGSnoop",
-  "run_id": 49748262554,
-  "run_url": "https://github.com/matedwq/JPEGSnoop/actions/runs/49748262554",
-  "source_commit": "ad28f181282a4d15b5b8d4987a4761cf20b3cfa6",
-  "source_tree": "f12233af59da5a11f07d62a9f906b64e314ed828",
+  "run_id": 49782747792,
+  "run_url": "https://github.com/matedwq/JPEGSnoop/actions/runs/49782747792",
+  "source_commit": "f65e88ed6cfec637e32e3dd014b1d95f249d2ec1",
+  "source_tree": "a5056240ea0007bf321030a6db0164d9aa15830e",
   "original_source_pin": "a3b71686340c479512bf4e1a47ba5fc873fcc6d7",
   "complete_pixels": true,
   "no_masks_or_tolerances": true,
@@ -27,8 +27,8 @@
       "sha256": "8c11eb4fb14382ee738f3bf9abbf574adf8e0d8739a69dca788d1d4fe8b0b4c1"
     },
     "source/native_ui/MainFrame.cpp": {
-      "bytes": 81687,
-      "sha256": "68a1d0e1f5ec32ddb8556966bec318cc1c32eb7202cb7b83ad7a9e5ed69e8fdc"
+      "bytes": 81862,
+      "sha256": "d5e231473c4add8e37ccbb1e5827c3d008918fca5b8f55886098f300c6adac53"
     },
     "source/native_ui/Dialogs.h": {
       "bytes": 2677,
@@ -90,22 +90,22 @@
   "architectures": {
     "x64": {
       "artifact": {
-        "id": 16975987536,
+        "id": 16992587535,
         "name": "p43-native-main-frame-x64",
-        "bytes": 19027400,
-        "sha256": "4ea33a40e1a860e73e05168cf4ab0726c7b2cec3cb2536b1d7e9f01cf3d79330"
+        "bytes": 19694922,
+        "sha256": "56cf7e6c3227e50dce1419b11e7ae2ee95660f9fe9c6e276295e9619b9489a60"
       },
       "report": {
-        "bytes": 8138,
-        "sha256": "d3b7c6ec28144adf8cf3375e9bf33756871295f09bba7069dc728ae990147c75"
+        "bytes": 8211,
+        "sha256": "79631595d8cfed4cbe7f60ec722a43088debcd2878d0f5940010c930e8c6864a"
       },
       "original_binary": {
         "bytes": 4603904,
-        "sha256": "e616b09ec3ec5d76af8a91f475d0975449cd3753633fd0954f4cfcddba0b9cb7"
+        "sha256": "53f08411bdcd694b85d73555bdbc350f477816c627c429f42cf8ac11b242768b"
       },
       "native_component_binary": {
         "bytes": 1250816,
-        "sha256": "24c34c026491776c4282d58e001dd4228b917e04fb5921ac27deefe0b96e62d6"
+        "sha256": "62a0c1b96d4fc157d4f28c99e45cbb684218a54796203ada86e61dc7defd6ecc"
       },
       "resources": {
         "bytes": 4528640,
@@ -115,14 +115,15 @@
         "original-repeat.json": {
           "status": "PASS",
           "identity": {
-            "bytes": 555,
-            "sha256": "acbfa772aa92d9f2c12a745c2c667e5dd22a60b37b773dde4f7e9a33d3309fa4"
+            "bytes": 590,
+            "sha256": "c7e3ce47e6018cdce5d8c140746a96bdad3b5e1db0910e2bb66d42fb53937ec3"
           },
           "counts": {
             "states": 49,
             "complete_desktop_pairs": 52,
             "preparatory_desktop_pairs": 6,
-            "all_complete_desktop_pairs": 58,
+            "pre_down_desktop_pairs": 12,
+            "all_complete_desktop_pairs": 70,
             "window_contracts": 512,
             "dialog_contracts": 81
           }
@@ -130,14 +131,15 @@
         "comparison.json": {
           "status": "PASS",
           "identity": {
-            "bytes": 556,
-            "sha256": "615aedfcb17d693ae092687975d43fb4d2a9066b366ac9011bfdda72a7093829"
+            "bytes": 591,
+            "sha256": "c22cc15624c47a6e453a3f3598395b21089441d3b27fd0a138ae54a74cea840e"
           },
           "counts": {
             "states": 49,
             "complete_desktop_pairs": 52,
             "preparatory_desktop_pairs": 6,
-            "all_complete_desktop_pairs": 58,
+            "pre_down_desktop_pairs": 12,
+            "all_complete_desktop_pairs": 70,
             "window_contracts": 512,
             "dialog_contracts": 81
           }
@@ -146,71 +148,84 @@
       "observations": {
         "original-ui": {
           "report": {
-            "bytes": 1873919,
-            "sha256": "ee7aedc39b4057a5383685c68736dae2eb96bf1c3660da8189c942a91958ecd3"
+            "bytes": 1944742,
+            "sha256": "042194683ff2248a9970efdc15b43ed881ae00c0212ebc4205a938991b45b985"
           },
-          "raw_records": 162,
+          "raw_records": 174,
           "environment_preparations": 53,
           "physical_drags": 12,
+          "pre_down_observations": 12,
           "actual_dpi": 96
         },
         "original-repeat-ui": {
           "report": {
-            "bytes": 1874391,
-            "sha256": "f721c4edb8d3cc86176d2a285203448aa193e65cac1c7fd0dd8a0be71a4afaf3"
+            "bytes": 1944795,
+            "sha256": "feddeb56acc0f60ee8daa60e3bae6b1a10e84df16a060f67cfdf7724ea692153"
           },
-          "raw_records": 162,
+          "raw_records": 174,
           "environment_preparations": 53,
           "physical_drags": 12,
+          "pre_down_observations": 12,
           "actual_dpi": 96
         },
         "native-ui": {
           "report": {
-            "bytes": 1873378,
-            "sha256": "67a895488edfaf8169c26efe5ab5a4e641b7d686de5fd282aa58c64e31342b5a"
+            "bytes": 1943771,
+            "sha256": "6b3efe484609b99b8ca15975fae004c46b5da351a78ebbf8d845a4b23552660a"
           },
-          "raw_records": 162,
+          "raw_records": 174,
           "environment_preparations": 53,
           "physical_drags": 12,
+          "pre_down_observations": 12,
           "actual_dpi": 96
         }
       },
       "linux_replay": {
         "status": "PASS",
         "report": {
-          "bytes": 539,
-          "sha256": "bf9c2abca468c5dcfdd7caba119395a4e2d52563dd6b90fde1aad8df76f8718a"
+          "bytes": 573,
+          "sha256": "9991baf1bed097903389eaa0ec32ed00d280f787d4eef362288c3377d2edafb8"
         },
         "counts": {
           "states": 49,
           "complete_desktop_pairs": 52,
           "preparatory_desktop_pairs": 6,
-          "all_complete_desktop_pairs": 58,
+          "pre_down_desktop_pairs": 12,
+          "all_complete_desktop_pairs": 70,
           "window_contracts": 512,
           "dialog_contracts": 81
         }
       },
       "owned_desktop_restored": true,
-      "owned_descendants_remaining": 0
+      "owned_descendants_remaining": 0,
+      "independent_raw_replay": {
+        "status": "PASS",
+        "report": {
+          "bytes": 5538,
+          "sha256": "824d438cb5f597ebd402cba8f76813c031e6c123b259e66ab20e29bf5689a5d4"
+        },
+        "all_raw_records": 522,
+        "application_executions": 0
+      }
     },
     "ARM64": {
       "artifact": {
-        "id": 16975717338,
+        "id": 16992102830,
         "name": "p43-native-main-frame-ARM64",
-        "bytes": 21834329,
-        "sha256": "1ad75baf5ceae0b4e1d6952cecd06bdf5269a158ad63f08d422b115191b34154"
+        "bytes": 22724608,
+        "sha256": "a10dbc636cc7e96442bd5f5c9b09a1db679fd726c431a08c823609423d8fe877"
       },
       "report": {
-        "bytes": 8150,
-        "sha256": "f637682f47f26aaa40f3e32f492bdf00330a64f91e031377eb7a23c793641c04"
+        "bytes": 8223,
+        "sha256": "745f0a1496228212d2792175a505161155986f246de3fd37812a8467ca97cc78"
       },
       "original_binary": {
         "bytes": 5417984,
-        "sha256": "499c5e2f12179558c14cba8c602929b2e41e93401c565bb18f846797e686e79f"
+        "sha256": "90930f4561f41ff4db27c3930bbc8fbe713214887382d36c9a36a293ae0c1deb"
       },
       "native_component_binary": {
-        "bytes": 1360896,
-        "sha256": "3df97cf13d1810372365276c2eb39aba55fec1399bd63077421487d66c4ef19f"
+        "bytes": 1361408,
+        "sha256": "a65dfea0461117e2ac4e1c632035d9439762351affe949b867dea2e3042fe551"
       },
       "resources": {
         "bytes": 5159424,
@@ -220,14 +235,15 @@
         "original-repeat.json": {
           "status": "PASS",
           "identity": {
-            "bytes": 557,
-            "sha256": "6a9056058dbb50dc76a3f8170a672a4f87fdf5eeabc299e4e4edfe3c8c555b3c"
+            "bytes": 592,
+            "sha256": "e809d84efce11fec37732a19b75d9d5e7ced8b4ca22d21335d1aacc9bcafa8cc"
           },
           "counts": {
             "states": 49,
             "complete_desktop_pairs": 52,
             "preparatory_desktop_pairs": 6,
-            "all_complete_desktop_pairs": 58,
+            "pre_down_desktop_pairs": 12,
+            "all_complete_desktop_pairs": 70,
             "window_contracts": 512,
             "dialog_contracts": 81
           }
@@ -235,14 +251,15 @@
         "comparison.json": {
           "status": "PASS",
           "identity": {
-            "bytes": 558,
-            "sha256": "0011d8788f3a09b65bce4d128565fa8a46c751910cb559f961f7a6f176c40473"
+            "bytes": 593,
+            "sha256": "145639f8a028cdcb0843551d1e87c909d076a0479f4888210778c4def997abaf"
           },
           "counts": {
             "states": 49,
             "complete_desktop_pairs": 52,
             "preparatory_desktop_pairs": 6,
-            "all_complete_desktop_pairs": 58,
+            "pre_down_desktop_pairs": 12,
+            "all_complete_desktop_pairs": 70,
             "window_contracts": 512,
             "dialog_contracts": 81
           }
@@ -251,92 +268,132 @@
       "observations": {
         "original-ui": {
           "report": {
-            "bytes": 1873921,
-            "sha256": "a11de4d502bbe6d58c1bd0675c652d043604e2a23729245a7bc83cbb5e9a3423"
+            "bytes": 1944833,
+            "sha256": "6d07a91834b71a051c3651c49ab9685c827eb1f58801d787afb9dca21f7cf039"
           },
-          "raw_records": 162,
+          "raw_records": 174,
           "environment_preparations": 53,
           "physical_drags": 12,
+          "pre_down_observations": 12,
           "actual_dpi": 96
         },
         "original-repeat-ui": {
           "report": {
-            "bytes": 1873941,
-            "sha256": "c428d0b31e662cfcb6b2fc6ea0e37bb5576f3d434ad672a00fc1e38e4e7e1d77"
+            "bytes": 1944777,
+            "sha256": "d234fdf9c4b7d3aaad8eaa6132d740e8f377365e6a4fcb8dc82472ee801fd8d1"
           },
-          "raw_records": 162,
+          "raw_records": 174,
           "environment_preparations": 53,
           "physical_drags": 12,
+          "pre_down_observations": 12,
           "actual_dpi": 96
         },
         "native-ui": {
           "report": {
-            "bytes": 1872902,
-            "sha256": "ab6086c8dc4ea9070d29dab5e274b3bba09c6a95ba7225dfd387401b9ce1ad98"
+            "bytes": 1943758,
+            "sha256": "2baad05d5e2216aafedc5d8ba3031a729cd453fa1e96cd08c84bbeb39bdbe15d"
           },
-          "raw_records": 162,
+          "raw_records": 174,
           "environment_preparations": 53,
           "physical_drags": 12,
+          "pre_down_observations": 12,
           "actual_dpi": 96
         }
       },
       "linux_replay": {
         "status": "PASS",
         "report": {
-          "bytes": 541,
-          "sha256": "a2b19ccced3e4da2cbec43a41e5a4454c209fe1227f72cdd36c0968745b05d2a"
+          "bytes": 575,
+          "sha256": "3356c7c257ec730bf260f4d99cc34d19020015b69d76795c75068e99fdbd1611"
         },
         "counts": {
           "states": 49,
           "complete_desktop_pairs": 52,
           "preparatory_desktop_pairs": 6,
-          "all_complete_desktop_pairs": 58,
+          "pre_down_desktop_pairs": 12,
+          "all_complete_desktop_pairs": 70,
           "window_contracts": 512,
           "dialog_contracts": 81
         }
       },
       "owned_desktop_restored": true,
-      "owned_descendants_remaining": 0
+      "owned_descendants_remaining": 0,
+      "independent_raw_replay": {
+        "status": "PASS",
+        "report": {
+          "bytes": 5545,
+          "sha256": "e2c858785f8d79768220d994e159da90ac8320d08478c00cf1bafc0d14409aee"
+        },
+        "all_raw_records": 522,
+        "application_executions": 0
+      }
     }
   },
   "independent_replay_artifact": {
-    "id": 16975627627,
+    "id": 16992798699,
     "name": "p43-native-main-frame-replay",
-    "bytes": 956,
-    "sha256": "becc5b0721653a502a55ddb9dfa29d33ac1d779fa0b8c29ecfce21e8e1632765"
+    "bytes": 977,
+    "sha256": "4209925f38d6163011ffafd909262b21c98a4279e6597b96185a6058f4c8d53f"
   },
   "jobs": [
     {
-      "id": 153253069727,
-      "name": "native (windows-2025-vs2026, x64, amd64, x64)",
-      "status": "completed",
-      "conclusion": "success"
-    },
-    {
-      "id": 153253070170,
+      "id": 153369923508,
       "name": "reference (windows-2025-vs2026, x64, x64)",
       "status": "completed",
       "conclusion": "success"
     },
     {
-      "id": 153253070278,
-      "name": "native (windows-11-arm, ARM64, arm64, arm64)",
+      "id": 153369924228,
+      "name": "native (windows-2025-vs2026, x64, amd64, x64)",
       "status": "completed",
       "conclusion": "success"
     },
     {
-      "id": 153253070320,
+      "id": 153369924282,
       "name": "reference (windows-11-arm, ARM64, arm64)",
       "status": "completed",
       "conclusion": "success"
     },
     {
-      "id": 153257499700,
+      "id": 153369924528,
+      "name": "native (windows-11-arm, ARM64, arm64, arm64)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 153375431622,
       "name": "replay",
       "status": "completed",
       "conclusion": "success"
     }
   ],
   "historical_failed_runs_remain_failed": true,
-  "measurement_note": "The complete declared read sequence passed strict original A/A and original/native checks. A compositor cause for earlier XOR presentation differences is not asserted."
+  "measurement_note": "The fixed pre-button-down pointer/presentation protocol passed all 70 complete A/A and A/B pairs per architecture, with all 1044 raw records independently replayed. Earlier failed observations remain failed; no compositor cause for their XOR differences is asserted. Ordinary product RTF/UI and owner DPI remain separate requirements.",
+  "previous_qualified_run_id": 49748262554,
+  "qualification_support_sources": {
+    "tests/P43FrameObserver.h": {
+      "bytes": 10266,
+      "sha256": "87e31479f993d3dec2a10472e8b98d367cbf9990528e1bec731dd9603feb6b57"
+    },
+    "tests/P43NativeMainFrameHost.cpp": {
+      "bytes": 4450,
+      "sha256": "ffa5690b3b3183bd27e03ebf75e03b6e524f371ea3869469d514233c4309138d"
+    },
+    "tests/P43NativeMainFrame.py": {
+      "bytes": 79259,
+      "sha256": "57b532fd135947b8ba7e48aa405d0d25c5e35e22733864b7c3edcab824235c5d"
+    },
+    "tests/P41UiCapture.h": {
+      "bytes": 8662,
+      "sha256": "1d237a32f8e226b1527e4f9a7864798763ce6671d2bdba34e500dcad46adbbb6"
+    },
+    "tests/NativeUiDesktopRunner.cpp": {
+      "bytes": 13597,
+      "sha256": "38029c1009d1bd52efb5b1c9590df09e22a1d53117e1c80978765f89da750e81"
+    },
+    ".github/workflows/native-main-frame.yml": {
+      "bytes": 6393,
+      "sha256": "c0afaa705abe0eaa679ca6464a1ac0f6119684116f95eade40aad2fede58f354"
+    }
+  }
 }

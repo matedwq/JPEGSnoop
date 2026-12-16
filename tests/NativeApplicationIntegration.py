@@ -25,6 +25,34 @@ CODEC_PINS = {
     'tiff_pages': '09cb34779dbd664643f827a953a87c8ae629e7f8',
     'psd': '9f768cef2fe472cb767ecf6b425d7e539571976c',
 }
+# These exact current source/metadata revisions require fresh execution below.
+# They do not extend any historical foundation qualification to changed bytes.
+CODEC_REVISIONS = {
+    'source/native_codecs/Validation.cpp': {
+        'historical_sha256': 'f42144ad39f5dc387ea67e210dfdfa6cbd5edc056e0ab618f2d0657098bb95ce',
+        'candidate_sha256': 'f97295eae6dbcf1b38a023e7ee1dc62756399a986a2732ec456843fb6b1a5cc1',
+        'kind': 'application-adapter',
+        'change': 'IEEE CRC32 lookup table and reuse of the identical single-raster digest',
+    },
+    'source/native_codecs/upstream/png.cpp': {
+        'historical_sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865',
+        'candidate_sha256': '9a4427ff5b68c5bfaa385ae29d52638b6bd477e374c2db611e14271c21c7acba',
+        'kind': 'upstream-local-patch',
+        'change': 'Equivalent IEEE CRC32 lookup table in the bounded PNG decoder',
+    },
+    'source/native_codecs/PROVENANCE.json': {
+        'historical_sha256': '2151c3578086e47ee44d4873a8a1bd579ef55c70061f0172c1b9b02dd690eb59',
+        'candidate_sha256': 'd8aa91b6284caa0dbb30dcba311fdccf4c967b405cf4fc27677f6fc475e15989',
+        'kind': 'provenance-metadata',
+        'change': 'Only the PNG row declares its local hash, patch and original snapshot',
+    },
+}
+CODEC_LOCAL_SUPPORT = {
+    'source/native_codecs/patches/originals/png.cpp': {
+        'bytes': 7160, 'sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865'},
+    'source/native_codecs/patches/png-crc-table.patch': {
+        'bytes': 774, 'sha256': 'c5dc77addcd59e770605e5fec1acd0dc8099f37e980cea4733c0a3f459de1df3'},
+}
 
 def sha(data): return hashlib.sha256(data).hexdigest()
 def save(path, value):
@@ -39,17 +67,39 @@ def run(command, log, timeout=1200):
 
 def imported_identity():
     result = {}
+    assert set(CODEC_REVISIONS) == {
+        'source/native_codecs/Validation.cpp', 'source/native_codecs/upstream/png.cpp',
+        'source/native_codecs/PROVENANCE.json'}
     for label, pin in CODEC_PINS.items():
         prefix = 'source/native_codecs/' + ('' if label == 'foundation' else label + '/')
         files = subprocess.check_output(['git', '-C', ROOT, 'ls-tree', '-r', '--name-only', pin, '--', prefix]).decode().splitlines()
-        checked = {}
+        checked, changes = {}, {}
         for relative in files:
             expected = subprocess.check_output(['git', '-C', ROOT, 'show', pin + ':' + relative])
             actual = (ROOT / relative).read_bytes()
-            assert actual == expected, ('qualified codec source changed', pin, relative)
+            if actual != expected:
+                revision = CODEC_REVISIONS.get(relative)
+                assert revision is not None and (sha(expected), sha(actual)) == (
+                    revision['historical_sha256'], revision['candidate_sha256']), (
+                    'qualified codec source changed', pin, relative)
+                changes[relative] = dict(revision, historical_pin=pin,
+                    status='CURRENT_SOURCE_TESTS_REQUIRED')
             checked[relative] = sha(actual)
-        assert checked
+        assert len(checked) == {'foundation': 61, 'tiff_pages': 8, 'psd': 8}[label]
+        assert set(changes) == (set(CODEC_REVISIONS) if label == 'foundation' else set())
         result[label] = {'pin': pin, 'files': checked}
+        if changes:
+            support = {}
+            for relative, expected in CODEC_LOCAL_SUPPORT.items():
+                raw = (ROOT / relative).read_bytes()
+                actual = {'bytes': len(raw), 'sha256': sha(raw)}
+                assert actual == expected, ('current PNG provenance support changed', relative)
+                support[relative] = actual
+            result[label].update(source_changes=changes, local_provenance_support=support,
+                current_source_tests_required=True,
+                identity_scope='58 unchanged foundation files and exactly three declared revisions '
+                    '(adapter, PNG decoder, PNG provenance); both eight-file extensions unchanged. '
+                    'Historical qualification does not qualify these current bytes.')
     return result
 
 def owner_fixtures(root):

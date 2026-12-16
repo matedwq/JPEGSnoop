@@ -35,6 +35,18 @@ EXPECTED_DOCUMENT_STATES = {
         '-cancel-still-preserved', '-recovered-new')),
     'edit-modeless-owner': ('modeless-dirty', 'modeless-cancel-retained-document', 'modeless-final-new'),
 }
+EXPECTED_QUESTION_ANSWERS = {
+    'edit-new': {'new-cancel-question': 2, 'new-yes-question': 6, 'new-no-question': 7},
+    'edit-open': {'open-cancel-save-question': 2, 'open-no-save-question': 7, 'open-yes-save-question': 6},
+    'edit-close': {'close-cancel-question': 2, 'close-yes-question': 6},
+    'edit-save-as': {'save-as-cancel-question': 6, 'save-as-accept-question': 6},
+    'file-drop': {},
+    'failed-open': {label + suffix: answer for label in ('missing', 'sharing') for suffix, answer in (
+        ('-mru-cancel-question', 2), ('-failed-open-save-question', 7),
+        ('-recovery-cancel-question', 2), ('-recovery-yes-question', 6))},
+    # The direct Find-owner modal has its separate existing route/owner checks.
+    'edit-modeless-owner': {'modeless-cleanup-new-question': 7},
+}
 
 
 def digest(raw):
@@ -268,7 +280,19 @@ class Editing:
         title = self.g.txt(self.g.title, self.frame)
         assert title.endswith(' - JPEGsnoop')
         window = self.modal('Save changes to ' + title[:-len(' - JPEGsnoop')] + '?', name, (6, 7, 2))
+        transition = {'hwnd': window, 'answer': answer, 'is_window': bool(self.g.iswindow(window))}
+        self.p.report.setdefault('question_dismissals', {})[name] = transition
+        assert transition['is_window']
         self.p.press(window, answer)
+        # WM_COMMAND is posted asynchronously. Finish this exact question's
+        # lifetime before inspecting the next modal; its caption is also
+        # JPEGsnoop, so waiting for the shared caption would wait on the next
+        # prompt instead. Keep all subsequent text/button/capture checks.
+        def dismissed():
+            transition['is_window'] = bool(self.g.iswindow(window))
+            if transition['is_window']: self.p.alive()
+            return not transition['is_window']
+        self.g.wait(dismissed, 'save-question HWND destroyed: ' + name, 30)
 
     def protected(self, name):
         # The actual hosted MessageBox MB_OK surface has an OK-labelled
@@ -496,7 +520,37 @@ def editing_scenario(p, frame, work, ids, mode, helper):
     return closed
 
 
+def verify_question_dismissals(report):
+    """Validate each existing question's answer and actual destroyed HWND.
+
+    Ordinary desktop reports retain the HWND associated with each capture,
+    so bind every sample to that same question. The legacy P44 same-thread
+    capture metadata has no HWND identity; it supports only the fixed
+    question/answer and destroyed-window readback checks here.
+    """
+    expected = EXPECTED_QUESTION_ANSWERS[report['mode']]
+    observed = report.get('question_dismissals', {})
+    assert set(observed) == set(expected)
+    scenes = report.get('desktop_capture_scenes')
+    if report['scope'] == 'EXACT_ORDINARY_PRODUCT_WITH_EXTERNAL_FULL_DESKTOP_CAPTURE':
+        assert isinstance(scenes, dict)
+    for name, answer in expected.items():
+        row = observed[name]
+        assert set(row) == {'hwnd', 'answer', 'is_window'}
+        assert type(row['hwnd']) is int and row['hwnd'] > 0
+        assert row['answer'] == answer and row['is_window'] is False
+        samples = report['states'][name]['samples']
+        assert len(samples) == 3
+        if scenes is not None:
+            for sample in samples:
+                match = re.fullmatch(r'records/p7-desktop-(\d{6})\.bin', sample['file'])
+                assert match
+                scene = scenes[str(int(match[1]))]
+                assert scene['before']['target_hwnd'] == scene['after']['target_hwnd'] == row['hwnd']
+
+
 def verify_editing(folder, report, helper):
+    verify_question_dismissals(report)
     contracts = report['application_results']['document_contracts']
     assert contracts and report['application_results']['document_source_bytes_preserved']
     assert set(contracts) == {'editing-loaded-a', *EXPECTED_DOCUMENT_STATES[report['mode']]}

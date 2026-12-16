@@ -4,11 +4,15 @@
 #include "../source/native_forensic/DicomDecoder.h"
 #include "../source/native_forensic/CpuFeatures.h"
 #include "../source/native_core/AnalysisLog.h"
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -22,21 +26,35 @@ void require(bool value, const char* message) {
 }
 class Wire {
 public:
-    explicit Wire(const std::filesystem::path& path) : stream_(path, std::ios::binary) {
+    explicit Wire(const std::filesystem::path& path) {
+#ifdef _WIN32
+        // The frozen table oracle times FILE/fwrite serialization as well as
+        // lookups. Preserve that test-only transport, including empty writes.
+        require(_wfopen_s(&file_, path.c_str(), L"wb") == 0 && file_, "cannot open table output");
+#else
+        stream_.open(path, std::ios::binary);
         require(stream_.is_open(), "cannot open table output");
         stream_.exceptions(std::ios::badbit | std::ios::failbit);
+#endif
+    }
+    Wire(const Wire&) = delete;
+    Wire& operator=(const Wire&) = delete;
+    ~Wire() {
+#ifdef _WIN32
+        if (file_) std::fclose(file_);
+#endif
     }
     void Number(std::uint32_t value) {
         const char bytes[]{static_cast<char>(value), static_cast<char>(value >> 8),
             static_cast<char>(value >> 16), static_cast<char>(value >> 24)};
-        stream_.write(bytes, 4);
+        Write(bytes, 4, 1);
     }
     void String(std::wstring_view value) {
         // The frozen Windows oracle serializes UTF-16 code units. Do not use
         // sizeof(wchar_t), which would silently change that wire on Linux.
         if constexpr (sizeof(wchar_t) == 2) {
             Number(static_cast<std::uint32_t>(value.size()));
-            stream_.write(reinterpret_cast<const char*>(value.data()), static_cast<std::streamsize>(value.size() * 2));
+            Write(value.data(), 2, value.size());
             return;
         }
         std::vector<std::uint16_t> units;
@@ -54,32 +72,102 @@ public:
         Number(static_cast<std::uint32_t>(units.size()));
         for (auto unit : units) {
             const char bytes[]{static_cast<char>(unit), static_cast<char>(unit >> 8)};
-            stream_.write(bytes, 2);
+            Write(bytes, 2, 1);
         }
     }
-    void Close() { stream_.close(); }
+    void Close() {
+#ifdef _WIN32
+        require(file_ != nullptr, "table output already closed");
+        auto* file = file_;
+        file_ = nullptr;
+        require(std::fclose(file) == 0, "cannot close table output");
+#else
+        stream_.close();
+#endif
+    }
 private:
+    void Write(const void* data, std::size_t size, std::size_t count) {
+#ifdef _WIN32
+        require(std::fwrite(data, size, count, file_) == count, "cannot write table output");
+#else
+        stream_.write(static_cast<const char*>(data), static_cast<std::streamsize>(size * count));
+#endif
+    }
+#ifdef _WIN32
+    std::FILE* file_ = nullptr;
+#else
     std::ofstream stream_;
+#endif
 };
 
 void Signature(const std::filesystem::path& path) {
     const f::SignatureDatabase db;
-    require(db.GetNumSigsInternal() == 3347, "unexpected built-in signature count");
+    const unsigned count = db.GetNumSigsInternal();
+    require(count == 3347, "unexpected built-in signature count");
     Wire wire(path);
-    wire.Number(db.GetNumSigsInternal());
-    for (unsigned i = 0; i < db.GetNumSigsInternal(); ++i) {
+    wire.Number(count);
+    for (unsigned i = 0; i < count; ++i) {
         f::CompSig row;
         require(db.GetDBEntry(i, &row), "missing signature row");
         wire.Number(static_cast<unsigned>(row.eEditor));
         for (const auto* text : {&row.strXMake, &row.strXModel, &row.strUmQual, &row.strCSig,
                  &row.strCSigRot, &row.strXSubsamp, &row.strMSwTrim, &row.strMSwDisp})
             wire.String(*text);
-        const unsigned found = (db.SearchSignatureExactInternal(row.strXMake, row.strXModel, row.strCSig) ? 1 : 0) |
-            (db.SearchSignatureExactInternal(row.strXMake, row.strXModel, row.strCSigRot) ? 2 : 0);
-        require(found == 3, "signature orientation lookup changed");
+        const bool normal = db.SearchSignatureExactInternal(row.strXMake, row.strXModel, row.strCSig);
+        const bool rotated = db.SearchSignatureExactInternal(row.strXMake, row.strXModel, row.strCSigRot);
+        const unsigned found = (normal ? 1 : 0) | (rotated ? 2 : 0);
         wire.Number(found);
+        require(found == 3, "signature orientation lookup changed");
     }
     wire.Close();
+}
+
+void SignatureBoundaries() {
+    const f::SignatureDatabase db;
+    f::CompSig row;
+    require(db.GetDBEntry(0, &row) && row.strXMake == L"10.0M 3X digital camera" &&
+        row.strXModel == L"DigitalCam" && row.strCSig == L"01ABDC51F42E1B9894AD6BA6180AEC08",
+        "signature boundary fixture changed");
+    using Query = std::array<std::wstring_view, 3>;
+    const Query original{row.strXMake, row.strXModel, row.strCSig};
+    unsigned checks = 0;
+    const auto check = [&](const Query& query, bool expected) {
+        require(db.SearchSignatureExactInternal(query[0], query[1], query[2]) == expected,
+            "bounded signature lookup changed");
+        ++checks;
+    };
+    check(original, true);
+    for (unsigned field = 0; field < original.size(); ++field) {
+        const auto text = original[field];
+        // Allocate exactly the visible code units: an unbounded comparison
+        // would read beyond this allocation at its missing terminator.
+        auto bounded = std::make_unique<wchar_t[]>(text.size());
+        std::copy(text.begin(), text.end(), bounded.get());
+        auto query = original;
+        query[field] = std::wstring_view(bounded.get(), text.size());
+        check(query, true);
+        query[field] = std::wstring_view(bounded.get(), text.size() - 1);
+        check(query, false);
+        auto longer = std::wstring(text) + L'!';
+        query[field] = longer;
+        check(query, false);
+        auto embedded = std::wstring(text);
+        embedded.push_back(L'\0'); embedded.push_back(L'X');
+        query[field] = embedded;
+        check(query, true);
+        query[field] = {};
+        check(query, false);
+        query[field] = std::wstring_view(L"!", 0);
+        check(query, false);
+    }
+    check(Query{}, false);
+    f::CompSig emptyFields;
+    require(db.GetDBEntry(3328, &emptyFields) && emptyFields.strXMake.empty() &&
+        emptyFields.strXModel.empty() && emptyFields.strCSig == L"01BBB1709AC9C1F89220D955A31A8F34",
+        "empty signature field fixture changed");
+    check({std::wstring_view{}, std::wstring_view{}, emptyFields.strCSig}, true);
+    check({std::wstring_view(L"!", 0), std::wstring_view(L"!", 0), emptyFields.strCSig}, true);
+    std::cout << "{\"status\":\"PASS_SIGNATURE_BOUNDARIES\",\"cases\":" << checks << "}\n";
 }
 
 struct DicomOwner {
@@ -133,7 +221,7 @@ void DicomMissing() {
         "missing DICOM UID changed caller output");
 }
 
-void DicomTime(const std::filesystem::path& path) {
+int DicomTime(const std::filesystem::path& path) {
     DicomOwner owner;
     std::uint64_t checksum = 0;
     const auto start = std::chrono::steady_clock::now();
@@ -141,8 +229,7 @@ void DicomTime(const std::filesystem::path& path) {
         for (unsigned i = 0; i < f::kDicomTagCount; ++i) {
             const auto& tag = f::asDicomTags[i];
             unsigned index = 0xffffffff;
-            require(owner.decoder.FindTag(tag.nTagGroup, tag.nTagElement, index) && index == i,
-                "timed DICOM lookup changed original index");
+            if (!owner.decoder.FindTag(tag.nTagGroup, tag.nTagElement, index) || index != i) return 147;
             checksum += index;
         }
     }
@@ -152,13 +239,15 @@ void DicomTime(const std::filesystem::path& path) {
         << std::chrono::duration<double>(end - start).count() << ' ' << checksum << '\n';
     stream.close();
     require(!stream.fail(), "cannot write DICOM timing output");
+    return 0;
 }
 
 int Execute(std::string_view mode, const std::filesystem::path& destination) {
     if (mode == "--signature-db") Signature(destination);
+    else if (mode == "--signature-boundaries") SignatureBoundaries();
     else if (mode == "--dicom-tables") Dicom(destination);
     else if (mode == "--dicom-missing") DicomMissing();
-    else if (mode == "--dicom-time") DicomTime(destination);
+    else if (mode == "--dicom-time") return DicomTime(destination);
     else if (mode == "--capabilities")
         std::cout << "{\"avx2\":" << (f::CanUseAvx2() ? "true" : "false") << "}\n";
     else throw std::runtime_error("unknown native R5 table probe mode");

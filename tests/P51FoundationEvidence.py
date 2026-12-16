@@ -11,6 +11,7 @@ import struct
 import subprocess
 
 import P51NativeCodecs as foundation
+import NativeCodecRevision as codec_revision
 
 
 def sha(raw):
@@ -68,10 +69,10 @@ def source_manifest():
     return {p.relative_to(root).as_posix():sha(p.read_bytes()) for p in sorted(paths) if p.is_file()}
 
 
-def collect(folder: Path, require_avx=False):
-    manifest=foundation.verify_provenance()
+def collect(folder: Path, require_avx=False, current_codec_revision=False):
+    manifest=foundation.verify_provenance(current_codec_revision)
     report=json.loads((folder/"report.json").read_text(encoding="utf-8"))
-    foundation.verify(report)
+    foundation.verify(report,current_codec_revision)
     assert report["provenance_sha256"]==sha((foundation.CODECS/"PROVENANCE.json").read_bytes())
     assert json.loads((folder/"adapter.json").read_text(encoding="utf-8"))==report["adapter"]
     archive=folder/report["archive"]["name"]
@@ -123,35 +124,42 @@ def collect(folder: Path, require_avx=False):
             assert data[:6]==b"\x7fELF\x02\x01"
             assert struct.unpack_from("<H",data,18)[0]=={"x64":62,"ARM64":183}[report["architecture"]]
             binaries[label]={"bytes":len(data),"sha256":sha(data)}
-    evidence={"schema":1,"status":"PASS_FOUNDATION_EVIDENCE","architecture":report["architecture"],
+    evidence={"schema":1,"status":codec_revision.status("PASS_FOUNDATION_EVIDENCE",current_codec_revision),"architecture":report["architecture"],
               "platform":report["platform"],"sanitizers":report["sanitizers"],"avx2_executed":avx,
               "source_revision":subprocess.check_output(["git","rev-parse","HEAD"],cwd=foundation.ROOT,text=True).strip(),
               "source_files":source_manifest(),"provenance_sha256":report["provenance_sha256"],
               "unchanged_tracked_source_manifest_sha256":report["unchanged_tracked_source_manifest_sha256"],
               "report_sha256":sha((folder/"report.json").read_bytes()),"archive":report["archive"],
               "binaries":binaries,"large_jpeg":normalized,"adapter":report["adapter"]}
+    if current_codec_revision:
+        evidence.update(codec_revision.report_fields(foundation.ROOT,True))
+        assert evidence["current_codec_revision"]==report["current_codec_revision"]
+        assert evidence["source_revision"]==report["source_revision"]
     (folder/"evidence.json").write_text(json.dumps(evidence,sort_keys=True,indent=2)+"\n",encoding="utf-8")
     return evidence
 
 
-def compare(folders, out):
+def compare(folders, out, current_codec_revision=False):
     assert len(folders)>=2
     rows=[]
     for folder in folders:
         previous=json.loads((folder/"evidence.json").read_text(encoding="utf-8"))
-        actual=collect(folder,previous["avx2_executed"])
+        actual=collect(folder,previous["avx2_executed"],current_codec_revision)
         assert actual==previous
         rows.append(actual)
     first=rows[0]
     for row in rows[1:]:
         for key in ("source_revision","source_files","provenance_sha256","unchanged_tracked_source_manifest_sha256","large_jpeg","adapter"):
             assert row[key]==first[key], ("cross-platform exact evidence mismatch",key,row["architecture"],row["platform"])
-    result={"status":"PASS_EXACT_FOUNDATION_PARITY","source_revision":first["source_revision"],
+    result={"status":codec_revision.status("PASS_EXACT_FOUNDATION_PARITY",current_codec_revision),"source_revision":first["source_revision"],
             "configurations":[{k:r[k] for k in ("platform","architecture","sanitizers","avx2_executed")} for r in rows],
             "upstream_suites_per_configuration":34,"adapter_cases":len(first["adapter"]["cases"]),
             "truncated_prefixes":first["adapter"]["prefix_rejections"],"large_jpeg_rasters":len(first["large_jpeg"]),
             "product_integration":False,"native_arm64_present":any(r["platform"]=="Windows" and r["architecture"]=="ARM64" for r in rows),
             "source_manifest_sha256":sha(json.dumps(first["source_files"],sort_keys=True).encode("utf-8"))}
+    if current_codec_revision:
+        result.update(codec_revision.report_fields(foundation.ROOT,True))
+        assert all(row["current_codec_revision"]==result["current_codec_revision"] for row in rows)
     out.write_text(json.dumps(result,sort_keys=True,indent=2)+"\n",encoding="utf-8")
     return result
 
@@ -161,14 +169,16 @@ def main():
     parser.add_argument("folders",nargs="+",type=Path)
     parser.add_argument("--require-avx2",action="store_true")
     parser.add_argument("--compare",type=Path)
+    parser.add_argument("--current-codec-revision",action="store_true",
+                        help="Require the exact current codec revision and fresh component evidence")
     args=parser.parse_args()
     folders=[p.resolve() for p in args.folders]
     if args.compare:
-        result=compare(folders,args.compare.resolve())
+        result=compare(folders,args.compare.resolve(),args.current_codec_revision)
         print(json.dumps(result))
     else:
         assert len(folders)==1
-        result=collect(folders[0],args.require_avx2)
+        result=collect(folders[0],args.require_avx2,args.current_codec_revision)
         print(json.dumps({"status":result["status"],"binaries":len(result["binaries"]),"large_jpeg":len(result["large_jpeg"])}))
 
 

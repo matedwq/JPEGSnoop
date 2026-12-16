@@ -53,6 +53,11 @@ jobs:
     permissions:
       contents: read
       actions: read
+  native_ownership:
+    uses: ./.github/workflows/native-application-integration.yml
+    permissions:
+      contents: read
+      actions: read
   profile:
     needs: prepare_clean
     strategy:
@@ -350,7 +355,7 @@ jobs:
           path: _replay/
           if-no-files-found: error
   owner_candidate:
-    needs: [prepare_clean, native_r5, replay_profile, replay_ui, replay_functional]
+    needs: [prepare_clean, native_r5, native_ownership, replay_profile, replay_ui, replay_functional]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -374,6 +379,26 @@ jobs:
           assert os.environ['R5_STATUS'] == 'PASS_NATIVE_R5_CROSS_ARCHITECTURE'
           assert os.environ['R5_SOURCE'] == os.environ['GITHUB_SHA']
           PY
+      - name: Require successful same-run native ownership and timing jobs
+        env:
+          OWNERSHIP_RESULT: ${{ needs.native_ownership.result }}
+          OWNERSHIP_STATUS: ${{ needs.native_ownership.outputs.qualification_status }}
+          OWNERSHIP_SOURCE: ${{ needs.native_ownership.outputs.source_sha }}
+          OWNERSHIP_ARTIFACT: ${{ needs.native_ownership.outputs.qualification_artifact }}
+        run: |
+          python - <<'PY'
+          import os, sys
+          sys.path.insert(0, 'tests')
+          import NativeApplicationQualification as ownership
+          assert os.environ['OWNERSHIP_RESULT'] == 'success'
+          assert os.environ['OWNERSHIP_STATUS'] == ownership.PASS
+          assert os.environ['OWNERSHIP_SOURCE'] == os.environ['GITHUB_SHA']
+          assert os.environ['OWNERSHIP_ARTIFACT'] == ownership.ARTIFACT
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-application-qualification
+          path: _aggregate/ownership
       - uses: actions/download-artifact@v4
         with:
           name: final-clean-source

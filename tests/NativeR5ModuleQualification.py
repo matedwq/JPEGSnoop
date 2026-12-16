@@ -11,11 +11,13 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import struct
 import subprocess
 import sys
 import time
+import NativeCodecRevision as codec_revision
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = 'a3b71686340c479512bf4e1a47ba5fc873fcc6d7'
@@ -190,6 +192,52 @@ def run_modules(args):
     assert report['status'] == 'PASS_RUNTIME_MODULES'
 
 
+def table_build_evidence(candidate, architecture):
+    """Bind Windows table timing to the built caller and library IPO flags.
+
+    This also runs during Linux artifact replay; it reads the retained actual
+    verbose build commands and never executes a Windows binary.
+    """
+    candidate = candidate.resolve()
+    assert architecture in ('x64', 'ARM64'), 'Unknown Windows table architecture'
+    build = candidate.parent.parent
+    command_file = build / 'compile_commands.json'
+    build_log = build.parent / 'build.log'
+    commands = read(command_file)
+    lines = build_log.read_text(encoding='utf-8-sig').splitlines()
+    def has_flag(command, flag):
+        return re.search(r'(?<!\S)' + re.escape(flag) + r'(?=\s|$)', command, re.I) is not None
+    compiled = {}
+    for relative in ('tests/NativeR5TablesCli.cpp', 'source/native_forensic/DicomDecoder.cpp',
+                     'source/native_forensic/SignatureDatabase.cpp'):
+        suffix = '/' + relative
+        rows = [row for row in commands if row['file'].replace('\\', '/').endswith(suffix)]
+        assert len(rows) == 1, ('Expected one table compiler command', relative)
+        command = rows[0]['command']
+        assert has_flag(command, '/GL') and not has_flag(command, '/GL-'), ('Missing caller/library /GL', relative)
+        assert has_flag(command, '/O2') and not has_flag(command, '/Od'), ('Not a Release table compile', relative)
+        actual = [line for line in lines if re.search(r'[/\\]cl\.exe(?:"|\s)', line, re.I) and
+                  re.search(re.escape(suffix) + r'(?:"|\s|$)', line.replace('\\', '/'))]
+        assert len(actual) == 1, ('Missing or ambiguous executed compiler command', relative)
+        assert has_flag(actual[0], '/GL') and not has_flag(actual[0], '/GL-'), ('Actual compiler lacks /GL', relative)
+        assert has_flag(actual[0], '/O2') and not has_flag(actual[0], '/Od'), ('Actual compiler is not Release', relative)
+        for recorded in (command, actual[0]):
+            assert has_flag(recorded, '/Gy') and has_flag(recorded, '/Gw'), ('Missing Release section policy', relative)
+            assert has_flag(recorded, '/Os') == (architecture == 'x64'), ('Wrong architecture size policy', relative)
+            assert not has_flag(recorded, '/Ot'), ('Explicit speed override changes Release policy', relative)
+        if relative.startswith('tests/'):
+            assert has_flag(command, '/UNDEBUG') and has_flag(actual[0], '/UNDEBUG'), 'Table adapter assertions disabled'
+        compiled[relative] = {'command': command, 'executed_command': actual[0]}
+    links = [line for line in lines if re.search(r'[/\\]link\.exe(?:"|\s)', line, re.I) and
+             re.search(r'/out:"?[^\r\n]*?[/\\]NativeR5TablesCli\.exe(?:"|\s|$)', line, re.I)]
+    assert len(links) == 1, 'Missing or ambiguous executed table linker command'
+    assert has_flag(links[0], '/LTCG') and not has_flag(links[0], '/LTCG:OFF'), 'Table link lacks explicit LTCG'
+    assert has_flag(links[0], '/machine:' + architecture), 'Wrong table link architecture'
+    return {'status': 'PASS_RELEASE_IPO_BINDING', 'architecture': architecture, 'candidate_sha256': sha(candidate),
+        'compile_commands_sha256': sha(command_file), 'build_log_sha256': sha(build_log),
+        'compiled': compiled, 'link_command': links[0]}
+
+
 def run_tables(args):
     report = begin(args, 'signature-dicom')
     candidate = args.exe.resolve()
@@ -203,6 +251,9 @@ def run_tables(args):
         report['reference'] = {'pin': PIN, 'sha256': sha(reference)}
     report['candidate'] = {'sha256': sha(candidate), 'bytes': candidate.stat().st_size}
     save(args, report)
+    if os.name == 'nt':
+        report['build_evidence'] = table_build_evidence(candidate, args.arch)
+        save(args, report)
     for name, script in (('signature', 'SignatureTableParity.py'), ('dicom', 'DicomTableParity.py')) if args.reference_exe else []:
         folder = args.out / name
         row = execute([sys.executable, ROOT / 'tests' / script, '--reference', reference,
@@ -220,14 +271,21 @@ def run_tables(args):
     report['bounded_missing'] = execute([candidate, '--dicom-missing', 'unused'], args.out,
                                        args.out / 'dicom-missing.log')
     assert report['bounded_missing']['status'] == 'PASS'
+    report['signature_boundaries'] = execute([candidate, '--signature-boundaries', 'unused'], args.out,
+                                            args.out / 'signature-boundaries.log')
+    save(args, report)
+    assert report['signature_boundaries']['status'] == 'PASS'
+    report['signature_boundary_vectors'] = read(args.out / 'signature-boundaries.log')
+    save(args, report)
+    assert report['signature_boundary_vectors'] == {'status': 'PASS_SIGNATURE_BOUNDARIES', 'cases': 22}
     report['status'] = 'PASS_SIGNATURE_DICOM' if report['source_unchanged'] and all(
         row['status'] == 'PASS' and row['comparison']['status'] == 'PASS'
         for row in report['cases'].values()) else 'REVIEW'
-    report['scope'] = '3347 native signature rows and 6694 exact lookups; all3730 DICOM tags,38 UID rows, misses and original unchanged timing gates'
+    report['scope'] = '3347 native signature rows and 6694 exact lookups,22 bounded signature vectors; all3730 DICOM tags,38 UID rows, misses and original unchanged timing gates'
     if not args.reference_exe:
         report['status'] = 'PASS_EXACT_TABLE_WIRE' if report['source_unchanged'] else 'FAIL'
         report['timing'] = 'NOT_RUN_WINDOWS_REFERENCE'
-        report['scope'] = 'Exact cross-platform native table wire, both signature lookups and bounded DICOM misses; no Windows performance claim'
+        report['scope'] = 'Exact cross-platform native table wire, both signature lookups,22 bounded signature vectors and bounded DICOM misses; no Windows performance claim'
     save(args, report)
     assert report['status'] in ('PASS_SIGNATURE_DICOM', 'PASS_EXACT_TABLE_WIRE')
 
@@ -297,7 +355,21 @@ def collect(args):
     wanted = {'modules': 'PASS_RUNTIME_MODULES', 'tables': 'PASS_SIGNATURE_DICOM' if first['platform'] == 'Windows'
               else 'PASS_EXACT_TABLE_WIRE', 'codecs': 'PASS_INDEPENDENT_CODECS', 'bounds': 'PASS_CODEC_BOUNDS'}
     checks = {name: report['status'] == wanted[name] for name, report in phases.items()}
+    checks['signature_boundaries'] = phases['tables'].get('signature_boundaries', {}).get('status') == 'PASS' and \
+        phases['tables'].get('signature_boundary_vectors') == {'status': 'PASS_SIGNATURE_BOUNDARIES', 'cases': 22}
+    if first['platform'] == 'Windows':
+        tables = phases['tables']
+        checks['table_release_ipo'] = tables.get('build_evidence', {}).get('status') == 'PASS_RELEASE_IPO_BINDING' and \
+            tables['build_evidence']['architecture'] == first['architecture'] and \
+            tables['build_evidence']['candidate_sha256'] == tables['candidate']['sha256']
     checks['baseline'] = first.get('baseline_status') == 'PASS'
+    revision = codec_revision.current(ROOT)
+    codecs = phases['codecs']
+    checks['current_codec_revision'] = codecs.get('current_codec_revision') == revision and all(
+        codecs.get('cases', {}).get(name, {}).get('component_report', {}).get('current_codec_revision') == revision
+        and codecs.get('cases', {}).get(name, {}).get('component_report', {}).get('frozen_P51_changed') is True
+        and codecs.get('cases', {}).get(name, {}).get('component_report', {}).get('source_revision') == first['source_revision']
+        for name in ('P51', 'P52', 'P53'))
     checks['same_source'] = all(r['source_revision'] == first['source_revision'] and
         r['tested_sources'] == first['tested_sources'] and r['source_unchanged'] for r in phases.values())
     checks['same_architecture'] = all(r['architecture'] == first['architecture'] and
@@ -305,6 +377,7 @@ def collect(args):
     result = {'status': 'PASS_NATIVE_R5_MODULES' if all(checks.values()) else 'BLOCKED',
         'architecture': first['architecture'], 'platform': first['platform'], 'checks': checks,
         'phase_report_sha256': {name: sha(args.folder / name / 'report.json') for name in phases},
+        'current_codec_revision': revision,
         'scope': 'Native module qualification only; actual published-product three-way GUI, PGO, final size and external datasets remain separate'}
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
@@ -313,29 +386,39 @@ def collect(args):
 
 def run_codecs(args):
     report = begin(args, 'independent-codecs')
+    revision = codec_revision.current(ROOT)
+    report['current_codec_revision'] = revision
     common = ['--arch', args.arch, '--jobs', '3']
     if args.sanitize: common += ['--sanitize']
-    tasks = [('P51', 'P51NativeCodecs.py', []), ('P52', 'P52TiffPages.py', ['run']),
-             ('P53', 'P53NativePsd.py', ['run'])]
+    tasks = [('P51', 'P51NativeCodecs.py', ['--current-codec-revision']),
+             ('P52', 'P52TiffPages.py', ['run', '--current-codec-revision']),
+             ('P53', 'P53NativePsd.py', ['run', '--current-codec-revision'])]
     for name, script, prefix in tasks:
         folder = args.out / name
         row = execute([sys.executable, ROOT / 'tests' / script, *prefix, '--out', folder, *common],
             args.out, args.out / (name + '.log'), timeout=2400)
         if (folder / 'report.json').is_file(): row['component_report'] = read(folder / 'report.json')
+        component = row.get('component_report', {})
+        row['current_codec_revision_bound'] = component.get('current_codec_revision') == revision and \
+            component.get('frozen_P51_changed') is True and component.get('source_revision') == report['source_revision']
+        if not row['current_codec_revision_bound']: row['status'] = 'FAIL'
         if name == 'P51' and row['status'] == 'PASS':
             evidence = execute([sys.executable, ROOT / 'tests/P51FoundationEvidence.py', folder,
+                '--current-codec-revision',
                 *(['--require-avx2'] if args.arch == 'x64' else [])], args.out,
                 args.out / 'P51-evidence.log', timeout=300)
             row['exact_evidence'] = evidence
             if evidence['status'] != 'PASS': row['status'] = 'FAIL'
         report['cases'][name] = row; save(args, report)
         print(row['status'], name, flush=True)
-    expected = {'P51': 'PASS_FOUNDATION', 'P52': 'PASS_TIFF_PAGES', 'P53': 'PASS_PSD_FOUNDATION'}
-    report['source_unchanged'] = snapshot() == report['tested_sources']
-    report['status'] = 'PASS_INDEPENDENT_CODECS' if report['source_unchanged'] and all(
+    expected = {'P51': codec_revision.status('PASS_FOUNDATION', True),
+                'P52': codec_revision.status('PASS_TIFF_PAGES', True),
+                'P53': codec_revision.status('PASS_PSD_FOUNDATION', True)}
+    report['source_unchanged'] = snapshot() == report['tested_sources'] and codec_revision.current(ROOT) == revision
+    report['status'] = 'PASS_INDEPENDENT_CODECS' if report['source_unchanged'] and report['cases'].keys() == expected.keys() and all(
         row['status'] == 'PASS' and row.get('component_report', {}).get('status') == expected[name]
         for name, row in report['cases'].items()) else 'FAIL'
-    report['scope'] = 'Fresh unchanged qualified P51/P52/P53 unit, truncation, independent pixel and external oracle cases; their standalone integration=False labels remain unchanged'
+    report['scope'] = 'Fresh current-source P51/P52/P53 unit, truncation, independent pixel and external oracle cases; all vectors remain unchanged. All three components explicitly bind the exact adapter, PNG, provenance and qualification-driver revisions with frozen_P51_changed=True; no historical foundation qualification is extended.'
     save(args, report)
     assert report['status'] == 'PASS_INDEPENDENT_CODECS'
 
@@ -356,7 +439,19 @@ def cross(args):
     modules = [read(path / 'modules/report.json') for path in folders]
     checks['same_source'] = all(r['tested_sources'] == modules[0]['tested_sources'] and
         r['source_revision'] == modules[0]['source_revision'] for r in modules)
+    revision = codec_revision.current(ROOT)
+    codec_reports = [read(path / 'codecs/report.json') for path in folders]
+    checks['current_codec_revision'] = all(
+        report.get('current_codec_revision') == revision and
+        report['source_revision'] == modules[0]['source_revision'] for report in codec_reports)
     tables = [read(path / 'tables/report.json') for path in folders]
+    checks['signature_boundaries'] = all(table.get('signature_boundaries', {}).get('status') == 'PASS' and
+        table.get('signature_boundary_vectors') == {'status': 'PASS_SIGNATURE_BOUNDARIES', 'cases': 22} and
+        sha(path / 'tables/signature-boundaries.log') == table['signature_boundaries']['log_sha256'] and
+        read(path / 'tables/signature-boundaries.log') == table['signature_boundary_vectors']
+        for path, table in zip(folders, tables))
+    checks['windows_table_release_ipo'] = all(table_build_evidence(path / 'build/bin/NativeR5TablesCli.exe', arch) ==
+        table['build_evidence'] for arch, path, table in zip(('x64', 'ARM64'), folders[:2], tables[:2]))
     for name in TABLE_DIGESTS:
         checks[name + '_all_rows'] = all(r[name + '_wire']['sha256'] == TABLE_DIGESTS[name] for r in tables)
     manifests = [read(path / 'modules/no-loss.json') for path in folders]
@@ -368,12 +463,19 @@ def cross(args):
     for key in ('cross_architecture_corpus_sha256', 'cross_architecture_semantic_sha256'):
         checks[key] = len({r[key] for r in bounds}) == 1
     component_results = {}
+    parity_status = {'P51': 'PASS_EXACT_FOUNDATION_PARITY',
+                     'P52': 'PASS_EXACT_TIFF_PAGES_PARITY', 'P53': 'PASS_EXACT_PSD_PARITY'}
     for name, function in (('P51', p51.compare), ('P52', p52.compare), ('P53', p53.compare)):
-        component_results[name] = function([p / 'codecs' / name for p in folders], args.report.parent / (name + '-cross.json'))
-        checks[name + '_independent_parity'] = component_results[name]['status'].startswith('PASS_EXACT_')
+        component_results[name] = function([p / 'codecs' / name for p in folders],
+            args.report.parent / (name + '-cross.json'), current_codec_revision=True)
+        checks[name + '_independent_parity'] = component_results[name]['status'] == codec_revision.status(parity_status[name], True)
+        checks[name + '_current_codec_revision'] = component_results[name].get('current_codec_revision') == revision \
+            and component_results[name].get('frozen_P51_changed') is True \
+            and component_results[name].get('source_revision') == modules[0]['source_revision']
     result = {'status': 'PASS_NATIVE_R5_CROSS_ARCHITECTURE' if all(checks.values()) else 'FAIL',
         'checks': checks, 'components': component_results,
         'source_revision': modules[0]['source_revision'],
+        'current_codec_revision': revision,
         'scope': 'Exact native modules, retained originals, databases, independent codec pixels and fixed mutation semantics; allocation-call counts remain architecture-specific; actual product GUI/release gates are separate'}
     args.report.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     assert result['status'] == 'PASS_NATIVE_R5_CROSS_ARCHITECTURE'
