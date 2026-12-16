@@ -139,7 +139,8 @@ class ExternalProbe(ui.Probe):
                 (name, W.HWND) for name in ('hwndActive', 'hwndFocus', 'hwndCapture',
                     'hwndMenuOwner', 'hwndMoveSize', 'hwndCaret')] + [('rcCaret', W.RECT)]
         self.GuiThreadInfo = GuiThreadInfo
-        self.gui_thread = g.api(g.U, 'GetGUIThreadInfo', W.BOOL, W.DWORD, C.POINTER(GuiThreadInfo))
+        self.gui_thread_library = C.WinDLL('user32', use_last_error=True)
+        self.gui_thread = g.api(self.gui_thread_library, 'GetGUIThreadInfo', W.BOOL, W.DWORD, C.POINTER(GuiThreadInfo))
         self.metrics = g.api(g.U, 'GetSystemMetrics', C.c_int, C.c_int)
         self.get_dc = g.api(g.U, 'GetDC', W.HDC, W.HWND)
         self.release_dc = g.api(g.U, 'ReleaseDC', C.c_int, W.HWND, W.HDC)
