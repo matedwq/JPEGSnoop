@@ -1,0 +1,39 @@
+name: 1.8.6.9 PSD provenance correction
+on:
+  push:
+    branches: ['P7_Psd_Provenance_Correction']
+permissions:
+  contents: read
+concurrency:
+  group: jpegsnoop-psd-provenance-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Run the unchanged PSD contracts and independent oracle on current sources
+        run: |
+          python -u tests/P53NativePsd.py run --out _p53_provenance --arch x64 --sanitize --jobs 3 --current-codec-revision
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p53-provenance-current-portable
+          if-no-files-found: error
+          compression-level: 6
+          path: |
+            _p53_provenance
+            !_p53_provenance/obj/**

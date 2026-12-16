@@ -77,7 +77,11 @@ def sources(current_codec_revision: bool = False) -> None:
             'frozen P51 changed', path)
     manifest = json.loads((PSD / 'PROVENANCE.json').read_text(encoding='utf-8'))
     assert manifest['schema'] == 1 and manifest['upstream_commit'] == foundation.PIN
-    raw = (CODECS / 'upstream/deflate.cpp').read_bytes()
+    # PSD keeps its original decoder-only adaptation. Current admission has
+    # already verified the exact unmodified snapshot and the local DEFLATE patch.
+    original_path = (ROOT / codec_revision.DEFLATE_ORIGINAL if current_codec_revision
+                     else CODECS / 'upstream/deflate.cpp')
+    raw = original_path.read_bytes()
     adapted = (PSD / 'DeflatePrefix.cpp').read_bytes()
     assert adapted.decode('utf-8') == adapted_inflater(raw.decode('utf-8'))
     assert sha(raw) == manifest['upstream_sha256'] and sha(adapted) == manifest['adapted_sha256']
