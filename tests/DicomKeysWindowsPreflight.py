@@ -9,6 +9,105 @@ import sys
 import DicomKeysWindows as d
 
 
+def retained_command_guards(report, reject):
+    path = d.SUPPORT / 'retained-compiler-commands-49831797618.json'
+    fixture = d.read(path)
+    assert fixture['run_id'] == 49831797618 and fixture['run_attempt'] == 1
+    assert fixture['source_commit'] == '185d30c22db976b1b0565c119bc9cbc7f556ee11'
+    assert set(fixture['architectures']) == {'x64', 'ARM64'}
+
+    def pair(roles):
+        results = {role: d.normalized_timed_commands({'compiled': row['compiled']},
+                    row['compile_commands'], row['work']) for role, row in roles.items()}
+        assert results['A'] == results['B'], 'Different compiler policy must remain visible'
+        return results
+
+    def change(row, function):
+        receipt = row['compiled'][d.CALLER]
+        for kind in ('command', 'executed_command'):
+            receipt[kind] = function(receipt[kind])
+        selected, = [entry for entry in row['compile_commands'] if entry['file'].endswith('/' + d.CALLER)]
+        selected['command'] = receipt['command']
+        return selected
+
+    def object_operand(command, function):
+        # The frozen failing commands all use this literal unquoted form.
+        # Variants below are independent syntax guards, not runtime evidence.
+        before, tail = command.split(' /Fo', 1)
+        operand, after = tail.split(' ', 1)
+        return before + ' ' + function(operand) + ' ' + after
+
+    positives = []
+    for architecture, evidence in fixture['architectures'].items():
+        original = evidence['roles']
+        pair(original)
+        positives.append(architecture + ': retained commands')
+        for label, transform in (
+            ('quoted object value', lambda text: object_operand(text, lambda value: '/Fo"' + value + '"')),
+            ('quoted whole object option', lambda text: object_operand(text, lambda value: '"/Fo' + value + '"')),
+            ('forward-slash object path', lambda text: object_operand(text, lambda value: '/Fo' + value.replace('\\', '/'))),
+            ('quoted compiler input', lambda text: text.rsplit(' -c ', 1)[0] + ' -c "' + text.rsplit(' -c ', 1)[1] + '"')):
+            altered = copy.deepcopy(original)
+            for row in altered.values():
+                change(row, transform)
+            pair(altered)
+            positives.append(architecture + ': ' + label)
+        altered = copy.deepcopy(original)
+        for receipt in altered['B']['compiled'].values():
+            prefix, remainder = receipt['executed_command'].split('] ', 1)
+            total = prefix.split('/')[1]
+            receipt['executed_command'] = '[1/' + total + '] ' + remainder
+        pair(altered)
+        positives.append(architecture + ': different valid Ninja progress indices')
+        for label in ('changed optimization', 'changed compiler', 'changed input',
+                      'object outside target', 'wrong declared output', 'duplicate Fo',
+                      'executed-only compiler', 'executed-only extra optimization',
+                      'executed-only showIncludes removal', 'invalid Ninja progress',
+                      'role-local compiler must not normalize', 'option value must not normalize'):
+            altered = copy.deepcopy(original)
+            row = altered['B']
+            if label == 'changed optimization':
+                change(row, lambda text: text.replace(' /O2 ', ' /O1 '))
+            elif label == 'changed compiler':
+                compiler = row['compiled'][d.CALLER]['command'].split('"')[1]
+                change(row, lambda text: text.replace(compiler, 'C:\\OtherCompiler\\cl.exe'))
+            elif label == 'changed input':
+                change(row, lambda text: text.rsplit(' -c ', 1)[0] + ' -c ' + row['work'] + '\\source\\tests\\Wrong.cpp')
+            elif label == 'object outside target':
+                selected = change(row, lambda text: object_operand(text, lambda value: '/Fo..\\..\\outside.obj'))
+                selected['output'] = 'D:/outside.obj'
+            elif label == 'wrong declared output':
+                selected, = [entry for entry in row['compile_commands'] if entry['file'].endswith('/' + d.CALLER)]
+                selected['output'] += '.wrong'
+            elif label == 'duplicate Fo':
+                change(row, lambda text: text + ' /Foextra.obj')
+            elif label.startswith('executed-only') or label == 'invalid Ninja progress':
+                receipt = row['compiled'][d.CALLER]
+                command = receipt['executed_command']
+                if label == 'executed-only compiler':
+                    compiler = receipt['command'].split('"')[1]
+                    command = command.replace(compiler, 'C:\\OtherActualCompiler\\cl.exe')
+                elif label == 'executed-only extra optimization':
+                    command += ' /O1'
+                elif label == 'executed-only showIncludes removal':
+                    command = command.replace(' /showIncludes ', ' ')
+                else:
+                    command = '[3/2] ' + command.split('] ', 1)[1]
+                receipt['executed_command'] = command
+            else:
+                # Change both roles to prove that a global work-prefix rewrite
+                # cannot conceal a role-local compiler or unrelated option.
+                for row in altered.values():
+                    if label.startswith('role-local'):
+                        compiler = row['compiled'][d.CALLER]['command'].split('"')[1]
+                        change(row, lambda text, row=row, compiler=compiler: text.replace(compiler, row['work'] + '\\cl.exe'))
+                    else:
+                        change(row, lambda text, row=row: text + ' -DVALUE=' + row['work'] + '\\unrelated')
+            reject(architecture + ': ' + label, lambda altered=altered: pair(altered))
+    report['retained_command_guards'] = {'fixture': d.identity(path), 'positive_syntax_cases': positives,
+        'actual_runtime_invocations': 0, 'historical_run_status': 'FAIL_PRESERVED_BEFORE_PRODUCT_EXECUTION'}
+
+
 def run(out):
     out.mkdir(parents=True, exist_ok=False)
     report = {'status': 'RUNNING', 'windows_product_processes': 0, 'timing_processes': 0,
@@ -103,6 +202,7 @@ def run(out):
     assert not d.outcome(original, slow, 14920)['eligible_for_adoption_review']
     report['status_rules_checked'] = ['original REVIEW remains blocking', 'both ratios strictly below1 for growth',
         'controls remain mandatory', 'slowdown remains blocking', 'nonregression is not benefit']
+    retained_command_guards(report, reject)
     report.update(status='PASS_PORTABLE_CONTROLLER_GUARDS', freeze=d.identity(d.SUPPORT / 'freeze.json'),
                   controller=d.identity(d.ROOT / 'tests/DicomKeysWindows.py'))
     d.save(out / 'report.json', report)

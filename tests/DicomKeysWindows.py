@@ -472,6 +472,88 @@ def table_evidence(executable, architecture):
     return namespace['table_build_evidence'](executable, architecture)
 
 
+def normalized_timed_commands(proof, commands, work):
+    """Validate owned compiler inputs/objects; canonicalize only role paths.
+
+    CMake embeds an absolute caller source path in /Fo, encoding D: as D_.
+    That output-only prefix is not the literal absolute work prefix. Both
+    declared and actually executed commands must name the exact expected
+    source and target-owned object before its proven role prefix is replaced.
+    Flags, compiler paths, /Fo itself and raw command receipts are preserved.
+    """
+    work = ntpath.normpath(str(work))
+    drive, tail = ntpath.splitdrive(work)
+    assert re.fullmatch(r'[A-Za-z]:', drive) and ntpath.isabs(work)
+    assert ntpath.basename(work) in ROLES
+    build = ntpath.join(work, 'build')
+    norm = lambda value: ntpath.normcase(ntpath.normpath(value))
+    # These are the only forms emitted by the retained CMake/MSVC commands or
+    # their ordinary quoted-path equivalents. Unsupported syntax fails closed.
+    fo_pattern = r'(?<!\S)(?:/Fo"([^"\r\n]+)"|"/Fo([^"\r\n]+)"|/Fo([^\s"]+))(?=\s|$)'
+    input_pattern = r'(?<!\S)-c\s+(?:"([^"\r\n]+)"|([^\s"]+))(?=\s|$)'
+    expected_files = {CALLER, 'source/native_forensic/DicomDecoder.cpp',
+                      'source/native_forensic/SignatureDatabase.cpp'}
+    assert set(proof['compiled']) == expected_files
+    normalized = {}
+    for relative, receipt in proof['compiled'].items():
+        normalized[relative] = {}
+        source = ntpath.join(work, 'source', *relative.split('/'))
+        row, = [entry for entry in commands if norm(entry['file']) == norm(source)]
+        assert norm(row['directory']) == norm(build)
+        assert row['command'] == receipt['command']
+        if relative == CALLER:
+            prefix = ntpath.join('CMakeFiles', 'NativeR5TablesCli.dir', drive[0] + '_', tail.lstrip('\\'))
+            suffix = ntpath.join('source', 'tests', 'NativeR5TablesCli.cpp.obj')
+            expected_object = ntpath.join(prefix, suffix)
+        else:
+            prefix = None
+            expected_object = ntpath.join('runtime', 'forensic', 'CMakeFiles',
+                                          'JpegsnoopNativeForensic.dir', ntpath.basename(source) + '.obj')
+        assert norm(row['output']) == norm(ntpath.join(build, expected_object))
+        for kind in ('command', 'executed_command'):
+            command = receipt[kind]
+            operands = list(re.finditer(fo_pattern, command))
+            assert len(operands) == len(re.findall(r'(?<!\S)"?/Fo', command)) == 1
+            match = operands[0]
+            group, = [index for index in (1, 2, 3) if match.group(index) is not None]
+            operand = match.group(group)
+            assert not ntpath.isabs(operand)
+            assert norm(operand) == norm(expected_object), ('Unowned compiler object', relative, operand)
+            assert norm(ntpath.join(build, operand)) == norm(row['output'])
+            inputs = list(re.finditer(input_pattern, command))
+            assert len(inputs) == len(re.findall(r'(?<!\S)-c(?=\s|$)', command)) == 1
+            input_group = 1 if inputs[0].group(1) is not None else 2
+            actual_input = inputs[0].group(input_group)
+            assert norm(actual_input) == norm(source), ('Wrong compiler input', relative, actual_input)
+            allowed_work_spans = [inputs[0].span(input_group)]
+            if relative == CALLER:
+                includes = list(re.finditer(r'(?<!\S)(?:-I"([^"]+)"|"-I([^"]+)"|-I([^\s"]+))(?=\s|$)', command))
+                assert len(includes) == 1
+                include_group, = [index for index in (1, 2, 3) if includes[0].group(index) is not None]
+                assert norm(includes[0].group(include_group)) == norm(ntpath.join(work, 'source', 'source'))
+                allowed_work_spans.append(includes[0].span(include_group))
+            # The pre-existing absolute-prefix substitution is permitted only
+            # within these two proven source/include operands. It cannot hide
+            # a changed compiler path or a different option value.
+            for occurrence in re.finditer(re.escape(work) + '|' + re.escape(work.replace('\\', '/')), command):
+                assert any(start <= occurrence.start() and occurrence.end() <= end for start, end in allowed_work_spans)
+            if prefix is not None:
+                # Only the proven CMake encoded per-role prefix is replaced;
+                # the target, source suffix, option and quoting are retained.
+                canonical = ntpath.join('CMakeFiles', 'NativeR5TablesCli.dir', '<ROLE_OBJECT>', suffix)
+                start, end = match.span(group)
+                command = command[:start] + canonical + command[end:]
+            command = command.replace(work, '<ROLE>').replace(work.replace('\\', '/'), '<ROLE>')
+            if kind == 'executed_command':
+                progress = re.match(r'^\[([1-9][0-9]*)/([1-9][0-9]*)\][ \t]+', command)
+                assert progress and int(progress.group(1)) <= int(progress.group(2)), 'Invalid Ninja progress prefix'
+                command = command[progress.end():]
+            # Compare actual A/B policy independently of declared A/B policy.
+            # /showIncludes and every other actual flag/compiler byte remain.
+            normalized[relative][kind] = command
+    return normalized
+
+
 def verify_runtime_sources(out, prepared):
     assert prepared['status'] == 'PASS_SCOPED_PREPARATION'
     assert tracked_snapshot() == prepared['controller_before']
@@ -548,8 +630,8 @@ def build(out, architecture):
                 'table_build_evidence': proof, 'timed_pe': readonly_keys(timed, architecture, role == 'B'),
                 'query_pe': pe(queried), 'query_command': query_commands[0], 'query_link_command': query_link,
                 'query_build_log': identity(work / 'query-build-command/stdout.bin')}
-            normalized[role] = {name: value['command'].replace(str(work), '<ROLE>').replace(work.as_posix(), '<ROLE>')
-                                for name, value in proof['compiled'].items()}
+            normalized[role] = normalized_timed_commands(proof, read(directory / 'compile_commands.json'), work)
+            report['roles'][role]['normalized_timed_commands'] = normalized[role]
             save(path, report)
         assert normalized['A'] == normalized['B'], 'Different timed compiler policy'
         verify_runtime_sources(out, prepared)
@@ -995,8 +1077,8 @@ def verify_build(out, architecture, prepared):
             expected_log += (work / phase / 'stdout.bin').read_bytes() + (work / phase / 'stderr.bin').read_bytes()
         assert (work / 'build.log').read_bytes() == expected_log
         old_work = winpath(prepared, f'work/{role}')
-        normalized[role] = {name: value['command'].replace(old_work, '<ROLE>').replace(old_work.replace('\\', '/'), '<ROLE>')
-                            for name, value in proof['compiled'].items()}
+        normalized[role] = normalized_timed_commands(proof, read(work / 'build/compile_commands.json'), old_work)
+        assert normalized[role] == row['normalized_timed_commands']
     assert normalized['A'] == normalized['B']
     assert built['size_delta_bytes'] == built['roles']['B']['timed_exe']['bytes'] - built['roles']['A']['timed_exe']['bytes']
     return built

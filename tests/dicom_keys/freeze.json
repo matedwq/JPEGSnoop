@@ -26,7 +26,8 @@
     "tests/dicom_keys/production.patch",
     "tests/dicom_keys/queries.txt",
     "tests/dicom_keys/query/CMakeLists.txt",
-    "tests/dicom_keys/reference-pins.json"
+    "tests/dicom_keys/reference-pins.json",
+    "tests/dicom_keys/retained-compiler-commands-49831797618.json"
   ],
   "files": {
     ".github/workflows/dicom-keys-windows-evaluation.yml": {
@@ -42,20 +43,20 @@
       "sha256": "5841b5345ce8970cef276562b193a879da24676017c40905732e01e8136b1c5c"
     },
     "docs/DICOM_KEYS_WINDOWS_EVALUATION.md": {
-      "bytes": 23245,
-      "sha256": "f735f8277c5f02df62f61cc2c19d4d579c838d47a978aff06089090ef160f97d"
+      "bytes": 28070,
+      "sha256": "4416888a76ff97d25fb3b9ef0c071db08e89c0f9e2cabed5939f8f6fbe2d8089"
     },
     "source/native_runtime/CMakeLists.txt": {
       "bytes": 6671,
       "sha256": "56b054e4d629d3589fad14aaa470d5045e561e2fc62cd3961439fbe6ec3cec26"
     },
     "tests/DicomKeysWindows.py": {
-      "bytes": 63057,
-      "sha256": "7a8581502a1e6aa09562fa1853c9a7abf8a3b368979c4627ac500862c71b6f0c"
+      "bytes": 68339,
+      "sha256": "27c65cf505386af76ba07071a440e54317542bd9cc81add58d94899abe975431"
     },
     "tests/DicomKeysWindowsPreflight.py": {
-      "bytes": 6893,
-      "sha256": "5745eac2d0d5cc3e2995d6b0b606b44c3d06b2697463725f628c80712d74e9cd"
+      "bytes": 12919,
+      "sha256": "21129f1ab65ee0e4a4630f8afc56054dd60144ad691938875132a709a40e3908"
     },
     "tests/DicomTableParity.py": {
       "bytes": 3552,
@@ -91,7 +92,7 @@
     },
     "tests/dicom_keys/plan.json": {
       "bytes": 11291,
-      "sha256": "4e4e8ad0f8d0f333561f064d6569136669a602d547901cdadc4116646340f2e8"
+      "sha256": "6600dbae161428b5a9c44ba6eb3076abb9df3d53cb2ac612cec01f96bd68b355"
     },
     "tests/dicom_keys/production.patch": {
       "bytes": 53301,
@@ -109,11 +110,15 @@
       "bytes": 2112,
       "sha256": "5fa93fc30090e2ec5d78cf0f818b31040839ad6fc05db9b464a09c0b36073b7f"
     },
+    "tests/dicom_keys/retained-compiler-commands-49831797618.json": {
+      "bytes": 29517,
+      "sha256": "1b5a820cdedbbb80833797ad77d653d5937919054db4a38194876b29590675bc"
+    },
     "tests/native_r5/CMakeLists.txt": {
       "bytes": 10770,
       "sha256": "fddc933325d179e375dd3ef19c3a41247d4a73a4a2bde2d3a770355d1b3d520b"
     }
   },
   "release_ready": false,
-  "status": "FROZEN_SUPPORT_DRAFT_WINDOWS_NOT_RUN"
+  "status": "FROZEN_CONTROLLER_PATH_CORRECTION_DRAFT_RUNTIME_NOT_RUN"
 }

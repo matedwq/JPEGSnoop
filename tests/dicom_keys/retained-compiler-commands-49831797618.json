@@ -1,0 +1,205 @@
+{
+  "scope": "Retained compiler commands only; both original jobs failed before every product/timing invocation",
+  "run_id": 49831797618,
+  "run_attempt": 1,
+  "source_commit": "185d30c22db976b1b0565c119bc9cbc7f556ee11",
+  "source_tree": "375bda8ed703f6910474d7718347f7ae6f75510e",
+  "architectures": {
+    "x64": {
+      "artifact": {
+        "status": "PASS_ZIP_INTEGRITY_ONLY",
+        "artifact_id": 17013959911,
+        "bytes": 98427589,
+        "sha256": "c09ad843dd456014c66619f240f8f1c1b4cf087458a451d8dfabb5c88ba73f90",
+        "zip_members": 1924,
+        "expanded_bytes": 216677475,
+        "all_member_crcs_pass": true,
+        "run_id": 49831797618,
+        "source_commit": "185d30c22db976b1b0565c119bc9cbc7f556ee11"
+      },
+      "build_report_sha256": "66de0f7248cf64f4924e854e69f547ca3b113c21190e25db80b9b1e75f2ad00e",
+      "roles": {
+        "A": {
+          "work": "D:\\a\\_temp\\dicom-keys-evidence\\work\\A",
+          "compiled": {
+            "tests/NativeR5TablesCli.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -ID:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /Os /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp",
+              "executed_command": "[1/2] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP  -ID:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /Os /showIncludes /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp"
+            },
+            "source/native_forensic/DicomDecoder.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\DicomDecoder.cpp",
+              "executed_command": "[4/15] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE  /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /showIncludes /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\DicomDecoder.cpp"
+            },
+            "source/native_forensic/SignatureDatabase.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\SignatureDatabase.cpp",
+              "executed_command": "[8/15] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE  /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /showIncludes /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\SignatureDatabase.cpp"
+            }
+          },
+          "compile_commands": [
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/A/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -ID:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /Os /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/A/source/tests/NativeR5TablesCli.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/A/build/CMakeFiles/NativeR5TablesCli.dir/D_/a/_temp/dicom-keys-evidence/work/A/source/tests/NativeR5TablesCli.cpp.obj"
+            },
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/A/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\DicomDecoder.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/A/source/source/native_forensic/DicomDecoder.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/A/build/runtime/forensic/CMakeFiles/JpegsnoopNativeForensic.dir/DicomDecoder.cpp.obj"
+            },
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/A/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\SignatureDatabase.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/A/source/source/native_forensic/SignatureDatabase.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/A/build/runtime/forensic/CMakeFiles/JpegsnoopNativeForensic.dir/SignatureDatabase.cpp.obj"
+            }
+          ],
+          "compile_commands_identity": {
+            "bytes": 126566,
+            "sha256": "1ab6b1610f8617c7b1240c712717671ab8280c2e688e8020e24c2aebf490c8bf"
+          }
+        },
+        "B": {
+          "work": "D:\\a\\_temp\\dicom-keys-evidence\\work\\B",
+          "compiled": {
+            "tests/NativeR5TablesCli.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -ID:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /Os /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp",
+              "executed_command": "[1/2] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP  -ID:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /Os /showIncludes /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp"
+            },
+            "source/native_forensic/DicomDecoder.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\DicomDecoder.cpp",
+              "executed_command": "[4/15] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE  /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /showIncludes /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\DicomDecoder.cpp"
+            },
+            "source/native_forensic/SignatureDatabase.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\SignatureDatabase.cpp",
+              "executed_command": "[9/15] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE  /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /showIncludes /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\SignatureDatabase.cpp"
+            }
+          },
+          "compile_commands": [
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/B/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -ID:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /Os /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/B/source/tests/NativeR5TablesCli.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/B/build/CMakeFiles/NativeR5TablesCli.dir/D_/a/_temp/dicom-keys-evidence/work/B/source/tests/NativeR5TablesCli.cpp.obj"
+            },
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/B/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\DicomDecoder.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/B/source/source/native_forensic/DicomDecoder.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/B/build/runtime/forensic/CMakeFiles/JpegsnoopNativeForensic.dir/DicomDecoder.cpp.obj"
+            },
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/B/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostx64\\x64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Os /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\SignatureDatabase.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/B/source/source/native_forensic/SignatureDatabase.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/B/build/runtime/forensic/CMakeFiles/JpegsnoopNativeForensic.dir/SignatureDatabase.cpp.obj"
+            }
+          ],
+          "compile_commands_identity": {
+            "bytes": 126566,
+            "sha256": "121d20d948a0bb7dc62a3632777a7dbd3722c31398da2a5a41c3748f6d1ff596"
+          }
+        }
+      }
+    },
+    "ARM64": {
+      "artifact": {
+        "status": "PASS_ZIP_INTEGRITY_ONLY",
+        "artifact_id": 17017325862,
+        "bytes": 97869158,
+        "sha256": "d49af07c3e261d31f68e35bbabf73fd258aa23e3aeb18c411db05ab369cdf581",
+        "zip_members": 1926,
+        "expanded_bytes": 216112709,
+        "all_member_crcs_pass": true,
+        "run_id": 49831797618,
+        "source_commit": "185d30c22db976b1b0565c119bc9cbc7f556ee11"
+      },
+      "build_report_sha256": "d185d8a3f4321964d57f4490c09d525e7beb126aaaca0ca4eab0c0949823a0a2",
+      "roles": {
+        "A": {
+          "work": "D:\\a\\_temp\\dicom-keys-evidence\\work\\A",
+          "compiled": {
+            "tests/NativeR5TablesCli.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -ID:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp",
+              "executed_command": "[1/2] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP  -ID:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /showIncludes /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp"
+            },
+            "source/native_forensic/DicomDecoder.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\DicomDecoder.cpp",
+              "executed_command": "[4/14] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE  /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /showIncludes /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\DicomDecoder.cpp"
+            },
+            "source/native_forensic/SignatureDatabase.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\SignatureDatabase.cpp",
+              "executed_command": "[8/14] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE  /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /showIncludes /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\SignatureDatabase.cpp"
+            }
+          },
+          "compile_commands": [
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/A/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -ID:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\tests\\NativeR5TablesCli.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/A/source/tests/NativeR5TablesCli.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/A/build/CMakeFiles/NativeR5TablesCli.dir/D_/a/_temp/dicom-keys-evidence/work/A/source/tests/NativeR5TablesCli.cpp.obj"
+            },
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/A/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\DicomDecoder.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/A/source/source/native_forensic/DicomDecoder.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/A/build/runtime/forensic/CMakeFiles/JpegsnoopNativeForensic.dir/DicomDecoder.cpp.obj"
+            },
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/A/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\A\\source\\source\\native_forensic\\SignatureDatabase.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/A/source/source/native_forensic/SignatureDatabase.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/A/build/runtime/forensic/CMakeFiles/JpegsnoopNativeForensic.dir/SignatureDatabase.cpp.obj"
+            }
+          ],
+          "compile_commands_identity": {
+            "bytes": 120070,
+            "sha256": "38096fe0b8906a577e30f4ac7df4560dd7148c295793ee8086a8122992680b75"
+          }
+        },
+        "B": {
+          "work": "D:\\a\\_temp\\dicom-keys-evidence\\work\\B",
+          "compiled": {
+            "tests/NativeR5TablesCli.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -ID:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp",
+              "executed_command": "[1/2] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP  -ID:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /showIncludes /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp"
+            },
+            "source/native_forensic/DicomDecoder.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\DicomDecoder.cpp",
+              "executed_command": "[4/14] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE  /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /showIncludes /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\DicomDecoder.cpp"
+            },
+            "source/native_forensic/SignatureDatabase.cpp": {
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\SignatureDatabase.cpp",
+              "executed_command": "[8/14] \"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE  /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /showIncludes /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\SignatureDatabase.cpp"
+            }
+          },
+          "compile_commands": [
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/B/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -ID:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /W4 /utf-8 /UNDEBUG /fp:precise /Gy /Gw /FoCMakeFiles\\NativeR5TablesCli.dir\\D_\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp.obj /FdCMakeFiles\\NativeR5TablesCli.dir\\ /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\tests\\NativeR5TablesCli.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/B/source/tests/NativeR5TablesCli.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/B/build/CMakeFiles/NativeR5TablesCli.dir/D_/a/_temp/dicom-keys-evidence/work/B/source/tests/NativeR5TablesCli.cpp.obj"
+            },
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/B/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\DicomDecoder.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\DicomDecoder.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/B/source/source/native_forensic/DicomDecoder.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/B/build/runtime/forensic/CMakeFiles/JpegsnoopNativeForensic.dir/DicomDecoder.cpp.obj"
+            },
+            {
+              "directory": "D:/a/_temp/dicom-keys-evidence/work/B/build",
+              "command": "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.52.37025\\bin\\Hostarm64\\arm64\\cl.exe\"  /nologo /TP -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++23 -MT /GL /utf-8 /fp:precise /permissive- /Gy /Gw /Foruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\SignatureDatabase.cpp.obj /Fdruntime\\forensic\\CMakeFiles\\JpegsnoopNativeForensic.dir\\JpegsnoopNativeForensic.pdb /FS -c D:\\a\\_temp\\dicom-keys-evidence\\work\\B\\source\\source\\native_forensic\\SignatureDatabase.cpp",
+              "file": "D:/a/_temp/dicom-keys-evidence/work/B/source/source/native_forensic/SignatureDatabase.cpp",
+              "output": "D:/a/_temp/dicom-keys-evidence/work/B/build/runtime/forensic/CMakeFiles/JpegsnoopNativeForensic.dir/SignatureDatabase.cpp.obj"
+            }
+          ],
+          "compile_commands_identity": {
+            "bytes": 120070,
+            "sha256": "d70cb2340132d7395af3a8aab40039d70f6b076cf04c8ce0a231d062dcf2ba7d"
+          }
+        }
+      }
+    }
+  }
+}

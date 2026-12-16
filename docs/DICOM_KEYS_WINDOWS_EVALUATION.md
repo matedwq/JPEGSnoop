@@ -304,5 +304,68 @@ Workflow дополнительно требует success обеих насто
 `DicomKeysWindowsPreflight.py` проверяет только controller: actual patch
 application, 7988 frozen expected answers, synthetic completeness/negative
 vectors и faithful transport настоящего Python child exit7. Это не Windows
-product, не timing experiment и не runtime qualification. Первый Windows B
-и вся target-platform цепочка остаются **NOT_RUN** до root review/publication.
+product, не timing experiment и не runtime qualification. Первый запуск
+описан ниже; до его publication Windows execution не выполнялся.
+
+## Первый Windows запуск и исправление controller
+
+Run [49831797618](https://github.com/matedwq/JPEGSnoop/actions/runs/49831797618),
+attempt1, controller `185d30c22db976b1b0565c119bc9cbc7f556ee11`, tree
+`375bda8ed703f6910474d7718347f7ae6f75510e`, завершился **FAIL на обеих
+архитектурах**. Linux replay также сохранил BLOCKED. Это исходный результат,
+который не заменяется новым controller revision.
+
+Обе actual MSVC A/B libraries и отдельные query EXE построились. Сохранённые
+источники, полностью прежний timed caller, `/GL`/`/LTCG`, все archive hashes
+до/после link и read-only payload14920B независимо проверены. Затем
+controller остановился на `Different timed compiler policy`: его простая
+замена абсолютного work-prefix не учла CMake output path
+`/FoCMakeFiles\NativeR5TablesCli.dir\D_\a\_temp\...\work\A|B\source\tests\NativeR5TablesCli.cpp.obj`.
+Единственное оставшееся различие команд — буква роли внутри этого object
+path. Флаги и compiler path совпадают. Обе forensic compile команды уже
+совпадали при прежнем правиле.
+
+**Product semantic calls0, original timing calls0, balanced timing calls0.**
+Отсутствие всех трёх execution folders подтверждено sealed inventories;
+отказ произошёл внутри `build` до вызова `untimed`. MSVC runtime parity,
+производительность и adoption eligibility не установлены.
+
+| Retained artifact | ID | ZIP bytes | SHA256 |
+|---|---:|---:|---|
+| x64 |17013959911 |98427589 |`c09ad843dd456014c66619f240f8f1c1b4cf087458a451d8dfabb5c88ba73f90` |
+| ARM64 |17017325862 |97869158 |`d49af07c3e261d31f68e35bbabf73fd258aa23e3aeb18c411db05ab369cdf581` |
+| Linux replay |17015178498 |646 |`99cb999c1e525420c8c51f5f5affd7fa678fb5014ef99cb6b365cf6226279a9f` |
+
+Все ZIP CRC и каждый1922/1924 sealed member SHA/size проверены. Независимый
+`independent-failure-summary.json` имеет6225B, SHA256
+`91fbeb3210a0a498d4dab6021f6ad624ca563706e7a84ce9be7144f08136b068`.
+
+Scoped controller correction вводит один общий validator для native и
+Linux replay. Он требует ровно один `/Fo`, проверяет declared и executed
+command inputs, связывает `/Fo` с `compile_commands.output` и с literal
+source/target-owned object path. Только после этого заменяется proven
+encoded per-role prefix. `/Fo`, target suffix, quotes и полные raw commands
+сохраняются. Абсолютный work-prefix может заменяться только внутри
+проверенных source/include operands; compiler path и другие option values
+не нормализуются.
+
+Declared A/B и actual executed A/B commands сравниваются отдельно. Из
+actual удаляется только проверенный Ninja progress prefix `[n/total]`, где
+`1 <= n <= total`; `/showIncludes`, все compiler/optimization options и их
+порядок остаются сравниваемыми. Это закрывает конкретный review gap первой
+версии draft: одних проверок required actual flags недостаточно, поскольку
+дополнительный actual `/O1` или другой compiler мог не менять declared
+command. Executed-only изменения теперь имеют отдельные negative guards.
+
+Fixture `retained-compiler-commands-49831797618.json` содержит literal12
+compiler entries обеих ролей/архитектур из verified ZIP, с artifact/report
+identities. Portable guards принимают их и обычные quoted/backslash forms,
+отвергают изменённые optimization/compiler/input/output, object вне target,
+duplicate `/Fo` и попытку скрыть compiler либо иной flag value под role
+prefix. Это разбор уже полученных строк, не запуск EXE и не новый timing.
+
+Production patch, оба caller sources, queries/wire,17 original calls,
+200×36 balanced объём,1800s bound,5% thresholds и eligibility правило не
+меняются. Новый controller revision требует отдельного review/publication;
+до него новых Windows запусков нет. Первый FAIL, прежний R5 REVIEW и
+локальный INCONCLUSIVE остаются неизменными.

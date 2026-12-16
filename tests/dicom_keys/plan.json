@@ -298,8 +298,8 @@
     }
   },
   "russian_plan": {
-    "bytes": 23245,
-    "sha256": "f735f8277c5f02df62f61cc2c19d4d579c838d47a978aff06089090ef160f97d"
+    "bytes": 28070,
+    "sha256": "4416888a76ff97d25fb3b9ef0c071db08e89c0f9e2cabed5939f8f6fbe2d8089"
   },
   "adoption_eligibility": {
     "nonregression_PASS_is_not_benefit": true,
