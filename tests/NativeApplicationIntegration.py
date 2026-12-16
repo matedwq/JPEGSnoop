@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Qualify native application ownership without claiming an integrated GUI release.
+
+The historical component tests and product sources are read-only oracles. This
+gate adds exact complete output comparison; it never edits their expectations.
+"""
+from __future__ import annotations
+import argparse
+from collections import Counter
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import random
+import re
+import struct
+import subprocess
+import sys
+import traceback
+
+ROOT = Path(__file__).resolve().parents[1]
+CODEC_PINS = {
+    'foundation': 'ee002543e5672a1790c9c090aea155ae9cc8d294',
+    'tiff_pages': '09cb34779dbd664643f827a953a87c8ae629e7f8',
+    'psd': '9f768cef2fe472cb767ecf6b425d7e539571976c',
+}
+
+def sha(data): return hashlib.sha256(data).hexdigest()
+def save(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+def run(command, log, timeout=1200):
+    done = subprocess.run([str(x) for x in command], capture_output=True, timeout=timeout)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_bytes(done.stdout + done.stderr)
+    assert done.returncode == 0, (done.returncode, str(log), command)
+    return (done.stdout + done.stderr).decode('utf-8', errors='replace')
+
+def imported_identity():
+    result = {}
+    for label, pin in CODEC_PINS.items():
+        prefix = 'source/native_codecs/' + ('' if label == 'foundation' else label + '/')
+        files = subprocess.check_output(['git', '-C', ROOT, 'ls-tree', '-r', '--name-only', pin, '--', prefix]).decode().splitlines()
+        checked = {}
+        for relative in files:
+            expected = subprocess.check_output(['git', '-C', ROOT, 'show', pin + ':' + relative])
+            actual = (ROOT / relative).read_bytes()
+            assert actual == expected, ('qualified codec source changed', pin, relative)
+            checked[relative] = sha(actual)
+        assert checked
+        result[label] = {'pin': pin, 'files': checked}
+    return result
+
+def owner_fixtures(root):
+    from PIL import Image
+    root.mkdir(parents=True)
+    random_source = random.Random(1869060101)
+    pixels = random_source.randbytes(33 * 31 * 3)
+    output = io.BytesIO()
+    Image.frombytes('RGB', (33, 31), pixels).save(output, 'JPEG', quality=83, subsampling=2)
+    jpeg = output.getvalue()
+    (root / 'image.jpg').write_bytes(jpeg)
+    (root / 'empty.bin').write_bytes(b'')
+    (root / 'garbage.bin').write_bytes(b'invalid image fixture')
+    (root / 'sequence.bin').write_bytes(b'PREFIX' + jpeg + b'GAP' + jpeg + b'TAIL')
+    catalog = root / 'catalog'
+    (catalog / 'sub.with.dot').mkdir(parents=True)
+    (catalog / 'one.JPG').write_bytes(jpeg)
+    (catalog / 'zero.jpg').write_bytes(b'')
+    (catalog / 'sub.with.dot' / 'two.jpeg').write_bytes(jpeg)
+    (catalog / 'sub.with.dot' / 'extensionless').write_bytes(b'input')
+    return {p.relative_to(root).as_posix(): sha(p.read_bytes()) for p in root.rglob('*') if p.is_file()}
+
+def native_binary(exe, arch, out):
+    raw = exe.read_bytes()
+    offset = struct.unpack_from('<I', raw, 0x3c)[0]
+    assert struct.unpack_from('<H', raw, offset + 4)[0] == {'x64': 0x8664, 'ARM64': 0xaa64}[arch]
+    imports = run(['dumpbin', '/nologo', '/imports', exe], out / (exe.stem + '-imports.txt'))
+    dlls = sorted(set(re.findall(r'^\s+([^\s]+\.dll)\s*$', imports, re.I | re.M)))
+    assert dlls and not any(re.match(r'(mfc|atl|msvc[pr]|vcruntime|ucrtbase|api-ms-win-crt-)', dll, re.I) for dll in dlls), dlls
+    return {'sha256': sha(raw), 'bytes': len(raw), 'imports': dlls, 'architecture': arch}
+
+def exact_batch(reference, candidate, root):
+    import WindowsNativeBatchRegression as batch
+    root.mkdir()
+    observation = batch.compare_native(reference, candidate, root)
+    old, new = observation['reference'], observation['candidate']
+    # Existing historic test asserts no lost outputs. A migration additionally
+    # requires no invented outputs and retains exact source offsets/paths.
+    def key(row):
+        return batch.manifest_key(row) + (row['export_path'],)
+    assert Counter(map(key, old)) == Counter(map(key, new)), ('exact Batch mismatch', old, new)
+    observation['exact_output_paths_counts_and_bytes'] = True
+    return observation
+
+def windows_checks(build, arch, out):
+    import P34NativeForensic as forensic
+    import WindowsNativeBatchRegression as batch
+    candidate = build / 'NativeApplicationBatchCli.exe'
+    result = {'binary': native_binary(candidate, arch, out)}
+    for archive in build.rglob('*.lib'):
+        text = run(['dumpbin', '/nologo', '/directives', archive], out / 'directives' / (archive.stem + '.txt'))
+        assert not re.search(r'DEFAULTLIB:["\']?(?:mfc|mfcs|atls|atlthunk)', text, re.I), archive
+    reference, provenance = forensic.build_legacy(out / 'reference', arch)
+    result['reference'] = provenance
+    actions = [
+        ('exact_batch', lambda: exact_batch(reference, candidate, out / 'batch')),
+        ('jpeg2000_repeat', lambda: batch.jp2_repeat(candidate, out / 'jp2')),
+        ('all_format_repair', lambda: batch.wic_batch(reference, candidate, out / 'repair')),
+        ('large_sparse_both_jpeg_routes', lambda: batch.large_sparse_batch(candidate, out / 'large_sparse')),
+        ('remaining_worker_stage', lambda: batch.native_remaining_stage(candidate, out / 'remaining_stage')),
+    ]
+    failures = []
+    for label, action in actions:
+        try:
+            result[label] = action()
+            print(label + ': PASS', flush=True)
+        except Exception as error:
+            failures.append(label)
+            result[label] = {'status': 'FAIL', 'error': str(error), 'traceback': traceback.format_exc()}
+            print(result[label]['traceback'], file=sys.stderr, flush=True)
+        save(out / 'native-batch-comparison.json', result)
+    assert not failures, failures
+    return result
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build', type=Path, required=True)
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--arch', choices=('x64', 'ARM64'), default='x64')
+    args = parser.parse_args()
+    out, build = args.out.resolve(), args.build.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    report = {'status': 'RUNNING', 'release_ready': False,
+        'scope': 'Native ownership composition and original production Batch; standalone codec dispatch remains unchanged',
+        'remaining_release_gates': ['full GUI parity', 'CLI differential', 'balanced performance', 'packaged executable integration']}
+    save(out / 'report.json', report)
+    try:
+        report['qualified_codec_identity'] = imported_identity()
+        fixtures = out / 'fixtures'
+        report['fixtures_before'] = owner_fixtures(fixtures)
+        executable = build / ('NativeApplicationOwnerTest.exe' if os.name == 'nt' else 'NativeApplicationOwnerTest')
+        report['owner_output'] = run([executable, fixtures], out / 'owner.log')
+        for relative, expected in report['fixtures_before'].items():
+            assert sha((fixtures / relative).read_bytes()) == expected, ('source fixture changed', relative)
+        if os.name == 'nt':
+            report['owner_binary'] = native_binary(executable, args.arch, out)
+            report['native_windows'] = windows_checks(build, args.arch, out)
+        else:
+            report['portable_scope'] = 'Real portable owners and serializers; Windows Batch is not executed or claimed qualified'
+        report['status'] = 'PASS'
+    except BaseException:
+        report['status'] = 'FAIL'
+        report['traceback'] = traceback.format_exc()
+        raise
+    finally:
+        save(out / 'report.json', report)
+
+if __name__ == '__main__': main()

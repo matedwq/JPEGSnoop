@@ -1,0 +1,91 @@
+# Native application ownership integration
+
+This build combines the qualified P3 forensic/configuration libraries and P5
+codec foundations with native application owners. It is a migration component,
+not a replacement for the stable executable or a release qualification claim.
+The original product source files and historical test expectations are retained.
+
+## What is connected
+
+`JpegsnoopNativeRuntime` owns analysis input lifetime, the original JPEG report and
+image decoder, single/all JPEG extraction, decoded TIFF export, signature storage,
+the original command-line parser/runner, directory enumeration, and the complete
+modern GUI Batch supervisor. The frontend supplies windows, dialogs, log rendering,
+and callbacks; no native owner includes MFC/ATL or depends on process-global app,
+log, configuration, or worker pointers.
+
+The Batch migration is derived from `JPEGsnoopDoc.cpp` on P3.5, not from the smaller
+standalone `native_core::RunFile` example. It retains both JPEG routes, every
+existing PNG/APNG, WebP, TIFF/DNG, camera RAW, HEIF/AVIF, extra-image and video route,
+repair decisions, journals, adaptive-index fallback, large-file JPEG views, worker
+limits, active-stage notices, and joining on Stop. A start latch replaces suspended
+MFC workers, allowing the same Windows processor-group assignment before work.
+
+The older `-b`/`-br` command-line operation deliberately remains its own historical
+flow: JPEG filtering unless `-ext_all`, one legacy analysis per input, per-input
+text logs, and optional legacy JPEG extraction. It is not silently redirected to
+the different modern GUI Batch defaults or format selection.
+
+P5.1, P5.2 and P5.3 sources, provenance and tests are exact imports from their
+qualified branches. They build in one aggregate without edits to their historical
+build files. Their bounded/partial decoding results do not replace established
+recovery acceptance. WIC, restored static libwebp, and the original HEIF fallback
+remain available. Missing libwebp archives stop Windows configuration explicitly.
+
+## Frontend ownership
+
+Create `Configuration` with `WindowsConfigurationServices()`, load preferences,
+capture the first-run flag, and complete the original EULA step. Apply
+`NormalizeStartupConfiguration`, store preferences, then parse the command line.
+Construct `SignatureStore` from `strDbDir` and load the `SignatureDatabase` before
+creating a `Document`. The database remains immutable during Batch.
+
+`Document` borrows configuration and signatures and owns its file, window, report,
+scan decoder and marker decoder. `Image()`, `Decoder()`, `Window()` and `Log()`
+provide the existing frontend data, while `DecodeHost` carries status, diagnostic,
+debug, and submission callbacks. The P4.2 snapshot accessor is adopted by the
+frontend consolidation separately; its qualified forensic header is not changed
+here.
+
+`RunBatch` is synchronous. A frontend may call it on a background supervisor;
+that supervisor counts as worker one. `BatchObserver::progress` may be called by
+multiple workers and must not throw. Copy the notice into the frontend's queue.
+Do not destroy callback state, mutate signatures, or close the owning window
+until the call has returned and all children have joined.
+
+`SignatureStore` preserves the qualified original DB serialization and upgrade
+ordering. Complete encodings replace the destination atomically. Invalid header
+startup behavior retains the old file in `.bak` before creating defaults; other
+malformed/unsupported core results remain explicit failures. `SaveLegacyReport`
+retains the Windows CRT/ANSI conversion path and rejects an output alias of its
+input even in Release.
+
+## Build and qualification
+
+Windows x64 / ARM64, in the corresponding native developer environment:
+
+```powershell
+./Restore_WebP.ps1 -Platform x64
+cmake -G Ninja -S source/native_runtime -B _native_app/build -DCMAKE_BUILD_TYPE=Release
+cmake --build _native_app/build --parallel 3
+python tests/NativeApplicationIntegration.py --build _native_app/build --out _native_app/evidence --arch x64
+```
+
+Use `ARM64` for both architecture arguments on a native ARM64 host. The gate
+checks machine type, absence of MFC/ATL/dynamic CRT imports, exact imported codec
+identity, complete typed reports/rasters, candidate order/export bytes, catalogue
+behavior, command-line boundary cases and filesystem DB bytes. Native Windows
+additionally compares the actual new Batch with an independently built frozen
+MFC product, including exact output paths/counts/source bytes, repair, repeated
+JPEG 2000, large sparse files with both JPEG routes, and remaining-worker stages.
+
+Portable builds execute real portable owners and serializers, but do not execute
+or claim Windows Batch qualification. `RunBatch` returns `platform_unavailable`
+outside Windows so OS decode dependencies cannot disappear behind a false pass.
+
+An ownership gate passing is not sufficient for Stable. The integrated executable
+still requires the full frontend comparison, native command-line differential
+(including OS/localized I/O diagnostics and text-file encoding), balanced reference
+performance, complete stage/Stop stress and packaged release checks. The existing
+P3 TIFF encoder's 512 MiB output bound remains explicit; the wider product profile
+must be checked before a final unqualified compatibility statement.
