@@ -49,12 +49,18 @@ public:
     bool Reprocess();
     void Close() noexcept;
     void Reset();
+    // CJPEGsnoopDoc::Reset is distinct from the core construction reset:
+    // File New/Open clear the frontend log and mark the source dirty, retaining
+    // the existing core analyzed/path/preview state until analysis replaces it.
+    void ResetGuiDocument();
     bool Search(bool forward, std::uint32_t start, std::uint32_t& found);
 
     // Exact legacy candidate sequence, numbering and export flags. A bounded
     // large-file view is a single candidate; the caller enumerates all global
     // SOIs through the qualified LegacyLargeInput adapter.
     bool ExtractJpeg(std::wstring output, const JpegExportOptions& options,
+                     std::vector<std::wstring>* exports = nullptr);
+    bool ExtractJpeg(std::wstring input, std::wstring output, const JpegExportOptions& options,
                      std::vector<std::wstring>* exports = nullptr);
     void SetInputView(std::uint64_t start, std::uint64_t bytes) noexcept;
     void ResetRecoveryMetrics() noexcept;

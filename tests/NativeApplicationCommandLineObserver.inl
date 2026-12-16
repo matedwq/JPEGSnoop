@@ -10,6 +10,7 @@
 
 #ifdef NATIVE_APP_COMMAND_LINE
 #include "../source/native_app/CommandLine.h"
+#include "../source/native_app/FileDiagnostics.h"
 static std::vector<std::wstring> observedCommandMessages;
 static std::vector<std::wstring> observedParserMessages;
 using ObservedConfiguration = jpegsnoop::app::Configuration;
@@ -28,6 +29,37 @@ static void CommandText(FILE* file, std::wstring_view value) {
     CommandNumber(file, static_cast<std::uint32_t>(value.size()));
     if (std::fwrite(value.data(), sizeof(wchar_t), value.size(), file) != value.size())
         throw std::runtime_error("command text write");
+}
+static int ObserveFileErrors(const wchar_t* destination) {
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, destination, L"wbx") || !file) return 215;
+    try {
+        CommandNumber(file, 0x31455246);
+        // Exhaustive 16-bit Win32 error mapping, followed by every file-error
+        // resource on named, unnamed and long paths. No MFC internals patched.
+        CommandNumber(file, 65536);
+        for (unsigned error = 0; error < 65536; ++error) {
+#ifdef NATIVE_APP_COMMAND_LINE
+            CommandNumber(file, jpegsnoop::app::FileExceptionCause(error));
+#else
+            CommandNumber(file, CFileException::OsErrorToException(error));
+#endif
+        }
+        const std::wstring paths[]{L"C:\\fixture\\caf\u00e9.jpg", L"", std::wstring(530, L'x')};
+        for (const auto& path : paths) {
+            for (unsigned cause = 0; cause < 15; ++cause) {
+#ifdef NATIVE_APP_COMMAND_LINE
+                CommandText(file, jpegsnoop::app::FileExceptionMessage(cause, path));
+#else
+                CFileException error(static_cast<int>(cause), 0, path.c_str());
+                wchar_t message[512]{};
+                error.GetErrorMessage(message, 512);
+                CommandText(file, std::wstring_view(message));
+#endif
+            }
+        }
+    } catch (...) { std::fclose(file); throw; }
+    return std::fclose(file) ? 216 : 0;
 }
 static void CommandState(FILE* file, const ObservedConfiguration& c, unsigned shellAction,
                          std::wstring_view shellPath) {
@@ -57,6 +89,7 @@ static int RunCommandObservation(int argc, wchar_t** argv
 #endif
 ) {
     if (argc < 3) return 210;
+    if (std::wstring_view(argv[1]) == L"--file-errors") return ObserveFileErrors(argv[2]);
     const bool execute = std::wstring_view(argv[1]) == L"--execute";
     if (!execute && std::wstring_view(argv[1]) != L"--parse") return 211;
     observedCommandMessages.clear(); observedParserMessages.clear();

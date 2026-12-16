@@ -94,6 +94,37 @@ def exact_batch(reference, candidate, root):
     observation['exact_output_paths_counts_and_bytes'] = True
     return observation
 
+def ordinary_return_lifetimes(candidate, root):
+    """Populate preserved codec caches before real final success/stop/I/O failure."""
+    import WindowsNativeBatchRegression as batch
+    root.mkdir()
+    inputs = root / 'inputs'
+    inputs.mkdir()
+    for family, payload in batch.fixture_images().items():
+        if family in ('jpeg', 'png', 'webp', 'tiff', 'extra'):
+            (inputs / (family + '_pixels.bin')).write_bytes(b'PREFIX' + payload + b'GAP' + payload)
+    names = ('JPEGSNOOP_TEST_CALLER_APARTMENT', 'JPEGSNOOP_TEST_SHUTDOWN_OUTCOME')
+    previous = {name: os.environ.get(name) for name in names}
+    observations = {}
+    try:
+        for apartment in ('sta', 'mta', 'none'):
+            for terminal in ('success', 'cancel', 'failure'):
+                os.environ[names[0]] = apartment
+                os.environ[names[1]] = terminal
+                label = apartment + '-' + terminal
+                _, _, text = batch.invoke(candidate, inputs, root / label, auto_repair=True, workers=1)
+                assert 'NATIVE_SHUTDOWN_OUTCOME ' + terminal + ' PASS' in text, text
+                assert 'JPEG Integrity Analysis: checked 4, decoder OK 4, review 0' in text, text
+                assert 'PNG/APNG: PNG 2, APNG 0, deep checked 2' in text, text
+                assert 'GIF/BMP/PSD/JPEG2000/JXL: extracted 2, checked 2' in text, text
+                observations[label] = {'status': 'PASS', 'process_exit_code': 0}
+    finally:
+        for name, value in previous.items():
+            if value is None: os.environ.pop(name, None)
+            else: os.environ[name] = value
+    return {'status': 'PASS', 'cases': observations,
+        'scope': 'Actual codec TLS followed by success, pre-stopped Batch, or real output I/O failure; normal CRT return after native owners and caller apartment are released'}
+
 def windows_checks(build, arch, out):
     import P34NativeForensic as forensic
     import WindowsNativeBatchRegression as batch
@@ -109,6 +140,7 @@ def windows_checks(build, arch, out):
         ('exact_batch', lambda: exact_batch(reference, candidate, out / 'batch')),
         ('jpeg2000_repeat', lambda: batch.jp2_repeat(candidate, out / 'jp2')),
         ('all_format_repair', lambda: batch.wic_batch(reference, candidate, out / 'repair')),
+        ('ordinary_return_lifetimes', lambda: ordinary_return_lifetimes(candidate, out / 'lifetimes')),
         ('large_sparse_both_jpeg_routes', lambda: batch.large_sparse_batch(candidate, out / 'large_sparse')),
         ('remaining_worker_stage', lambda: batch.native_remaining_stage(candidate, out / 'remaining_stage')),
         ('command_line', lambda: compare_cli(out / 'reference',

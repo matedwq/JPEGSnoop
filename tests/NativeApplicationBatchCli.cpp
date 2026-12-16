@@ -136,6 +136,31 @@ int Probe(int argc, wchar_t** argv) {
         Log(state, L"NATIVE_SUPERVISOR_JOINED");
     } else run();
     Drain();
+    // A preceding successful mixed-codec job deliberately leaves all real
+    // codec caches alive on this thread. Exercise other terminal outcomes
+    // before ordinary CRT return, including callers that release their own
+    // apartment reference before the codec TLS destructors are invoked.
+    wchar_t terminalMode[16]{};
+    bool terminalOkay = true;
+    if (GetEnvironmentVariableW(L"JPEGSNOOP_TEST_SHUTDOWN_OUTCOME", terminalMode, 16)) {
+        terminalOkay = state.success;
+        const std::wstring_view mode(terminalMode);
+        if (mode == L"cancel") {
+            std::atomic<bool> alreadyStopped{true};
+            const auto terminal = app::RunBatch(request, configuration, signatures, &alreadyStopped);
+            terminalOkay = terminalOkay && terminal.completion == app::BatchCompletion::stopped &&
+                terminal.completedFiles == 0;
+        } else if (mode == L"failure") {
+            // The existing status file is a real file, so it cannot also be
+            // the requested output directory. No synthetic failed result.
+            auto failedRequest = request;
+            failedRequest.extractDirectory = argv[8];
+            const auto terminal = app::RunBatch(failedRequest, configuration, signatures);
+            terminalOkay = terminalOkay && terminal.completion == app::BatchCompletion::failed;
+        } else if (mode != L"success") terminalOkay = false;
+        Log(state, L"NATIVE_SHUTDOWN_OUTCOME " + std::wstring(mode) +
+            (terminalOkay ? L" PASS" : L" FAIL"));
+    }
     Log(state, jpegsnoop::forensic::Format(
         L"NATIVE_OWNER_MODE app_before=%u app_after=%u explicit_worker_owners=1",
         pixelsBefore ? 1u : 0u, configuration.bDecodeScanImg ? 1u : 0u));
@@ -154,12 +179,16 @@ int Probe(int argc, wchar_t** argv) {
     }
     const bool closed = std::fclose(state.log) == 0;
     const bool outcome = stopping ? state.stopIssued && state.stopped && !state.success : state.success;
-    return state.completed && outcome && !state.invalidStages && !state.deliveryFailed && closed &&
+    return state.completed && outcome && terminalOkay && !state.invalidStages && !state.deliveryFailed && closed &&
            configuration.bDecodeScanImg == pixelsBefore ? 0 : 97;
 }
 }
 int wmain(int argc, wchar_t** argv) {
-    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    wchar_t apartment[8]{};
+    GetEnvironmentVariableW(L"JPEGSNOOP_TEST_CALLER_APARTMENT", apartment, 8);
+    const bool noCallerApartment = std::wstring_view(apartment) == L"none";
+    const HRESULT initialized = noCallerApartment ? E_FAIL : CoInitializeEx(nullptr,
+        std::wstring_view(apartment) == L"mta" ? COINIT_MULTITHREADED : COINIT_APARTMENTTHREADED);
     int result = 1;
     try { result = Probe(argc, argv); }
     catch (const std::exception& error) { std::fprintf(stderr, "%s\n", error.what()); }
