@@ -8,6 +8,7 @@
 #include "RemainingDialogs.h"
 #include "DialogRuntime.h"
 #include "../native_app/Document.h"
+#include "../native_app/FileDiagnostics.h"
 #include "../native_app/Batch.h"
 #include "../native_app/CommandLine.h"
 #include "../native_app/SignatureStore.h"
@@ -131,6 +132,22 @@ DWORD CALLBACK StreamLog(DWORD_PTR opaque, LPBYTE buffer, LONG count, LONG* proc
     *processed = count; return 0;
 }
 
+struct SourceLogStream {
+    HANDLE file;
+    DWORD error = ERROR_SUCCESS;
+};
+
+DWORD CALLBACK ReadSourceLog(DWORD_PTR opaque, LPBYTE buffer, LONG count, LONG* processed) noexcept
+{
+    auto& source = *reinterpret_cast<SourceLogStream*>(opaque);
+    *processed = 0;
+    DWORD read = 0;
+    if (count < 0) source.error = ERROR_INVALID_PARAMETER;
+    else if (!ReadFile(source.file, buffer, static_cast<DWORD>(count), &read, nullptr)) source.error = GetLastError();
+    else { *processed = static_cast<LONG>(read); return 0; }
+    return 1;
+}
+
 class FileDialogEvents final : public IFileDialogEvents, public IFileDialogControlEvents {
 public:
     explicit FileDialogEvents(HWND owner) noexcept : owner_(owner) {}
@@ -222,7 +239,8 @@ private:
 };
 
 bool ChooseFile(HWND owner, bool save, const wchar_t* caption, const wchar_t* extension,
-                std::span<const COMDLG_FILTERSPEC> filters, std::wstring& path)
+                std::span<const COMDLG_FILTERSPEC> filters, std::wstring& path,
+                FILEOPENDIALOGOPTIONS requiredOptions = 0)
 {
     const FileDialogApartment apartment;
     ComOwner<IFileDialog> dialog;
@@ -256,7 +274,7 @@ bool ChooseFile(HWND owner, bool save, const wchar_t* caption, const wchar_t* ex
         FOS_NOREADONLYRETURN | FOS_NOTESTFILECREATE | FOS_NOVALIDATE | FOS_OVERWRITEPROMPT |
         FOS_PATHMUSTEXIST | FOS_SHAREAWARE | FOS_HIDEPINNEDPLACES | FOS_PICKFOLDERS;
     if (SUCCEEDED(result)) result = dialog->SetOptions((options & ~mapped) | FOS_FORCEFILESYSTEM |
-        (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
+        (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST) | requiredOptions);
     if (FAILED(result)) throw std::runtime_error("cannot configure file dialog");
     result = dialog->Show(owner);
     if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return false;
@@ -281,6 +299,7 @@ struct Application::State {
     // CDocument path and the decoder's retained input path have distinct
     // lifetimes: File New clears this path but preserves the preview/core.
     std::wstring documentPath;
+    std::wstring openedDocumentPath;
     NativeImageView image;
     MainFrame frame;
     std::vector<std::wstring> recent;
@@ -308,7 +327,13 @@ struct Application::State {
         const std::wstring terminated(text);
         const auto context = Context();
         const jpeg_ui::detail::SystemDialogPlacement placement(context);
-        if (!(flags & MB_ICONMASK)) flags |= MB_ICONEXCLAMATION;
+        if (!(flags & MB_ICONMASK)) {
+            switch (flags & MB_TYPEMASK) {
+            case MB_OK: case MB_OKCANCEL: flags |= MB_ICONEXCLAMATION; break;
+            case MB_YESNO: case MB_YESNOCANCEL: flags |= MB_ICONQUESTION; break;
+            default: break;
+            }
+        }
         return MessageBoxW(context.owner, terminated.c_str(), context.application_caption, flags);
     }
     void Error(std::wstring_view text) const { Message(text); }
@@ -395,11 +420,118 @@ struct Application::State {
         FlushLog(true);
         return result;
     }
-    void Open(std::wstring_view input) {
+    std::wstring FileTitle(const std::wstring& path) const {
+        std::wstring title(path.size() + 1, L'\0');
+        if (title.size() <= std::numeric_limits<WORD>::max() &&
+            GetFileTitleW(path.c_str(), title.data(), static_cast<WORD>(title.size())) == 0)
+            title.resize(wcslen(title.c_str()));
+        else title = std::filesystem::path(path).filename().wstring();
+        return title;
+    }
+    void ReportOpenFailure(const std::wstring& path, DWORD error) {
+        auto message = app::FileExceptionMessage(app::FileExceptionCause(error), path);
+        // CDocument::ReportSaveLoadException uses a _MAX_PATH-1 buffer,
+        // distinct from the core decoder's larger error buffer.
+        if (message.size() > MAX_PATH - 2) message.resize(MAX_PATH - 2);
+        Message(message, MB_ICONEXCLAMATION);
+    }
+    bool LoadSourceLog(const std::wstring& path) {
+        // The inherited document first opens read/share-deny-write, before
+        // deleting its old contents. A failed admission preserves the old
+        // frontend, preview, core path and overwrite-protection mirror.
+        const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) { ReportOpenFailure(path, GetLastError()); return false; }
+        SourceLogStream source{file};
+        frame.ClearLog();
+        SendMessageW(frame.LogWindow(), EM_SETMODIFY, TRUE, 0);
+        LARGE_INTEGER length{};
+        if (!GetFileSizeEx(file, &length)) source.error = GetLastError();
+        else if (length.QuadPart != 0) {
+            EDITSTREAM stream{};
+            stream.dwCookie = reinterpret_cast<DWORD_PTR>(&source);
+            stream.pfnCallback = ReadSourceLog;
+            SendMessageW(frame.LogWindow(), EM_STREAMIN, SF_RTF, reinterpret_cast<LPARAM>(&stream));
+            InvalidateRect(frame.LogWindow(), nullptr, FALSE);
+            // CRichEditView checks only the file callback's error. Ordinary
+            // JPEG bytes are not RTF, and the parser's dwError is ignored.
+        }
+        if (!CloseHandle(file) && !source.error) source.error = GetLastError();
+        if (source.error) {
+            frame.ClearLog();
+            ReportOpenFailure(path, source.error);
+            return false;
+        }
+        SendMessageW(frame.LogWindow(), EM_SETMODIFY, FALSE, 0);
+        return true;
+    }
+    bool SaveModified() {
+        if (!SendMessageW(frame.LogWindow(), EM_GETMODIFY, 0, 0)) return true;
+        const std::wstring name = documentPath.empty() ? L"Untitled" : FileTitle(documentPath);
+        const wchar_t* prompt = nullptr;
+        const int length = LoadStringW(instance, 0xf103, reinterpret_cast<LPWSTR>(&prompt), 0);
+        if (length <= 0) throw std::runtime_error("missing original save-modified prompt");
+        std::wstring question(prompt, static_cast<std::size_t>(length));
+        const auto argument = question.find(L"%1");
+        if (argument == std::wstring::npos) throw std::runtime_error("invalid original save-modified prompt");
+        question.replace(argument, 2, name);
+        const int answer = Message(question, MB_YESNOCANCEL);
+        if (answer == IDCANCEL) return false;
+        if (answer != IDYES) return true;
+
+        std::wstring path = documentPath;
+        // INVALID_FILE_ATTRIBUTES includes READONLY, just as the inherited
+        // save command: a missing/unnamed source asks for another filename.
+        if (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_READONLY) {
+            static constexpr COMDLG_FILTERSPEC filters[]{
+                {L"JPEG Image/Video (*.jpg;*.jpeg;*.avi;*.mov)", L"*.jpg;*.jpeg;*.avi;*.mov"},
+                {L"All Files (*.*)", L"*.*"}};
+            if (path.empty()) path = L"Untitled.jpg";
+            if (!ChooseFile(frame.Window(), true, L"Save As", L"jpg", filters, path, FOS_PATHMUSTEXIST)) return false;
+        }
+        if (SameInput(openedDocumentPath, path)) Message(L"NOTE: Attempt to overwrite source file prevented");
+        else {
+            SaveTransaction transaction(path);
+            EDITSTREAM stream{}; stream.dwCookie = reinterpret_cast<DWORD_PTR>(&transaction); stream.pfnCallback = StreamLog;
+            // The inherited document keeps its RTF stream format. The menu's
+            // explicit log Save As temporarily selects plain text separately.
+            SendMessageW(frame.LogWindow(), EM_STREAMOUT, SF_RTF, reinterpret_cast<LPARAM>(&stream));
+            if (stream.dwError || !transaction.Commit()) throw std::runtime_error("cannot save modified report");
+            SendMessageW(frame.LogWindow(), EM_SETMODIFY, FALSE, 0);
+        }
+        documentPath = FullPath(path);
+        frame.SetTitle(FileTitle(documentPath) + L" - JPEGsnoop");
+        AddRecent(documentPath);
+        return true;
+    }
+    void Open(std::wstring_view input, bool dropped = false) {
         if (frame.BatchRunning()) return;
         const auto path = FullPath(input);
-        document->ResetGuiDocument(); configuration.nPosStart = 0;
+        if (!dropped) {
+            if (!documentPath.empty() && lstrcmpiW(documentPath.c_str(), path.c_str()) == 0) {
+                ShowWindow(frame.Window(), IsIconic(frame.Window()) ? SW_RESTORE : SW_SHOW);
+                SetForegroundWindow(frame.Window());
+                return;
+            }
+            if (!SaveModified()) return;
+        }
+        const LRESULT wasModified = SendMessageW(frame.LogWindow(), EM_GETMODIFY, 0, 0);
+        if (!dropped) SendMessageW(frame.LogWindow(), EM_SETMODIFY, FALSE, 0);
+        if (!LoadSourceLog(path)) {
+            if (!dropped && !SendMessageW(frame.LogWindow(), EM_GETMODIFY, 0, 0))
+                SendMessageW(frame.LogWindow(), EM_SETMODIFY, wasModified, 0);
+            frame.UpdateCommands();
+            return;
+        }
+        document->ResetGuiDocument();
+        openedDocumentPath.clear();
         documentPath = path;
+        // SetPathName/MRU and the protected opened path precede Reprocess,
+        // even if the decoder's later reopen fails.
+        frame.SetTitle(FileTitle(path) + L" - JPEGsnoop");
+        AddRecent(path);
+        openedDocumentPath = path;
+        configuration.nPosStart = 0;
         configuration.strCurFname = path;
         Coach();
         frame.ClearLog();
@@ -409,17 +541,8 @@ struct Application::State {
         catch (...) { SetCursor(previous); throw; }
         SetCursor(previous);
         FlushLog(true);
-        if (okay) {
-            // GetFileTitle follows the shell's display-name preference,
-            // including whether known extensions are shown on this host.
-            std::wstring title(path.size() + 1, L'\0');
-            if (title.size() <= std::numeric_limits<WORD>::max() &&
-                GetFileTitleW(path.c_str(), title.data(), static_cast<WORD>(title.size())) == 0)
-                title.resize(wcslen(title.c_str()));
-            else title = std::filesystem::path(path).filename().wstring();
-            frame.SetTitle(title + L" - JPEGsnoop");
-            AddRecent(path);
-        }
+        if (!okay && !dropped && !SendMessageW(frame.LogWindow(), EM_GETMODIFY, 0, 0))
+            SendMessageW(frame.LogWindow(), EM_SETMODIFY, wasModified, 0);
     }
     void OpenDialog() {
         static constexpr COMDLG_FILTERSPEC filters[] = {
@@ -435,7 +558,7 @@ struct Application::State {
         static constexpr COMDLG_FILTERSPEC filters[]{{L"Log - Plain Text (*.txt)", L"*.txt"}, {L"All Files (*.*)", L"*.*"}};
         std::wstring path = documentPath + L".txt";
         if (!ChooseFile(frame.Window(), true, L"Save JPEGsnoop Log File", L".txt", filters, path)) return;
-        if (SameInput(documentPath, path)) { Message(L"NOTE: Attempt to overwrite source file prevented"); return; }
+        if (SameInput(openedDocumentPath, path)) { Message(L"NOTE: Attempt to overwrite source file prevented"); return; }
         SaveTransaction transaction(path);
         EDITSTREAM stream{}; stream.dwCookie = reinterpret_cast<DWORD_PTR>(&transaction); stream.pfnCallback = StreamLog;
         SendMessageW(frame.LogWindow(), EM_STREAMOUT, SF_TEXT, reinterpret_cast<LPARAM>(&stream));
@@ -755,7 +878,8 @@ struct Application::State {
             document->Image().SetPreviewZoom(false, false, true, id - ID_IMAGEZOOM_12 + forensic::PRV_ZOOM_12); image.Refresh(); return;
         }
         switch (id) {
-        case fileNew: document->ResetGuiDocument(); documentPath.clear(); frame.ClearLog();
+        case fileNew: if (!SaveModified()) break;
+            document->ResetGuiDocument(); documentPath.clear(); openedDocumentPath.clear(); frame.ClearLog();
             frame.SetTitle(L"Untitled - JPEGsnoop"); image.Refresh(); break;
         case fileOpen: OpenDialog(); break;
         case fileSaveAs: SaveLog(); break;
@@ -959,7 +1083,13 @@ struct Application::State {
         };
         host.commandState = [this](UINT id) { return Query(id); };
         host.openPath = [this](std::wstring_view path) { Open(path); };
-        host.closeRequested = [this] { configuration.RegistryStore(); StoreRecent(); return true; };
+        host.droppedPath = [this](std::wstring_view path) { Open(path, true); };
+        host.closeRequested = [this] {
+            try {
+                if (!SaveModified()) return false;
+                configuration.RegistryStore(); StoreRecent(); return true;
+            } catch (...) { Error(L"JPEGsnoop could not complete the operation."); return false; }
+        };
         host.failure = [this](DWORD error) { Error(Format(L"Unable to update the JPEGsnoop window (error %lu).", error)); };
         MainFrameOptions options; options.instance = instance; options.resources = instance;
         if (!frame.Create(std::move(options), std::move(host))) return 1;

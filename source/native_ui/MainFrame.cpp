@@ -190,13 +190,13 @@ void IncludePoint(RECT& rectangle, POINT point)
     else if (point.y > rectangle.bottom) OffsetRect(&rectangle, 0, point.y - rectangle.bottom);
 }
 
-void InvertDragBorder(HDC dc, RECT rectangle, SIZE thickness, bool dither)
+void InvertDragBorder(HDC dc, RECT rectangle, SIZE thickness, HBRUSH brush)
 {
     if (!thickness.cx || !thickness.cy) return;
     const int saved = SaveDC(dc);
     RECT inside = rectangle; InflateRect(&inside, -thickness.cx, -thickness.cy);
     ExcludeClipRect(dc, inside.left, inside.top, inside.right, inside.bottom);
-    SelectObject(dc, GetStockObject(dither ? GRAY_BRUSH : WHITE_BRUSH));
+    SelectObject(dc, brush);
     PatBlt(dc, rectangle.left, rectangle.top, Width(rectangle), Height(rectangle), PATINVERT);
     RestoreDC(dc, saved);
 }
@@ -228,6 +228,7 @@ void MainFrame::DestroyResources() noexcept
     if (rebarTheme_) { CloseThemeData(rebarTheme_); rebarTheme_ = nullptr; }
     if (toolbarBitmap_) { DeleteObject(toolbarBitmap_); toolbarBitmap_ = nullptr; }
     if (statusFont_) { DeleteObject(statusFont_); statusFont_ = nullptr; }
+    if (trackingBrush_) { DeleteObject(trackingBrush_); trackingBrush_ = nullptr; }
     if (menu_) { DestroyMenu(menu_); menu_ = nullptr; }
     if (richEditModule_) { FreeLibrary(richEditModule_); richEditModule_ = nullptr; }
     accelerators_ = nullptr; // Shared resource handle, not DestroyAcceleratorTable.
@@ -243,6 +244,13 @@ bool MainFrame::Create(MainFrameOptions options, MainFrameHost host)
     if (!host_.createImage) return Fail(ERROR_INVALID_PARAMETER);
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_BAR_CLASSES};
     if (!InitCommonControlsEx(&controls)) return Fail(GetLastError());
+    const std::array<WORD, 8> pattern{0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa};
+    const HBITMAP halftone = CreateBitmap(8, 8, 1, 1, pattern.data());
+    if (!halftone) return Fail(GetLastError());
+    trackingBrush_ = CreatePatternBrush(halftone);
+    const DWORD brushError = GetLastError();
+    DeleteObject(halftone);
+    if (!trackingBrush_) return Fail(brushError);
     richEditModule_ = LoadLibraryExW(L"Msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!richEditModule_) return Fail(GetLastError());
     const HICON icon = static_cast<HICON>(LoadImageW(options_.resources, MAKEINTRESOURCEW(IDR_MAINFRAME),
@@ -570,7 +578,9 @@ FrameCommandState MainFrame::CommandState(UINT id) const
         if (activeView_ == log_) SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
         return {selection.cpMin != selection.cpMax};
     }
-    if (id == editFind || id == editReplace || id == editRepeat || id == editSelectAll)
+    if (id == editRepeat)
+        return {activeView_ == log_ && GetWindowTextLengthW(log_) > 0 && !searchText_.empty()};
+    if (id == editFind || id == editReplace || id == editSelectAll)
         return {activeView_ == log_ && GetWindowTextLengthW(log_) > 0};
     if (id >= fileRecent && id < fileRecent + recentFiles_.size())
         return {!recentFiles_[id - fileRecent].empty()};
@@ -697,7 +707,7 @@ void MainFrame::DrawTracker()
     HDC dc = GetDC(splitter_);
     if (!dc) return;
     RECT client{}; GetClientRect(splitter_, &client);
-    const HBRUSH previous = static_cast<HBRUSH>(SelectObject(dc, GetStockObject(GRAY_BRUSH)));
+    const HBRUSH previous = static_cast<HBRUSH>(SelectObject(dc, trackingBrush_));
     PatBlt(dc, 0, trackerPosition_ + 2, Width(client), 7, PATINVERT);
     SelectObject(dc, previous); ReleaseDC(splitter_, dc);
 }
@@ -796,7 +806,12 @@ void MainFrame::Execute(UINT id)
     if (id == barToolbar) {
         toolbarVisible_ = !toolbarVisible_;
         ShowWindow(toolbar_, toolbarVisible_ ? SW_SHOWNOACTIVATE : SW_HIDE);
-        if (floatingFrame_) ShowWindow(floatingFrame_, toolbarVisible_ ? SW_SHOWNOACTIVATE : SW_HIDE);
+        if (floatingFrame_) {
+            if (toolbarVisible_ && floatingCollapsed_) {
+                RECT bounds{}; GetWindowRect(floatingFrame_, &bounds);
+                FloatToolbar({bounds.left, bounds.top});
+            } else ShowWindow(floatingFrame_, toolbarVisible_ ? SW_SHOWNOACTIVATE : SW_HIDE);
+        }
         Layout();
     } else if (id == barStatus) {
         statusVisible_ = !statusVisible_;
@@ -1094,6 +1109,7 @@ bool MainFrame::ToggleToolbarFloating()
 bool MainFrame::FloatToolbar(POINT position)
 {
     const bool create = !floatingFrame_;
+    floatingCollapsed_ = false;
     const SIZE size = ConfigureToolbar(true, true, floatWidth_, false, true);
     RECT bounds{0, 0, size.cx - 4, size.cy - 4};
     if (!AdjustWindowRectEx(&bounds, toolFrameStyle, FALSE, toolFrameExtended)) return Fail(GetLastError());
@@ -1128,7 +1144,7 @@ bool MainFrame::DockToolbar(unsigned index, RECT position)
     MapWindowPoints(nullptr, docks_[index], reinterpret_cast<POINT*>(&position), 2);
     dockIndex_ = index; dockPosition_ = {position.left, position.top};
     SetParent(toolbar_, docks_[index]);
-    floatingFrame_ = nullptr; floatingDock_ = nullptr;
+    floatingFrame_ = nullptr; floatingDock_ = nullptr; floatingCollapsed_ = false;
     const SIZE size = ConfigureToolbar(index < 2, false, index < 2 ? 32767 : 0, false, true);
     SetWindowPos(toolbar_, nullptr, dockPosition_.x, dockPosition_.y, size.cx, size.cy,
         SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -1190,15 +1206,18 @@ void MainFrame::TrackToolbar(POINT point, UINT sizing)
         return match;
     };
     const auto feedback = [&] {
-        InvertDragBorder(dc, previous, previousThickness, previousDither);
+        InvertDragBorder(dc, previous, previousThickness,
+            previousDither ? trackingBrush_ : static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
         previousDither = candidate < 0;
         previous = candidate < 0 ? floating : candidate < 2 ? horizontal : vertical;
         previousThickness = candidate < 0 ? SIZE{GetSystemMetrics(SM_CXFRAME) - 1, GetSystemMetrics(SM_CYFRAME) - 1} : SIZE{1, 1};
         if (candidate >= 0) InflateRect(&previous, -1, -1);
-        InvertDragBorder(dc, previous, previousThickness, previousDither);
+        InvertDragBorder(dc, previous, previousThickness,
+            previousDither ? trackingBrush_ : static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
     };
     const auto cleanup = [&] {
-        InvertDragBorder(dc, previous, previousThickness, previousDither);
+        InvertDragBorder(dc, previous, previousThickness,
+            previousDither ? trackingBrush_ : static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
         if (GetCapture() == toolbar_) ReleaseCapture();
         if (locked) LockWindowUpdate(nullptr);
         ReleaseDC(desktop, dc); toolbarTracking_ = false;
@@ -1272,7 +1291,8 @@ void MainFrame::LayoutFloatingToolbar()
 {
     if (!floatingFrame_ || !floatingDock_) return;
     RECT client{}; GetClientRect(floatingFrame_, &client);
-    SetWindowPos(floatingDock_, nullptr, 0, 0, Width(client), Height(client), SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(floatingDock_, nullptr, 0, 0, floatingCollapsed_ ? 0 : Width(client),
+        floatingCollapsed_ ? 0 : Height(client), SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 LRESULT CALLBACK MainFrame::FrameProc(HWND window, UINT message, WPARAM first, LPARAM second)
@@ -1458,6 +1478,14 @@ LRESULT CALLBACK MainFrame::ToolFrameProc(HWND window, UINT message, WPARAM firs
             return MA_NOACTIVATE;
         case WM_NCACTIVATE:
             return DefWindowProcW(window, message, GetActiveWindow() == self->window_ || first, second);
+        case WM_GETMINMAXINFO: {
+            DefWindowProcW(window, message, first, second);
+            RECT outer{}, client{};
+            GetWindowRect(window, &outer); GetClientRect(window, &client);
+            auto* limits = reinterpret_cast<MINMAXINFO*>(second);
+            limits->ptMinTrackSize = {Width(outer) - Width(client), Height(outer) - Height(client)};
+            return 0;
+        }
         case WM_NCHITTEST: {
             const LRESULT hit = DefWindowProcW(window, message, first, second);
             if (GetKeyState(VK_RBUTTON) < 0) return HTNOWHERE;
@@ -1485,6 +1513,19 @@ LRESULT CALLBACK MainFrame::ToolFrameProc(HWND window, UINT message, WPARAM firs
         case WM_SIZE: self->LayoutFloatingToolbar(); return 0;
         case WM_CLOSE:
             if (self->toolbarVisible_) self->Execute(barToolbar);
+            // Closing the mini-frame hides all its bars and recalculates
+            // the empty dock. View > Toolbar merely hides it and retains
+            // its previous dimensions. Let the native caption/nonclient
+            // implementation constrain the zero-content window size.
+            self->floatingCollapsed_ = true;
+            {
+                RECT empty{};
+                if (!AdjustWindowRectEx(&empty, toolFrameStyle, FALSE, WS_EX_PALETTEWINDOW))
+                    self->Fail(GetLastError());
+                else SetWindowPos(window, nullptr, 0, 0, Width(empty), Height(empty),
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER);
+                self->LayoutFloatingToolbar();
+            }
             return 0;
         case WM_SYSCOMMAND:
             if ((first & 0xfff0) != SC_CLOSE || (GetKeyState(VK_F4) < 0 && GetKeyState(VK_MENU) < 0))
@@ -1571,8 +1612,10 @@ LRESULT CALLBACK MainFrame::ViewProc(HWND window, UINT message, WPARAM first, LP
         std::wstring path(static_cast<std::size_t>(length) + 1, L'\0');
         const UINT copied = DragQueryFileW(drop, 0, path.data(), length + 1);
         DragFinish(drop);
-        if (copied == length && length && self->host_.openPath && !self->batchRunning_) {
-            path.resize(length); self->host_.openPath(path);
+        if (copied == length && length && !self->batchRunning_) {
+            path.resize(length);
+            if (self->host_.droppedPath) self->host_.droppedPath(path);
+            else if (self->host_.openPath) self->host_.openPath(path);
         }
         return 0;
     }

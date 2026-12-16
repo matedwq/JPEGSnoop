@@ -80,12 +80,20 @@ def build_legacy(folder, arch):
     run(['pwsh', '-NoProfile', '-File', snapshot/'Restore_WebP.ps1', '-Platform', arch], folder/'restore-webp.log', 900)
     framework = Path(os.environ['VCToolsInstallDir'])/'atlmfc/src/mfc'
     references = {}
-    for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp',
+    reference_names = {'winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp',
                  'winfrm.cpp', 'winfrm2.cpp', 'viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp',
                  'winmini.cpp', 'oledata.cpp', '../../include/afxcmn.h', 'dlgfile.cpp', 'filelist.cpp',
                  'filecore.cpp', 'doccore.cpp', 'winutil.cpp', 'docrich.cpp', 'wingdi.cpp', 'wingdi2.cpp',
                  'appui1.cpp', 'appui2.cpp', 'docmgr.cpp', 'docsingl.cpp', 'doctempl.cpp',
-                 '../../include/afxadv.h', '../../include/afxpriv.h', '../../include/afxres.h'):
+                 '../../include/afxadv.h', '../../include/afxpriv.h', '../../include/afxres.h',
+                 '../../include/afxwin1.inl', '../../include/afxwin2.inl', '../../include/afxrich.h'}
+    # Locate the exact installed implementation rather than assuming which
+    # SDK compilation unit owns its shared tracking brush.
+    for path in framework.rglob('*.cpp'):
+        source = path.read_text(encoding='utf-8-sig', errors='replace')
+        if 'CDC::GetHalftoneBrush(' in source or 'CDC::DrawDragRect(' in source:
+            reference_names.add(path.relative_to(framework).as_posix())
+    for name in sorted(reference_names):
         path = framework/name
         if not path.is_file(): continue
         lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
@@ -108,7 +116,9 @@ def build_legacy(folder, arch):
                     'CRichEditDoc::Serialize', 'CRichEditView::Stream', 'DoPromptFileName', 'OpenDocumentFile',
                     'DoMessageBox', 'AfxComparePath', 'OnUpdateNeedFind', 'AFX_IDS_SAVEFILE',
                     '_SetButton', 'RecalcLayout', 'OnGetMinMaxInfo', 'CalcMinTrackSize',
-                    'OnSetMessageString', 'OnPopMessageString', 'm_nIDTracking', 'GetStreamFormat'))]
+                    'OnSetMessageString', 'OnPopMessageString', 'm_nIDTracking', 'GetStreamFormat',
+                    'PreTranslateMessage', 'CalcWindowRect', 'OnWindowPosChanging', 'OnOpenRecentFile',
+                    '_AfxResolveShortcut', '_AfxAppendFilterSuffix', 'CRichEditDoc::DeleteContents'))]
         after = 120 if name in ('viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp',
                                'bartool.cpp', 'barcore.cpp', 'winfrm2.cpp', 'dlgfile.cpp', 'filelist.cpp',
                                'doccore.cpp', 'docrich.cpp', 'wingdi.cpp', 'wingdi2.cpp', 'filecore.cpp',

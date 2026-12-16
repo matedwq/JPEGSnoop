@@ -30,6 +30,9 @@ struct MainFrameHost {
     std::function<void(UINT)> command;
     std::function<FrameCommandState(UINT)> commandState;
     std::function<void(std::wstring_view)> openPath;
+    // Explorer drops enter the document directly; menu/MRU opens use the
+    // application's document-template save-modified and already-open checks.
+    std::function<void(std::wstring_view)> droppedPath;
     std::function<bool()> closeRequested;
     std::function<void(DWORD)> failure;
 };
@@ -138,6 +141,7 @@ private:
     HMENU menu_ = nullptr;
     HACCEL accelerators_ = nullptr;
     HFONT statusFont_ = nullptr;
+    HBRUSH trackingBrush_ = nullptr;
     HBITMAP toolbarBitmap_ = nullptr;
     HANDLE rebarTheme_ = nullptr;
     int upperHeight_ = 0, toolbarWidth_ = 0, statusHeight_ = 0;
@@ -149,6 +153,7 @@ private:
     bool toolbarVisible_ = true, statusVisible_ = true, idlePending_ = false;
     bool toolbarHelpActive_ = false;
     bool toolbarTracking_ = false;
+    bool floatingCollapsed_ = false;
     bool batchRunning_ = false, stopRequested_ = false;
     bool tracking_ = false;
     int trackerPosition_ = 0, savedUpperHeight_ = 0;
