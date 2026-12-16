@@ -266,7 +266,7 @@ def build_native(out, arch, snapshot):
 <PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><PlatformToolset>v145</PlatformToolset><UseOfMfc>false</UseOfMfc><CharacterSet>Unicode</CharacterSet><UseDebugLibraries>false</UseDebugLibraries></PropertyGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props"/>
 <PropertyGroup><OutDir>$(ProjectDir)</OutDir><IntDir>$(ProjectDir)obj\host\</IntDir><TargetName>P41MoreDialogs</TargetName></PropertyGroup>
-<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;_CONSOLE;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>{escape(str(ROOT / 'source'))};{escape(str(ROOT / 'tests'))};%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus /showIncludes %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{dependencies};Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Ole32.lib;Shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies><GenerateDebugInformation>false</GenerateDebugInformation></Link><Manifest><AdditionalManifestFiles>{escape(str(snapshot / 'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
+<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;_CONSOLE;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>{escape(str(ROOT / 'source'))};{escape(str(ROOT / 'tests'))};%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus /showIncludes %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{dependencies};Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Ole32.lib;Shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies><GenerateDebugInformation>false</GenerateDebugInformation></Link><Manifest><EnableDpiAwareness>true</EnableDpiAwareness><AdditionalManifestFiles>{escape(str(snapshot / 'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
 <ItemGroup><ClCompile Include="{escape(str(ROOT / 'tests/P41MoreDialogsHost.cpp'))}"/></ItemGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets"/></Project>'''
     project_path = out / 'host.vcxproj'
@@ -733,7 +733,9 @@ def prepare_environment(out):
     assert special(None, buffer, 0x1a, False)  # CSIDL_APPDATA; read existing location.
     default = Path(buffer.value) / 'JPEGsnoop'
     assert not default.exists(), 'default-directory probe requires an absent disposable app directory'
-    root = Path(tempfile.mkdtemp(prefix='P41MoreFixture_', suffix='_Ж_图像'))
+    # Use an owned visible workspace folder. The old Shell tree does not
+    # expose hidden AppData branches used by the system temporary directory.
+    root = Path(tempfile.mkdtemp(prefix='P41MoreFixture_', suffix='_Ж_图像', dir=out.parent))
     try:
         long_path = g.api(C.WinDLL('kernel32', use_last_error=True), 'GetLongPathNameW', W.DWORD,
                           W.LPCWSTR, W.LPWSTR, W.DWORD)
@@ -755,6 +757,16 @@ def prepare_environment(out):
     except Exception:
         shutil.rmtree(root)
         raise
+
+
+def manifest_contract(exe):
+    import P121UiResourceBaseline as resources
+    values = [data for key, data, _ in resources.pe_resources(exe.read_bytes()) if key[0] == 24 and key[1] == 1]
+    assert len(values) == 1
+    root = ET.fromstring(values[0].decode('utf-8-sig'))
+    dpi = [node.text for node in root.iter() if node.tag == '{http://schemas.microsoft.com/SMI/2005/WindowsSettings}dpiAware']
+    assert dpi == ['true'], 'the original full application is DPI-aware'
+    return {'bytes': len(values[0]), 'sha256': sha(values[0]), 'dpiAware': dpi[0]}
 
 
 def resource_evidence(product, out, arch):
@@ -847,6 +859,8 @@ def verify(out):
     assert report['resource_product'] == info(out / 'resource-product.exe') == first.RESOURCE_PRODUCTS[report['arch']]
     assert report['native_imports'] == shell.pe_imports(out / 'native/P41MoreDialogs.exe', report['arch'])
     assert report['executables'] == {mode: info(out / mode / 'P41MoreDialogs.exe') for mode in ('legacy', 'native')}
+    assert report['manifests'] == {mode: manifest_contract(out / mode / 'P41MoreDialogs.exe') for mode in ('legacy', 'native')}
+    assert report['manifests']['legacy'] == report['manifests']['native']
     assert report['readonly_snapshot_checked'] and report['environment_restored']
     assert report['environment']['registry_before'] == report['registry_after']
     assert report['environment']['database'] == info(out / 'fixture-database.bin') == {
@@ -932,6 +946,8 @@ def native(out, arch, product, product_sha):
         executables['native'], report['native_imports'] = build_native(out / 'native', arch, snapshot)
         executables['legacy'], report['restored_libraries'] = build_legacy(out / 'legacy', arch, snapshot)
         report['executables'] = {mode: info(exe) for mode, exe in executables.items()}
+        report['manifests'] = {mode: manifest_contract(exe) for mode, exe in executables.items()}
+        assert report['manifests']['legacy'] == report['manifests']['native'], 'identical embedded startup manifest'
         environment = prepare_environment(out)
         report['environment'] = environment
         default = Path(environment['default_directory'])
