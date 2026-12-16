@@ -82,6 +82,48 @@ must satisfy and replay the architecture policy. This is a single documented
 adapter correction, without production changes, flag searches, new thresholds,
 different sample counts or selection of successful retries.
 
+### Timed-loop diagnostic after the fixed policy alignment
+
+Run [49756074449](https://github.com/matedwq/JPEGSnoop/actions/runs/49756074449),
+commit `67d9ceb6abe8a39205d9d5447f39ef25ae1537fb`, passed the actual Release-policy
+binding and both exact wires. ARM64 passed every phase. On x64 signature timing
+passed at `0.9252608385717845`, but DICOM retained `REVIEW` at
+`1.128416829928165`: reference median `0.01179090` seconds, candidate
+`0.01330505` seconds. Its combined result remains `BLOCKED` and cross replay
+remains `FAIL`; all three original measurements remain retained.
+
+The measured x64 binaries reveal a specific test-only difference. The native
+timed loop calls `FindTag` at RVA `0x341d`, then unconditionally calls the generic
+`require` helper at `0x3439` on every successful lookup. The helper's success
+path adjusts its stack, checks the argument and returns. This adds 373000 helper
+calls to the measured interval. The frozen loop calls `FindTag` at `0x69034`,
+then branches directly to error return 147 if either original condition fails;
+it makes no such helper call. The actual `FindTag` source bodies are identical,
+and their disassembled instruction/register/branch sequences agree except for
+base/table addresses. This proves additional adapter work; it does not attribute
+the entire observed timing ratio to that work.
+
+The raw evidence is bound to
+[artifact 16979671350](https://github.com/matedwq/JPEGSnoop/actions/runs/49756074449/artifacts/16979671350)
+(ZIP SHA-256 `a13b66fc1e66384d7f31efca480b0435eedaee7bff20da24ab00a8a4375388c7`).
+It contains the measured candidate EXE
+`db5a7585309cf3981b41b4ab114f076dd85da70d11837952d78ef7561daa963f`
+and frozen reference EXE
+`c06677b5f6ed5550f901c172a9cfb4ef6e531877a71a51ba792289042b9b55c7`.
+The raw native loop bytes at RVA `[0x33f7, 0x3458)` are 97 bytes with SHA-256
+`386bd4c2ba6fadf166dcdb06e4a79918410012adc6f301cfe13d3e322d93f079`;
+the frozen loop at `[0x69017, 0x69061)` is 74 bytes with SHA-256
+`cf4de71520cbae02cb48a17af5259105f4aa45e6b74c5f6fd2e93f3d5e6d6ebb`.
+These hashes refer to original PE bytes, without masking or timing adjustments.
+
+The next scoped correction makes only `DicomTime` return an integer, uses the
+frozen direct failed-lookup/index check and return 147 inside its loop, and
+propagates that result through `Execute`. Successful completion still returns
+zero, and all output-write/close checks remain. It does not change the generic
+`require` helper, production lookup, compiler flags, timer, 100 × 3730 calls,
+checksum, sample selection or threshold. The corrected timing remains pending
+the next predefined native measurement.
+
 ## Bounds scope
 
 Sixteen independent positive seeds cover BMP, PNG/APNG, GIF, baseline and

@@ -170,7 +170,7 @@ void DicomMissing() {
         "missing DICOM UID changed caller output");
 }
 
-void DicomTime(const std::filesystem::path& path) {
+int DicomTime(const std::filesystem::path& path) {
     DicomOwner owner;
     std::uint64_t checksum = 0;
     const auto start = std::chrono::steady_clock::now();
@@ -178,8 +178,7 @@ void DicomTime(const std::filesystem::path& path) {
         for (unsigned i = 0; i < f::kDicomTagCount; ++i) {
             const auto& tag = f::asDicomTags[i];
             unsigned index = 0xffffffff;
-            require(owner.decoder.FindTag(tag.nTagGroup, tag.nTagElement, index) && index == i,
-                "timed DICOM lookup changed original index");
+            if (!owner.decoder.FindTag(tag.nTagGroup, tag.nTagElement, index) || index != i) return 147;
             checksum += index;
         }
     }
@@ -189,13 +188,14 @@ void DicomTime(const std::filesystem::path& path) {
         << std::chrono::duration<double>(end - start).count() << ' ' << checksum << '\n';
     stream.close();
     require(!stream.fail(), "cannot write DICOM timing output");
+    return 0;
 }
 
 int Execute(std::string_view mode, const std::filesystem::path& destination) {
     if (mode == "--signature-db") Signature(destination);
     else if (mode == "--dicom-tables") Dicom(destination);
     else if (mode == "--dicom-missing") DicomMissing();
-    else if (mode == "--dicom-time") DicomTime(destination);
+    else if (mode == "--dicom-time") return DicomTime(destination);
     else if (mode == "--capabilities")
         std::cout << "{\"avx2\":" << (f::CanUseAvx2() ? "true" : "false") << "}\n";
     else throw std::runtime_error("unknown native R5 table probe mode");
