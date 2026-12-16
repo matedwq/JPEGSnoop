@@ -83,7 +83,8 @@ def build_legacy(folder, arch):
     for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp',
                  'winfrm.cpp', 'winfrm2.cpp', 'viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp',
                  'winmini.cpp', 'oledata.cpp', '../../include/afxcmn.h', 'dlgfile.cpp', 'filelist.cpp',
-                 'filecore.cpp', 'doccore.cpp', 'winutil.cpp'):
+                 'filecore.cpp', 'doccore.cpp', 'winutil.cpp', 'docrich.cpp', 'wingdi.cpp',
+                 '../../include/afxadv.h', '../../include/afxpriv.h', '../../include/afxres.h'):
         path = framework/name
         if not path.is_file(): continue
         lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
@@ -100,9 +101,12 @@ def build_legacy(folder, arch):
                     'ReplaceSel(', 'OnUpdateEditUndo', 'cfRichTextFormat', 'cfFileName', '_AfxAdjustRectangle',
                     'CalcSize(', 'm_nMRUWidth', 'nWidth = 0', 'm_bLayoutQuery', 'OnLButtonDown', 'OnTimer',
                     'AfxGetFileTitle', 'GetDisplayName', 'GetFileTitle', 'UpdateMenu', 'm_bVistaStyle',
-                    'ApplyOFNToShellDialog', 'OnInitDone', 'm_pIFileDialog', 'm_pIFileDialogCustomize'))]
+                    'ApplyOFNToShellDialog', 'OnInitDone', 'm_pIFileDialog', 'm_pIFileDialogCustomize',
+                    '_AfxAbbreviateName', 'ABBREVIATED_FILENAME_LEN', 'SaveModified', 'DoFileSave',
+                    'IsModified', 'OnSaveDocument', 'DrawDragRect', 'GetHalftoneBrush', 'AFX_IDP_ASK_TO_SAVE'))]
         after = 120 if name in ('viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp',
-                               'bartool.cpp', 'barcore.cpp', 'winfrm2.cpp', 'dlgfile.cpp', 'filelist.cpp') else 35
+                               'bartool.cpp', 'barcore.cpp', 'winfrm2.cpp', 'dlgfile.cpp', 'filelist.cpp',
+                               'doccore.cpp', 'docrich.cpp', 'wingdi.cpp') else 35
         selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+after))})
         references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
     save(folder/'framework-behavior.json', references)
@@ -414,6 +418,21 @@ def observe(exe, arguments, folder, arch):
         assert g.message(floating, 0x84, 0, (point[0]&0xffff)|((point[1]&0xffff)<<16)) == 2
         return floating, point
 
+    def resize_toolbar(frame, toolbar, edge, distance, cancel=False):
+        floating = g.getancestor(toolbar, 2)
+        bounds = g.coords(g.rect, floating)
+        if edge in (10, 11):
+            start = [bounds[0]+2 if edge == 10 else bounds[2]-2, (bounds[1]+bounds[3])//2]
+            target = [start[0]+distance, start[1]]
+        else:
+            start = [(bounds[0]+bounds[2])//2, bounds[1]+2 if edge == 12 else bounds[3]-2]
+            target = [start[0], start[1]+distance]
+        actual = g.message(floating, 0x84, 0, (start[0]&0xffff)|((start[1]&0xffff)<<16))
+        assert actual == edge, ('real floating resize border', edge, actual, start, bounds)
+        drag_toolbar(frame, toolbar, floating, start, target, cancel)
+        if cancel: assert g.coords(g.rect, floating) == bounds
+        else: assert g.coords(g.rect, floating) != bounds
+
     try:
         assert set_blink(0xffffffff), 'set deterministic hosted desktop caret interval'
         assert g.setcursor(0, 0)
@@ -557,6 +576,30 @@ def observe(exe, arguments, folder, arch):
         drag_toolbar(frame, toolbar, toolbar, toolbar_grip(toolbar), [400, 420], cancel=True)
         assert g.coords(g.rect, toolbar) == before
         snapshot(frame, 'toolbar-drag-cancelled')
+        drag_toolbar(frame, toolbar, toolbar, toolbar_grip(toolbar), [370, 300])
+        g.wait(lambda: g.getancestor(toolbar, 2) != frame, 'floating resize owner')
+        snapshot(frame, 'toolbar-resize-start')
+        for name, edge, distance in [('right', 11, -80), ('bottom', 15, -40), ('left', 10, 40), ('top', 12, 40)]:
+            resize_toolbar(frame, toolbar, edge, distance)
+            snapshot(frame, 'toolbar-resize-'+name)
+        resize_toolbar(frame, toolbar, 11, -20, cancel=True)
+        snapshot(frame, 'toolbar-resize-cancelled')
+        floating = g.getancestor(toolbar, 2)
+        g.message(frame, 0x111, 0xe800)
+        g.wait(lambda: not g.visible(floating) and not g.visible(toolbar), 'floating toolbar hidden')
+        snapshot(frame, 'toolbar-floating-hidden')
+        g.message(frame, 0x111, 0xe800)
+        g.wait(lambda: g.visible(floating) and g.visible(toolbar), 'floating toolbar restored')
+        snapshot(frame, 'toolbar-floating-restored')
+        g.post(floating, 0x112, 0xf060, 0)
+        g.wait(lambda: not g.visible(floating) and not g.visible(toolbar), 'floating toolbar close hides bar')
+        snapshot(frame, 'toolbar-floating-closed')
+        g.message(frame, 0x111, 0xe800)
+        g.wait(lambda: g.visible(floating) and g.visible(toolbar), 'closed floating toolbar restored')
+        floating, point = floating_caption(toolbar)
+        double_click(floating, point)
+        g.wait(lambda: parent(toolbar) == windows(frame)['dock_top'], 'floating toolbar retains its MRU dock')
+        snapshot(frame, 'toolbar-mru-redocked')
         g.message(frame, 0x10)
         assert process.wait(timeout=20) == 0
         assert info(exe) == report['exe']

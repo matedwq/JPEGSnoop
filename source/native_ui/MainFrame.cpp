@@ -1101,7 +1101,7 @@ void MainFrame::TrackToolbar(POINT point, UINT sizing)
     const bool locked = LockWindowUpdate(desktop) != FALSE;
     HDC dc = GetDCEx(desktop, nullptr, DCX_WINDOW | DCX_CACHE | (locked ? DCX_LOCKWINDOWUPDATE : 0));
     if (!dc) { if (locked) LockWindowUpdate(nullptr); Fail(GetLastError()); return; }
-    SetLayout(dc, LAYOUT_LTR);
+    SetLayout(dc, 0); // GDI's left-to-right layout has no flags set.
     RECT previous{};
     SIZE previousThickness{};
     bool previousDither = false, forceFloat = false, flip = false, accepted = false;
