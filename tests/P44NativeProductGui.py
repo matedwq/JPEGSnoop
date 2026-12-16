@@ -319,10 +319,44 @@ class Probe:
         assert all(sample['before'] == sample['after'] == state for sample in samples), ('unstable state', name)
         assert len({sample['raw']['sha256'] for sample in samples}) == 1, ('unstable complete RGB', name)
 
+    def settle_common_dialog(self, window, name):
+        """Wait for the real Shell's asynchronous folder presentation.
+
+        A modal window can exist before its breadcrumb, thumbnails and folder
+        enumeration finish. Retain every complete readiness observation; only
+        after three consecutive identical observations begin the separately
+        enforced three-sample capture. Continuous changes remain a failure.
+        """
+        self.own(window)
+        assert self.g.message(window, 0x854f) == 0x504434
+        observations, same, previous = [], 0, None
+        deadline = time.monotonic() + 15
+        self.report.setdefault('common_dialog_readiness', {})[name] = observations
+        while time.monotonic() < deadline:
+            time.sleep(.25)
+            before = self.state(window)
+            assert self.redraw(window, None, None, 0x185)
+            assert self.g.message(window, 0x8542, window, self.sequence) == 1
+            path = self.folder / 'records' / f'p41-ui-{self.sequence:06d}.bin'
+            raw = path.read_bytes()
+            read_capture(raw)
+            after = self.state(window)
+            self.sequence += 1
+            record = {'file': path.relative_to(self.folder).as_posix(), 'raw': digest(raw),
+                      'before': before, 'after': after}
+            observations.append(record)
+            value = (before, raw)
+            same = same + 1 if before == after and value == previous else 1 if before == after else 0
+            previous = value if before == after else None
+            save(self.folder / 'report.json', self.report)
+            if same >= 3: return
+        raise AssertionError(('Shell dialog did not become exactly stable', name, len(observations)))
+
     def choose(self, frame, caption, path, name, command=None, cancel=False):
         if command is not None: self.command(frame, command)
         window = self.opened(caption)
         assert not self.g.enabled(frame), ('file dialog must be modal', caption)
+        self.settle_common_dialog(window, name + '-initial')
         self.capture(window, name + '-initial')
         if cancel:
             self.press(window, 2)
@@ -336,6 +370,7 @@ class Probe:
             for unit in struct.unpack('<' + 'H' * (len(encoded) // 2), encoded):
                 self.g.message(edit, 0x102, unit, 1)
             assert self.text(edit) == str(path)
+            self.settle_common_dialog(window, name + '-filename')
             self.capture(window, name + '-filename')
             self.press(window, 1)
         self.closed(caption)
@@ -528,7 +563,11 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
                 if mode == 'document': document_scenario(p, frame, work, fixture)
                 assert g.post(frame, 0x10, 0, 0)
             report['exit_code'] = process.wait(timeout=30)
-            assert report['exit_code'] == 0
+            # The original MFC startup path retains IDCANCEL as its process
+            # exit code when the first-run license is declined. This is an
+            # observed application contract, not a generic zero-exit rule.
+            report['profile_after'] = registry_snapshot()
+            assert report['exit_code'] == (2 if mode == 'first-run-decline' else 0)
         assert not (folder / 'stderr.log').read_bytes() and not (folder / 'stdout.log').read_bytes()
         assert info(executable) == report['exe']
         report['profile_after'] = registry_snapshot()
@@ -688,6 +727,19 @@ def compare(out, arch):
                    and report['mode'] == mode and report['profile_restored'] and report['default_directory_restored'] for report in reports)
         for variant, report in zip(('original', 'native'), reports):
             assert report['exe'] == build_evidence[variant]['exe']
+            assert report['exit_code'] == (2 if mode == 'first-run-decline' else 0)
+            for name, attempts in report.get('common_dialog_readiness', {}).items():
+                assert len(attempts) >= 3
+                records = []
+                for sample in attempts:
+                    relative = PurePosixPath(sample['file'])
+                    assert not relative.is_absolute() and '..' not in relative.parts
+                    raw = (out / variant / mode / relative).read_bytes()
+                    read_capture(raw)
+                    assert digest(raw) == sample['raw']
+                    records.append((sample['before'], raw, sample['after']))
+                assert records[-3] == records[-2] == records[-1]
+                assert records[-1][0] == records[-1][2]
         assert set(left['states']) == set(right['states'])
         for key in ('exit_code', 'inputs', 'actual_dpi_required', 'profile_before', 'profile_after', 'outputs',
                     'database_before', 'database_after'):
