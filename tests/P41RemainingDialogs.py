@@ -131,6 +131,51 @@ def run_build(command, log, timeout=900):
     assert result.returncode == 0, (str(log), log.read_text(errors='replace')[-12000:])
 
 
+def pe_imports(path, arch):
+    """Read the actual PE on both native and replay jobs; no dumpbin dependency."""
+    raw = path.read_bytes()
+    assert raw[:2] == b'MZ'
+    pe = struct.unpack_from('<I', raw, 0x3c)[0]
+    assert raw[pe:pe + 4] == b'PE\0\0'
+    machine, count = struct.unpack_from('<HH', raw, pe + 4)
+    assert machine == {'x64': 0x8664, 'ARM64': 0xaa64}[arch]
+    opt = pe + 24
+    assert struct.unpack_from('<H', raw, opt)[0] == 0x20b
+    assert struct.unpack_from('<H', raw, opt + 68)[0] == 3  # Console subsystem.
+    size = struct.unpack_from('<H', raw, pe + 20)[0]
+    assert struct.unpack_from('<I', raw, opt + 108)[0] >= 14
+    sections = [struct.unpack_from('<IIII', raw, opt + size + i * 40 + 8) for i in range(count)]
+
+    def offset(rva, length):
+        for _, va, n, start in sections:
+            delta = rva - va
+            if 0 <= delta and delta + length <= n and start + delta + length <= len(raw):
+                return start + delta
+        raise AssertionError(('unmapped PE range', rva, length))
+
+    assert struct.unpack_from('<II', raw, opt + 112 + 13 * 8) == (0, 0), 'unexpected delay import'
+    rva, length = struct.unpack_from('<II', raw, opt + 112 + 8)
+    assert rva and length >= 20
+    start = offset(rva, length)
+    names = []
+    terminated = False
+    for pos in range(start, start + length - 19, 20):
+        descriptor = struct.unpack_from('<IIIII', raw, pos)
+        if descriptor == (0, 0, 0, 0, 0):
+            terminated = True
+            break
+        name_at = offset(descriptor[3], 1)
+        end = raw.find(b'\0', name_at, name_at + 256)
+        assert end != -1
+        names.append(raw[name_at:end].decode('ascii').lower())
+    assert terminated and names and len(names) == len(set(names))
+    allowed = {'kernel32.dll', 'user32.dll', 'shell32.dll', 'ole32.dll', 'advapi32.dll',
+               'gdi32.dll', 'comdlg32.dll', 'comctl32.dll', 'uxtheme.dll', 'shlwapi.dll', 'oleaut32.dll'}
+    assert set(names) <= allowed, ('unexpected runtime dependency', names)
+    return sorted(names)
+
+
+
 def build_native(out, arch, snapshot):
     out.mkdir()
     for project, name in ((ROOT / first.LIBRARY[-1], 'NativeUi'), (ROOT / REMAINING_LIBRARY[-1], 'NativeUiRemainingDialogs')):
@@ -158,8 +203,7 @@ def build_native(out, arch, snapshot):
     run_build(['msbuild', project_path, '/m:2', '/p:Configuration=Release', '/p:Platform=' + arch, '/v:normal'], out / 'host-build.log')
     assert not re.search(r'\b(?:afxwin|afxext|atlbase|atlstr)\.h\b', (out / 'host-build.log').read_text(errors='replace'), re.I)
     exe = out / 'P41RemainingDialogs.exe'
-    import P23NativeShell as shell
-    imports = shell.pe_imports(exe, arch)
+    imports = pe_imports(exe, arch)
     result = subprocess.run([str(exe), '--contract'], capture_output=True, timeout=30)
     (out / 'contract.stdout').write_bytes(result.stdout)
     (out / 'contract.stderr').write_bytes(result.stderr)
@@ -749,14 +793,13 @@ def validate_observation(observed,case,environment):
 def verify(out):
     from PIL import Image
     import P121UiResourceBaseline as resources
-    import P23NativeShell as shell
     out = Path(out)
     report = json.loads((out / 'p41-remaining-report.json').read_text(encoding='utf-8'))
     assert report['schema'] == SCHEMA and report['scope'] == SCOPE and report['status'] == 'PASS'
     assert report['case_failures'] == [] and report['cases'] == CASES
     assert report['source'] == source_gate() and report['files'] == inventory(out)
     assert report['resource_product'] == info(out / 'resource-product.exe') == first.RESOURCE_PRODUCTS[report['arch']]
-    assert report['native_imports'] == shell.pe_imports(out / 'native/P41RemainingDialogs.exe', report['arch'])
+    assert report['native_imports'] == pe_imports(out / 'native/P41RemainingDialogs.exe', report['arch'])
     assert report['executables'] == {mode: info(out / mode / 'P41RemainingDialogs.exe') for mode in ('legacy', 'native')}
     assert report['manifests'] == {mode: manifest_contract(out / mode / 'P41RemainingDialogs.exe') for mode in ('legacy', 'native')}
     assert report['manifests']['legacy'] == report['manifests']['native']
