@@ -1,0 +1,69 @@
+name: 1.8.6.9 P4.4 integrated native executable admission
+on:
+  push:
+    branches: ['P4.4_Native_Product_Integration']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  native_product:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            developer: amd64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            developer: arm64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Build the actual integrated native GUI executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force _native_product | Out-Null
+          & pwsh -NoLogo -NoProfile -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }} *> _native_product/restore.log
+          if ($LASTEXITCODE -ne 0) { Get-Content _native_product/restore.log -Tail 60; throw 'Preserved codec restore failed' }
+          cmake -G Ninja -S source/native_ui -B _native_product/build -DCMAKE_BUILD_TYPE=Release *> _native_product/configure.log
+          if ($LASTEXITCODE -ne 0) { Get-Content _native_product/configure.log -Tail 80; throw 'Native GUI configuration failed' }
+          cmake --build _native_product/build --target JPEGsnoopNativeGUI --parallel 3 *> _native_product/build.log
+          if ($LASTEXITCODE -ne 0) { Get-Content _native_product/build.log -Tail 140; throw 'Native GUI build failed' }
+      - name: Verify exact original resources and native binary dependencies
+        shell: pwsh
+        run: |
+          python tests/P44NativeProductResources.py --exe _native_product/build/product/JPEGsnoop.exe --arch ${{ matrix.arch }} --out _native_product/admission.json
+          if ($LASTEXITCODE -ne 0) { throw 'Native executable admission failed' }
+          git diff --exit-code -- source tests res .github/workflows/native-product-integration.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Build modified tracked source' }
+          $product = Get-Item _native_product/build/product/JPEGsnoop.exe
+          @{ commit = '${{ github.sha }}'; architecture = '${{ matrix.arch }}'; bytes = $product.Length; sha256 = (Get-FileHash -Algorithm SHA256 $product.FullName).Hash.ToLowerInvariant(); qualification = 'BUILD_ADMISSION_ONLY'; release_ready = $false } | ConvertTo-Json | Set-Content -Encoding utf8 _native_product/product.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p44-native-product-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            _native_product/*.log
+            _native_product/*.json
+            _native_product/*.txt
+            _native_product/build/product/*.exe
+            _native_product/build/resource-data/resources.stamp
