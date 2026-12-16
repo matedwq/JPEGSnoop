@@ -20,11 +20,14 @@
 #include "../resource.h"
 #include <commctrl.h>
 #include <richedit.h>
+#include <shellapi.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
 #include <propsys.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <cwchar>
 #include <filesystem>
 #include <limits>
@@ -60,6 +63,91 @@ std::wstring FullPath(std::wstring_view input)
     if (!written || written >= length) return terminated;
     value.resize(written);
     return value;
+}
+
+bool ResolveShortcut(HWND owner, const wchar_t* source, std::array<wchar_t, MAX_PATH>& target)
+{
+    target.fill(L'\0');
+    if (!owner) return false;
+    SHFILEINFOW attributes{};
+    if (!SHGetFileInfoW(source, 0, &attributes, sizeof(attributes), SHGFI_ATTRIBUTES) ||
+        !(attributes.dwAttributes & SFGAO_LINK)) return false;
+
+    // The document manager's shortcut helper obtains the registered in-process
+    // class factory directly. Keep that module loaded, as its original helper
+    // does, rather than unloading code which may retain shell callbacks.
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CLASSES_ROOT,
+            L"CLSID\\{00021401-0000-0000-C000-000000000046}\\InProcServer32",
+            0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return false;
+    std::array<wchar_t, MAX_PATH> server{};
+    DWORD bytes = static_cast<DWORD>(sizeof(server)), type = 0;
+    const LSTATUS queried = RegQueryValueExW(key, L"", nullptr, &type,
+        reinterpret_cast<BYTE*>(server.data()), &bytes);
+    RegCloseKey(key);
+    if (queried != ERROR_SUCCESS || !wmemchr(server.data(), L'\0', server.size())) return false;
+    const HMODULE module = LoadLibraryExW(server.data(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!module) return false;
+    const FARPROC entry = GetProcAddress(module, "DllGetClassObject");
+    if (!entry) return false;
+    using GetClassObject = HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, void**);
+    GetClassObject getClassObject = nullptr;
+    static_assert(sizeof(getClassObject) == sizeof(entry));
+    std::memcpy(&getClassObject, &entry, sizeof(getClassObject));
+    ComOwner<IClassFactory> factory;
+    if (FAILED(getClassObject(CLSID_ShellLink, IID_IClassFactory,
+            reinterpret_cast<void**>(factory.address()))) || !factory.operator->()) return false;
+    ComOwner<IShellLinkW> link;
+    if (FAILED(factory->CreateInstance(nullptr, IID_IShellLinkW,
+            reinterpret_cast<void**>(link.address()))) || !link.operator->()) return false;
+    ComOwner<IPersistFile> persisted;
+    if (FAILED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(persisted.address()))) ||
+        !persisted.operator->() || FAILED(persisted->Load(source, STGM_READ)) ||
+        FAILED(link->Resolve(owner, SLR_ANY_MATCH))) return false;
+    // A successful Resolve is the legacy success condition. Its GetPath result
+    // is used even when empty, and Resolve may present its normal shell UI.
+    link->GetPath(target.data(), static_cast<int>(target.size()), nullptr, 0);
+    return true;
+}
+
+bool TemplatePath(HWND owner, std::wstring_view input, std::wstring& result)
+{
+    // CDocManager strips an opening quote, truncates its temporary to MAX_PATH,
+    // removes the last quote, and rejects a full path which does not fit.
+    if (!input.empty() && input.front() == L'"') input.remove_prefix(1);
+    std::wstring temporary(input.substr(0, MAX_PATH - 1));
+    const auto quote = temporary.find_last_of(L'"');
+    if (quote != std::wstring::npos) temporary.resize(quote);
+    std::array<wchar_t, MAX_PATH> full{};
+    wchar_t* filePart = nullptr;
+    const DWORD length = GetFullPathNameW(temporary.c_str(), static_cast<DWORD>(full.size()),
+        full.data(), &filePart);
+    if (!length || length >= full.size()) return false;
+
+    // Preserve AfxFullPath's volume rules as well as its fixed path bound.
+    auto root = full;
+    PathStripToRootW(root.data());
+    if (!PathIsUNCW(root.data())) {
+        DWORD flags = 0, maximumComponent = 0;
+        if (!GetVolumeInformationW(root.data(), nullptr, 0, nullptr, &maximumComponent, &flags, nullptr, 0))
+            return false;
+        if (!(flags & FILE_CASE_PRESERVED_NAMES)) CharUpperW(full.data());
+        if (!(flags & FILE_UNICODE_ON_DISK)) {
+            WIN32_FIND_DATAW found{};
+            const HANDLE search = FindFirstFileW(temporary.c_str(), &found);
+            if (search != INVALID_HANDLE_VALUE) {
+                FindClose(search);
+                if (!filePart || filePart <= full.data()) return false;
+                const auto offset = static_cast<std::size_t>(filePart - full.data());
+                const auto nameLength = wcslen(found.cFileName);
+                if (offset + nameLength >= full.size()) return false;
+                std::copy_n(found.cFileName, nameLength + 1, filePart);
+            }
+        }
+    }
+    std::array<wchar_t, MAX_PATH> shortcut{};
+    result = ResolveShortcut(owner, full.data(), shortcut) ? shortcut.data() : full.data();
+    return true;
 }
 
 bool SameInput(const std::wstring& input, const std::wstring& destination)
@@ -565,7 +653,9 @@ struct Application::State {
         // Batch owns independent configuration/decoder copies; this document
         // and its frontend state remain on the UI thread.
         if (frame.BatchRunning() && !dropped) return OpenOutcome::cancelled;
-        const auto path = FullPath(input);
+        std::wstring path;
+        if (dropped) path = FullPath(input);
+        else if (!TemplatePath(frame.Window(), input, path)) return OpenOutcome::failed;
         if (!dropped) {
             if (!documentPath.empty() && lstrcmpiW(documentPath.c_str(), path.c_str()) == 0) {
                 ShowWindow(frame.Window(), IsIconic(frame.Window()) ? SW_RESTORE : SW_SHOW);

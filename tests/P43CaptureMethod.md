@@ -43,12 +43,23 @@ then measured the missing condition: the requested interval read back as
 both the controller and owner read 530 ms. All 147 primary samples per process
 were therefore captured with a naturally blinking caret. The 36 completed rich
 edit diagnostic cases showed the same two complete RGB states at 530 ms for all
-three source APIs. Reapplying `INFINITE` after startup, followed by the same
-ordinary pane focus transition, produced one identical visible-caret RGB state
-in all 24 infinite-interval API/DWM/redraw combinations. The run's later Find
-diagnostic was blocked by its empty log; that fixture now appends real text
-before asking the inherited Find command to open. No historical failure is
-converted into a pass.
+three source APIs. Its infinite-interval cases were stable, but a later source
+review found that their supposed focus transition passed HWND in LPARAM while
+the observer expected WPARAM. Both calls failed ownership validation, and the
+driver did not check their return values. Those cases did not perform the
+declared focus cycle and cannot establish a visible-caret setup protocol. The
+run's later Find diagnostic was also blocked by its empty log. The fixture now
+appends real text, uses standard pane commands, and asserts actual focus after
+both transitions. No historical failure is converted into a pass.
+
+[Run 49735690207](https://github.com/matedwq/JPEGSnoop/actions/runs/49735690207)
+correctly stopped before qualification: the real next/previous pane commands
+left an actual 530 ms interval after the controller had set INFINITE. A compact
+original A/A diagnosis now compares fixed setter-before-focus,
+setter-after-focus, and deactivate/set/reactivate protocols with fresh original
+processes. Every case records READY and all intermediate owner/controller
+readbacks, verifies actual focused HWNDs, and retains 16 complete desktop RGB
+samples. This diagnosis selects no native sample and declares no product pass.
 
 A separate original A/A diagnostic matrix compares three complete-desktop
 source paths (`GetDCEx` with `DCX_LOCKWINDOWUPDATE`/`CAPTUREBLT`, `GetDC(NULL)`

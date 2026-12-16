@@ -561,10 +561,14 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
                             # real system caret entirely to Windows.
                             if find:
                                 g.message(find, 0x28, g.getdlgitem(find, 2), 1)
+                                assert g.message(frame, 0x8544) == g.getdlgitem(find, 2)
                                 g.message(find, 0x28, edit, 1)
+                                assert g.message(frame, 0x8544) == edit
                             else:
-                                g.message(frame, 0x8545, 0, controls['image'])
-                                g.message(frame, 0x8545, 0, controls['log'])
+                                g.message(frame, 0x111, 0xe150)
+                                assert g.message(frame, 0x8544) == controls['image']
+                                g.message(frame, 0x111, 0xe151)
+                                assert g.message(frame, 0x8544) == controls['log']
                             assert g.post(frame, 0, 0, 0)
                             time.sleep(.12)
                             case = {'control': control, 'blink_environment': environment,

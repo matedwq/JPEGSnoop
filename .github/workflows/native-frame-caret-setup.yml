@@ -1,0 +1,45 @@
+name: P4.3 original caret setup diagnosis
+on:
+  push:
+    branches: [P4.3_Native_Main_Frame]
+    paths:
+      - tests/P43CaretSetup.py
+      - .github/workflows/native-frame-caret-setup.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49735690207
+          github-token: ${{ github.token }}
+          name: p43-native-main-frame-${{ matrix.arch }}
+          path: _prior
+      - name: Observe original caret setup with verified ordinary focus and activation
+        run: python tests/P43CaretSetup.py --original _prior/original/product/P43OriginalFrame.exe --runner _prior/NativeUiDesktopRunner.exe --arch ${{ matrix.arch }} --out _setup
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p43-caret-setup-${{ matrix.arch }}
+          path: _setup
+          if-no-files-found: error
