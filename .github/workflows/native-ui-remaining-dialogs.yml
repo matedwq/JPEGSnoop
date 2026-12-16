@@ -1,0 +1,114 @@
+name: 1.8.6.9 P4.1 remaining active native dialogs
+on:
+  push:
+    branches: ['P4.1c_Native_UI_Remaining_Dialogs']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source_oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - run: python -W error -m py_compile tests/P41RemainingDialogs.py
+      - run: python tests/P41RemainingDialogs.py --self-test
+      - run: python tests/P41RemainingDialogs.py --source-only
+  native:
+    needs: source_oracle
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            arch: x64
+            python_arch: x64
+            msvc: amd64
+            resource_sha256: c42132faf4254a6677b0463b01514bc5d8268a05d6735ab44c0234502df80f25
+          - os: windows-11-arm
+            arch: ARM64
+            python_arch: arm64
+            msvc: arm64
+            resource_sha256: ec338fe3eb4b6df133cb4fec18ae211daf63abaddc155861049d2bbc6bc0a44c
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Preserve committed source bytes
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python_arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Download exact adopted resource product
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 49553552414
+          github-token: ${{ github.token }}
+          name: p22g-md5-final-${{ matrix.arch }}
+          path: _inputs/md5
+      - name: Compare actual full legacy App and native dialog library
+        shell: pwsh
+        run: |
+          $moreDialogProducts = @(Get-ChildItem -LiteralPath _inputs/md5/adopted/product -Filter *.exe -File)
+          if ($moreDialogProducts.Count -ne 1) { throw 'Expected one admitted product resource EXE' }
+          $moreDialogProductPath = $moreDialogProducts[0].FullName
+          python tests/P41RemainingDialogs.py --native --arch ${{ matrix.arch }} --out _p41_remaining --resource-product $moreDialogProductPath --resource-sha256 ${{ matrix.resource_sha256 }}
+          if ($LASTEXITCODE -ne 0) { throw 'Remaining dialog cohort qualification incomplete' }
+          git diff --exit-code -- source tests .github/workflows/native-ui-remaining-dialogs.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked source changed during dialog qualification' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p41-remaining-dialogs-${{ matrix.arch }}
+          path: |
+            _p41_remaining/
+            !_p41_remaining/**/obj/
+          include-hidden-files: true
+          if-no-files-found: warn
+  cross_arch:
+    needs: [source_oracle, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: p41-remaining-dialogs-x64
+          path: _cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p41-remaining-dialogs-ARM64
+          path: _cross/ARM64
+      - run: python tests/P41RemainingDialogs.py --cross _cross/x64 _cross/ARM64 --out _cross_report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p41-remaining-dialogs-cross
+          path: _cross_report/
+          if-no-files-found: warn

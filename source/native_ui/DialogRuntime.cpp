@@ -64,6 +64,11 @@ SystemDialogPlacement::~SystemDialogPlacement()
     }
 }
 
+void SystemDialogPlacement::preserve_placement(HWND window) noexcept
+{
+    RemovePropW(window, pending_property);
+}
+
 LRESULT CALLBACK SystemDialogPlacement::procedure(int code, WPARAM wparam, LPARAM lparam) noexcept
 {
     auto* state = current_;
@@ -121,10 +126,16 @@ INT_PTR CALLBACK Session::procedure(HWND window, UINT message, WPARAM wparam, LP
     }
     if (!session) return FALSE;
     try {
+        INT_PTR handled = FALSE;
+        if (session->dispatch(message, wparam, lparam, handled)) return handled;
         switch (message) {
         case WM_INITDIALOG: {
             center_dialog(window, session->context_.owner);
-            return session->initialize() ? TRUE : FALSE;
+            const bool focus_default = session->initialize();
+            // Native template initialization owns its final position. In
+            // particular, the original Overlay dialog explicitly uses (50,50).
+            SystemDialogPlacement::preserve_placement(window);
+            return focus_default ? TRUE : FALSE;
         }
         case WM_COMMAND:
             if (LOWORD(wparam) == IDCANCEL) {

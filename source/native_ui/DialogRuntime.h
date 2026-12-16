@@ -14,6 +14,7 @@ public:
     SystemDialogPlacement(const SystemDialogPlacement&) = delete;
     SystemDialogPlacement& operator=(const SystemDialogPlacement&) = delete;
     DWORD error() const noexcept { return error_; }
+    static void preserve_placement(HWND window) noexcept;
 private:
     HWND owner_ = nullptr;
     SystemDialogPlacement* previous_ = nullptr;
@@ -37,6 +38,7 @@ protected:
     virtual bool initialize() = 0;
     virtual bool accept() { return true; }
     virtual bool command(WORD, WORD, HWND) { return false; }
+    virtual bool dispatch(UINT, WPARAM, LPARAM, INT_PTR&) { return false; }
     void message(const wchar_t* text) const;
 private:
     DWORD error_ = ERROR_SUCCESS;
