@@ -87,6 +87,10 @@ JPEG 2000, large sparse files with both JPEG routes, and remaining-worker stages
 The command-line comparison observes the complete original parser state, console
 messages, log bytes, and exports at identical input/output paths; each check is
 reported independently so an unrelated Batch failure cannot hide CLI results.
+File-error qualification also compares every 16-bit Win32 error code with the
+frozen `CFileException` cause mapper and all 15 message resources on named,
+unnamed, and truncated long paths. Native owners retain these original messages
+without an MFC runtime or resource dependency.
 Ordinary-return regression covers existing STA, existing MTA, and uninitialized
 caller threads after a real mixed-codec success followed by success, pre-stopped
 Batch, or an actual output I/O failure. All nine processes must exit normally;
@@ -101,6 +105,14 @@ are retained, and all recovered bytes/counts/paths are checked on every run.
 The native candidate's normal CRT shutdown is included in the measurement.
 Cross-architecture comparison checks corpus/output identity; it does not combine
 machine timings into a synthetic performance verdict.
+
+The full recovery follow-up checks missing-DHT/EOI repair at 1/2/4 workers,
+standalone repair reruns, exact independent RGB truth, all stored video fixtures,
+multipart reconstruction/no-overwrite failures, large TIFF/RAW/HEIF bounded
+traversal, and actual stage delivery. Active Stop uses the original 512-input
+corpus at one and 128 workers, both repair modes, followed by a fresh complete
+replay and exact stopped-output subset checks. These run before timing so a
+behavioral failure cannot be hidden behind a performance result.
 
 Portable builds execute real portable owners and serializers, but do not execute
 or claim Windows Batch qualification. `RunBatch` returns `platform_unavailable`

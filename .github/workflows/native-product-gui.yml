@@ -1,0 +1,97 @@
+name: 1.8.6.9 P4.4 actual integrated native GUI behavior
+on:
+  push:
+    branches: ['P4.4_Native_Product_Integration']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            developer: amd64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            developer: arm64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Observe actual original and native applications on an owned desktop
+        shell: pwsh
+        run: |
+          python -W error -m py_compile tests/P44NativeProductGui.py
+          if ($LASTEXITCODE -ne 0) { throw 'Product GUI observer syntax failed' }
+          python tests/P44NativeProductGui.py --native ${{ matrix.arch }} --expected-dpi 96 --out _p44_gui
+          if ($LASTEXITCODE -ne 0) { throw 'Actual product GUI comparison failed' }
+          git diff --exit-code -- source tests .github/workflows/native-product-gui.yml
+          if ($LASTEXITCODE -ne 0) { throw 'GUI qualification modified tracked source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p44-actual-gui-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            _p44_gui/*.json
+            _p44_gui/*.jsonl
+            _p44_gui/*.log
+            _p44_gui/original/**
+            _p44_gui/native/**
+            _p44_gui/build/*.log
+            _p44_gui/build/*.exe
+            _p44_gui/build/original/*.json
+            _p44_gui/build/original/*.log
+            _p44_gui/build/original/*.tar
+            _p44_gui/build/original/product/*.exe
+            _p44_gui/build/native/*.json
+            _p44_gui/build/native/*.log
+            _p44_gui/build/native/*.txt
+            _p44_gui/build/native/*.tar
+            _p44_gui/build/native/cmake/product/*.exe
+  exact_replay:
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: p44-actual-gui-*
+          path: _p44_replay
+      - name: Independently replay every complete raw pair and source addition
+        run: |
+          python tests/P44NativeProductGui.py --verify _p44_replay/p44-actual-gui-x64 --arch x64
+          python tests/P44NativeProductGui.py --verify _p44_replay/p44-actual-gui-ARM64 --arch ARM64
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p44-actual-gui-replay
+          if-no-files-found: error
+          path: _p44_replay/*/comparison.json

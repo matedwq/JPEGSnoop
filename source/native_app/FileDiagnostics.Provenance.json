@@ -1,0 +1,15 @@
+{
+  "reference_source_pin": "a3b71686340c479512bf4e1a47ba5fc873fcc6d7",
+  "oracle_run": 49715412500,
+  "oracle_artifact": 16962690120,
+  "reference_executable_sha256": "761c9dcefccb75f52a5b2caf0eec1e4662a73593e9c8f2aa9718e429cc593bf7",
+  "reference_observation_sha256": "5bdce516fb076d462120a97d8a77df0560fdef8861b2b07e9c6f3a3eacde4739",
+  "mapping_count": 65536,
+  "named_unnamed_long_message_cases": 45,
+  "resource_language": 1033,
+  "resource_ids": [
+    "0xf1a0..0xf1ae",
+    "0xf006"
+  ],
+  "scope": "Observed original static MFC file-error causes and resources only; native comparison qualification is recorded separately by its actual CI run."
+}

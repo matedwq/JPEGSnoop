@@ -639,7 +639,7 @@ void MainFrame::PaintToolbarBorder(HWND window, HDC dc)
     if (rebarTheme_ && SUCCEEDED(GetThemePartSize(rebarTheme_, dc, RP_GRIPPERVERT, 0, nullptr, TS_TRUE, &size))) {
         const int available = 7 - (7 < size.cx ? 1 : 0);
         const LONG left = 2 + (available - size.cx) / 2;
-        const RECT gripper{left, 4, left + size.cx, bounds.bottom - 4};
+        const RECT gripper{left, 2, left + size.cx, bounds.bottom - 2};
         const RECT clip{2, gripper.top, 9, gripper.bottom};
         DrawThemeBackground(rebarTheme_, dc, RP_GRIPPERVERT, 0, &gripper, &clip);
     }

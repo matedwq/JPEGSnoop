@@ -4,8 +4,41 @@ on:
     paths:
       - 'source/native_app/**'
       - 'source/native_runtime/**'
+      - 'source/native_core/**'
+      - 'source/native_forensic/**'
+      - 'source/native_codecs/**'
+      - 'source/*Recovery.*'
+      - 'source/Recovery*.h'
+      - 'source/Jpeg*.cpp'
+      - 'source/Jpeg*.h'
+      - 'source/HeifBuiltinDecoder.*'
+      - 'source/UnifiedSignatureScanner.*'
+      - 'source/Legacy*.h'
+      - 'source/SafeExport.h'
+      - 'source/BatchActiveStages.h'
+      - 'source/ExportSizeRange.h'
+      - 'source/NativeMd5.h'
+      - 'source/NativeRegistry.h'
+      - 'third_party/libwebp/**'
+      - 'Restore_WebP.ps1'
       - 'tests/NativeApplication*'
+      - 'tests/WindowsNativeBatch*'
+      - 'tests/Generate_Windows_Native_Batch.py'
+      - 'tests/P34NativeForensic.py'
+      - 'tests/P34ForensicDriver.inl'
+      - 'tests/P12Historical*'
+      - 'tests/NoLossBaselineRegression.py'
+      - 'tests/ExtraRecoveryRegression.py'
+      - 'tests/HeifAvifRecoveryRealSmoke.py'
+      - 'tests/JpegRepairRealSmoke.py'
+      - 'tests/RawBoundedTraversalRegression.py'
+      - 'tests/TiffInitialIfdProofRegression.py'
+      - 'tests/Heif*Regression.py'
+      - 'tests/VideoDialogsNative.inl'
+      - 'tests/fixtures/video/**'
+      - 'tools/Assemble-VideoParts.ps1'
       - '.github/workflows/native-application-integration.yml'
+      - '!source/**/README.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -87,6 +120,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native application ownership qualification failed' }
           git diff --exit-code -- source tests .github/workflows/native-application-integration.yml
           if ($LASTEXITCODE -ne 0) { throw 'Qualification sources changed' }
+      - name: Compare full repair video and bounded large-input recovery
+        shell: pwsh
+        run: |
+          python tests/NativeApplicationRecovery.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --reference-source _native_app/evidence/reference/source --ownership-report _native_app/evidence/report.json --root _native_app/recovery-work --report _native_app/recovery.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Native application recovery modes did not qualify' }
+      - name: Compare active Stop at one and 128 workers then exact replay
+        shell: pwsh
+        run: |
+          python tests/NativeApplicationActiveStop.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --root _native_app/stop-work --report _native_app/active-stop.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Native application active Stop did not qualify' }
       - name: Measure balanced timing after behavioral qualification
         shell: pwsh
         run: |
@@ -105,6 +148,8 @@ jobs:
             !_native_app/evidence/large_sparse/inputs/**
             !_native_app/evidence/remaining_stage/inputs/**
             !_native_app/timing-work/**
+            !_native_app/stop-work/**
+            !_native_app/recovery-work/**/inputs/**
   cross-architecture:
     needs: native
     runs-on: ubuntu-24.04
@@ -124,9 +169,13 @@ jobs:
           path: _native_app_cross/ARM64
       - name: Compare identical timing corpora and recovered bytes across architectures
         run: python tests/NativeApplicationTiming.py --cross-arch _native_app_cross _native_app_cross/cross-architecture.json
+      - name: Compare Stop replay bytes across architectures
+        run: python tests/NativeApplicationActiveStop.py --cross-arch _native_app_cross _native_app_cross/cross-stop.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: native-application-cross-architecture
-          path: _native_app_cross/cross-architecture.json
+          path: |
+            _native_app_cross/cross-architecture.json
+            _native_app_cross/cross-stop.json
           if-no-files-found: error
