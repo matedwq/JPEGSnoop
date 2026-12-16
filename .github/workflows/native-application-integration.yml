@@ -73,12 +73,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force _native_app | Out-Null
-          ./Restore_WebP.ps1 -Platform ${{ matrix.arch }} *> _native_app/restore.log
-          if ($LASTEXITCODE -ne 0) { throw 'Preserved libwebp fallback restore failed' }
+          pwsh -NoProfile -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }} *> _native_app/restore.log
+          if ($LASTEXITCODE -ne 0) { Get-Content _native_app/restore.log -Tail 120; throw 'Preserved libwebp fallback restore failed' }
           cmake -G Ninja -S source/native_runtime -B _native_app/build -DCMAKE_BUILD_TYPE=Release *> _native_app/configure.log
-          if ($LASTEXITCODE -ne 0) { throw 'Native runtime configuration failed' }
+          if ($LASTEXITCODE -ne 0) { Get-Content _native_app/configure.log -Tail 120; throw 'Native runtime configuration failed' }
           cmake --build _native_app/build --parallel 3 *> _native_app/build.log
-          if ($LASTEXITCODE -ne 0) { throw 'Native runtime build failed' }
+          if ($LASTEXITCODE -ne 0) { Get-Content _native_app/build.log -Tail 160; throw 'Native runtime build failed' }
       - name: Compare native owners and complete Batch against frozen MFC product
         shell: pwsh
         run: |
