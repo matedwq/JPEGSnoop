@@ -365,13 +365,17 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
         focused = g.message(frame, 0x8544)
         before = thread_facts(frame)
         started = time.perf_counter_ns()
-        assert set_blink(0xffffffff) and get_blink() == 0xffffffff
+        setter_succeeded = bool(set_blink(0xffffffff))
+        immediate_readback = get_blink()
         after = thread_facts(frame)
-        assert g.message(frame, 0x8544) == focused
-        assert after['owner_blink_ms'] == after['controller_blink_ms'] == 0xffffffff
+        focus_preserved = g.message(frame, 0x8544) == focused
         report.setdefault('capture_environment_preparations', []).append({
             'phase': phase, 'started_ns': started, 'completed_ns': time.perf_counter_ns(),
-            'before': before, 'after': after, 'focus_preserved': True})
+            'before': before, 'after': after, 'focus_preserved': focus_preserved,
+            'setter_succeeded': setter_succeeded, 'controller_immediate_readback_ms': immediate_readback})
+        assert setter_succeeded and immediate_readback == 0xffffffff
+        assert focus_preserved
+        assert after['owner_blink_ms'] == after['controller_blink_ms'] == 0xffffffff
 
     def capture_screen(frame, mode=5):
         nonlocal sequence
@@ -410,8 +414,8 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
 
     def capture_tracking(frame, name):
         samples = []
-        prepare_environment(frame, 'held-' + name)
         time.sleep(.35)
+        prepare_environment(frame, 'held-' + name)
         for _ in range(3):
             samples.append(capture_screen(frame)); time.sleep(.15)
         report.setdefault('tracking_surfaces', {})[name] = {
@@ -445,7 +449,6 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
         finally: assert close_clipboard()
 
     def snapshot(frame, name, capture=True, clipboard=False):
-        prepare_environment(frame, name)
         # SendMessage bypasses the application's message queue. Queue the same
         # harmless input barrier to both owners so their normal idle command
         # updates finish before collecting toolbar state or pixels.
@@ -457,6 +460,9 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             # normally; the following read still takes the complete desktop.
             for top in g.owned(process.pid):
                 if g.visible(top): assert redraw(top, None, None, 0x585)
+        # Deferred resize/idle work and the actual exposure precede the
+        # environment readback. They may recreate the RichEdit caret.
+        prepare_environment(frame, name)
         items = windows(frame)
         focused = g.message(frame, 0x8544)
         record = {'windows': {label: facts(window) for label, window in items.items()},
@@ -825,6 +831,7 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
         assert len(preparations) == len(phases) and {row['phase'] for row in preparations} == phases
         for row in preparations:
             assert row['focus_preserved'] and row['completed_ns'] >= row['started_ns']
+            assert row['setter_succeeded'] and row['controller_immediate_readback_ms'] == 0xffffffff
             assert row['after']['owner_blink_ms'] == row['after']['controller_blink_ms'] == 0xffffffff
     differences = []
     counts = {'states': 0, 'complete_desktop_pairs': 0, 'window_contracts': 0, 'dialog_contracts': 0}

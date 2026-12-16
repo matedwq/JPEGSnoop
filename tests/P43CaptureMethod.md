@@ -116,6 +116,17 @@ removes partial invalidation history from earlier docking. Held drag feedback
 is observed without redraw, with owner presentation completion after each real
 pointer movement. No source pixels are changed, cropped or discarded.
 
+The full-route integration in run 49740096518 stopped before its first normalized
+RGB observation: after the first resize, an immediate preparation readback did
+not remain infinite. The preparer had run before the existing queued idle and
+resize settle. The corrected order is queued barrier and fixed settle, complete
+ordinary repaint for stable scenes, then the controller interval/readback and
+complete RGB series. Held feedback retains its fixed settle without repaint.
+Failed preparation values are saved before asserting, including the setter's
+return, immediate controller getter, owner getter, and preserved focus. Primary
+evidence is uploaded before optional diagnostics; the separate long capture
+matrix now requires an explicit workflow-dispatch option.
+
 The observer verifies its GUI thread and process, an active input desktop
 created by `NativeUiDesktopRunner`, foreground ownership, and absence of other
 processes' visible windows. It retains the foreground role, complete visible
