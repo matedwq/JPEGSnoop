@@ -66,6 +66,11 @@ set_target_properties(JPEGsnoopNativeGUI PROPERTIES
 # A fresh profile belongs to this exact complete executable. These are link
 # options only: reference, instrumented and optimized links reuse the same
 # /GL objects. Ordinary builds remain LTCG unless explicitly requested.
+option(JPEGSNOOP_LINK_EVIDENCE "Retain map and actual selected-library evidence" OFF)
+if(JPEGSNOOP_LINK_EVIDENCE)
+  target_link_options(JPEGsnoopNativeGUI PRIVATE
+    "/MAP:${CMAKE_CURRENT_BINARY_DIR}/product/JPEGsnoop.map" /VERBOSE:LIB)
+endif()
 set(JPEGSNOOP_PGO_MODE "OFF" CACHE STRING "OFF, INSTRUMENT or USE")
 set_property(CACHE JPEGSNOOP_PGO_MODE PROPERTY STRINGS OFF INSTRUMENT USE)
 set(JPEGSNOOP_PGO_DATABASE "" CACHE FILEPATH "Absolute database for this product profile")

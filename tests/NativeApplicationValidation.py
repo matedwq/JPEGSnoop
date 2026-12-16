@@ -76,7 +76,8 @@ def public_summary(status):
     return sorted(result)
 
 
-def observe(exe, source, destination, evidence, *, workers=1, auto_repair=True, native=False):
+def observe(exe, source, destination, evidence, *, workers=1, auto_repair=True, native=False,
+            memory_limit=MEMORY_LIMIT):
     evidence.mkdir(parents=True, exist_ok=False)
     event_file = evidence / 'validation.jsonl'
     variable = 'JPEGSNOOP_TEST_VALIDATION_EVIDENCE'
@@ -85,7 +86,7 @@ def observe(exe, source, destination, evidence, *, workers=1, auto_repair=True, 
     metrics = {}
     try:
         out, logs, status = batch.invoke(exe,source,destination,auto_repair=auto_repair,
-            workers=workers,timeout=300,memory_metrics=metrics,private_limit=MEMORY_LIMIT)
+            workers=workers,timeout=300,memory_metrics=metrics,private_limit=memory_limit)
     finally:
         if previous is None: os.environ.pop(variable,None)
         else: os.environ[variable] = previous
@@ -129,7 +130,8 @@ def compare(reference,candidate,contract,root):
         destination = root/label/'replayed-path'
         observations = {}
         for role,exe in zip(ROLES,(reference,candidate)):
-            observations[role] = observe(exe,source,destination,root/label/role,native=role=='candidate')
+            observations[role] = observe(exe,source,destination,root/label/role,native=role=='candidate',
+                memory_limit=512*1024**2 if 'padded' in label else MEMORY_LIMIT)
             assert input_manifest(source) == before
             shutil.rmtree(destination)
         equal_outputs(observations['reference'],observations['candidate'])
@@ -143,6 +145,11 @@ def compare(reference,candidate,contract,root):
             assert all(e['native']['status'] == 'CODEC_UNAVAILABLE' and
                        e['native']['reason'] == 'LIMIT_EXCEEDED' for e in events), events
             assert stats['input_bytes'] == 0 and stats['fallbacks'] == 2
+        elif label.endswith('padded_limit'):
+            assert all(e['native']['status']=='CODEC_UNAVAILABLE' and
+                       e['native']['reason']=='LIMIT_EXCEEDED' and
+                       not e['native']['decode_attempted'] for e in events),events
+            assert stats['input_bytes']>0 and stats['fallbacks']==2
         else:
             assert all(e['native']['status'] == 'FULL_DECODE' and e['native']['decoded_pixel_bytes'] > 0
                        and e['native']['frame_count_known'] for e in events), (label,events)
@@ -155,6 +162,9 @@ def compare(reference,candidate,contract,root):
     source = root/'workers128'/'inputs'; source.mkdir(parents=True)
     im = Image.frombytes('RGB',(512,512),random.Random(1869054128).randbytes(512*512*3))
     encoded=io.BytesIO(); im.save(encoded,'PNG'); payload=encoded.getvalue()
+    # Preserve one exact encoded payload plus the 128-file hash manifest. The
+    # repeated 100 MiB input copies need not inflate every evidence artifact.
+    (root/'workers128'/'fixture.png').write_bytes(payload)
     for i in range(128): (source/f'image{i:03}.bin').write_bytes(payload)
     before=input_manifest(source); destination=root/'workers128'/'replayed-path'; observations={}
     for role,exe in zip(ROLES,(reference,candidate)):

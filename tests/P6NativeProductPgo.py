@@ -159,7 +159,21 @@ def observe(job):
         path.mkdir()
     report = {'status': 'FAIL', 'exe': info(exe), 'workers': job['workers'], 'repair': job['repair'],
               'source': job['fixture']['inputs'], 'profile_before': None, 'ordinary_gui_route': True}
-    process, created = None, False
+    process, created, window = None, False, None
+    meter, before, started, current = None, None, None, None
+    peak, samples = 0, 0
+
+    def progress():
+        row = {'seconds': time.perf_counter() - started, 'samples': samples,
+               'cpu_seconds': current['cpu_seconds'] - before['cpu_seconds'],
+               'private_bytes': current['private_bytes'], 'peak_private_bytes': peak,
+               'foreground': g.foreground_info(), 'windows': []}
+        for handle in g.owned(process.pid):
+            row['windows'].append({'hwnd': handle, 'class': g.txt(g.klass, handle),
+                'title': g.txt(g.title, handle), 'visible': bool(g.visible(handle)),
+                'enabled': bool(g.enabled(handle)), 'minimized': bool(g.isiconic(handle))})
+        return row
+
     try:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG): created = True
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG + r'\General') as key:
@@ -175,6 +189,11 @@ def observe(job):
                 return next((h for h in g.owned(process.pid) if g.visible(h) and g.menu(h)
                     and [r['text'] for r in g.menurows(g.menu(h))] == g.ROOTS), None)
             window = g.wait(frame, 'ordinary native main frame', 60)
+            report['initial_frame_minimized'] = bool(g.isiconic(window))
+            if g.isiconic(window):
+                g.show(window, 9)
+                g.wait(lambda: not g.isiconic(window), 'ordinary main frame restored', 5)
+            g.activate(window, report)
             report['dpi'] = g.dpi(window)
             assert report['dpi'] == 96, ('actual runner DPI', report['dpi'])
             def modal(caption):
@@ -202,15 +221,39 @@ def observe(job):
                 field = control(identifier)
                 if g.message(field, 0xf0) != wanted: g.message(field, 0xf5)
                 assert g.message(field, 0xf0) == wanted
+            # BM_CLICK can fail in an inactive dialog (Microsoft Win32 BM_CLICK
+            # remarks). Activate the real dialog and prove that the public
+            # Start action actually closes setup and starts the worker route.
+            g.activate(dialog, report)
+            report['start_foreground'] = g.foreground_info()
             meter = process_meter(process)
             before = meter(); peak = before['private_bytes']; samples = 0
             started = time.perf_counter()
             assert g.post(control(1), 0xf5, 0, 0)
+            expected_workers = min(job['workers'], job['fixture']['input_count'])
+            expected = f"Batch workers: requested {job['workers']}, started {expected_workers}, input files {job['fixture']['input_count']}"
             completion = None
+            next_progress = 0.
             while time.perf_counter() - started < 300:
                 assert process.poll() is None, ('batch process exited', process.returncode)
                 current = meter(); samples += 1; peak = max(peak, current['private_bytes'])
                 assert peak <= LIMIT, ('actual product private memory', peak)
+                if 'setup_closed_seconds' not in report and not modal('Batch Processing'):
+                    report['setup_closed_seconds'] = time.perf_counter() - started
+                if 'setup_closed_seconds' in report and 'start_observed_seconds' not in report:
+                    text = g.full_analysis_text(window)
+                    if 'Batch processing started...' in text and expected in text:
+                        report['start_observed_seconds'] = time.perf_counter() - started
+                if time.perf_counter() - started >= 30:
+                    assert 'setup_closed_seconds' in report, 'actual Batch setup did not close'
+                    assert 'start_observed_seconds' in report, 'actual Batch worker start was not observed'
+                # Training-only diagnostics do not enter measured held-out
+                # timing runs. Persist each sample so a failed run remains
+                # diagnosable even if the outer owned-desktop bound expires.
+                if job.get('training_diagnostics') and time.perf_counter() - started >= next_progress:
+                    with (out / 'training-progress.jsonl').open('a', encoding='utf-8') as stream:
+                        stream.write(json.dumps(progress(), ensure_ascii=True) + '\n')
+                    next_progress = time.perf_counter() - started + 5.
                 for candidate in g.owned(process.pid):
                     if not g.visible(candidate) or g.txt(g.klass, candidate) != '#32770': continue
                     texts = [g.child_text(w) for w in g.collect(g.enumchild, candidate)
@@ -220,6 +263,7 @@ def observe(job):
                 if completion: break
                 time.sleep(.01)
             assert completion, 'actual Batch completion timeout'
+            assert 'setup_closed_seconds' in report and 'start_observed_seconds' in report
             seconds = time.perf_counter() - started
             after = meter()
             report['measurement'] = {'seconds': seconds, 'cpu_seconds': after['cpu_seconds'] - before['cpu_seconds'],
@@ -229,8 +273,6 @@ def observe(job):
             text = g.full_analysis_text(window)
             (out / 'complete-log.txt').write_text(text, encoding='utf-8')
             report['summary'] = public_summary(text)
-            expected_workers = min(job['workers'], job['fixture']['input_count'])
-            expected = f"Batch workers: requested {job['workers']}, started {expected_workers}, input files {job['fixture']['input_count']}"
             assert expected in text, expected
             assert 'Batch processing started...' in text and 'Batch processing complete' in text
             assert 'Batch processing failed:' not in text and 'Batch processing stopped:' not in text
@@ -256,10 +298,41 @@ def observe(job):
         report['status'] = 'PASS'
     except Exception:
         report['error'] = traceback.format_exc()
+        # These are observations of the failing ordinary program, never a
+        # retry or an alternate completion predicate. Preserve the cause even
+        # if an individual diagnostic read is unavailable.
+        if process is not None and process.poll() is None:
+            if meter is not None and before is not None:
+                try:
+                    current = meter(); peak = max(peak, current['private_bytes'])
+                except Exception: report['failure_meter_error'] = traceback.format_exc()
+            for key, read in (
+                ('failure_windows', lambda: g.startup_windows(process.pid)),
+                ('failure_profile', registry_snapshot),
+                ('failure_progress', lambda: progress() if current is not None else None),
+            ):
+                try: report[key] = read()
+                except Exception: report[key + '_error'] = traceback.format_exc()
+            if window is not None:
+                try:
+                    (out / 'failure-log.txt').write_text(g.full_analysis_text(window), encoding='utf-8')
+                except Exception: report['failure_log_error'] = traceback.format_exc()
         raise
     finally:
         if process is not None and process.poll() is None:
             process.kill(); process.wait(timeout=10)
+        if report['status'] != 'PASS' and process is not None:
+            report['failure_exit_code'] = process.returncode
+            # The child has joined before reading partial output. Keep raw
+            # per-input reports and the complete export inventory outside
+            # owned-work, which the upload intentionally excludes.
+            try:
+                report['partial_exports'] = manifest(work / 'exports')
+                report['partial_logs'] = manifest(work / 'logs')
+                shutil.copytree(work / 'logs', out / 'partial-reports')
+                report['failure_source_unchanged'] = manifest(source) == job['fixture']['inputs']
+                report['failure_database_unchanged'] = manifest(db) == db_before
+            except Exception: report['partial_evidence_error'] = traceback.format_exc()
         if created: g.erase(g.REG)
         report['profile_restored'] = registry_snapshot() is None
         assert report['profile_restored']
@@ -283,10 +356,11 @@ def desktop_facts(path):
     return facts
 
 
-def invoke(runner, exe, source, fixture, work, out, workers, repair):
+def invoke(runner, exe, source, fixture, work, out, workers, repair, training_diagnostics=False):
     jobfile = out.with_suffix('.job.json')
     job = {key: str(value.resolve()) for key, value in dict(exe=exe, source=source, work=work, out=out).items()}
-    job.update(workers=workers, repair=repair, fixture=fixture)
+    job.update(workers=workers, repair=repair, fixture=fixture,
+               training_diagnostics=training_diagnostics)
     save(jobfile, job)
     log, desktop = out.with_suffix('.controller.log'), out.with_suffix('.desktop.jsonl')
     run([runner, desktop, '420', '--', sys.executable, Path(__file__).resolve(), '--observe', jobfile], log, 450)
@@ -307,19 +381,29 @@ def link_inputs(build):
 
 
 def build_mode(out, mode, database):
+    print('P6 product link', mode, flush=True)
     build = out / 'build'
     run(['cmake', '-G', 'Ninja', '-S', ROOT / 'source/native_ui', '-B', build,
          '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
-         '-DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON', '-DJPEGSNOOP_PGO_MODE=' + mode,
+         '-DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON', '-DJPEGSNOOP_LINK_EVIDENCE=ON',
+         '-DJPEGSNOOP_PGO_MODE=' + mode,
          '-DJPEGSNOOP_PGO_DATABASE=' + str(database)], out / (mode + '-configure.log'))
-    run(['cmake', '--build', build, '--target', 'JPEGsnoopNativeGUI', '--parallel', '3',
-         '--', '-v', '-d', 'keeprsp'], out / (mode + '-build.log'))
+    # CMake's vs_link_exe captures successful link stdout unless VERBOSE is
+    # present (Kitware Source/cmcmd.cxx, VisualStudioLink/RunCommand). Ninja -v
+    # alone only prints the wrapper invocation and hides MSVC's PGO-use proof.
+    run(['cmake', '-E', 'env', 'VERBOSE=1', 'cmake', '--build', build, '--target',
+         'JPEGsnoopNativeGUI', '--parallel', '3', '--', '-v', '-d', 'keeprsp'],
+        out / (mode + '-build.log'))
     command = subprocess.check_output(['ninja', '-C', str(build), '-t', 'commands', 'JPEGsnoopNativeGUI'], text=True)
     (out / (mode + '-commands.txt')).write_text(command, encoding='utf-8')
+    dependencies = subprocess.check_output(['ninja', '-C', str(build), '-t', 'deps'], text=True)
+    assert dependencies.strip(), 'missing actual compiler header dependencies'
+    (out / (mode + '-dependencies.txt')).write_text(dependencies, encoding='utf-8')
     links = [line for line in command.splitlines() if 'vs_link_exe' in line and 'JPEGsnoop.exe' in line]
     assert len(links) == 1
     response = '\n'.join(p.read_text(encoding='utf-8-sig', errors='strict') for p in sorted(build.rglob('*.rsp')))
     (out / (mode + '-responses.txt')).write_text(response, encoding='utf-8')
+    shutil.copyfile(build / 'product/JPEGsnoop.map', out / (mode + '-product.map'))
     flags = links[0] + '\n' + response
     assert '/LTCG' in flags.upper()
     assert ('/GENPROFILE:' in flags.upper()) == (mode == 'INSTRUMENT')
@@ -329,6 +413,27 @@ def build_mode(out, mode, database):
     save(out / (mode + '-compiler.json'), compiler)
     inputs = link_inputs(build); save(out / (mode + '-inputs.json'), inputs)
     return build / 'product/JPEGsnoop.exe', compiler, inputs
+
+
+def dependency_evidence(exe, map_path, build_log, arch, out):
+    from P13ReachabilityCensus import parse_map
+    from BinarySizeAudit import inspect
+    segments, symbols = parse_map(map_path.read_text(encoding='utf-8-sig', errors='replace'))
+    assert segments and len(symbols) > 100
+    assert not any(row['family'] == 'mfc_atl' for row in symbols), 'MFC/ATL object remains in final map'
+    text = build_log.read_text(encoding='utf-8-sig', errors='replace')
+    assert not re.search(r'(?i)(?:^|[\\/\s])(?:uafxcw|nafxcw|mfc\w*|atls|atlthunk)\.lib', text)
+    # List actual linked module/symbol evidence. A mere mention of a library
+    # search or source filename is not proof that its code was linked.
+    modules = sorted(set(row['module'] for row in symbols))
+    result = {'scope': 'Actual public map and linker selection; public ranges are not exact object sizes',
+              'arch': arch, 'exe': info(exe), 'map': info(map_path), 'link_log': info(build_log),
+              'pe': inspect(exe), 'modules': modules,
+              'public_symbols': len(symbols), 'mfc_atl_public_symbols': 0,
+              'webp_modules': [name for name in modules if 'webp' in name.lower()],
+              'sharpyuv_modules': [name for name in modules if 'sharpyuv' in name.lower()]}
+    save(out, result)
+    return result
 
 
 def comparable(value):
@@ -401,8 +506,10 @@ def pipeline(out, arch, feasibility=False):
     training = {}
     try:
         for name, corpus, workers, repair in MODES:
+            print('P6 ordinary GUI training', arch, name, flush=True)
             training[name] = invoke(runner, exe, out / 'training-input' / corpus, train[corpus],
-                                    out / 'owned-work', out / 'training' / name, workers, repair)
+                                    out / 'owned-work', out / 'training' / name, workers, repair,
+                                    training_diagnostics=True)
     finally:
         for path in copied: path.unlink()
         if old_profile is None: os.environ.pop('VCPROFILE_PATH', None)
@@ -433,14 +540,18 @@ def pipeline(out, arch, feasibility=False):
     assert not any('pgort' in dll.lower() for dll in optimized_admission['imports'])
     assert pe_resources(reference.read_bytes()) == pe_resources(optimized.read_bytes())
     images = dict(zip(ROLES, (reference, optimized)))
+    dependencies = {role: dependency_evidence(image, out / (mode + '-product.map'),
+        out / (mode + '-build.log'), arch, out / (role + '-dependencies.json'))
+        for role, mode, image in (('reference', 'OFF', reference), ('optimized', 'USE', optimized))}
     report.update(profile_use=usage, initial_pgd=initial, merged_pgd=merged, pgc=pgc,
                   input_objects_unchanged=True, compiler_commands_unchanged=True,
                   executables={role: info(path) for role, path in images.items()},
-                  training=training, holdout={}, performance={})
+                  training=training, dependencies=dependencies, holdout={}, performance={})
     save(out / 'report.json', report)
     for name, corpus, workers, repair in MODES:
         evidence = {}
         for role, image in images.items():
+            print('P6 held-out ordinary GUI', arch, name, role, flush=True)
             evidence[role] = invoke(runner, image, out / 'holdout-input' / corpus, held[corpus],
                                    out / 'owned-work', out / 'holdout' / name / role, workers, repair)
         assert comparable(evidence['reference']) == comparable(evidence['optimized']), ('heldout behavior', name)
@@ -484,7 +595,9 @@ def pipeline(out, arch, feasibility=False):
     smaller = info(optimized)['bytes'] < info(reference)['bytes']
     faster = any(max(row['candidate_over_reference'], row['median_block_ratio']) <= .95
                  for row in report['performance'].values())
-    size_limit = {'x64': 5065984, 'ARM64': 5993574}[arch]
+    # Apply both the fixed cumulative budget and the immediate-reference 10%
+    # limit. Any growth also needs measured repeatable runtime benefit.
+    size_limit = min({'x64': 5065984, 'ARM64': 5993574}[arch], info(reference)['bytes'] * 110 // 100)
     size = info(optimized)['bytes'] <= size_limit
     report.update(status='PASS_EXPERIMENT', performance_pass=speed, size_pass=size,
                   decision='PGO_ELIGIBLE' if speed and size and (smaller or faster) else 'RETAIN_LTCG_OR_REVIEW')
@@ -501,6 +614,12 @@ def replay(out):
     assert load(out / 'OFF-compiler.json') == load(out / 'INSTRUMENT-compiler.json') == load(out / 'USE-compiler.json')
     assert load(out / 'OFF-inputs.json') == load(out / 'INSTRUMENT-inputs.json') == load(out / 'USE-inputs.json')
     for role in ROLES: assert info(out / role / 'JPEGsnoop.exe') == report['executables'][role]
+    for role, mode in (('reference', 'OFF'), ('optimized', 'USE')):
+        dependency = report['dependencies'][role]
+        assert dependency == load(out / (role + '-dependencies.json'))
+        assert dependency['map'] == info(out / (mode + '-product.map'))
+        assert dependency['link_log'] == info(out / (mode + '-build.log'))
+        assert dependency['exe'] == report['executables'][role]
     assert info(out / 'profile-evidence/merged.pgd.evidence') == report['merged_pgd']
     for index, value in enumerate(report['pgc'].values()): assert info(out / 'profile-evidence' / f'{index:03}.pgc.evidence') == value
     for name, _, _, _ in MODES:
@@ -577,5 +696,13 @@ if __name__ == '__main__':
     elif args.replay: print(json.dumps(replay(args.replay.resolve())))
     else:
         assert args.out and args.arch
-        result = pipeline(args.out, args.arch, args.feasibility)
+        try:
+            result = pipeline(args.out, args.arch, args.feasibility)
+        except Exception:
+            path = args.out.resolve() / 'report.json'
+            if path.exists():
+                failed = load(path)
+                failed.update(status='FAIL', error=traceback.format_exc())
+                save(path, failed)
+            raise
         print(json.dumps({key: result[key] for key in ('status', 'arch', 'decision', 'performance_pass', 'size_pass')}))
