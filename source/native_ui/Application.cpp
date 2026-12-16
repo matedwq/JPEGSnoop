@@ -175,6 +175,9 @@ struct Application::State {
     app::SignatureStore signatureStore;
     forensic::SignatureDatabase signatures;
     std::unique_ptr<app::Document> document;
+    // CDocument path and the decoder's retained input path have distinct
+    // lifetimes: File New clears this path but preserves the preview/core.
+    std::wstring documentPath;
     NativeImageView image;
     MainFrame frame;
     std::vector<std::wstring> recent;
@@ -268,24 +271,25 @@ struct Application::State {
         }
     }
     bool Reprocess(bool changed = false) {
-        if (document->Path().empty()) return false;
         Coach();
+        frame.ClearLog();
         if (changed) document->Decoder().ImgSrcChanged();
         const HCURSOR previous = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
         bool result = false;
-        try { result = document->Analyze(document->Path()); }
+        try { result = document->Analyze(documentPath); }
         catch (...) { SetCursor(previous); throw; }
         SetCursor(previous);
         FlushLog(true);
-        if (!result) Error(Format(L"ERROR: Couldn't open file [%s]", document->Path()));
         return result;
     }
     void Open(std::wstring_view input) {
         if (frame.BatchRunning()) return;
         const auto path = FullPath(input);
-        document->Reset(); configuration.nPosStart = 0;
+        document->ResetGuiDocument(); configuration.nPosStart = 0;
+        documentPath = path;
         configuration.strCurFname = path;
         Coach();
+        frame.ClearLog();
         const HCURSOR previous = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
         bool okay = false;
         try { okay = document->Analyze(path); }
@@ -295,7 +299,7 @@ struct Application::State {
         if (okay) {
             frame.SetTitle(std::filesystem::path(path).filename().wstring() + L" - JPEGsnoop");
             AddRecent(path);
-        } else Error(Format(L"ERROR: Couldn't open file [%s]", path));
+        }
     }
     void OpenDialog() {
         static constexpr COMDLG_FILTERSPEC filters[] = {
@@ -309,9 +313,9 @@ struct Application::State {
     }
     void SaveLog() {
         static constexpr COMDLG_FILTERSPEC filters[]{{L"Log - Plain Text (*.txt)", L"*.txt"}, {L"All Files (*.*)", L"*.*"}};
-        std::wstring path = document->Path() + L".txt";
+        std::wstring path = documentPath + L".txt";
         if (!ChooseFile(frame.Window(), true, L"Save JPEGsnoop Log File", L".txt", filters, path)) return;
-        if (SameInput(document->Path(), path)) { Message(L"NOTE: Attempt to overwrite source file prevented"); return; }
+        if (SameInput(documentPath, path)) { Message(L"NOTE: Attempt to overwrite source file prevented"); return; }
         SaveTransaction transaction(path);
         EDITSTREAM stream{}; stream.dwCookie = reinterpret_cast<DWORD_PTR>(&transaction); stream.pfnCallback = StreamLog;
         SendMessageW(frame.LogWindow(), EM_STREAMOUT, SF_TEXT, reinterpret_cast<LPARAM>(&stream));
@@ -459,24 +463,33 @@ struct Application::State {
     void ExportJpeg() {
         jpeg_ui::ExportJpegModel model;
         bool avi = false; document->Decoder().GetAviMode(avi, model.insert_dht);
-        if (!jpeg_ui::show_export_jpeg(Context(), model).accepted()) return;
-        static constexpr COMDLG_FILTERSPEC filters[]{{L"JPEG Image (*.jpg)", L"*.jpg"}, {L"All Files (*.*)", L"*.*"}};
-        std::wstring path = document->Path() + L".export.jpg";
-        if (!ChooseFile(frame.Window(), true, L"Save Exported JPEG file as", L".jpg", filters, path)) return;
-        if (SameInput(document->Path(), path)) { Message(L"NOTE: Attempt to overwrite source file prevented"); return; }
+        const auto selection = jpeg_ui::show_export_jpeg(Context(), model);
+        if (selection.failed()) throw std::runtime_error("cannot show JPEG export options");
         app::JpegExportOptions options;
-        options.overlay = model.overlays; options.forceSoi = model.force_soi; options.forceEoi = model.force_eoi;
-        options.ignoreMissingEoi = model.ignore_eoi; options.all = model.extract_all; options.insertAviDht = model.insert_dht;
-        document->ExtractJpeg(path, options);
+        if (selection.accepted()) {
+            options.overlay = model.overlays; options.forceSoi = model.force_soi; options.forceEoi = model.force_eoi;
+            options.ignoreMissingEoi = model.ignore_eoi; options.all = model.extract_all; options.insertAviDht = model.insert_dht;
+        }
+        // The original Cancel dismisses the settings but still requests a
+        // filename, using default flags if that second dialog is accepted.
+        static constexpr COMDLG_FILTERSPEC filters[]{{L"JPEG Image (*.jpg)", L"*.jpg"}, {L"All Files (*.*)", L"*.*"}};
+        std::wstring path = documentPath + L".export.jpg";
+        if (!ChooseFile(frame.Window(), true, L"Save Exported JPEG file as", L".jpg", filters, path)) {
+            document->Log().Append(core::AnalysisStyle::error, L"  User cancelled");
+            return;
+        }
+        if (SameInput(documentPath, path)) { Message(L"NOTE: Attempt to overwrite source file prevented"); return; }
+        frame.ClearLog();
+        document->ExtractJpeg(documentPath, path, options);
         FlushLog(false);
     }
     void ExportTiff() {
         static constexpr COMDLG_FILTERSPEC filters[]{{L"TIFF (*.tif)", L"*.tif"}, {L"All Files (*.*)", L"*.*"}};
-        std::wstring path = document->Path() + L".tif";
+        std::wstring path = documentPath + L".tif";
         if (!ChooseFile(frame.Window(), true, L"Output TIFF Filename", L".tif", filters, path)) return;
         jpeg_ui::ExportTiffModel model{jpeg_ui::TiffFormat::rgb8, path};
         if (!jpeg_ui::show_export_tiff(Context(), model).accepted()) return;
-        if (SameInput(document->Path(), path)) { Message(L"NOTE: Attempt to overwrite source file prevented"); return; }
+        if (SameInput(documentPath, path)) { Message(L"NOTE: Attempt to overwrite source file prevented"); return; }
         SaveTransaction transaction(path);
         if (!document->EncodeTiff(static_cast<unsigned>(model.format),
                 [&](std::span<const std::uint8_t> bytes) { return transaction.Write(bytes); }) || !transaction.Commit())
@@ -518,7 +531,7 @@ struct Application::State {
         for (unsigned zigzag = 0; zigzag < 2; ++zigzag) {
             line(Format(L"    DQT Ordering: %s", zigzag ? L"post-zigzag" : L"pre-zigzag"));
             for (unsigned set = 0; set < sets; ++set) {
-                line(set ? Format(L"      Matching [%s]", document->Path()) : L"      Matching [JPEG Standard]");
+                line(set ? Format(L"      Matching [%s]", documentPath) : L"      Matching [JPEG Standard]");
                 for (unsigned pattern = 0; pattern < widths.size(); ++pattern) {
                     const unsigned width = widths[pattern]; const bool swap = pattern == 2 || pattern == 4;
                     line(Format(L"        Searching patterns with %u-byte DQT entries%s", width,
@@ -597,7 +610,7 @@ struct Application::State {
             document->Image().SetPreviewZoom(false, false, true, id - ID_IMAGEZOOM_12 + forensic::PRV_ZOOM_12); image.Refresh(); return;
         }
         switch (id) {
-        case fileNew: document->Reset(); document->Image().ResetImageContent(); frame.ClearLog();
+        case fileNew: document->ResetGuiDocument(); documentPath.clear(); frame.ClearLog();
             frame.SetTitle(L"Untitled - JPEGsnoop"); image.Refresh(); break;
         case fileOpen: OpenDialog(); break;
         case fileSaveAs: SaveLog(); break;

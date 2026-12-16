@@ -25,14 +25,14 @@ endif()
 set(resource_tool_dir "${CMAKE_CURRENT_BINARY_DIR}/resource-tool-${resource_host}")
 set(resource_data_dir "${CMAKE_CURRENT_BINARY_DIR}/resource-data")
 set(resource_generator "${CMAKE_CURRENT_SOURCE_DIR}/../build-tools/NativeUiResourceGenerator.vcxproj")
-add_custom_command(OUTPUT "${resource_data_dir}/resources.stamp"
+add_custom_command(OUTPUT "${resource_data_dir}/resources.stamp" "${resource_data_dir}/NativeUiResources.res"
   COMMAND "${resource_msbuild}" "${resource_generator}" /nologo /m:1
           /p:Configuration=Release "/p:Platform=${resource_host}"
           "/p:ResourceToolCache=${resource_tool_dir}" /v:minimal
   COMMAND "${resource_tool_dir}/NativeUiResourceGenerator.exe" "${resource_data_dir}"
   DEPENDS "${resource_generator}" ../build-tools/NativeUiResourceGenerator.cpp NativeResourceData.h
   VERBATIM)
-add_custom_target(JpegsnoopNativeResources DEPENDS "${resource_data_dir}/resources.stamp")
+add_custom_target(JpegsnoopNativeResources DEPENDS "${resource_data_dir}/resources.stamp" "${resource_data_dir}/NativeUiResources.res")
 
 add_executable(JPEGsnoopNativeGUI WIN32
   ../NativeMain.cpp ../NativeJPEGsnoop.rc
@@ -53,10 +53,11 @@ target_compile_options(JPEGsnoopNativeGUI PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:/fp:precise>
   $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/Gy>
   $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/Gw>)
-target_link_libraries(JPEGsnoopNativeGUI PRIVATE JpegsnoopNativeRuntime
+target_link_libraries(JPEGsnoopNativeGUI PRIVATE "${resource_data_dir}/NativeUiResources.res" JpegsnoopNativeRuntime
   Comctl32 Comdlg32 User32 Gdi32 Shell32 Shlwapi Ole32 OleAut32 OleAcc Uuid UxTheme Advapi32)
 target_link_options(JPEGsnoopNativeGUI PRIVATE /MANIFEST:EMBED
   "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/../../res/NativeJPEGsnoop.manifest")
+set_property(TARGET JPEGsnoopNativeGUI APPEND PROPERTY LINK_DEPENDS "${resource_data_dir}/NativeUiResources.res")
 set_target_properties(JPEGsnoopNativeGUI PROPERTIES
   OUTPUT_NAME JPEGsnoop
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/product"
