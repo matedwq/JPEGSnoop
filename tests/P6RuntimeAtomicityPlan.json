@@ -1,0 +1,247 @@
+{
+  "schema": 1,
+  "status": "DIAGNOSTIC_ONLY",
+  "acceptance": "UNRESOLVED",
+  "release_ready": false,
+  "profile_adoption": false,
+  "repository": "matedwq/JPEGSnoop",
+  "branch": "P6_Runtime_Atomicity_Diagnostic",
+  "support_base_commit": "bc6a4f966e66da68e69562c986a71256b483bdb4",
+  "product_commit": "94077311ba485d235407f681093cbe6f2c3679c4",
+  "product_tree": "eddefe7c833a24730cadf940bc1eb373d1c6f21b",
+  "observation_seconds": 60,
+  "sample_period_ms": 1000,
+  "sample_slots": 60,
+  "per_role_repetitions": 1,
+  "workers": 1,
+  "formats": "*",
+  "repair": false,
+  "recurse": true,
+  "input_files": 130,
+  "active_inputs": 129,
+  "roles": [
+    {
+      "name": "exact-desktop",
+      "mode": "INSTRUMENT",
+      "increment_policy": "EXACT",
+      "counter_bits": 32,
+      "path": "PATH",
+      "genprofile_options": "EXACT,COUNTER32,PATH,TRACKEH",
+      "build_name": "exact",
+      "runtime_kind": "desktop"
+    },
+    {
+      "name": "exact-onecore",
+      "mode": "INSTRUMENT",
+      "increment_policy": "EXACT",
+      "counter_bits": 32,
+      "path": "PATH",
+      "genprofile_options": "EXACT,COUNTER32,PATH,TRACKEH",
+      "build_name": "exact",
+      "runtime_kind": "onecore"
+    },
+    {
+      "name": "noexact-desktop",
+      "mode": "INSTRUMENT",
+      "increment_policy": "NOEXACT",
+      "counter_bits": 32,
+      "path": "PATH",
+      "genprofile_options": "NOEXACT,COUNTER32,PATH,TRACKEH",
+      "build_name": "noexact",
+      "runtime_kind": "desktop"
+    },
+    {
+      "name": "noexact-onecore",
+      "mode": "INSTRUMENT",
+      "increment_policy": "NOEXACT",
+      "counter_bits": 32,
+      "path": "PATH",
+      "genprofile_options": "NOEXACT,COUNTER32,PATH,TRACKEH",
+      "build_name": "noexact",
+      "runtime_kind": "onecore"
+    }
+  ],
+  "regions": [
+    {
+      "name": "video",
+      "symbol_prefix": "?CarveFile@modernvideo@@",
+      "module": "JpegsnoopRecoveryModules:VideoRecovery.cpp.obj",
+      "source": "source/VideoRecovery.cpp",
+      "source_identity": {
+        "bytes": 43926,
+        "sha256": "d800e04f23a83296ba15a4f15378a6da39cd8269f5253fab4e826c1fc19df99a"
+      },
+      "max_bytes": 32768
+    },
+    {
+      "name": "camera_raw",
+      "symbol_prefix": "?CarveFile@modernraw@@",
+      "module": "JpegsnoopRecoveryModules:CameraRawRecovery.cpp.obj",
+      "source": "source/CameraRawRecovery.cpp",
+      "source_identity": {
+        "bytes": 64006,
+        "sha256": "2505acb8890a5e65c46be897faf837408d124fa0f0d2dade40952dfed8d18142"
+      },
+      "max_bytes": 32768
+    },
+    {
+      "name": "heif",
+      "symbol_prefix": "?CarveFile@modernheif@@",
+      "module": "JpegsnoopRecoveryModules:HeifAvifRecovery.cpp.obj",
+      "source": "source/HeifAvifRecovery.cpp",
+      "source_identity": {
+        "bytes": 40979,
+        "sha256": "a39f2a8b827791849188b45e43f14ff49dfc9ed739aaf68cfd95625daa622178"
+      },
+      "max_bytes": 32768
+    }
+  ],
+  "region_count": 3,
+  "max_exe_bytes": 16777216,
+  "max_probes_per_region": 4096,
+  "vector": {
+    "symbol": "__PogoRuntimeVector",
+    "module": "pgort:amd64init.obj",
+    "index": 3,
+    "bytes": 8,
+    "meaning": "fixed image-owned entry CALL target; never follow the value"
+  },
+  "artifacts": {
+    "current": {
+      "id": 17006352495,
+      "run": 49807169918,
+      "commit": "94077311ba485d235407f681093cbe6f2c3679c4",
+      "bytes": 119868379,
+      "sha256": "e9f0bbc6627c00a969054d40ca80f21f8bdd3efa691a5089a2b44dc5bf087e06",
+      "members": 369,
+      "uncompressed_bytes": 141257215,
+      "report_status": "FAIL"
+    }
+  },
+  "fixture_member": "training-input/fixtures.json",
+  "fixture": {
+    "bytes": 54996,
+    "sha256": "8b3953012c8366b56d157f35aec8d37613a2ffcabafc6e7939b53021af4726d1"
+  },
+  "old_helpers": {
+    "tests/P6ProfilerDiagnostic.py": {
+      "bytes": 76655,
+      "sha256": "c8176203bca49798c06f99d86b6e9c9e259e7160a3a8c3255f592e6e90038082"
+    },
+    "tests/P6ProfilerDiagnosticPlan.json": {
+      "bytes": 46227,
+      "sha256": "499218f85c72434e1640e6b47d3f8810963bec0c63f592f54678c3a3613d6467"
+    },
+    "tests/P6ProfilerThreadSampler.cpp": {
+      "bytes": 27965,
+      "sha256": "54eb5cb5a97923748c744860d2847494d7932f962c3fd2c906850375bdaaf58b"
+    },
+    ".github/workflows/p6-retained-profiler-diagnostic.yml": {
+      "bytes": 1888,
+      "sha256": "d74f39d57e4ff2d21e0ffec5676c444e66005b3025b4b13f6d4158fe2c02fbb8"
+    },
+    "docs/P6_RETAINED_PROFILER_DIAGNOSTIC.md": {
+      "bytes": 17472,
+      "sha256": "d4e3063f945c6d6e8b165768e8e7567f6ddbf04cb4f757f9b22fe34844dbce40"
+    },
+    ".github/workflows/p6-profiler-matrix.yml": {
+      "bytes": 1958,
+      "sha256": "558058e77d66ee38ca3f7cff139cdcabab0f5c7b76c4cc2dd6aeab0aca7c417c"
+    },
+    "docs/P6_PROFILER_MATRIX_DIAGNOSTIC.md": {
+      "bytes": 14591,
+      "sha256": "6d14995a6a045a1ae90a60a6edd64ee2fa286ad56955f5ec851f31c2c0dfd1c0"
+    },
+    "tests/P6ProfilerMatrix.py": {
+      "bytes": 89508,
+      "sha256": "3eca403c3dea3454d933ee063d805e28e6492f2b27607d110442391ee8237df8"
+    },
+    "tests/P6ProfilerMatrixPlan.json": {
+      "bytes": 4926,
+      "sha256": "bd68f1b9b18ed658631237803f1a97e00bcfee602c036e75f4f2efe74e25d8c0"
+    },
+    "tests/P6ProfilerMatrixSampler.cpp": {
+      "bytes": 33909,
+      "sha256": "2d31a4635b93e187c75f6385337996f0ba389acd3f95d2b000ba264283caea9b"
+    },
+    "tests/p6_profiler_matrix/CMakeLists.txt": {
+      "bytes": 1251,
+      "sha256": "1544122db7c43b60d29735a0e5630d23cdd4ec2314e4f4e54456747cb44034d3"
+    }
+  },
+  "ordinary_p6_source": {
+    "bytes": 50585,
+    "sha256": "f4337c5ee5fc3590d0507779f4d0318997d53efe62b11996fb71b75fed98493a"
+  },
+  "controller_source": {
+    "bytes": 17147,
+    "sha256": "5b724d6913113f7a1bb39dd48fccb443be70e634dd7c048ca754206d405be027"
+  },
+  "disassembler": "capstone",
+  "disassembler_version": "5.0.7",
+  "original_runtime_available": false,
+  "limits": {
+    "desktop_seconds": 180,
+    "outer_seconds": 210,
+    "sampler_join_seconds": 10,
+    "process_join_seconds": 10,
+    "compile_seconds": 900,
+    "relink_seconds": 300
+  },
+  "forbidden": [
+    "USEPROFILE",
+    "FASTGENPROFILE",
+    "profile_merge",
+    "profile_adoption",
+    "dynamic_heap_reads",
+    "counter_data_reads",
+    "extra_roles",
+    "product_retries",
+    "snapshot_attempts_above_two",
+    "new_sampling_slots"
+  ],
+  "builds": [
+    {
+      "name": "exact",
+      "mode": "INSTRUMENT",
+      "increment_policy": "EXACT",
+      "counter_bits": 32,
+      "path": "PATH",
+      "genprofile_options": "EXACT,COUNTER32,PATH,TRACKEH"
+    },
+    {
+      "name": "noexact",
+      "mode": "INSTRUMENT",
+      "increment_policy": "NOEXACT",
+      "counter_bits": 32,
+      "path": "PATH",
+      "genprofile_options": "NOEXACT,COUNTER32,PATH,TRACKEH"
+    }
+  ],
+  "runtime_paths": {
+    "desktop": "bin/Hostx64/x64/pgort140.dll",
+    "onecore": "bin/Hostx64/x64/onecore/pgort140.dll"
+  },
+  "module_snapshot": {
+    "max_attempts_per_slot": 2,
+    "retry_error": 24,
+    "flags": 24,
+    "new_slot": false,
+    "extend_deadline": false,
+    "retry_enumeration": false
+  },
+  "operation_description": {
+    "classification": "decoded_memory_increment_candidate",
+    "direct_memory_operations": [
+      "INC",
+      "ADD_IMMEDIATE_1"
+    ],
+    "widths": [
+      4,
+      8
+    ],
+    "lock_prefix_recorded": true,
+    "counter_semantics_proved": false,
+    "execution_proved": false
+  }
+}

@@ -1,0 +1,55 @@
+name: P6 fixed runtime and atomicity diagnostic (not qualification)
+on:
+  push:
+    branches: ['P6_Runtime_Atomicity_Diagnostic']
+    paths:
+      - '.github/workflows/p6-runtime-atomicity.yml'
+      - 'tests/P6RuntimeAtomicity.py'
+      - 'tests/P6RuntimeAtomicityPlan.json'
+      - 'tests/P6RuntimeAtomicitySampler.cpp'
+      - 'tests/p6_runtime_atomicity/CMakeLists.txt'
+      - 'docs/P6_RUNTIME_ATOMICITY_DIAGNOSTIC.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  fixed_x64_matrix:
+    if: github.ref == 'refs/heads/P6_Runtime_Atomicity_Diagnostic'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - run: python -m pip install Pillow==11.3.0 capstone==5.0.7
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Seal two links and two DLLs; observe four fixed ordinary JPEG cells
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -B tests/P6RuntimeAtomicity.py --run _p6_runtime_atomicity
+          if ($LASTEXITCODE -ne 0) { throw 'Fixed diagnostic evidence incomplete; no qualification or retry' }
+          git diff --exit-code -- source res tests .github/workflows
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic changed tracked source' }
+      - name: Retain all results, including failed and partial observations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p6-runtime-atomicity-diagnostic-x64
+          if-no-files-found: error
+          include-hidden-files: true
+          path: _p6_runtime_atomicity/**
