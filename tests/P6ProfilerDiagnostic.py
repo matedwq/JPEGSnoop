@@ -358,6 +358,23 @@ def start_sampler(process, start_tick, index, exe, sampler_exe, out, kernel):
         for handle in handles: assert kernel.CloseHandle(handle)
 
 
+def diagnostic_log(g, window, allow_empty):
+    """Observe an empty startup log without weakening the shared strict reader."""
+    views = [handle for handle in g.collect(g.enumchild, window) if g.iswindow(handle) and g.visible(handle)
+             and g.txt(g.klass, handle).upper() == 'RICHEDIT50W' and g.controlid(handle) == 59648]
+    assert len(views) <= 1, ('diagnostic analysis view count', len(views))
+    if not views:
+        assert allow_empty, 'missing analysis view after worker start'
+        return '', {'hwnd': None, 'length': None, 'startup_empty_allowed': True}
+    handle = views[0]; length = g.message(handle, 0x000e)
+    assert 0 <= length < 4 * 1024**2, ('diagnostic analysis text length', length)
+    observed = {'hwnd': handle, 'length': length, 'startup_empty_allowed': allow_empty}
+    if length == 0:
+        assert allow_empty, 'empty analysis text after worker start'
+        return '', observed
+    return g.full_analysis_text(window), observed
+
+
 def observe(jobfile):
     import threading
     import winreg
@@ -409,7 +426,8 @@ def observe(jobfile):
     def snapshot():
         result = {'seconds': time.perf_counter() - start_perf, 'tick_ms': int(kernel.GetTickCount64()),
                   'foreground': g.foreground_info(), 'windows': g.startup_windows(process.pid)}
-        if window and g.iswindow(window): result['log'] = g.full_analysis_text(window, allow_missing=True)
+        if window and g.iswindow(window):
+            result['log'], result['log_read'] = diagnostic_log(g, window, 'start_observed_seconds' not in record)
         result['exit_time_valid'] = process.poll() is not None
         result['times'] = process_times(kernel, process)
         return result
@@ -488,9 +506,10 @@ def observe(jobfile):
                 if 'setup_closed_seconds' not in record and not modal('Batch Processing'):
                     record['setup_closed_seconds'] = elapsed
                 if 'setup_closed_seconds' in record and 'start_observed_seconds' not in record:
-                    text = g.full_analysis_text(window, allow_missing=True)
+                    text, observed = diagnostic_log(g, window, True)
                     if 'Batch processing started...' in text and expected_workers in text:
                         record['start_observed_seconds'] = elapsed
+                        record['start_observed_log'] = text; record['start_log_read'] = observed
                 if elapsed - record['batch_start_seconds'] >= 30:
                     assert 'setup_closed_seconds' in record and 'start_observed_seconds' in record, 'actual worker start was not observed'
                 if elapsed >= next_sample:

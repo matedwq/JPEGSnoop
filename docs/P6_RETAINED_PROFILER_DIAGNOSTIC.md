@@ -5,7 +5,9 @@
 This is a single fixed diagnostic of three already built x64 executables. It
 neither builds a product nor changes P6, its 900-second training limit, its
 corpus, its timing policy, its selected output, or any release decision.
-Preparation is **NOT_RUN on Windows** until the reviewed branch is published.
+The first Windows diagnostic stopped in its controller before Batch started,
+as recorded below. The corrected controller is **NOT_RUN on Windows** until
+its reviewed branch is published.
 Every resulting report keeps `acceptance: UNRESOLVED`, `release_ready: false`
 and `profile_adoption: false`. An early completion is an observation, not PGO
 or product qualification. A failed diagnostic remains failed; the protocol has
@@ -179,3 +181,40 @@ files were byte-identical between the two runs, and all three pinned executable,
 map and function-body identities matched. Probe discovery matched the frozen
 383/383/0 lists exactly. This check launched zero product processes and zero
 Windows processes. It is `PREPARED_NOT_EXECUTED`, not a sampler or product PASS.
+
+## Retained first diagnostic failure: 49821286773
+
+The diagnostic run at source `622a2fbf68c4d7d65ef28e32fbfe14b330be3742` failed.
+Its artifact **17011111873** contains 315,401,515 bytes, SHA-256
+`c4250d3cd07911de100eb2310e58d9a20825aa0f40ef39a96e1fb067c1e29194`; all 227
+member CRCs and the 865 source-file bindings were independently checked. The
+original ZIP, reports, errors, live code and cleanup proofs remain unchanged.
+
+All three ordinary products and samplers launched. The controller called the
+shared strict analysis reader while taking its initial scene, before opening
+Batch. That reader's `allow_missing` option permits an absent view but still
+requires positive text length for an existing RichEdit. Each fresh document
+had exactly zero text length, causing the same assertion in all three roles.
+The resulting product lifetimes were 0.2291614, 0.1249655 and 0.1255621 seconds.
+No Batch was opened and no training worker was started.
+
+The sampler compiled and returned zero in each role. It captured one startup
+slot per process, 14 thread contexts in total, with all observed suspension
+counts balanced from zero to one and back. No sampled RIP was at a known probe.
+All three live function-body samples matched their static bytes. Both
+instrumented products loaded the same selected 51,200-byte runtime, SHA-256
+`cadf6d5518a6353ec3cdb538daaba2325c11e53e632e9ebf2a930d8efd52c9d3`, numeric
+version 14.52.37029.0. Target, sampler and watchdog joins, zero descendants,
+desktop restoration, original profile absence and default-directory restoration
+were proved in all roles. These are startup and cleanup facts only; they do not
+explain the original 900-second profiling timeout.
+
+The prospective correction changes only this diagnostic controller's log read:
+it retains the observed HWND and WM_GETTEXTLENGTH result, permits an absent or
+zero-length view only before observed worker start and in its bounded startup
+poll, and delegates every nonempty read to the unchanged shared strict reader.
+Duplicate views, negative or oversized lengths remain errors. Once worker start
+has been observed, and at completion, the log must again be present and
+nonempty. The shared P122 reader, actual P6 gate, sampler, frozen plan, three EXEs,
+roles, input bytes, timing budget and workflow are unchanged. The old diagnostic
+verdict stays failed.
