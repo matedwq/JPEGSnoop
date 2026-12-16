@@ -113,7 +113,7 @@ def observe(exe, folder, protocol, control, force_redraw):
             readback('set-after-focus')
         elif protocol == 'infinite-before-reactivation':
             controller = create(0x80, 'STATIC', 'P43 owned environment controller',
-                                0x90000000 | 0x00c00000, 1000, 40, 300, 120, None, None, None, None)
+                                0x90000000 | 0x00c00000, 500, 400, 300, 120, None, None, None, None)
             assert controller
             g.activate(controller, report)
             readback('target-deactivated')
@@ -124,6 +124,9 @@ def observe(exe, folder, protocol, control, force_redraw):
             readback('target-reactivated-controller-destroyed')
         assert g.foreground() == target
         assert readback('before-samples')['focus'] == (edit if find else log)
+        assert g.post(frame, 0, 0, 0)
+        time.sleep(.35)
+        readback('settled-before-samples')
         for index in range(16):
             if force_redraw:
                 for window in g.owned(process.pid):
