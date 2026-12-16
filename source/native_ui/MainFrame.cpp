@@ -633,8 +633,16 @@ void MainFrame::PaintToolbarBorder(HWND window, HDC dc)
     Fill(dc, {1, 0, 2, bounds.bottom}, GetSysColor(COLOR_BTNHIGHLIGHT));
     Fill(dc, {bounds.right - 2, 0, bounds.right - 1, bounds.bottom}, GetSysColor(COLOR_BTNSHADOW));
     Fill(dc, {bounds.right - 1, 0, bounds.right, bounds.bottom}, GetSysColor(COLOR_BTNHIGHLIGHT));
-    const RECT gripper{2, 2, 9, bounds.bottom - 2};
-    if (rebarTheme_) DrawThemeBackground(rebarTheme_, dc, RP_GRIPPER, 0, &gripper, nullptr);
+    // A horizontal toolbar has a vertical gripper. Use the theme's true
+    // part width inside the seven-pixel docking margin.
+    SIZE size{};
+    if (rebarTheme_ && SUCCEEDED(GetThemePartSize(rebarTheme_, dc, RP_GRIPPERVERT, 0, nullptr, TS_TRUE, &size))) {
+        const int available = 7 - (7 < size.cx ? 1 : 0);
+        const LONG left = 2 + (available - size.cx) / 2;
+        const RECT gripper{left, 4, left + size.cx, bounds.bottom - 4};
+        const RECT clip{2, gripper.top, 9, gripper.bottom};
+        DrawThemeBackground(rebarTheme_, dc, RP_GRIPPERVERT, 0, &gripper, &clip);
+    }
     else {
         RECT grip{3, 4, 6, bounds.bottom - 4};
         Border(dc, grip, GetSysColor(COLOR_BTNHIGHLIGHT), GetSysColor(COLOR_BTNSHADOW));

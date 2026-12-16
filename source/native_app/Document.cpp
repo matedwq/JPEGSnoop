@@ -1,6 +1,7 @@
 // JPEGsnoop native document and legacy recovery owner. GPL-2.0-or-later.
 // Derived from JPEGsnoopCore.cpp / JPEGsnoopDoc.cpp, Copyright (C) 2017 Calvin Hass.
 #include "Document.h"
+#include "FileDiagnostics.h"
 #include "ThreadRuntime.h"
 #include "../native_forensic/Text.h"
 #include "../native_forensic/TiffExport.h"
@@ -62,6 +63,11 @@ void Document::SetInputView(std::uint64_t start, std::uint64_t bytes) noexcept {
     viewBytes_ = bytes;
 }
 
+void Document::ResetGuiDocument() {
+    decoder_->ImgSrcChanged();
+    log_.Clear();
+}
+
 bool Document::Open(std::wstring path, std::uint64_t start, std::uint64_t bytes) {
     Close();
     state_.strCurFname = std::move(path);
@@ -71,9 +77,19 @@ bool Document::Open(std::wstring path, std::uint64_t start, std::uint64_t bytes)
 
 bool Document::Reopen() {
     RetainThreadCodecApartment();
+    if (state_.strCurFname.empty()) {
+        host_.Diagnostic(L"ERROR: AnalyzeOpen() but m_strPathName empty");
+        return false;
+    }
     Close();
     size_ = 0;
-    if (!file_.Open({state_.strCurFname, {}}, ioError_)) return false;
+    if (!file_.Open({state_.strCurFname, {}}, ioError_)) {
+        const auto detail = CurrentFileOpenError(state_.strCurFname);
+        const auto message = Format(L"ERROR: Couldn't open file: [%s]", detail);
+        log_.Append(core::AnalysisStyle::error, message);
+        if (configuration_.bInteractive) host_.Diagnostic(message);
+        return false;
+    }
     size_ = viewBytes_ ? viewBytes_ : file_.Size();
     const core::ByteRange range{viewStart_, size_};
     if ((!viewBytes_ && viewStart_) || !range.Fits(file_.Size())) {
@@ -124,7 +140,7 @@ void Document::AnalyzeOpenInput(std::uint32_t offset) {
 
 bool Document::Analyze(std::wstring path) {
     state_.strCurFname = std::move(path);
-    if (!Reopen()) return false;
+    if (!Reopen()) { Close(); return false; }
     try { AnalyzeOpenInput(configuration_.nPosStart); }
     catch (...) { Close(); throw; }
     Close();
@@ -190,18 +206,24 @@ modernjpeg::LegacyStageTimings Document::RecoveryMetrics() const noexcept {
 
 bool Document::ExtractJpeg(std::wstring output, const JpegExportOptions& o,
                            std::vector<std::wstring>* exports) {
+    return ExtractJpeg(state_.strCurFname, std::move(output), o, exports);
+}
+
+bool Document::ExtractJpeg(std::wstring input, std::wstring output, const JpegExportOptions& o,
+                           std::vector<std::wstring>* exports) {
     struct CloseInput { Document& d; ~CloseInput() { d.Close(); } } close{*this};
     if (!o.all) {
+        state_.strCurFname = input;
         if (!Reopen()) { ++recoveryIoFailures_; return false; }
         AnalyzeOpenInput(configuration_.nPosStart);
-        if (!decoder_->ExportJpegPrepare(state_.strCurFname, o.forceSoi, o.forceEoi,
+        if (!decoder_->ExportJpegPrepare(input, o.forceSoi, o.forceEoi,
                                          o.ignoreMissingEoi)) return false;
         if (size_ > UINT32_MAX) {
             log_.Append(core::AnalysisStyle::error, L"Extract file too large. Skipping.");
             if (configuration_.bInteractive) host_.Diagnostic(L"Extract file too large. Skipping.");
             return false;
         }
-        const bool okay = decoder_->ExportJpegDo(state_.strCurFname, output,
+        const bool okay = decoder_->ExportJpegDo(input, output,
             static_cast<std::uint32_t>(size_), o.overlay, o.insertAviDht, o.forceSoi, o.forceEoi);
         if (!okay) ++recoveryIoFailures_;
         else if (exports) exports->push_back(std::move(output));
@@ -231,7 +253,7 @@ bool Document::ExtractJpeg(std::wstring output, const JpegExportOptions& o,
             if (first) first = false;
             else window_.BufLoadWindow(0);
             AnalyzeOpenInput(configuration_.nPosStart);
-            suitable = decoder_->ExportJpegPrepare(state_.strCurFname, o.forceSoi,
+            suitable = decoder_->ExportJpegPrepare(input, o.forceSoi,
                                                   o.forceEoi, o.ignoreMissingEoi);
         }
         if (suitable) {
@@ -247,7 +269,7 @@ bool Document::ExtractJpeg(std::wstring output, const JpegExportOptions& o,
                 if (configuration_.bInteractive) host_.Diagnostic(message);
             } else {
                 modernjpeg::ScopedMilliseconds timer(recoveryMetrics_.exportMs);
-                if (!decoder_->ExportJpegDo(state_.strCurFname, destination,
+                if (!decoder_->ExportJpegDo(input, destination,
                         static_cast<std::uint32_t>(size_), o.overlay, o.insertAviDht,
                         o.forceSoi, o.forceEoi)) ++recoveryIoFailures_;
                 else if (exports) exports->push_back(std::move(destination));

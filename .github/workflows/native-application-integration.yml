@@ -32,6 +32,7 @@ jobs:
           cmake -S source/native_runtime -B _native_app/build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF > _native_app/configure.log
           cmake --build _native_app/build --parallel 3 > _native_app/build.log 2>&1
           python tests/NativeApplicationIntegration.py --build _native_app/build --out _native_app/evidence
+          python tests/NativeApplicationTiming.py --preflight
           git diff --exit-code -- source tests .github/workflows/native-application-integration.yml
       - uses: actions/upload-artifact@v4
         if: always()
@@ -86,6 +87,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native application ownership qualification failed' }
           git diff --exit-code -- source tests .github/workflows/native-application-integration.yml
           if ($LASTEXITCODE -ne 0) { throw 'Qualification sources changed' }
+      - name: Measure balanced timing after behavioral qualification
+        shell: pwsh
+        run: |
+          python tests/NativeApplicationTiming.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --root _native_app/timing-work --report _native_app/timing-control.json --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Native application balanced performance did not qualify' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -98,3 +104,29 @@ jobs:
             !_native_app/evidence/reference/build/**
             !_native_app/evidence/large_sparse/inputs/**
             !_native_app/evidence/remaining_stage/inputs/**
+            !_native_app/timing-work/**
+  cross-architecture:
+    needs: native
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install pillow
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-application-ownership-x64
+          path: _native_app_cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-application-ownership-ARM64
+          path: _native_app_cross/ARM64
+      - name: Compare identical timing corpora and recovered bytes across architectures
+        run: python tests/NativeApplicationTiming.py --cross-arch _native_app_cross _native_app_cross/cross-architecture.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-application-cross-architecture
+          path: _native_app_cross/cross-architecture.json
+          if-no-files-found: error

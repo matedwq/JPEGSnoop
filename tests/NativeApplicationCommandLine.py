@@ -60,7 +60,7 @@ static int ObserveParserMessage(LPCTSTR text) {
     anchor = 'int result = argv ? ('
     assert text.count(anchor) == 1
     text = text.replace(anchor, anchor +
-        'argc>=3 && (wcscmp(argv[1],L"--parse")==0 || wcscmp(argv[1],L"--execute")==0) ? '
+        'argc>=3 && (wcscmp(argv[1],L"--parse")==0 || wcscmp(argv[1],L"--execute")==0 || wcscmp(argv[1],L"--file-errors")==0) ? '
         'RunCommandObservation(argc,argv,[this]{DoCmdLineCore();}) : ')
     app.write_text(text, encoding='utf-8-sig')
     run(['msbuild', reference_directory / 'build/NativeBatchHarness.vcxproj', '/m:2',
@@ -109,6 +109,30 @@ def compare(reference_directory, candidate, arch, out):
         ['-SCAN', '-i', 'ignored.jpg'], ['photo.jpg', '-help'], ['photo.jpg', '-i', 'second.jpg'],
         ['photo.jpg', '-offset_pos', '12'], ['-b', 'folder', 'photo.jpg']]
     failures = []
+    errors = {}
+    for role, exe in [('reference', reference), ('candidate', candidate)]:
+        path = out / ('file-errors-' + role + '.bin')
+        run([exe, '--file-errors', path], out / ('file-errors-' + role + '.log'))
+        data = path.read_bytes()
+        assert struct.unpack_from('<II', data) == (0x31455246, 65536)
+        errors[role] = {'mapping': list(struct.unpack_from('<65536I', data, 8)), 'messages': []}
+        offset = 8 + 65536 * 4
+        for index in range(45):
+            count = struct.unpack_from('<I', data, offset)[0]; offset += 4
+            errors[role]['messages'].append(data[offset:offset + count * 2].decode('utf-16le'))
+            offset += count * 2
+        assert offset == len(data)
+    mismatches = {code: {'reference': before, 'candidate': after}
+        for code, (before, after) in enumerate(zip(errors['reference']['mapping'], errors['candidate']['mapping']))
+        if before != after}
+    message_mismatches = {index: {'reference': before, 'candidate': after}
+        for index, (before, after) in enumerate(zip(errors['reference']['messages'], errors['candidate']['messages']))
+        if before != after}
+    if mismatches or message_mismatches: failures.append('file-errors')
+    result['file_errors'] = {'status': 'FAIL' if mismatches or message_mismatches else 'PASS',
+        'mapping_mismatches': mismatches, 'message_mismatches': message_mismatches,
+        'windows_error_codes_compared': 65536, 'messages_compared': 45}
+    save(out / 'comparison.json', result)
     for index, args in enumerate(cases):
         label = f'parse-{index:02}'
         records = {}
@@ -134,6 +158,8 @@ def compare(reference_directory, candidate, arch, out):
         ('recursive-all', ['-br', work / 'catalog', '-ext_all']),
         ('unicode', ['-i', work / 'café.jpg', '-o', work / 'report.txt']),
         ('missing', ['-i', work / 'missing.jpg', '-o', work / 'report.txt']),
+        ('missing-parent', ['-i', work / 'nonexistent-parent' / 'missing.jpg', '-o', work / 'report.txt']),
+        ('directory-input', ['-i', work / 'catalog', '-o', work / 'report.txt']),
     ]
     for label, args in execution:
         records = {}

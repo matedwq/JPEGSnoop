@@ -42,7 +42,8 @@ void center_dialog(HWND dialog, HWND owner)
 
 // The old application installs a per-thread dialog-centering hook. MessageBox
 // and Shell dialogs do not inherit that policy from DialogBoxParam itself.
-// Keep it explicitly scoped to its owner, with no desktop/global hook.
+// Keep it scoped to the current modal call and thread, including the original
+// ownerless Batch folder picker; never install a desktop/global hook.
 SystemDialogPlacement::SystemDialogPlacement(const DialogContext& context) noexcept
     : owner_(context.owner), previous_(current_)
 {
@@ -82,7 +83,7 @@ LRESULT CALLBACK SystemDialogPlacement::procedure(int code, WPARAM wparam, LPARA
                 : name && std::wcscmp(name, L"#32770") == 0;
             HWND owner = creation->lpcs->hwndParent;
             while (owner && owner != state->owner_) owner = GetWindow(owner, GW_OWNER);
-            if (dialog && owner && !SetPropW(window, pending_property, state)) {
+            if (dialog && (owner || !creation->lpcs->hwndParent) && !SetPropW(window, pending_property, state)) {
                 const auto error = GetLastError();
                 state->error_ = error ? error : ERROR_NOT_ENOUGH_MEMORY;
             }
@@ -131,10 +132,10 @@ INT_PTR CALLBACK Session::procedure(HWND window, UINT message, WPARAM wparam, LP
         switch (message) {
         case WM_INITDIALOG: {
             center_dialog(window, session->context_.owner);
-            const bool focus_default = session->initialize();
-            // Native template initialization owns its final position. In
-            // particular, the original Overlay dialog explicitly uses (50,50).
+            // Initialization may activate synchronously (Overlay moves to
+            // 50,50). Remove the pending automatic placement before that call.
             SystemDialogPlacement::preserve_placement(window);
+            const bool focus_default = session->initialize();
             return focus_default ? TRUE : FALSE;
         }
         case WM_COMMAND:

@@ -87,6 +87,20 @@ JPEG 2000, large sparse files with both JPEG routes, and remaining-worker stages
 The command-line comparison observes the complete original parser state, console
 messages, log bytes, and exports at identical input/output paths; each check is
 reported independently so an unrelated Batch failure cannot hide CLI results.
+Ordinary-return regression covers existing STA, existing MTA, and uninitialized
+caller threads after a real mixed-codec success followed by success, pre-stopped
+Batch, or an actual output I/O failure. All nine processes must exit normally;
+this regression is separate from the broader active Stop stress requirement.
+
+After the behavioral gate passes, `NativeApplicationTiming.py` checks the exact
+qualified binary hashes and executes all eight historical JPEG timing modes:
+24/96 inputs, repair off with 1/4/16 workers, and repair on with four workers.
+Eight alternating ABBA/BAAB blocks measure both binaries twice per block after
+warmup. The historical 5% same-binary spread and candidate slowdown thresholds
+are retained, and all recovered bytes/counts/paths are checked on every run.
+The native candidate's normal CRT shutdown is included in the measurement.
+Cross-architecture comparison checks corpus/output identity; it does not combine
+machine timings into a synthetic performance verdict.
 
 Portable builds execute real portable owners and serializers, but do not execute
 or claim Windows Batch qualification. `RunBatch` returns `platform_unavailable`

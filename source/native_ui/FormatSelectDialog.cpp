@@ -4,6 +4,7 @@
 #include "DialogRuntime.h"
 #include "../resource.h"
 #include <commctrl.h>
+#include <oleacc.h>
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <climits>
 #include <cwctype>
 #include <iterator>
+#include <memory>
 #include <new>
 #include <string_view>
 #include <system_error>
@@ -66,15 +68,23 @@ private:
     HTHEME value_;
 };
 
+struct AccessibleWindow {
+    HWND window = nullptr;
+    HINSTANCE resources = nullptr;
+};
+LRESULT accessible_object(const std::shared_ptr<AccessibleWindow>&, WPARAM) noexcept;
+
 class CheckList final {
 public:
     ~CheckList() {
         if (window_) RemoveWindowSubclass(window_, procedure, subclass_id);
+        if (accessible_window_) accessible_window_->window = nullptr;
     }
-    void attach(HWND window, HBITMAP bitmap, DWORD& callback_error) {
+    void attach(HWND window, HBITMAP bitmap, HINSTANCE resources, DWORD& callback_error) {
         window_ = window;
         bitmap_ = bitmap;
         callback_error_ = &callback_error;
+        accessible_window_ = std::make_shared<AccessibleWindow>(AccessibleWindow{window, resources});
         if (!SetWindowSubclass(window_, procedure, subclass_id, reinterpret_cast<DWORD_PTR>(this)))
             fail(ERROR_NOT_ENOUGH_MEMORY);
         measure();
@@ -92,6 +102,19 @@ public:
     int count() const noexcept { return count_; }
     int check(int row) const noexcept {
         return row >= 0 && row < count_ ? checks_[static_cast<std::size_t>(row)] : BST_UNCHECKED;
+    }
+    HRESULT default_action(int row) noexcept {
+        if (row < 0 || row >= count_) return E_INVALIDARG;
+        try {
+            set_check(row, check(row) ? BST_UNCHECKED : BST_CHECKED);
+            changed();
+            // The original accessibility action requests LB_SETSEL even on
+            // this single-selection list. Keep that behavior and its focus.
+            SendMessageW(window_, LB_SETSEL, TRUE, row);
+            return S_OK;
+        } catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
+        catch (const std::system_error& error) { return HRESULT_FROM_WIN32(error.code().value()); }
+        catch (...) { return E_UNEXPECTED; }
     }
     void set_check(int row, int value) {
         if (row < 0 || row >= count_) return;
@@ -192,6 +215,7 @@ private:
     HWND window_ = nullptr;
     HBITMAP bitmap_ = nullptr; // Borrowed from the enclosing modal session.
     DWORD* callback_error_ = nullptr;
+    std::shared_ptr<AccessibleWindow> accessible_window_;
     std::array<int, 15> checks_{};
     int count_ = 0, text_height_ = 0, minimum_height_ = 0;
     SIZE check_size_{};
@@ -233,6 +257,8 @@ private:
                      reinterpret_cast<LPARAM>(window_));
     }
     LRESULT input(UINT message, WPARAM wparam, LPARAM lparam) {
+        if (message == WM_GETOBJECT && static_cast<DWORD>(lparam) == static_cast<DWORD>(OBJID_CLIENT))
+            return accessible_object(accessible_window_, wparam);
         if (message == WM_SETFONT) {
             const auto result = DefSubclassProc(window_, message, wparam, lparam);
             measure();
@@ -277,6 +303,7 @@ private:
         auto& list = *reinterpret_cast<CheckList*>(data);
         if (message == WM_NCDESTROY) {
             RemoveWindowSubclass(window, procedure, subclass_id);
+            if (list.accessible_window_) list.accessible_window_->window = nullptr;
             list.window_ = nullptr;
             return DefSubclassProc(window, message, wparam, lparam);
         }
@@ -288,6 +315,142 @@ private:
         return 0;
     }
 };
+
+// The operating system retains all native list navigation, names, selection,
+// bounds and parent behavior. These four overrides preserve the checkbox role,
+// state and default action supplied by the original CCheckListBox. A retained
+// client interface never points into the modal session after it is destroyed.
+class Accessible final : public IAccessible {
+public:
+    Accessible(IAccessible* standard, const std::shared_ptr<AccessibleWindow>& window) noexcept
+        : standard_(standard), window_(window) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** result) noexcept override {
+        if (!result) return E_POINTER;
+        *result = nullptr;
+        if (!IsEqualIID(id, __uuidof(IUnknown)) && !IsEqualIID(id, __uuidof(IDispatch)) &&
+            !IsEqualIID(id, __uuidof(IAccessible))) return E_NOINTERFACE;
+        *result = static_cast<IAccessible*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() noexcept override { return static_cast<ULONG>(InterlockedIncrement(&references_)); }
+    ULONG STDMETHODCALLTYPE Release() noexcept override {
+        const auto remaining = static_cast<ULONG>(InterlockedDecrement(&references_));
+        if (!remaining) delete this;
+        return remaining;
+    }
+    HRESULT STDMETHODCALLTYPE GetTypeInfoCount(UINT* count) noexcept override {
+        return standard_->GetTypeInfoCount(count);
+    }
+    HRESULT STDMETHODCALLTYPE GetTypeInfo(UINT index, LCID locale, ITypeInfo** result) noexcept override {
+        return standard_->GetTypeInfo(index, locale, result);
+    }
+    HRESULT STDMETHODCALLTYPE GetIDsOfNames(REFIID id, LPOLESTR* names, UINT count, LCID locale,
+                                            DISPID* result) noexcept override {
+        return standard_->GetIDsOfNames(id, names, count, locale, result);
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(DISPID member, REFIID id, LCID locale, WORD flags, DISPPARAMS* arguments,
+                                      VARIANT* result, EXCEPINFO* exception, UINT* argument_error) noexcept override {
+        const GUID empty{};
+        if (!IsEqualIID(id, empty)) return DISP_E_UNKNOWNINTERFACE;
+        ITypeInfo* type = nullptr;
+        const auto available = standard_->GetTypeInfo(0, locale, &type);
+        if (FAILED(available)) return available;
+        const auto invoked = DispInvoke(static_cast<IAccessible*>(this), type, member, flags,
+                                       arguments, result, exception, argument_error);
+        type->Release();
+        return invoked;
+    }
+    HRESULT STDMETHODCALLTYPE get_accParent(IDispatch** value) noexcept override { return standard_->get_accParent(value); }
+    HRESULT STDMETHODCALLTYPE get_accChildCount(long* value) noexcept override { return standard_->get_accChildCount(value); }
+    HRESULT STDMETHODCALLTYPE get_accChild(VARIANT child, IDispatch** value) noexcept override {
+        return standard_->get_accChild(child, value);
+    }
+    HRESULT STDMETHODCALLTYPE get_accName(VARIANT child, BSTR* value) noexcept override { return standard_->get_accName(child, value); }
+    HRESULT STDMETHODCALLTYPE get_accValue(VARIANT child, BSTR* value) noexcept override { return standard_->get_accValue(child, value); }
+    HRESULT STDMETHODCALLTYPE get_accDescription(VARIANT child, BSTR* value) noexcept override {
+        return standard_->get_accDescription(child, value);
+    }
+    HRESULT STDMETHODCALLTYPE get_accRole(VARIANT child, VARIANT* value) noexcept override {
+        if (!value) return E_POINTER;
+        if (row(child)) {
+            VariantInit(value); value->vt = VT_I4; value->lVal = ROLE_SYSTEM_CHECKBUTTON;
+            return S_OK;
+        }
+        return standard_->get_accRole(child, value);
+    }
+    HRESULT STDMETHODCALLTYPE get_accState(VARIANT child, VARIANT* value) noexcept override {
+        if (!value) return E_POINTER;
+        const auto result = standard_->get_accState(child, value);
+        if (SUCCEEDED(result) && value->vt == VT_I4) {
+            if (const auto* list = row(child)) {
+                const int checked = list->check(child.lVal - 1);
+                if (checked == BST_CHECKED) value->lVal |= STATE_SYSTEM_CHECKED;
+                else if (checked == BST_INDETERMINATE) value->lVal |= STATE_SYSTEM_MIXED;
+            }
+        }
+        return result;
+    }
+    HRESULT STDMETHODCALLTYPE get_accHelp(VARIANT child, BSTR* value) noexcept override { return standard_->get_accHelp(child, value); }
+    HRESULT STDMETHODCALLTYPE get_accHelpTopic(BSTR* file, VARIANT child, long* topic) noexcept override {
+        return standard_->get_accHelpTopic(file, child, topic);
+    }
+    HRESULT STDMETHODCALLTYPE get_accKeyboardShortcut(VARIANT child, BSTR* value) noexcept override {
+        return standard_->get_accKeyboardShortcut(child, value);
+    }
+    HRESULT STDMETHODCALLTYPE get_accFocus(VARIANT* value) noexcept override { return standard_->get_accFocus(value); }
+    HRESULT STDMETHODCALLTYPE get_accSelection(VARIANT* value) noexcept override { return standard_->get_accSelection(value); }
+    HRESULT STDMETHODCALLTYPE get_accDefaultAction(VARIANT child, BSTR* value) noexcept override {
+        if (!value) return E_POINTER;
+        if (const auto* list = row(child)) {
+            *value = nullptr;
+            const UINT resource = list->check(child.lVal - 1) ? 0xf2e1U : 0xf2e2U;
+            const wchar_t* text = nullptr;
+            const int length = LoadStringW(window_->resources, resource, reinterpret_cast<LPWSTR>(&text), 0);
+            if (!length) return HRESULT_FROM_WIN32(ERROR_RESOURCE_DATA_NOT_FOUND);
+            *value = SysAllocStringLen(text, static_cast<UINT>(length));
+            return *value ? S_OK : E_OUTOFMEMORY;
+        }
+        return standard_->get_accDefaultAction(child, value);
+    }
+    HRESULT STDMETHODCALLTYPE accSelect(long flags, VARIANT child) noexcept override { return standard_->accSelect(flags, child); }
+    HRESULT STDMETHODCALLTYPE accLocation(long* x, long* y, long* width, long* height, VARIANT child) noexcept override {
+        return standard_->accLocation(x, y, width, height, child);
+    }
+    HRESULT STDMETHODCALLTYPE accNavigate(long direction, VARIANT start, VARIANT* result) noexcept override {
+        return standard_->accNavigate(direction, start, result);
+    }
+    HRESULT STDMETHODCALLTYPE accHitTest(long x, long y, VARIANT* result) noexcept override { return standard_->accHitTest(x, y, result); }
+    HRESULT STDMETHODCALLTYPE accDoDefaultAction(VARIANT child) noexcept override {
+        if (auto* list = row(child)) return list->default_action(child.lVal - 1);
+        return standard_->accDoDefaultAction(child);
+    }
+    HRESULT STDMETHODCALLTYPE put_accName(VARIANT child, BSTR value) noexcept override { return standard_->put_accName(child, value); }
+    HRESULT STDMETHODCALLTYPE put_accValue(VARIANT child, BSTR value) noexcept override { return standard_->put_accValue(child, value); }
+private:
+    ~Accessible() { standard_->Release(); }
+    IAccessible* standard_;
+    std::shared_ptr<AccessibleWindow> window_;
+    LONG references_ = 1;
+    CheckList* row(VARIANT child) const noexcept {
+        if (child.vt != VT_I4 || child.lVal < 1 || !window_->window) return nullptr;
+        auto* list = CheckList::from(window_->window);
+        return list && child.lVal <= list->count() ? list : nullptr;
+    }
+};
+
+LRESULT accessible_object(const std::shared_ptr<AccessibleWindow>& window, WPARAM parameter) noexcept
+{
+    if (!window || !window->window) return 0;
+    IAccessible* standard = nullptr;
+    if (FAILED(CreateStdAccessibleObject(window->window, OBJID_CLIENT, __uuidof(IAccessible),
+                                         reinterpret_cast<void**>(&standard)))) return 0;
+    auto* object = new (std::nothrow) Accessible(standard, window);
+    if (!object) { standard->Release(); return 0; }
+    const auto result = LresultFromObject(__uuidof(IAccessible), parameter, object);
+    object->Release();
+    return result;
+}
 
 class FormatSession final : public detail::Session {
 public:
@@ -303,7 +466,7 @@ private:
         bitmap_.value = LoadBitmapW(context_.resources, MAKEINTRESOURCEW(checklist_bitmap));
         if (!bitmap_.value) fail(ERROR_RESOURCE_DATA_NOT_FOUND);
         for (std::size_t group = 0; group < lists_.size(); ++group)
-            lists_[group].attach(detail::control(window_, list_ids[group]), bitmap_.value, callback_error_);
+            lists_[group].attach(detail::control(window_, list_ids[group]), bitmap_.value, context_.resources, callback_error_);
         const bool all = model_.selection == L"*";
         std::wstring selected = L"," + model_.selection + L",";
         std::transform(selected.begin(), selected.end(), selected.begin(), [](wchar_t c) {
