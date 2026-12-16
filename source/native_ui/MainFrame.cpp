@@ -15,6 +15,7 @@
 #include <cwchar>
 #include <exception>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -842,6 +843,22 @@ bool MainFrame::SetRecentFiles(std::span<const std::wstring> paths)
 }
 
 namespace {
+bool RecentDirectoryMatches(std::wstring_view left, std::wstring_view right)
+{
+    const std::wstring a(left), b(right);
+    if (lstrcmpiW(a.c_str(), b.c_str()) != 0) return false;
+    if (!GetSystemMetrics(SM_DBCSENABLED)) return true;
+    if (a.size() != b.size()) return false;
+    std::vector<WORD> first(a.size() + 1), third(a.size() + 1), second(b.size() + 1);
+    const LCID locale = GetThreadLocale();
+    if (!GetStringTypeExW(locale, CT_CTYPE1, a.c_str(), -1, first.data()) ||
+        !GetStringTypeExW(locale, CT_CTYPE3, a.c_str(), -1, third.data()) ||
+        !GetStringTypeExW(locale, CT_CTYPE1, b.c_str(), -1, second.data())) return false;
+    for (std::size_t index = 0; index < a.size(); ++index)
+        if ((third[index] & C3_FULLWIDTH) && first[index] != second[index]) return false;
+    return true;
+}
+
 std::wstring RecentDisplayName(const std::wstring& path, std::wstring_view currentDirectory)
 {
     const auto separator = path.find_last_of(L"\\/:");
@@ -849,9 +866,7 @@ std::wstring RecentDisplayName(const std::wstring& path, std::wstring_view curre
     std::array<wchar_t, MAX_PATH> title{};
     std::wstring name = GetFileTitleW(path.c_str() + filename, title.data(), static_cast<WORD>(title.size())) == 0 ?
         title.data() : path.substr(filename);
-    if (filename == currentDirectory.size() &&
-        CompareStringOrdinal(path.data(), static_cast<int>(filename), currentDirectory.data(),
-                             static_cast<int>(currentDirectory.size()), TRUE) == CSTR_EQUAL)
+    if (filename == currentDirectory.size() && RecentDirectoryMatches(std::wstring_view(path).substr(0, filename), currentDirectory))
         return name;
 
     std::wstring display = path.substr(0, filename) + name;
@@ -1046,10 +1061,15 @@ SIZE MainFrame::ConfigureToolbar(bool horizontal, bool floating, int length, boo
                       content.cy + 4 + (!horizontal && !floating ? 7 : 0)};
     if (commit) {
         for (int index = 0; index < count; ++index) {
-            TBBUTTONINFOW information{sizeof(information)};
-            information.dwMask = TBIF_BYINDEX | TBIF_STATE;
-            information.fsState = buttons[static_cast<std::size_t>(index)].fsState;
-            SendMessageW(toolbar_, TB_SETBUTTONINFOW, index, reinterpret_cast<LPARAM>(&information));
+            TBBUTTON existing{};
+            SendMessageW(toolbar_, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&existing));
+            const auto& replacement = buttons[static_cast<std::size_t>(index)];
+            if (existing.fsState == replacement.fsState) continue;
+            // Reinsert changed wrap states as the inherited toolbar does.
+            // Updating TBIF_STATE alone leaves native item rectangles stale.
+            if (!SendMessageW(toolbar_, TB_DELETEBUTTON, index, 0) ||
+                !SendMessageW(toolbar_, TB_INSERTBUTTONW, index, reinterpret_cast<LPARAM>(&replacement)))
+                throw std::runtime_error("cannot update wrapped toolbar buttons");
         }
         toolbarSize_ = result;
         if (floating) floatWidth_ = content.cx;
@@ -1406,9 +1426,14 @@ LRESULT CALLBACK MainFrame::DockProc(HWND window, UINT message, WPARAM first, LP
         HDC dc = GetWindowDC(window);
         if (dc) {
             RECT bounds{}; GetWindowRect(window, &bounds);
-            if (GetDlgCtrlID(window) == static_cast<int>(dockIds[0])) {
+            const int id = GetDlgCtrlID(window);
+            if (id != 0xe81f && id != static_cast<int>(dockIds[1])) {
                 Fill(dc, {0, 0, Width(bounds), 1}, GetSysColor(COLOR_BTNSHADOW));
                 Fill(dc, {0, 1, Width(bounds), 2}, GetSysColor(COLOR_BTNHIGHLIGHT));
+            }
+            if (id != 0xe81f && id != static_cast<int>(dockIds[0])) {
+                Fill(dc, {0, Height(bounds) - 2, Width(bounds), Height(bounds) - 1}, GetSysColor(COLOR_BTNSHADOW));
+                Fill(dc, {0, Height(bounds) - 1, Width(bounds), Height(bounds)}, GetSysColor(COLOR_BTNHIGHLIGHT));
             }
             ReleaseDC(window, dc);
         }

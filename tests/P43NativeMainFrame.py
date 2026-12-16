@@ -106,7 +106,9 @@ def build_legacy(folder, arch):
                     '_AfxAbbreviateName', 'AFX_ABBREV_FILENAME_LEN', 'CRecentFileList(', 'SaveModified', 'DoFileSave',
                     'IsModified', 'OnSaveDocument', 'DrawDragRect', 'GetHalftoneBrush', 'AFX_IDP_ASK_TO_SAVE',
                     'CRichEditDoc::Serialize', 'CRichEditView::Stream', 'DoPromptFileName', 'OpenDocumentFile',
-                    'DoMessageBox', 'AfxComparePath', 'OnUpdateNeedFind', 'AFX_IDS_SAVEFILE'))]
+                    'DoMessageBox', 'AfxComparePath', 'OnUpdateNeedFind', 'AFX_IDS_SAVEFILE',
+                    '_SetButton', 'RecalcLayout', 'OnGetMinMaxInfo', 'CalcMinTrackSize',
+                    'OnSetMessageString', 'OnPopMessageString', 'm_nIDTracking', 'GetStreamFormat'))]
         after = 120 if name in ('viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp',
                                'bartool.cpp', 'barcore.cpp', 'winfrm2.cpp', 'dlgfile.cpp', 'filelist.cpp',
                                'doccore.cpp', 'docrich.cpp', 'wingdi.cpp', 'wingdi2.cpp', 'filecore.cpp',
@@ -165,9 +167,9 @@ def owned_observe(original, native, resources, folder, arch):
                '/Fo'+str(folder/'desktop.obj'), '/Fe'+str(executable), '/link', '/SUBSYSTEM:CONSOLE']
     run(command, folder/'desktop-build.log', 180)
     evidence = folder/'desktop.jsonl'
-    run([executable, evidence, '240', '--', sys.executable, Path(__file__).resolve(),
+    run([executable, evidence, '420', '--', sys.executable, Path(__file__).resolve(),
          '--observe-pair', original, native, '--resources', resources, '--arch', arch, '--out', folder],
-        folder/'desktop-observe.log', 270)
+        folder/'desktop-observe.log', 450)
     fields = {}
     for line in evidence.read_text(encoding='utf-8').splitlines(): fields.update(json.loads(line))
     assert fields['station'] == 'WinSta0' and int(fields['session']) != 0
@@ -356,6 +358,12 @@ def observe(exe, arguments, folder, arch):
                   'menu': g.menurows(g.menu(frame)), 'focus': next((label for label, window in items.items() if window == focused), None),
                   'toolbar_parent': next((label for label, window in items.items() if window == parent(items['toolbar'])), None),
                   'samples': [], 'dialogs': [], 'surfaces': {}}
+        gui = GuiThreadInfo(); gui.size = C.sizeof(gui)
+        assert gui_info(g.pidof(frame, None), C.byref(gui))
+        record['gui_thread'] = {'flags': gui.flags,
+            'caret': {'class': g.txt(g.klass, gui.caret), 'id': g.controlid(gui.caret),
+                      'rect': [gui.caret_rect.left, gui.caret_rect.top, gui.caret_rect.right, gui.caret_rect.bottom]}
+                     if gui.caret else None}
         if capture:
             record.update(capture_window(frame, frame, name))
             # A hidden floating owner has no rendered surface: the actual
@@ -624,7 +632,7 @@ def observe(exe, arguments, folder, arch):
     return report
 
 
-def compare(original_folder, native_folder, out):
+def compare(original_folder, native_folder, out, original_repeat=False, require_match=True):
     original = json.loads((original_folder/'report.json').read_text())
     native = json.loads((native_folder/'report.json').read_text())
     assert original['status'] == native['status'] == 'OBSERVED'
@@ -641,7 +649,7 @@ def compare(original_folder, native_folder, out):
                     differences.append([name, key, 'startup-size', a, b])
             continue
         counts['states'] += 1
-        for key in ['menu', 'focus', 'clipboard_text', 'toolbar_parent']:
+        for key in ['menu', 'focus', 'clipboard_text', 'toolbar_parent', 'gui_thread']:
             if left.get(key) != right.get(key): differences.append([name, key, left.get(key), right.get(key)])
         if set(left['windows']) != set(right['windows']):
             differences.append([name, 'window-roles', sorted(left['windows']), sorted(right['windows'])])
@@ -654,10 +662,13 @@ def compare(original_folder, native_folder, out):
                 assert a['class'] == b['class']
             else:
                 assert a['class'].startswith('Afx'), (label, a['class'])
-                expected = {'frame': 'JPEGsnoop.Native.MainFrame', 'splitter': 'JPEGsnoop.Native.Splitter',
-                            'floating_frame': 'JPEGsnoop.Native.ToolFrame',
-                            'image': 'P43.Empty.Native.Preview'}.get(label, 'JPEGsnoop.Native.DockBar')
-                assert b['class'] == expected, (label, b['class'])
+                if original_repeat:
+                    assert b['class'].startswith('Afx'), (label, b['class'])
+                else:
+                    expected = {'frame': 'JPEGsnoop.Native.MainFrame', 'splitter': 'JPEGsnoop.Native.Splitter',
+                                'floating_frame': 'JPEGsnoop.Native.ToolFrame',
+                                'image': 'P43.Empty.Native.Preview'}.get(label, 'JPEGsnoop.Native.DockBar')
+                    assert b['class'] == expected, (label, b['class'])
             for key in set(a) | set(b):
                 if key != 'class' and a.get(key) != b.get(key):
                     differences.append([name, label, key, a.get(key), b.get(key)])
@@ -719,9 +730,10 @@ def compare(original_folder, native_folder, out):
     result = {'status': 'PASS' if not differences else 'FAIL',
               'scope': 'FRAME_EMPTY_PREVIEW_COMPONENT_ONLY_FULL_APPLICATION_PENDING',
               'comparison': 'EXACT_RAW_COMPLETE_RGB_AND_CONTROL_CONTRACTS',
+              'original_repeat_control': original_repeat,
               'arch': original['arch'], 'counts': counts, 'differences': differences}
     save(out, result)
-    assert not differences, ('frame parity mismatches', len(differences), str(out))
+    if require_match: assert not differences, ('frame parity mismatches', len(differences), str(out))
     return result
 
 
@@ -734,6 +746,8 @@ def main():
     parser.add_argument('--observe-pair', nargs=2, type=Path)
     args = parser.parse_args()
     if args.replay:
+        compare(args.replay/'original-ui', args.replay/'original-repeat-ui',
+                args.out.with_name('original-repeat.json'), original_repeat=True)
         compare(args.replay/'original-ui', args.replay/'native-ui', args.out)
         return
     assert os.name == 'nt' and args.arch and args.resources
@@ -745,6 +759,7 @@ def main():
     if args.observe_pair:
         original, native = [path.resolve() for path in args.observe_pair]
         observe(original, [], args.out.resolve()/'original-ui', args.arch)
+        observe(original, [], args.out.resolve()/'original-repeat-ui', args.arch)
         observe(native, [resources], args.out.resolve()/'native-ui', args.arch)
         return
     out = args.out.resolve(); out.mkdir(parents=True, exist_ok=False)
@@ -754,7 +769,10 @@ def main():
         native, report['native_build'] = build_native(out/'native', args.arch)
         original, report['original_build'] = build_legacy(out/'original', args.arch)
         report['owned_desktop'] = owned_observe(original, native, resources, out, args.arch)
-        report['comparison'] = compare(out/'original-ui', out/'native-ui', out/'comparison.json')
+        report['original_repeat'] = compare(out/'original-ui', out/'original-repeat-ui',
+            out/'original-repeat.json', original_repeat=True, require_match=False)
+        report['comparison'] = compare(out/'original-ui', out/'native-ui', out/'comparison.json', require_match=False)
+        assert report['original_repeat']['status'] == report['comparison']['status'] == 'PASS', 'exact UI comparison failed'
         assert info(resources) == identity
         report['status'] = 'PASS'
     except Exception as error:

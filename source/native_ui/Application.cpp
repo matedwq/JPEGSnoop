@@ -440,6 +440,7 @@ struct Application::State {
         EDITSTREAM stream{}; stream.dwCookie = reinterpret_cast<DWORD_PTR>(&transaction); stream.pfnCallback = StreamLog;
         SendMessageW(frame.LogWindow(), EM_STREAMOUT, SF_TEXT, reinterpret_cast<LPARAM>(&stream));
         if (stream.dwError || !transaction.Commit()) throw std::runtime_error("cannot save log");
+        SendMessageW(frame.LogWindow(), EM_SETMODIFY, FALSE, 0);
     }
     void Offset() {
         if (!document->IsAnalyzed() || !document->Open(document->Path())) return;
@@ -451,19 +452,42 @@ struct Application::State {
         }
         document->Close();
     }
+    core::WindowCallbacks WindowStatus() {
+        return {this, [](void* context, core::WindowProgress progress) {
+            auto& self = *static_cast<State*>(context);
+            if (progress.done) self.frame.SetStatus(FrameStatusPart::general, L"Done");
+            else {
+                const float percent = static_cast<float>(progress.position) * 100.0f / static_cast<float>(progress.total);
+                self.frame.SetStatus(FrameStatusPart::general, Format(L"Searching %3.f%% (%lu of %lu)...",
+                    static_cast<double>(percent), static_cast<unsigned long>(progress.position),
+                    static_cast<unsigned long>(progress.total)));
+            }
+        }, nullptr};
+    }
     void Search(bool forward) {
-        if (!forward && configuration.nPosStart == 0) return;
-        document->Decoder().ImgSrcChanged();
-        frame.SetStatus(FrameStatusPart::general, forward ? L"Searching forward..." : L"Searching reverse...");
-        std::uint32_t found = 0;
-        const bool match = document->Search(forward, configuration.nPosStart, found);
-        frame.SetStatus(FrameStatusPart::general, L"Done");
-        if (match) { configuration.nPosStart = found; Reprocess(); }
-        else {
-            if (!forward) configuration.nPosStart = 0;
-            Message(forward ? L"No SOI Marker found in Forward search" : L"No SOI Marker found in Reverse search");
-            if (!forward) Reprocess();
-        }
+        // The GUI opens first, so a missing source preserves the original
+        // open-error path instead of being reported as a failed marker search.
+        if (!document->Open(document->Path())) return;
+        try {
+            document->Decoder().ImgSrcChanged();
+            if (forward || configuration.nPosStart > 0) {
+                frame.SetStatus(FrameStatusPart::general, forward ? L"Searching forward..." : L"Searching reverse...");
+                // This binding remains after the first actual GUI search,
+                // matching the old buffer's retained status-bar pointer.
+                document->Window().SetCallbacks(WindowStatus());
+                std::uint32_t found = 0;
+                const bool match = document->Window().BufSearch(configuration.nPosStart, 0xffd8ff, 3, forward, found);
+                frame.SetStatus(FrameStatusPart::general, L"Done");
+                if (match) { configuration.nPosStart = found; Reprocess(); }
+                else {
+                    if (!forward) configuration.nPosStart = 0;
+                    if (configuration.bInteractive)
+                        Message(forward ? L"No SOI Marker found in Forward search" : L"No SOI Marker found in Reverse search");
+                    if (!forward) Reprocess();
+                }
+            }
+            document->Close();
+        } catch (...) { document->Close(); throw; }
     }
     void Settings() {
         jpeg_ui::SettingsModel model{configuration.strDbDir, configuration.nErrMaxDecodeScan};
@@ -626,6 +650,7 @@ struct Application::State {
         core::ReadOnlyFileReader file; core::IoError error{};
         if (!file.Open({path, {}}, error)) { Error(Format(L"ERROR: Couldn't open file [%s]", path)); return; }
         core::NativeWindow input;
+        input.SetCallbacks(WindowStatus());
         if (!input.Bind(file, {0, file.Size()})) throw std::runtime_error("cannot bind DQT search file");
         input.BufLoadWindow(0);
         auto& log = document->Log();
