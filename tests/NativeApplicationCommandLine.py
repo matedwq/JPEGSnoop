@@ -60,7 +60,7 @@ static int ObserveParserMessage(LPCTSTR text) {
     anchor = 'int result = argv ? ('
     assert text.count(anchor) == 1
     text = text.replace(anchor, anchor +
-        'argc>=3 && (wcscmp(argv[1],L"--parse")==0 || wcscmp(argv[1],L"--execute")==0 || wcscmp(argv[1],L"--file-errors")==0) ? '
+        'argc>=3 && (wcscmp(argv[1],L"--parse")==0 || wcscmp(argv[1],L"--execute")==0 || wcscmp(argv[1],L"--file-errors")==0 || wcscmp(argv[1],L"--window-search")==0) ? '
         'RunCommandObservation(argc,argv,[this]{DoCmdLineCore();}) : ')
     app.write_text(text, encoding='utf-8-sig')
     run(['msbuild', reference_directory / 'build/NativeBatchHarness.vcxproj', '/m:2',
@@ -70,8 +70,10 @@ static int ObserveParserMessage(LPCTSTR text) {
     return executable, {'generated_app_before': sha(original.encode('utf-8')),
         'generated_app_after': sha(text.encode('utf-8')),
         'observer': sha((ROOT / 'tests/NativeApplicationCommandLineObserver.inl').read_bytes()),
+        'window_observer': sha((ROOT / 'tests/NativeApplicationWindowObserver.inl').read_bytes()),
+        'window_provenance': sha((ROOT / 'tests/NativeApplicationWindowProvenance.json').read_bytes()),
         'exe': sha(executable.read_bytes()),
-        'changes': ['test dispatch', 'parser message receiver', 'console message receiver']}
+        'changes': ['test dispatch', 'parser message receiver', 'console message receiver', 'virtual file-read observer']}
 
 def decode_state(data):
     offset = 0
@@ -95,6 +97,35 @@ def decode_state(data):
     assert offset == len(data)
     return result
 
+def compare_windows(reference,candidate,out):
+    source=out/'window-inputs'; source.mkdir()
+    cases=[]
+    def add(name,data,start=0,forward=True):
+        path=source/name;path.write_bytes(data);cases.append((name,path,start,forward))
+    add('long-no-signature.bin',b'\x11'*(7*131072+3))
+    for position in (131070,131071,131072,131073,245760):
+        data=bytearray(b'\x11'*(3*131072+7));data[position:position+3]=b'\xff\xd8\xff'
+        add(f'boundary-{position}.bin',data)
+    add('eof-probe.bin',b'\x11'*131073+b'\xff')
+    data=bytearray(b'\x11'*(2*131072+7));data[131071:131074]=b'\xff\xd8\xff'
+    add('reverse-boundary.bin',data,len(data)-1,False)
+    records={};failed=[]
+    for label,path,start,forward in cases:
+        pair={};before=sha(path.read_bytes())
+        for role,exe in [('reference',reference),('candidate',candidate)]:
+            target=out/(label+'-'+role+'.bin')
+            run([exe,'--window-search',target,path,str(start),str(int(forward))],out/(label+'-'+role+'.log'))
+            raw=target.read_bytes();values=struct.unpack('<'+'I'*(len(raw)//4),raw)
+            assert values[0]==0x31574e44 and len(values)==7+3*values[6]
+            pair[role]={'matched':values[1],'position':values[2],'cache_ok':values[3],
+                'skipped':values[4]+(values[5]<<32),
+                'reads':[{'offset':values[i]+(values[i+1]<<32),'bytes':values[i+2]} for i in range(7,len(values),3)]}
+            assert sha(path.read_bytes())==before
+        equal=pair['reference']==pair['candidate']
+        records[label]={'status':'PASS' if equal else 'FAIL','input_sha256':before,**pair}
+        if not equal:failed.append(label)
+    return {'status':'FAIL' if failed else 'PASS','cases':records,'failures':failed}
+
 def compare(reference_directory, candidate, arch, out):
     assert os.name == 'nt'
     from NativeApplicationIntegration import owner_fixtures
@@ -109,6 +140,9 @@ def compare(reference_directory, candidate, arch, out):
         ['-SCAN', '-i', 'ignored.jpg'], ['photo.jpg', '-help'], ['photo.jpg', '-i', 'second.jpg'],
         ['photo.jpg', '-offset_pos', '12'], ['-b', 'folder', 'photo.jpg']]
     failures = []
+    result['window_boundaries']=compare_windows(reference,candidate,out)
+    if result['window_boundaries']['status']!='PASS': failures.append('window-boundaries')
+    save(out / 'comparison.json', result)
     errors = {}
     for role, exe in [('reference', reference), ('candidate', candidate)]:
         path = out / ('file-errors-' + role + '.bin')

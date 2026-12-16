@@ -30,6 +30,7 @@ static void CommandText(FILE* file, std::wstring_view value) {
     if (std::fwrite(value.data(), sizeof(wchar_t), value.size(), file) != value.size())
         throw std::runtime_error("command text write");
 }
+#include "NativeApplicationWindowObserver.inl"
 static int ObserveFileErrors(const wchar_t* destination) {
     FILE* file = nullptr;
     if (_wfopen_s(&file, destination, L"wbx") || !file) return 215;
@@ -89,6 +90,10 @@ static int RunCommandObservation(int argc, wchar_t** argv
 #endif
 ) {
     if (argc < 3) return 210;
+    if (std::wstring_view(argv[1]) == L"--window-search") {
+        if (argc != 6) return 220;
+        return ObserveWindowSearch(argv[2],argv[3],static_cast<unsigned>(_wcstoui64(argv[4],nullptr,10)),_wtoi(argv[5])!=0);
+    }
     if (std::wstring_view(argv[1]) == L"--file-errors") return ObserveFileErrors(argv[2]);
     const bool execute = std::wstring_view(argv[1]) == L"--execute";
     if (!execute && std::wstring_view(argv[1]) != L"--parse") return 211;

@@ -2,11 +2,17 @@
 // The frozen MFC driver remains unchanged and is built independently.
 // GPL-2.0-or-later.
 #include "../source/native_app/Batch.h"
+#include "../source/native_app/Document.h"
 #include "../source/native_app/NativePaths.h"
 #include "../source/ExportSizeRange.h"
+#include "../source/PngRecovery.h"
+#include "../source/ExtraImageRecovery.h"
+#include "P51Report.h"
 #include <atomic>
 #include <cstdio>
 #include <memory>
+#include <mutex>
+#include <sstream>
 #include <thread>
 #include <windows.h>
 #include <objbase.h>
@@ -18,6 +24,8 @@ constexpr UINT FinishedMessage = WM_APP + 102;
 struct Observer {
     HWND window = nullptr;
     FILE* log = nullptr;
+    FILE* validationLog = nullptr;
+    std::mutex validationMutex;
     std::atomic<bool> deliveryFailed{false};
     std::atomic<bool>* stop = nullptr;
     bool completed = false, success = false, stopped = false, stopIssued = false;
@@ -43,6 +51,20 @@ void Complete(Observer& o, app::BatchResult result) {
     auto copy = std::make_unique<app::BatchResult>(std::move(result));
     if (PostMessageW(o.window, FinishedMessage, 0, reinterpret_cast<LPARAM>(copy.get()))) copy.release();
     else o.deliveryFailed = true;
+}
+void Validation(void* context, std::wstring_view path, const app::NativeValidation& value) noexcept {
+    auto& o = *static_cast<Observer*>(context);
+    if (!o.validationLog) return;
+    try {
+        std::ostringstream line;
+        line << "{\"path\":"; p51::quoted(line,app::ToUtf8(path));
+        line << ",\"family\":" << static_cast<unsigned>(value.family)
+             << ",\"admitted\":" << std::boolalpha << value.admitted << ",\"native\":";
+        p51::report(line,value.evidence); line << "}\n";
+        const auto text = line.str();
+        std::lock_guard lock(o.validationMutex);
+        if (std::fwrite(text.data(),1,text.size(),o.validationLog) != text.size()) o.deliveryFailed = true;
+    } catch (...) { o.deliveryFailed = true; }
 }
 LRESULT CALLBACK ObserveWindow(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_NCCREATE) SetWindowLongPtrW(window, GWLP_USERDATA,
@@ -70,6 +92,12 @@ LRESULT CALLBACK ObserveWindow(HWND window, UINT message, WPARAM wp, LPARAM lp) 
         std::unique_ptr<app::BatchResult> result(reinterpret_cast<app::BatchResult*>(lp));
         o->completed = true; o->stopped = result->completion == app::BatchCompletion::stopped;
         o->success = result->Succeeded(); o->finishedTick = GetTickCount64();
+        const auto& validation = result->validation;
+        Log(*o, jpegsnoop::forensic::Format(
+            L"NATIVE_CODEC_VALIDATION requests=%I64u admitted=%I64u complete=%I64u partial=%I64u unavailable=%I64u failed=%I64u fallbacks=%I64u input_bytes=%I64u maximum_native=%u",
+            validation.requests, validation.admitted, validation.complete, validation.partial,
+            validation.unavailable, validation.failed, validation.fallbacks, validation.inputBytesRead,
+            validation.maximumNativeConcurrency));
         Log(*o, result->error);
         Log(*o, o->success ? L"NATIVE_BATCH_SUCCESS" : L"NATIVE_BATCH_FAILED");
         return 0;
@@ -86,11 +114,30 @@ int Probe(int argc, wchar_t** argv) {
     if (argc != 9) return 92;
     Observer state;
     if (_wfopen_s(&state.log, argv[8], L"wb") || !state.log) return 94;
+    wchar_t validationPath[32768]{};
+    if (GetEnvironmentVariableW(L"JPEGSNOOP_TEST_VALIDATION_EVIDENCE",validationPath,32768)) {
+        if (_wfopen_s(&state.validationLog,validationPath,L"wb") || !state.validationLog) return 103;
+    }
     app::Configuration configuration;
     configuration.bGuiMode = configuration.bInteractive = false;
     configuration.bEulaAccepted = true;
     const bool pixelsBefore = configuration.bDecodeScanImg;
     jpegsnoop::forensic::SignatureDatabase signatures;
+    wchar_t tlsFixtures[32768]{};
+    if (GetEnvironmentVariableW(L"JPEGSNOOP_TEST_TLS_FIXTURES",tlsFixtures,32768)) {
+        // Exercise the actual public Document owner before calling preserved
+        // fallback decoders. Extra/PNG factories must be constructed BEFORE
+        // the Batch's JPEG cache, recreating the previously failing TLS order.
+        // The fixture paths are supplied only by this ordinary-return gate.
+        app::Document owner(configuration,signatures);
+        const auto directory = app::FilePath(tlsFixtures);
+        const bool extraCache = modernextra::VerifyImage((directory / L"extra.gif").wstring()) == "DECODE_OK";
+        std::string detail;
+        const bool pngCache = modernpng::VerifyDefaultImage((directory / L"png.png").wstring(),96,80,detail);
+        Log(state,jpegsnoop::forensic::Format(L"NATIVE_PRESERVED_TLS png=%u extra=%u",
+            pngCache ? 1u : 0u,extraCache ? 1u : 0u));
+        if (!pngCache || !extraCache) return 104;
+    }
     WNDCLASSW descriptor{};
     descriptor.lpfnWndProc = ObserveWindow; descriptor.hInstance = GetModuleHandleW(nullptr);
     descriptor.lpszClassName = L"JpegsnoopNativeApplicationBatchProbe";
@@ -116,7 +163,7 @@ int Probe(int argc, wchar_t** argv) {
     wchar_t stopValue[8]{};
     const bool stopping = GetEnvironmentVariableW(L"JPEGSNOOP_TEST_ACTIVE_STOP", stopValue, 8) == 1 && stopValue[0] == L'1';
     const auto run = [&] {
-        try { Complete(state, app::RunBatch(request, configuration, signatures, &stop, {&state, Report})); }
+        try { Complete(state, app::RunBatch(request, configuration, signatures, &stop, {&state, Report, Validation})); }
         catch (const std::exception& error) {
             app::BatchResult failed; failed.completion = app::BatchCompletion::failed;
             failed.error = app::Wide(error.what()); Complete(state, std::move(failed));
@@ -177,6 +224,7 @@ int Probe(int argc, wchar_t** argv) {
             Log(state, jpegsnoop::forensic::Format(L"NATIVE_STOP_TIMING request_to_finished_ms=%I64u request_to_join_ms=%I64u",
                 state.finishedTick - state.stopTick, state.joinedTick - state.stopTick));
     }
+    if (state.validationLog && std::fclose(state.validationLog)) state.deliveryFailed = true;
     const bool closed = std::fclose(state.log) == 0;
     const bool outcome = stopping ? state.stopIssued && state.stopped && !state.success : state.success;
     return state.completed && outcome && terminalOkay && !state.invalidStages && !state.deliveryFailed && closed &&

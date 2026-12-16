@@ -114,3 +114,31 @@ additional fixed pair adds about 38 seconds at the observed rate. The same
 600-second phase bound is retained. The revised protocol and complete active
 Stop transitions require a new Windows run and independent artifact replay
 before P4.4 can be marked PASS.
+
+## Subsequent fixed-protocol run
+
+[Run 49727135856](https://github.com/matedwq/JPEGSnoop/actions/runs/49727135856)
+at `0cc07eb23ea38dc21336e668036206568d22f065` passed the complete native x64
+gate: nine scenarios and 108 strict complete static RGB/control pairs, with
+both hot Shell A/A controls exact and the actual active Stop route completed.
+The 733,299,155-byte x64 artifact remains retained on GitHub. The connector
+returned an unspecified download error, so a separate local unpacking is not
+claimed for that artifact.
+
+The same run's ARM64 lane stopped after a common-file-dialog Cancel during
+the second preparatory pair. The controller had waited for the dialog to
+become invisible, then issued another command before Windows had re-enabled
+its owner. Subsequent hot pairs still completed; profile and desktop cleanup
+passed. The observation gate and the whole workflow remain **FAIL**, and the
+independent replay job was skipped.
+
+The corrected Cancel barrier requires both disappearance of that dialog and
+the frame becoming enabled within the existing bound. Accepting a filename
+retains the distinct valid path to a subsequent modal, such as TIFF format
+selection. A disappearing HWND during failure enumeration is recorded as a
+secondary diagnostic error without replacing the primary failure.
+
+Future runs additionally retain a compact metadata/PNG/log artifact so the
+observations remain inspectable when an artifact service cannot materialize
+the larger complete archive. The full raw archive and the independent replay
+inputs remain unchanged and mandatory.
