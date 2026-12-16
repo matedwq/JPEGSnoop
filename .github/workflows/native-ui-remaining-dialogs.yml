@@ -2,6 +2,25 @@ name: 1.8.6.9 P4.1 remaining active native dialogs
 on:
   push:
     branches: ['P4.1c_Native_UI_Remaining_Dialogs']
+    paths:
+      - 'source/**'
+      - 'res/**'
+      - 'JPEGsnoop.vcxproj'
+      - 'Restore_WebP.ps1'
+      - 'third_party/**'
+      - 'tests/P41Remaining*'
+      - 'tests/P41DialogProbeSupport.h'
+      - 'tests/P41UiCapture.h'
+      - 'tests/P41NativeDialogs.py'
+      - 'tests/P121UiResourceBaseline.py'
+      - 'tests/P23NativeShell.py'
+      - 'tests/P122CommandBaseline.py'
+      - 'tests/P41ShellCacheControl.py'
+      - 'tests/P122RuntimeBaseline.py'
+      - 'tests/Generate_Windows_Native_Batch.py'
+      - 'tests/WindowsNativeBatch*.inl'
+      - 'tests/VideoDialogsNative.inl'
+      - '.github/workflows/native-ui-remaining-dialogs.yml'
   workflow_dispatch:
 permissions:
   contents: read

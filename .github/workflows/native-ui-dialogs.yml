@@ -2,6 +2,20 @@ name: 1.8.6.9 P4.1 first native dialog cohort
 on:
   push:
     branches: ['P4.1_Native_UI_Dialogs', 'P4.1b_Native_UI_More_Dialogs','P4.1c_Native_UI_Remaining_Dialogs']
+    paths:
+      - 'source/**'
+      - 'res/**'
+      - 'JPEGsnoop.vcxproj'
+      - 'Restore_WebP.ps1'
+      - 'third_party/**'
+      - 'tests/P41NativeDialogs*'
+      - 'tests/P41NumericDiagnostics*'
+      - 'tests/P41UiCapture.h'
+      - 'tests/P121UiResourceBaseline.py'
+      - 'tests/P23NativeShell.py'
+      - 'tests/P122CommandBaseline.py'
+      - 'tests/P122RuntimeBaseline.py'
+      - '.github/workflows/native-ui-dialogs.yml'
   workflow_dispatch:
 permissions:
   contents: read

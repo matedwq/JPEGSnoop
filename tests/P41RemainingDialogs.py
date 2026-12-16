@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import struct
+import sys
 import subprocess
 import tarfile
 import tempfile
@@ -35,6 +36,7 @@ SCHEMA = 'jpeg-snoop-p41-remaining-dialogs-v1'
 SCOPE = ('Six remaining active resource dialogs: DbSubmit, Terms, Note, Overlay, Batch, FormatSelect. '
          'Actual complete frozen legacy App/config is the behavioral reference. '
          'Whole same-host dialog RGB and all recorded control state are exact. '
+         'Shell state is prepared by recorded exact A/A and A/B controls; cold captures are retained. '
          'Addressed control messages qualify functional routes; no global input. '
          'Returned models, ordered overlay callbacks and nested dialogs are compared. '
          'No registry persistence or full-product qualification is claimed.')
@@ -42,7 +44,7 @@ NS = 'http://schemas.microsoft.com/developer/msbuild/2003'
 REMAINING_LIBRARY = ('source/native_ui/RemainingDialogs.h', 'source/native_ui/RemainingDialogs.cpp',
                 'source/native_ui/FormatSelectDialog.h', 'source/native_ui/FormatSelectDialog.cpp',
                 'source/native_ui/RemainingDialogs.vcxproj')
-TRIAL = first.LIBRARY + REMAINING_LIBRARY + ('tests/P41DialogProbeSupport.h', 'tests/P41RemainingDialogsHost.cpp',
+TRIAL = first.LIBRARY + REMAINING_LIBRARY + ('tests/P41ShellCacheControl.py', 'tests/P41DialogProbeSupport.h', 'tests/P41RemainingDialogsHost.cpp',
                                       'tests/P41RemainingDialogs.py', 'tests/P41RemainingCases.py', 'tests/P41NativeDialogs.py', 'tests/P41UiCapture.h')
 SUPPORT = first.SUPPORT + ('tests/Generate_Windows_Native_Batch.py', 'tests/WindowsNativeBatchEntry.inl',
                           'tests/WindowsNativeBatchDriver.inl', 'tests/VideoDialogsNative.inl')
@@ -832,6 +834,10 @@ def verify(out):
     assert report['manifests']['legacy'] == report['manifests']['native']
     assert report['readonly_snapshot_checked'] and report['environment_restored']
     assert report['environment']['registry_before'] == report['registry_after']
+    import P41ShellCacheControl as shell_control
+    assert report['shell_cache_control'] == shell_control.replay(sys.modules[__name__],
+        out / 'shell-cache-control', report['environment'], 'batch-browse-1126-1')
+    assert json.loads((out/'shell-cache-control/control.json').read_text(encoding='utf-8')) == report['shell_cache_control']
     assert report['environment']['database'] == info(out / 'fixture-database.bin') == {
         'bytes': 48, 'sha256': '473a63a798a476691dba4bb64f2c72b3b1f772c150c4e65b9cb5452c6d6c938c'}
     snapshot = {}
@@ -932,6 +938,9 @@ def native(out, arch, product, product_sha):
         report['environment'] = environment
         default = Path(environment['default_directory'])
         database = Path(environment['selected_directory']) / 'JPEGsnoop_db.dat'
+        import P41ShellCacheControl as shell_control
+        report['shell_cache_control'] = shell_control.prepare(sys.modules[__name__], executables,
+            out / 'resource-product.exe', out / 'shell-cache-control', environment, 'batch-browse-1126-1')
         for case in CASES:
             pair = []
             for mode in ('legacy', 'native'):
