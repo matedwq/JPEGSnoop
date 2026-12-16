@@ -1,0 +1,487 @@
+#include "Validation.h"
+#include "upstream/apng.hpp"
+#include "upstream/apng_canvas.hpp"
+#include "upstream/bmp.hpp"
+#include "upstream/gif_playback.hpp"
+#include "upstream/jpeg.hpp"
+#include "upstream/png.hpp"
+#include "upstream/tiff.hpp"
+#include "upstream/webp_canvas.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <exception>
+#include <new>
+#include <vector>
+
+namespace jpegsnoop::codecs {
+namespace {
+using Bytes = std::span<const std::uint8_t>;
+struct Stop { Status status; Reason reason; const char* text; };
+[[noreturn]] void malformed(const char* s) {
+    throw Stop{Status::DECODE_FAILED, Reason::MALFORMED_STRUCTURE, s};
+}
+[[noreturn]] void unavailable(Reason r, const char* s) {
+    throw Stop{Status::CODEC_UNAVAILABLE, r, s};
+}
+void message(Result& r, const char* s) noexcept {
+    if (!s) return;
+    std::size_t i = 0;
+    for (; i + 1 < r.diagnostic.size() && s[i]; ++i) r.diagnostic[i] = s[i];
+    r.diagnostic[i] = 0;
+}
+void require_range(Bytes b, std::uint64_t p, std::uint64_t n) {
+    if (p > b.size() || n > b.size() - p) malformed("truncated structural range");
+}
+std::uint64_t integer(Bytes b, std::uint64_t p, unsigned n, bool little) {
+    require_range(b, p, n);
+    std::uint64_t value = 0;
+    for (unsigned i = 0; i < n; ++i)
+        value |= std::uint64_t(b[static_cast<std::size_t>(p) + (little ? i : n - 1 - i)]) << (8 * i);
+    return value;
+}
+std::uint32_t le(Bytes b, std::uint64_t p, unsigned n = 4) {
+    return static_cast<std::uint32_t>(integer(b, p, n, true));
+}
+std::uint32_t be(Bytes b, std::uint64_t p, unsigned n = 4) {
+    return static_cast<std::uint32_t>(integer(b, p, n, false));
+}
+bool literal(Bytes b, std::size_t p, const char* text, std::size_t n) noexcept {
+    return p <= b.size() && n <= b.size() - p && std::memcmp(b.data() + p, text, n) == 0;
+}
+Format sniff(Bytes b) noexcept {
+    if (literal(b, 0, "BM", 2)) return Format::BMP;
+    if (literal(b, 0, "GIF", 3)) return Format::GIF;
+    if (literal(b, 0, "\x89PNG", 4)) return Format::PNG;
+    if (b.size() >= 2 && b[0] == 255 && b[1] == 216) return Format::JPEG;
+    if (literal(b, 0, "II", 2) || literal(b, 0, "MM", 2)) return Format::TIFF;
+    if (literal(b, 0, "RIFF", 4) && (b.size() < 12 || literal(b, 8, "WEBP", 4))) return Format::WEBP;
+    if (b.size() >= 16 && literal(b, 4, "ftyp", 4)) {
+        // Identification only. The BMFF item graph and pixel codecs are not
+        // linked in this foundation. Do not label upstream HEIF/AVIF absent.
+        if (literal(b, 8, "avif", 4) || literal(b, 8, "avis", 4)) return Format::AVIF;
+        const auto box_bytes = (std::uint32_t(b[0]) << 24) | (std::uint32_t(b[1]) << 16) |
+                               (std::uint32_t(b[2]) << 8) | b[3];
+        const auto end = std::min<std::size_t>(b.size(), box_bytes);
+        for (std::size_t p = 16; p + 4 <= end; p += 4)
+            if (literal(b, p, "avif", 4) || literal(b, p, "avis", 4)) return Format::AVIF;
+        for (const char* brand : {"heic", "heix", "hevc", "hevx", "mif1", "msf1"})
+            if (literal(b, 8, brand, 4)) return Format::HEIF;
+    }
+    return Format::UNKNOWN;
+}
+std::uint64_t raster(std::uint32_t w, std::uint32_t h, const Limits& l,
+                     std::uint64_t codec_limit = 256 * MiB) {
+    if (!w || !h) malformed("zero raster dimension");
+    const auto cap = std::min(l.frame_bytes, codec_limit);
+    if (w > cap / 4 || h > cap / (std::uint64_t(w) * 4))
+        unavailable(Reason::LIMIT_EXCEEDED, "decoded raster capability limit");
+    return std::uint64_t(w) * h * 4;
+}
+void add(std::uint64_t& sum, std::uint64_t n, std::uint64_t cap) {
+    if (sum > cap || n > cap - sum) unavailable(Reason::LIMIT_EXCEEDED, "aggregate raster capability limit");
+    sum += n;
+}
+void count(std::uint32_t n, const Limits& l) {
+    if (n > l.frames) unavailable(Reason::LIMIT_EXCEEDED, "frame count capability limit");
+}
+void composite_budget(const Result& r, const Limits& l) {
+    const auto n = raster(r.width, r.height, l);
+    if (r.coverage.expected_frames > l.composited_bytes / n)
+        unavailable(Reason::LIMIT_EXCEEDED, "all-frame compositing work capability limit");
+}
+void framed(Result& r, std::uint64_t n) noexcept {
+    r.inspection = Inspection::FRAMING;
+    r.coverage.container_extent_known = true;
+    r.coverage.container_bytes = n;
+    r.coverage.unexamined_trailing_bytes = n < r.coverage.supplied_bytes;
+    r.coverage.frame_count_known = !r.coverage.untraversed_image_graph;
+}
+void one_frame(Result& r) noexcept {
+    r.coverage.expected_frames = 1;
+    r.coverage.frame_count_known = true;
+}
+
+void bmp(Bytes b, Result& r, const Limits& l) {
+    require_range(b, 0, 18);
+    const auto dib = le(b, 14);
+    if (dib < 40) unavailable(Reason::UNSUPPORTED_VARIANT, "BMP DIB header profile deferred");
+    require_range(b, 14, dib);
+    const auto offset = le(b, 10), w = le(b, 18), rawh = le(b, 22), depth = le(b, 28, 2);
+    if ((depth != 24 && depth != 32) || le(b, 30) != 0)
+        unavailable(Reason::UNSUPPORTED_VARIANT, "BMP supports BI_RGB 24/32-bit only");
+    if (!w || w > 0x7fffffffu || !rawh || rawh == 0x80000000u || le(b, 26, 2) != 1)
+        malformed("invalid BMP dimensions or planes");
+    r.width = w; r.height = (rawh & 0x80000000u) ? 0u - rawh : rawh;
+    r.inspection = Inspection::HEADER;
+    (void)raster(r.width, r.height, l);
+    if (offset < std::uint64_t(dib) + 14) malformed("BMP pixel/header overlap");
+    const auto stride = ((std::uint64_t(w) * depth + 31) / 32) * 4;
+    require_range(b, offset, stride * r.height);
+    const auto end = std::uint64_t(offset) + stride * r.height;
+    const auto declared = le(b, 2);
+    // Upstream ignores bfSize. Do not invent a malformed verdict for an
+    // otherwise decodable file with a stale/zero size field.
+    const auto extent = declared >= end && declared <= b.size() ? declared : end;
+    one_frame(r); framed(r, extent);
+}
+
+std::uint32_t crc(Bytes b) noexcept {
+    std::uint32_t v = 0xffffffffu;
+    for (auto x : b) {
+        v ^= x;
+        for (unsigned j = 0; j < 8; ++j) v = (v >> 1) ^ ((v & 1) ? 0xedb88320u : 0);
+    }
+    return v ^ 0xffffffffu;
+}
+void png(Bytes b, Result& r, const Limits& l) {
+    if (b.size() > 64 * MiB) unavailable(Reason::LIMIT_EXCEEDED, "PNG/APNG input capability is 64 MiB");
+    require_range(b, 0, 8);
+    if (!literal(b, 0, "\x89PNG\r\n\x1a\n", 8)) malformed("PNG signature");
+    bool header = false, idat = false, actl = false;
+    bool first_control_before_idat = false;
+    std::uint32_t controls = 0, declared = 0;
+    std::uint64_t retained = 0, sequence = 0;
+    std::size_t p = 8;
+    while (p < b.size()) {
+        require_range(b, p, 12);
+        const auto n = be(b, p), type = be(b, p + 4);
+        require_range(b, p + 8, std::uint64_t(n) + 4);
+        if (crc(b.subspan(p + 4, std::size_t(n) + 4)) != be(b, p + 8 + n)) malformed("PNG chunk CRC");
+        for (unsigned j = 0; j < 4; ++j) {
+            const auto c = b[p + 4 + j];
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) malformed("PNG chunk type");
+        }
+        if (b[p + 6] & 32) malformed("PNG reserved chunk type bit");
+        if (!header && type != 0x49484452u) malformed("PNG first chunk is not IHDR");
+        const auto data = b.subspan(p + 8, n);
+        if (type == 0x49484452u) {
+            if (header || n != 13) malformed("PNG IHDR shape");
+            r.width = be(data, 0); r.height = be(data, 4);
+            r.inspection = Inspection::HEADER;
+            (void)raster(r.width, r.height, l, 64 * MiB);
+            header = true;
+        } else if (type == 0x6163544cu) {
+            if (actl || idat || n != 8) malformed("APNG acTL order or size");
+            declared = be(data, 0);
+            if (!declared) malformed("APNG declares no frames");
+            count(declared, l); actl = true; r.format = Format::APNG;
+        } else if (type == 0x6663544cu) {
+            if (!actl || n != 26 || be(data, 0) != sequence++) malformed("APNG frame control or sequence");
+            if (!controls) first_control_before_idat = !idat;
+            ++controls; count(controls, l);
+            const auto w = be(data, 4), h = be(data, 8), x = be(data, 12), y = be(data, 16);
+            const auto size = raster(w, h, l, 64 * MiB);
+            if (x > r.width || y > r.height || w > r.width - x || h > r.height - y)
+                malformed("APNG frame outside canvas");
+            add(retained, size, l.retained_animation_bytes);
+        } else if (type == 0x66644154u) {
+            if (!actl || n < 4 || be(data, 0) != sequence++) malformed("APNG frame data or sequence");
+        } else if (type == 0x49444154u) {
+            idat = true;
+        } else if (type == 0x49454e44u) {
+            if (n || !idat) malformed("PNG IEND or missing IDAT");
+            if (actl && controls != declared) malformed("APNG declared/control frame count mismatch");
+            r.coverage.expected_frames = actl ? declared : 1;
+            r.coverage.poster_present = actl && !first_control_before_idat;
+            if (r.coverage.poster_present)
+                add(retained, raster(r.width, r.height, l, 64 * MiB), l.retained_animation_bytes);
+            framed(r, p + 12);
+            if (actl) composite_budget(r, l);
+            return;
+        } else if (!(b[p + 4] & 32) && type != 0x504c5445u) {
+            unavailable(Reason::UNSUPPORTED_VARIANT, "unknown critical PNG chunk");
+        }
+        p += std::size_t(n) + 12;
+    }
+    malformed("PNG missing IEND");
+}
+
+void gif(Bytes b, Result& r, const Limits& l) {
+    if (b.size() > 64 * MiB) unavailable(Reason::LIMIT_EXCEEDED, "GIF input capability is 64 MiB");
+    require_range(b, 0, 13);
+    if (!literal(b, 0, "GIF87a", 6) && !literal(b, 0, "GIF89a", 6))
+        unavailable(Reason::UNSUPPORTED_VARIANT, "GIF version profile");
+    r.width = le(b, 6, 2); r.height = le(b, 8, 2); r.inspection = Inspection::HEADER;
+    (void)raster(r.width, r.height, l, 64 * MiB);
+    std::size_t p = 13;
+    auto table = [&](unsigned flags) {
+        if (flags & 128) { const auto n = std::size_t(3) * (2u << (flags & 7)); require_range(b, p, n); p += n; }
+    };
+    auto blocks = [&] {
+        for (;;) { require_range(b, p, 1); const auto n = b[p++]; if (!n) break; require_range(b, p, n); p += n; }
+    };
+    table(b[10]);
+    std::uint64_t retained = 0;
+    while (p < b.size()) {
+        const auto tag = b[p++];
+        if (tag == 0x3b) {
+            if (!r.coverage.expected_frames) malformed("GIF has no image frames");
+            framed(r, p); composite_budget(r, l); return;
+        }
+        if (tag == 0x21) {
+            require_range(b, p, 1);
+            const auto label = b[p++];
+            if (label == 1) unavailable(Reason::UNSUPPORTED_VARIANT, "GIF Plain Text rendering is deferred");
+            blocks(); continue;
+        }
+        if (tag != 0x2c) malformed("GIF block introducer");
+        require_range(b, p, 9);
+        const auto x = le(b, p, 2), y = le(b, p + 2, 2), w = le(b, p + 4, 2), h = le(b, p + 6, 2);
+        const auto size = raster(w, h, l, 64 * MiB);
+        if (x > r.width || y > r.height || w > r.width - x || h > r.height - y) malformed("GIF rectangle bounds");
+        const auto flags = b[p + 8]; p += 9; table(flags);
+        require_range(b, p, 1);
+        const auto code_size = b[p++];
+        if (code_size < 2 || code_size > 8) unavailable(Reason::UNSUPPORTED_VARIANT, "GIF LZW code-size profile");
+        blocks();
+        ++r.coverage.expected_frames; count(r.coverage.expected_frames, l);
+        add(retained, size, l.retained_animation_bytes);
+    }
+    malformed("GIF missing trailer");
+}
+
+void jpeg(Bytes b, Result& r, const Limits& l) {
+    std::size_t p = 2;
+    bool frame = false, scan = false;
+    unsigned scans = 0;
+    while (p < b.size()) {
+        if (b[p++] != 255) malformed("JPEG marker framing");
+        while (p < b.size() && b[p] == 255) ++p;
+        require_range(b, p, 1); const auto marker = b[p++];
+        if (marker == 217) {
+            if (!frame || !scan) malformed("JPEG missing frame or scan");
+            one_frame(r); framed(r, p); return;
+        }
+        if (marker == 0 || marker == 216 || (marker >= 208 && marker <= 215)) malformed("JPEG unexpected standalone marker");
+        if (marker == 1) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG TEM profile deferred");
+        require_range(b, p, 2);
+        const auto length = be(b, p, 2);
+        if (length < 2) malformed("JPEG segment length");
+        require_range(b, p, length); const auto data = b.subspan(p + 2, length - 2);
+        if (marker >= 192 && marker <= 207 && marker != 196 && marker != 200 && marker != 204) {
+            if (marker != 192 && marker != 193 && marker != 194)
+                unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG mode is outside 8-bit Huffman sequential/progressive profile");
+            require_range(data, 0, 6);
+            if (data[0] != 8) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG sample precision profile");
+            r.height = be(data, 1, 2); r.width = be(data, 3, 2); r.inspection = Inspection::HEADER;
+            if (!r.height) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG DNL height profile deferred");
+            if (data[5] != 1 && data[5] != 3 && data[5] != 4)
+                unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG component count profile");
+            (void)raster(r.width, r.height, l); frame = true;
+        }
+        if (marker == 226 && literal(data, 0, "MPF\0", 4)) r.coverage.untraversed_image_graph = true;
+        p += length;
+        if (marker == 218) {
+            scan = true;
+            if (++scans > 512) unavailable(Reason::LIMIT_EXCEEDED, "JPEG scan capability is 512");
+            // Account for stuffed bytes, fill and restart markers; leave the
+            // next segment marker for the bounded marker reader above.
+            while (p < b.size()) {
+                if (b[p] != 255) { ++p; continue; }
+                const auto start = p++;
+                while (p < b.size() && b[p] == 255) ++p;
+                require_range(b, p, 1);
+                const auto m = b[p];
+                if (m == 0 || (m >= 208 && m <= 215)) { ++p; continue; }
+                p = start; break;
+            }
+        }
+    }
+    malformed("JPEG missing EOI");
+}
+
+void tiff(Bytes b, Result& r, const Limits& l) {
+    require_range(b, 0, 8);
+    const bool little = b[0] == 'I';
+    auto read = [&](std::uint64_t p, unsigned n) { return integer(b, p, n, little); };
+    const auto magic = read(2, 2);
+    if (magic != 42 && magic != 43) unavailable(Reason::UNSUPPORTED_VARIANT, "TIFF magic/profile");
+    const bool big = magic == 43;
+    if (big && (read(4, 2) != 8 || read(6, 2))) unavailable(Reason::UNSUPPORTED_VARIANT, "BigTIFF offset profile");
+    const unsigned header = big ? 16u : 8u, count_bytes = big ? 8u : 2u;
+    const unsigned entry_bytes = big ? 20u : 12u, field_bytes = big ? 8u : 4u;
+    auto offset = read(big ? 8 : 4, field_bytes);
+    std::vector<std::uint64_t> visited;
+    bool first = true;
+    while (offset) {
+        if (offset < header) malformed("TIFF directory points into header");
+        if (offset & 1) unavailable(Reason::UNSUPPORTED_VARIANT, "odd TIFF IFD alignment outside upstream profile");
+        if (std::find(visited.begin(), visited.end(), offset) != visited.end()) malformed("TIFF IFD cycle");
+        count(static_cast<std::uint32_t>(visited.size() + 1), l); visited.push_back(offset);
+        const auto entries = read(offset, count_bytes);
+        if (entries > 4096) unavailable(Reason::LIMIT_EXCEEDED, "TIFF per-IFD entry capability is 4096");
+        require_range(b, offset + count_bytes, entries * entry_bytes + field_bytes);
+        for (std::uint64_t i = 0; i < entries; ++i) {
+            const auto p = offset + count_bytes + i * entry_bytes;
+            const auto tag = read(p, 2), type = read(p + 2, 2), n = read(p + 4, field_bytes);
+            if (tag == 330 && n) r.coverage.untraversed_image_graph = true;
+            if (!first || (tag != 256 && tag != 257 && tag != 259)) continue;
+            if (n != 1 || (type != 3 && type != 4 && !(big && type == 16)))
+                unavailable(Reason::UNSUPPORTED_VARIANT, "TIFF scalar raster tag profile");
+            const auto v = read(p + 4 + field_bytes, type == 3 ? 2 : type == 4 ? 4 : 8);
+            if (tag == 259) {
+                if (v != 1 && v != 2 && v != 3 && v != 4 && v != 5 && v != 7 && v != 8 && v != 32773 && v != 32946)
+                    unavailable(Reason::UNSUPPORTED_VARIANT, "TIFF compression profile deferred");
+            } else {
+                if (v > 0xffffffffull) unavailable(Reason::LIMIT_EXCEEDED, "TIFF dimension exceeds raster interface");
+                if (tag == 256) r.width = static_cast<std::uint32_t>(v); else r.height = static_cast<std::uint32_t>(v);
+            }
+        }
+        first = false;
+        offset = read(offset + count_bytes + entries * entry_bytes, field_bytes);
+    }
+    r.inspection = Inspection::DIRECTORY_INDEX;
+    r.coverage.expected_frames = static_cast<std::uint32_t>(visited.size());
+    r.coverage.frame_count_known = !r.coverage.untraversed_image_graph;
+    if (!r.width || !r.height) unavailable(Reason::UNSUPPORTED_VARIANT, "TIFF primary is not an admitted raster IFD");
+    (void)raster(r.width, r.height, l);
+}
+
+cpv::WebpContainer webp(Bytes b, Result& r, const Limits& l) {
+    require_range(b, 0, 12);
+    if (le(b, 4) > b.size() - 8) malformed("truncated WebP RIFF extent");
+    // Upstream's parser distinguishes no formal invalid/unsupported taxonomy;
+    // any exception here remains unclassified, even before pixel decoding.
+    auto parsed = cpv::parse_webp(b);
+    r.width = parsed.width; r.height = parsed.height;
+    r.coverage.expected_frames = static_cast<std::uint32_t>(parsed.frames.size());
+    count(r.coverage.expected_frames, l); (void)raster(r.width, r.height, l);
+    std::uint64_t retained = 0;
+    for (const auto& f : parsed.frames)
+        add(retained, raster(f.width, f.height, l), parsed.animated ? l.retained_animation_bytes : l.frame_bytes);
+    framed(r, std::uint64_t(le(b, 4)) + 8);
+    if (parsed.animated) composite_budget(r, l);
+    return parsed;
+}
+
+void hash_byte(std::uint64_t& hash, std::uint8_t value) noexcept { hash = (hash ^ value) * 1099511628211ull; }
+void hash_image(std::uint64_t& hash, const cpv::Image& image) noexcept {
+    for (auto value : {image.width, image.height})
+        for (unsigned i = 0; i < 4; ++i) hash_byte(hash, static_cast<std::uint8_t>(value >> (8 * i)));
+    for (auto value : image.pixels) hash_byte(hash, value);
+}
+void rectangle(Result& r, const cpv::Image& image, bool poster = false) {
+    if (!image.width || !image.height || std::uint64_t(image.width) * image.height > 256 * MiB / 4 ||
+        std::uint64_t(image.width) * image.height * 4 != image.pixels.size())
+        unavailable(Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "upstream raster contract mismatch");
+    hash_image(r.rectangle_digest, image); r.decoded_pixel_bytes += image.pixels.size();
+    if (poster) r.coverage.poster_decoded = true; else ++r.coverage.decoded_frames;
+}
+void canvas(Result& r, const cpv::Image& image) noexcept {
+    hash_image(r.canvas_digest, image); r.composited_pixel_bytes += image.pixels.size(); ++r.coverage.composited_frames;
+}
+void still(Result& r, const cpv::Image& image) {
+    rectangle(r, image); canvas(r, image); r.width = image.width; r.height = image.height;
+}
+void finish(Result& r) noexcept {
+    const auto& c = r.coverage;
+    if (c.frame_count_known && c.expected_frames && c.decoded_frames == c.expected_frames &&
+        c.composited_frames == c.expected_frames && (!c.poster_present || c.poster_decoded) &&
+        !c.untraversed_image_graph && !c.unexamined_trailing_bytes) {
+        r.status = Status::FULL_DECODE; r.reason = Reason::NONE;
+    } else {
+        r.status = Status::STRUCTURE_ONLY; r.reason = Reason::PARTIAL_IMAGE_COVERAGE;
+        message(r, "primary raster decoded; complete document image coverage is not established");
+    }
+}
+} // namespace
+
+Result validate(Bytes bytes, const Options& options) noexcept {
+    Result r; r.coverage.supplied_bytes = bytes.size(); r.format = sniff(bytes);
+    try {
+        const auto& l = options.limits;
+        if (!l.input_bytes || l.input_bytes > 256 * MiB || !l.frame_bytes || l.frame_bytes > 256 * MiB ||
+            !l.retained_animation_bytes || l.retained_animation_bytes > 128 * MiB ||
+            !l.composited_bytes || l.composited_bytes > 512 * MiB || !l.frames || l.frames > 4096)
+            unavailable(Reason::INVALID_REQUEST, "limits may only narrow the bounded native profile");
+        if (bytes.size() > l.input_bytes) unavailable(Reason::LIMIT_EXCEEDED, "input capability limit");
+        if (r.format == Format::UNKNOWN) unavailable(Reason::UNKNOWN_FORMAT, "unrecognized format signature");
+        if (r.format == Format::HEIF || r.format == Format::AVIF)
+            unavailable(Reason::DEFERRED_CODEC, "upstream codec exists; not imported/qualified in P5.1");
+        cpv::WebpContainer parsed;
+        switch (r.format) {
+        case Format::BMP: bmp(bytes, r, l); break;
+        case Format::GIF: gif(bytes, r, l); break;
+        case Format::PNG: png(bytes, r, l); break;
+        case Format::JPEG: jpeg(bytes, r, l); break;
+        case Format::TIFF: tiff(bytes, r, l); break;
+        case Format::WEBP: parsed = webp(bytes, r, l); break;
+        default: unavailable(Reason::UNKNOWN_FORMAT, "unhandled codec format");
+        }
+        if (raster(r.width, r.height, l) > l.composited_bytes)
+            unavailable(Reason::LIMIT_EXCEEDED, "displayed raster work capability limit");
+        if (!options.decode_pixels) {
+            r.status = Status::STRUCTURE_ONLY; r.reason = Reason::STRUCTURE_REQUESTED;
+            message(r, "bounded structural preflight only; compressed samples are not validated"); return r;
+        }
+        r.decode_attempted = true;
+        switch (r.format) {
+        case Format::BMP: still(r, cpv::decode_bmp(bytes)); break;
+        case Format::PNG: still(r, cpv::decode_png(bytes)); break;
+        case Format::JPEG: still(r, cpv::decode_jpeg(bytes)); break;
+        case Format::TIFF: still(r, cpv::decode_tiff(bytes)); break;
+        case Format::APNG: {
+            const auto animation = cpv::decode_apng(bytes);
+            if (r.coverage.poster_present) rectangle(r, animation.poster, true);
+            cpv::ApngCanvas composed(animation.width, animation.height);
+            for (const auto& f : animation.frames) { rectangle(r, f.image); canvas(r, composed.show(f)); }
+            break;
+        }
+        case Format::GIF: {
+            const auto animation = cpv::decode_gif(bytes); cpv::GifCanvas composed(animation);
+            for (const auto& f : animation.frames) { rectangle(r, f.image); canvas(r, composed.show(f)); }
+            break;
+        }
+        case Format::WEBP: {
+            if (!parsed.animated) { still(r, cpv::decode_webp_frame(bytes, parsed.frames.front())); break; }
+            const auto animation = cpv::decode_webp_animation(bytes);
+            cpv::WebpCanvas composed(animation.width, animation.height);
+            for (const auto& f : animation.frames) { rectangle(r, f.image); canvas(r, composed.show(f)); }
+            break;
+        }
+        default: unavailable(Reason::UNKNOWN_FORMAT, "unhandled pixel decoder");
+        }
+        finish(r);
+    } catch (const Stop& s) {
+        r.status = s.status; r.reason = s.reason; message(r, s.text);
+    } catch (const std::bad_alloc&) {
+        r.status = Status::CODEC_UNAVAILABLE; r.reason = Reason::RESOURCE_UNAVAILABLE; message(r, "allocation unavailable");
+    } catch (const std::exception& e) {
+        r.status = Status::CODEC_UNAVAILABLE; r.reason = Reason::UPSTREAM_REJECTION_UNCLASSIFIED; message(r, e.what());
+    } catch (...) {
+        r.status = Status::CODEC_UNAVAILABLE; r.reason = Reason::UPSTREAM_REJECTION_UNCLASSIFIED; message(r, "unclassified upstream exception");
+    }
+    return r;
+}
+
+const char* name(Format f) noexcept {
+    switch (f) {
+    case Format::UNKNOWN:return "UNKNOWN";case Format::BMP:return "BMP";case Format::GIF:return "GIF";
+    case Format::PNG:return "PNG";case Format::APNG:return "APNG";case Format::JPEG:return "JPEG";
+    case Format::TIFF:return "TIFF";case Format::WEBP:return "WEBP";case Format::HEIF:return "HEIF";case Format::AVIF:return "AVIF";
+    } return "UNKNOWN";
+}
+const char* name(Status s) noexcept {
+    switch (s) {
+    case Status::STRUCTURE_ONLY:return "STRUCTURE_ONLY";case Status::CODEC_UNAVAILABLE:return "CODEC_UNAVAILABLE";
+    case Status::DECODE_FAILED:return "DECODE_FAILED";case Status::FULL_DECODE:return "FULL_DECODE";
+    } return "CODEC_UNAVAILABLE";
+}
+const char* name(Reason r) noexcept {
+    switch (r) {
+    case Reason::NONE:return "NONE";case Reason::STRUCTURE_REQUESTED:return "STRUCTURE_REQUESTED";
+    case Reason::UNKNOWN_FORMAT:return "UNKNOWN_FORMAT";case Reason::DEFERRED_CODEC:return "DEFERRED_CODEC";
+    case Reason::UNSUPPORTED_VARIANT:return "UNSUPPORTED_VARIANT";case Reason::LIMIT_EXCEEDED:return "LIMIT_EXCEEDED";
+    case Reason::INVALID_REQUEST:return "INVALID_REQUEST";case Reason::MALFORMED_STRUCTURE:return "MALFORMED_STRUCTURE";
+    case Reason::UPSTREAM_REJECTION_UNCLASSIFIED:return "UPSTREAM_REJECTION_UNCLASSIFIED";
+    case Reason::RESOURCE_UNAVAILABLE:return "RESOURCE_UNAVAILABLE";case Reason::PARTIAL_IMAGE_COVERAGE:return "PARTIAL_IMAGE_COVERAGE";
+    } return "UPSTREAM_REJECTION_UNCLASSIFIED";
+}
+const char* name(Inspection i) noexcept {
+    switch (i) {
+    case Inspection::SIGNATURE_ONLY:return "SIGNATURE_ONLY";case Inspection::HEADER:return "HEADER";
+    case Inspection::FRAMING:return "FRAMING";case Inspection::DIRECTORY_INDEX:return "DIRECTORY_INDEX";
+    } return "SIGNATURE_ONLY";
+}
+} // namespace jpegsnoop::codecs

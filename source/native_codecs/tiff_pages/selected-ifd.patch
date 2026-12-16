@@ -1,0 +1,20 @@
+--- a/upstream/tiff.cpp
++++ b/tiff_pages/SelectedTiff.cpp
+@@ -45,7 +45,7 @@
+ };
+ struct Entry {unsigned type;std::uint64_t count;std::uint64_t value;};
+ }
+-Image decode_tiff(View bytes){
++Image decode_tiff_selected(View bytes, std::uint64_t selected_ifd){
+     if(bytes.size()<8||bytes.size()>limit)bad();
+     const bool little=bytes[0]=='I'&&bytes[1]=='I';
+     if(!little&&!(bytes[0]=='M'&&bytes[1]=='M'))bad();
+@@ -55,7 +55,7 @@
+     if(magic!=42&&!big)bad();
+     if(big&&(r.u16(4)!=8||r.u16(6)!=0))bad();
+     const std::uint64_t header=big?16:8, countBytes=big?8:2, entryBytes=big?20:12, fieldBytes=big?8:4;
+-    const auto ifd=big?r.u64(8):r.u32(4);
++    const auto ifd=selected_ifd;
+     // Accept even IFD offsets for interoperability; all actual ranges
+     // are checked with 64-bit arithmetic before converting to span indices.
+     if(ifd<header||ifd%2)bad();
