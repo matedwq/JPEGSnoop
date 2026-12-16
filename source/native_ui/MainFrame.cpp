@@ -193,10 +193,10 @@ bool MainFrame::CreateChildren()
     // initial ideal row height during subsequent frame/bar resizing.
     upperHeight_ = std::max(0, Height(client) * 3 / 4 - 3);
     splitter_ = CreateWindowExW(0, splitterClass, nullptr, WS_CHILD | WS_VISIBLE,
-        0, 0, 0, 0, window_, reinterpret_cast<HMENU>(paneLog), options_.instance, this);
+        0, 0, 0, 0, window_, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(paneLog)), options_.instance, this);
     if (!splitter_) return Fail(GetLastError());
     log_ = CreateWindowExW(WS_EX_ACCEPTFILES, MSFTEDIT_CLASS, nullptr,
-        0x553089c4, 0, 0, 0, 0, splitter_, reinterpret_cast<HMENU>(paneLog), options_.instance, nullptr);
+        0x553089c4, 0, 0, 0, 0, splitter_, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(paneLog)), options_.instance, nullptr);
     if (!log_) return Fail(GetLastError());
     if (!SetWindowSubclass(log_, ViewProc, 1, reinterpret_cast<DWORD_PTR>(this))) return Fail(GetLastError());
     SendMessageW(log_, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SCROLL | ENM_SELCHANGE);
@@ -226,7 +226,7 @@ bool MainFrame::CreateChildren()
     statusFont_ = CreateFontIndirectW(&metrics.lfStatusFont);
     if (!statusFont_) return Fail(GetLastError());
     status_ = CreateWindowExW(0, STATUSCLASSNAMEW, nullptr, 0x5400014e,
-        0, 0, 0, 0, window_, reinterpret_cast<HMENU>(barStatus), options_.instance, nullptr);
+        0, 0, 0, 0, window_, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(barStatus)), options_.instance, nullptr);
     if (!status_) return Fail(GetLastError());
     SendMessageW(status_, WM_SETFONT, reinterpret_cast<WPARAM>(statusFont_), FALSE);
     screen = GetDC(status_);
@@ -260,7 +260,7 @@ bool MainFrame::CreateChildren()
 bool MainFrame::CreateToolbar()
 {
     toolbar_ = CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr, 0x5400084e,
-        -2, -2, 184, 26, docks_[0], reinterpret_cast<HMENU>(barToolbar), options_.instance, nullptr);
+        -2, -2, 184, 26, docks_[0], reinterpret_cast<HMENU>(static_cast<UINT_PTR>(barToolbar)), options_.instance, nullptr);
     if (!toolbar_) return Fail(GetLastError());
     if (!SetWindowSubclass(toolbar_, ToolbarProc, 1, reinterpret_cast<DWORD_PTR>(this))) return Fail(GetLastError());
     SendMessageW(toolbar_, WM_SETFONT, reinterpret_cast<WPARAM>(statusFont_), FALSE);

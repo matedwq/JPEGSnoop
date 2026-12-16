@@ -39,7 +39,7 @@ int wmain(int argc, wchar_t** argv)
         host.commandState = [&frame](UINT id) -> jpegsnoop::ui::FrameCommandState {
             // Empty-document facts from the actual application, not a native
             // decoder stub. This cohort tests only frame/rich-edit ownership.
-            if (id == 0xe104) return {GetWindowTextLengthW(frame.LogWindow()) > 0};
+            if (id == 0xe104) return {}; // IsAnalyzed is false in this empty-document cohort.
             switch (id) {
             case 0xe100: case 0xe101: case 0xe140:
             case ID_FILE_BATCHPROCESS: case ID_FILE_OFFSET:
