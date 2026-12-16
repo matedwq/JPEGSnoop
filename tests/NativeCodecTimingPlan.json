@@ -1,0 +1,520 @@
+{
+  "schema": 1,
+  "fixed_at_utc": "2026-12-16T05:30:31.298271+00:00",
+  "source_run": 49722133918,
+  "source_head": "5137e4ae9e722de0b85461a4cb74e1c3c52cec6a",
+  "source_tree": "f1850e451c4818a5d28db3dd179f4cae9c36b5e1",
+  "source_url": "https://github.com/matedwq/JPEGSnoop/actions/runs/49722133918",
+  "measurement_architecture": "ARM64",
+  "modes": [
+    "mixed-repair1-w4"
+  ],
+  "complete_processes_per_observation": 16,
+  "blocks": 8,
+  "warmup_blocks": 1,
+  "balanced_roles": "alternating ABBA and BAAB; A=reference B=candidate",
+  "slowdown_limit": 1.05,
+  "same_binary_spread_limit": 1.05,
+  "selection_basis": "After the complete source run, both architectures passed all eight JPEG modes with the original raw measurements and prospectively fixed four-process confirmations. Both x64 mixed modes and ARM64 mixed w1 passed. The union of remaining unqualified controls is only ARM64 mixed w4. Earlier raw REVIEWs remain evidence, not deleted samples.",
+  "measurement_scope": "Use the exact retained source-run reference and candidate EXEs without rebuilding. Each observation sums sixteen fresh complete processes including normal startup and shutdown. Verify every export byte/count/path and full per-input report, retain complete raw statuses, and compare bounded memory. Same thresholds, no outlier selection and no repeat-until-pass.",
+  "retained_scope": "Do not rerun qualified x64 or ARM64 JPEG timing. Keep both complete JPEG reports, x64 mixed report, source behavior/recovery/Stop proofs and original ARM64 mixed REVIEW unchanged. A previous measured slowdown cannot become PASS solely through a new aggregate.",
+  "historical_noise": [
+    {
+      "run": 49716550543,
+      "architecture": "x64",
+      "collection": "cases",
+      "case": "repair0-w4-24-input",
+      "status": "REVIEW_CONTROL_BIAS",
+      "slowdown_gate_pass": true,
+      "same_binary_median_spread": {
+        "reference": 1.0380433846732515,
+        "candidate": 1.0827331981793604
+      }
+    },
+    {
+      "run": 49716550543,
+      "architecture": "x64",
+      "collection": "cases",
+      "case": "repair0-w16-24-input",
+      "status": "REVIEW_CONTROL_BIAS",
+      "slowdown_gate_pass": true,
+      "same_binary_median_spread": {
+        "reference": 1.0511793396178706,
+        "candidate": 1.0393485892294485
+      }
+    },
+    {
+      "run": 49716550543,
+      "architecture": "ARM64",
+      "collection": "cases",
+      "case": "repair0-w1-24-input",
+      "status": "REVIEW_CONTROL_BIAS",
+      "slowdown_gate_pass": true,
+      "same_binary_median_spread": {
+        "reference": 1.0757357120030169,
+        "candidate": 1.0389935493128228
+      }
+    },
+    {
+      "run": 49716550543,
+      "architecture": "ARM64",
+      "collection": "cases",
+      "case": "repair0-w16-96-input",
+      "status": "REVIEW_CONTROL_BIAS",
+      "slowdown_gate_pass": true,
+      "same_binary_median_spread": {
+        "reference": 1.04159902476054,
+        "candidate": 1.0687783556777695
+      }
+    },
+    {
+      "run": 49719544733,
+      "architecture": "ARM64",
+      "collection": "cases",
+      "case": "repair0-w4-24-input",
+      "status": "REVIEW_CONTROL_BIAS",
+      "slowdown_gate_pass": true,
+      "same_binary_median_spread": {
+        "reference": 1.0540772404326626,
+        "candidate": 1.05240819694767
+      }
+    },
+    {
+      "run": 49719544733,
+      "architecture": "ARM64",
+      "collection": "cases",
+      "case": "repair0-w4-96-input",
+      "status": "REVIEW_CONTROL_BIAS",
+      "slowdown_gate_pass": true,
+      "same_binary_median_spread": {
+        "reference": 1.0355268814922876,
+        "candidate": 1.0906421993194497
+      }
+    },
+    {
+      "run": 49719544733,
+      "architecture": "ARM64",
+      "collection": "cases",
+      "case": "repair0-w16-24-input",
+      "status": "REVIEW_CONTROL_BIAS",
+      "slowdown_gate_pass": true,
+      "same_binary_median_spread": {
+        "reference": 1.051946435765053,
+        "candidate": 1.050700916293907
+      }
+    },
+    {
+      "run": 49719544733,
+      "architecture": "ARM64",
+      "collection": "cases",
+      "case": "repair0-w16-96-input",
+      "status": "REVIEW_CONTROL_BIAS",
+      "slowdown_gate_pass": true,
+      "same_binary_median_spread": {
+        "reference": 1.0195962995022514,
+        "candidate": 1.0615141500456782
+      }
+    },
+    {
+      "run": 49719544733,
+      "architecture": "ARM64",
+      "collection": "longer_confirmations",
+      "case": "repair0-w4-24-input",
+      "status": "REVIEW_CONTROL_BIAS",
+      "slowdown_gate_pass": true,
+      "same_binary_median_spread": {
+        "reference": 1.0573811540152587,
+        "candidate": 1.0614254915858057
+      }
+    }
+  ],
+  "retained_evidence": {
+    "x64": {
+      "artifact": {
+        "id": 16964529791,
+        "sha256": "9367d50e189ec1bead1afa9f9e87e34e7d147e68937051d743d6e0d0031bb2b4"
+      },
+      "report_sha256": {
+        "evidence/report.json": "c1c746f29e3e2ea68e828067e2f96232af99d9767e10f398425c71c546ae3940",
+        "recovery.json": "35b447338b7b54c848444fbad415bbbbba2bb5fb1f9aaaf9cc809389b70d16cc",
+        "active-stop.json": "edc4b37d28b32cebe888ad0740ac058d9137ae12b3d04a865df1bcb7100cc61b",
+        "timing-control.json": "34dd16034aecc62a0f47417a9f9229309d6f4f8bb1cbf121f47109eabab1b9aa",
+        "mixed-codec-timing.json": "97f0438e5a59a6656bc994e4ae8f73be07bf0a46c075cf0e2859c99eb074bbb4"
+      },
+      "binary_sha256": {
+        "reference": "c06677b5f6ed5550f901c172a9cfb4ef6e531877a71a51ba792289042b9b55c7",
+        "candidate": "48483919f56fbee46d7908803db63f4f45bc319bb271228881e20806428fcb7c"
+      },
+      "jpeg_status": "PASS",
+      "jpeg_qualification": {
+        "repair0-w1-24-input": "PASS",
+        "repair0-w1-96-input": "PASS",
+        "repair0-w4-24-input": "PASS_LONGER_CONFIRMATION",
+        "repair0-w4-96-input": "PASS",
+        "repair0-w16-24-input": "PASS_LONGER_CONFIRMATION",
+        "repair0-w16-96-input": "PASS",
+        "repair1-w4-24-input": "PASS",
+        "repair1-w4-96-input": "PASS"
+      },
+      "jpeg_raw": {
+        "repair0-w1-24-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9712108722053542,
+          "median_block_ratio": 0.9722433591399087,
+          "same_binary_median_spread": {
+            "reference": 1.0064134293491487,
+            "candidate": 1.0308673760850497
+          }
+        },
+        "repair0-w1-96-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9834666457225942,
+          "median_block_ratio": 0.983597215192029,
+          "same_binary_median_spread": {
+            "reference": 1.008832594282564,
+            "candidate": 1.0082505168518527
+          }
+        },
+        "repair0-w4-24-input": {
+          "status": "REVIEW_CONTROL_BIAS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": false,
+          "candidate_over_reference": 0.9331044885131344,
+          "median_block_ratio": 0.9452028900261469,
+          "same_binary_median_spread": {
+            "reference": 1.0255329008197012,
+            "candidate": 1.0518628342519016
+          }
+        },
+        "repair0-w4-96-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9503279570060306,
+          "median_block_ratio": 0.9482943476590506,
+          "same_binary_median_spread": {
+            "reference": 1.0435940890099924,
+            "candidate": 1.0275886172849646
+          }
+        },
+        "repair0-w16-24-input": {
+          "status": "REVIEW_CONTROL_BIAS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": false,
+          "candidate_over_reference": 0.9427953111131223,
+          "median_block_ratio": 0.9426667514444154,
+          "same_binary_median_spread": {
+            "reference": 1.0138144840476064,
+            "candidate": 1.0517920862611974
+          }
+        },
+        "repair0-w16-96-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9721579701527242,
+          "median_block_ratio": 0.9598254151480294,
+          "same_binary_median_spread": {
+            "reference": 1.0243897384710938,
+            "candidate": 1.0338650566940162
+          }
+        },
+        "repair1-w4-24-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9865112233483636,
+          "median_block_ratio": 0.9904309134470636,
+          "same_binary_median_spread": {
+            "reference": 1.0182948862248737,
+            "candidate": 1.01537631175644
+          }
+        },
+        "repair1-w4-96-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9957914790063769,
+          "median_block_ratio": 0.9985727851081629,
+          "same_binary_median_spread": {
+            "reference": 1.0069728073123372,
+            "candidate": 1.0056541508204209
+          }
+        }
+      },
+      "jpeg_four_process_confirmations": {
+        "repair0-w1-24-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.966081651312771,
+          "median_block_ratio": 0.9659808512841188,
+          "same_binary_median_spread": {
+            "reference": 1.0076577557376187,
+            "candidate": 1.0067750224780356
+          }
+        },
+        "repair0-w4-24-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9494694307745479,
+          "median_block_ratio": 0.9454294067968407,
+          "same_binary_median_spread": {
+            "reference": 1.0355796380658018,
+            "candidate": 1.0449303895394229
+          }
+        },
+        "repair0-w16-24-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9439936914554512,
+          "median_block_ratio": 0.9418219755682866,
+          "same_binary_median_spread": {
+            "reference": 1.0067055711846473,
+            "candidate": 1.0161107161028484
+          }
+        },
+        "repair0-w16-96-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9640529579146379,
+          "median_block_ratio": 0.9616344036587174,
+          "same_binary_median_spread": {
+            "reference": 1.0136768163082177,
+            "candidate": 1.0127227158492234
+          }
+        }
+      },
+      "mixed_status": "PASS",
+      "mixed_raw": {
+        "mixed-repair1-w1": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 1.0204467522919807,
+          "median_block_ratio": 1.021927133091208,
+          "same_binary_median_spread": {
+            "reference": 1.0116442700494659,
+            "candidate": 1.0105077116748422
+          }
+        },
+        "mixed-repair1-w4": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9499927974558576,
+          "median_block_ratio": 0.9500646694565068,
+          "same_binary_median_spread": {
+            "reference": 1.0099425968571651,
+            "candidate": 1.0330871142701326
+          }
+        }
+      }
+    },
+    "ARM64": {
+      "artifact": {
+        "id": 16965379637,
+        "sha256": "4e4a9b6221a06103844ac0e32072713f36b29615f7561190332485c0a9eac034"
+      },
+      "report_sha256": {
+        "evidence/report.json": "b40e367a166667407d31d31529257747adc4102c3b23889bc94ec1517b97605d",
+        "recovery.json": "b0669326e6720b618cd05ca7beae51bf755e3d9c91c00e996443c71a9a049ba8",
+        "active-stop.json": "e88c16caad21340a4f16ab6ad3b5644ab17c7fb6bcfb93f3cd20e009cf191ad1",
+        "timing-control.json": "13f594a4656c660f96f5332a79ce6af5ed5d731574e8955cc7d89bb5e179f61a",
+        "mixed-codec-timing.json": "6719917acd07c7c476810191864d97088a1d301744fdb52252ad532fc1f5a665"
+      },
+      "binary_sha256": {
+        "reference": "743fbc42990d74e116f862bdedc7bbb151b57a9f38fb604943ccddaef7675fac",
+        "candidate": "593c85d4f5b3ea3b962d48eb2fc5f46036fa1d0a2f0263dd5d04ac4752de8b05"
+      },
+      "jpeg_status": "PASS",
+      "jpeg_qualification": {
+        "repair0-w1-24-input": "PASS",
+        "repair0-w1-96-input": "PASS",
+        "repair0-w4-24-input": "PASS_LONGER_CONFIRMATION",
+        "repair0-w4-96-input": "PASS",
+        "repair0-w16-24-input": "PASS_LONGER_CONFIRMATION",
+        "repair0-w16-96-input": "PASS",
+        "repair1-w4-24-input": "PASS",
+        "repair1-w4-96-input": "PASS"
+      },
+      "jpeg_raw": {
+        "repair0-w1-24-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9470876847868838,
+          "median_block_ratio": 0.9485622732700005,
+          "same_binary_median_spread": {
+            "reference": 1.0034078390174956,
+            "candidate": 1.00497184575736
+          }
+        },
+        "repair0-w1-96-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9567255659637883,
+          "median_block_ratio": 0.9632506903704783,
+          "same_binary_median_spread": {
+            "reference": 1.0134470746941546,
+            "candidate": 1.0109771740521347
+          }
+        },
+        "repair0-w4-24-input": {
+          "status": "REVIEW_CONTROL_BIAS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": false,
+          "candidate_over_reference": 0.9219330745962486,
+          "median_block_ratio": 0.9083214996867797,
+          "same_binary_median_spread": {
+            "reference": 1.1026598298426995,
+            "candidate": 1.1183155298788026
+          }
+        },
+        "repair0-w4-96-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9310620141825572,
+          "median_block_ratio": 0.926651832332446,
+          "same_binary_median_spread": {
+            "reference": 1.0290965607555238,
+            "candidate": 1.0464483067871757
+          }
+        },
+        "repair0-w16-24-input": {
+          "status": "REVIEW_CONTROL_BIAS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": false,
+          "candidate_over_reference": 0.9132989398460072,
+          "median_block_ratio": 0.9040967223595335,
+          "same_binary_median_spread": {
+            "reference": 1.049349989538434,
+            "candidate": 1.055038681484672
+          }
+        },
+        "repair0-w16-96-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9278663271283126,
+          "median_block_ratio": 0.92827693954365,
+          "same_binary_median_spread": {
+            "reference": 1.0340412494894582,
+            "candidate": 1.0153498965936032
+          }
+        },
+        "repair1-w4-24-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9811364465819918,
+          "median_block_ratio": 0.9802472673511706,
+          "same_binary_median_spread": {
+            "reference": 1.008218958519042,
+            "candidate": 1.0101106792432806
+          }
+        },
+        "repair1-w4-96-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9935737862249315,
+          "median_block_ratio": 0.992419502715464,
+          "same_binary_median_spread": {
+            "reference": 1.0072039831580042,
+            "candidate": 1.0046950190630746
+          }
+        }
+      },
+      "jpeg_four_process_confirmations": {
+        "repair0-w1-24-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.955734306316556,
+          "median_block_ratio": 0.947166306662858,
+          "same_binary_median_spread": {
+            "reference": 1.0130513062525268,
+            "candidate": 1.0108343554705859
+          }
+        },
+        "repair0-w4-24-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.93623706774375,
+          "median_block_ratio": 0.9285385686416878,
+          "same_binary_median_spread": {
+            "reference": 1.017007083587529,
+            "candidate": 1.020988102478673
+          }
+        },
+        "repair0-w16-24-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9179187200655786,
+          "median_block_ratio": 0.9247713263053152,
+          "same_binary_median_spread": {
+            "reference": 1.0396859189510486,
+            "candidate": 1.0245890900068657
+          }
+        },
+        "repair0-w16-96-input": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 0.9397570297351912,
+          "median_block_ratio": 0.9322943313773082,
+          "same_binary_median_spread": {
+            "reference": 1.0160593710535755,
+            "candidate": 1.0180815613415697
+          }
+        }
+      },
+      "mixed_status": "REVIEW",
+      "mixed_raw": {
+        "mixed-repair1-w1": {
+          "status": "PASS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": true,
+          "candidate_over_reference": 1.0054028511632993,
+          "median_block_ratio": 1.0008583992839453,
+          "same_binary_median_spread": {
+            "reference": 1.0092263182136474,
+            "candidate": 1.0054966203854239
+          }
+        },
+        "mixed-repair1-w4": {
+          "status": "REVIEW_CONTROL_BIAS",
+          "slowdown_gate_pass": true,
+          "control_gate_pass": false,
+          "candidate_over_reference": 0.9613436559639184,
+          "median_block_ratio": 0.9473338652465626,
+          "same_binary_median_spread": {
+            "reference": 1.0603738635603426,
+            "candidate": 1.0539674822635425
+          }
+        }
+      }
+    }
+  },
+  "method_sha256": {
+    "NativeCodecTimingConfirmation.py": "6d503aa92ee7cdd50562de7e97dab1470bd80ea0310841973fcaa6d02b7db450",
+    "NativeApplicationTiming.py": "a5bb0bebce1371fad1842b979a7d662861d8f6e7002b8c737bba86049d343ddd",
+    "NativeApplicationValidationTiming.py": "e5322b80a30e6750d21485e998ea6151021d3b595a62141f94a191dbcdad1d78",
+    "NativeApplicationValidation.py": "a0c3f8c7a064b0c6dbead2a9f31bffb2a91402c5edfe4a25ea68450281e95b97",
+    "P12HistoricalVideoPerformance.py": "985e8612a8fe91957a688c3e8c0924eda960202aef154295ae536c768f95e912",
+    "P12HistoricalBaseline.py": "821871d659556a3bb0da613576e4cc11cb258b54bb6adccaa67ea9fd45ae98d0",
+    "WindowsNativeBatchRegression.py": "5538c672d19dc6d5a475a42843331507a974fd2126ccad585badf4e210068bf8"
+  }
+}
