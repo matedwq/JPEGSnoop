@@ -1,0 +1,41 @@
+name: Inspect fifth retained ordinary UI failures
+on:
+  push:
+    branches: ['P7_Fifth_Ui_Evidence_Inspection']
+    paths:
+      - '.github/workflows/fifth-ui-evidence-inspection.yml'
+      - 'tests/P7FifthUiEvidenceInspection.py'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  inspect_retained_ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Inspect original metadata and the two named full RGB pairs without product execution
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python -B tests/P7FifthUiEvidenceInspection.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fifth-ui-inspection-49914406714
+          compression-level: 6
+          if-no-files-found: error
+          path: |
+            _fifth_ui_evidence_inspection/**
+            !_fifth_ui_evidence_inspection/x64/original-artifact.zip
+            !_fifth_ui_evidence_inspection/ARM64/original-artifact.zip
