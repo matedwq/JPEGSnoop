@@ -1,5 +1,5 @@
-// Test-only observer for actual MFC/native frame owners. Identical GUI-thread
-// capture path; no capture substitution, UI masks or product style changes.
+// Test-only observer for actual MFC/native frame owners. The full actual
+// desktop is read on its GUI thread; controls are never asked to repaint.
 #pragma once
 #include "P41UiCapture.h"
 #include <commctrl.h>
@@ -103,12 +103,9 @@ inline LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM first, LPARA
 {
     auto* observer = reinterpret_cast<Observer*>(opaque);
     try {
-        if (message == jpeg_ui_capture::request_message) {
-            observer->lastCapture = static_cast<std::uint32_t>(second);
-            return jpeg_ui_capture::Request(reinterpret_cast<HWND>(first), observer->directory, second);
-        }
         if (message == desktopMessage) {
             if (second < 0 || second >= 1000000) return 0;
+            observer->lastCapture = static_cast<std::uint32_t>(second);
             CaptureDesktop(window, observer->directory, static_cast<std::uint32_t>(second));
             return 1;
         }

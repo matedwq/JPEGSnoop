@@ -3,8 +3,8 @@
 
 The original is the full frozen application plus one declared test observer.
 The native archive is MFC/ATL-free and uses the exact admitted EXE as resource
-data only. Full window RGB records are captured on each window's GUI thread,
-with no cropping, masks, allowances, replacement captures or reference replay.
+data only. Complete active owned-desktop RGB records are read on the owner's
+GUI thread without asking controls to repaint, cropping, masks or allowances.
 This is a frame/empty-preview component gate, not full frontend qualification.
 """
 from __future__ import annotations
@@ -96,7 +96,8 @@ def build_legacy(folder, arch):
     # SDK compilation unit owns its shared tracking brush.
     for path in framework.rglob('*.cpp'):
         source = path.read_text(encoding='utf-8-sig', errors='replace')
-        if 'CDC::GetHalftoneBrush(' in source or 'CDC::DrawDragRect(' in source:
+        if any(name in source for name in ('CDC::GetHalftoneBrush(', 'CDC::DrawDragRect(',
+                                           'CWinApp::OnOpenRecentFile(', 'CWnd::GetSafeOwner_(')):
             reference_names.add(path.relative_to(framework).as_posix())
     for name in sorted(reference_names):
         path = framework/name
@@ -247,7 +248,7 @@ def observe(exe, arguments, folder, arch):
     old_cursor = W.POINT(); assert g.getcursor(C.byref(old_cursor))
     report = {'status': 'FAIL', 'arch': arch, 'states': {}, 'exe': info(exe),
               'caret_environment': {'original_interval_ms': old_blink, 'test_interval_ms': 0xffffffff},
-              'captures': 'GUI_THREAD_PrintWindow_GdiFlush_COMPLETE_RGB_NO_MASKS'}
+              'captures': 'GUI_THREAD_BitBlt_ACTIVE_OWNED_DESKTOP_COMPLETE_RGB_NO_MASKS'}
 
     def remote(window, message, first, size, initial=b''):
         assert 0 < size <= 16384 and len(initial) <= size
@@ -350,15 +351,35 @@ def observe(exe, arguments, folder, arch):
     def capture_screen(frame):
         nonlocal sequence
         before = thread_facts(frame)
+        scene_before = scene_facts(frame)
         assert g.message(frame, 0x8546, 0, sequence) == 1, 'complete active owned desktop capture'
         after = thread_facts(frame)
+        scene_after = scene_facts(frame)
         path = records/f'p43-screen-{sequence:06d}.bin'; sequence += 1
         raw = path.read_bytes()
         width, height, flags = struct.unpack_from('<III', raw, 8)
         assert raw[:8] == b'P43DSK01' and flags == 7 and len(raw) == 20+width*height*3
         return {'record': path.relative_to(folder).as_posix(), 'fingerprint': info(path),
                 'rgb_sha256': hashlib.sha256(raw[20:]).hexdigest(), 'dimensions': [width, height],
-                'gui_before': before, 'gui_after': after}
+                'gui_before': before, 'gui_after': after,
+                'scene_before': scene_before, 'scene_after': scene_after}
+
+    def scene_facts(frame):
+        items = windows(frame)
+        top = g.owned(process.pid)
+        foreground = g.foreground()
+        assert foreground in top, 'foreground belongs to the observed process'
+        def role(window):
+            if window == frame: return 'frame'
+            if window == items.get('floating_frame'): return 'floating_frame'
+            return g.txt(g.klass, window)
+        return {'foreground_owned': True, 'foreground_role': role(foreground),
+                'foreground_rect': g.coords(g.rect, foreground),
+                'visible_windows_in_z_order': [
+                    {'role': role(window), 'text': g.txt(g.title, window),
+                     'rect': g.coords(g.rect, window), 'client': g.coords(g.client, window),
+                     'enabled': bool(g.enabled(window)), 'dpi': g.dpi(window)}
+                    for window in top if g.visible(window)]}
 
     def capture_tracking(frame, name):
         samples = []
@@ -369,26 +390,14 @@ def observe(exe, arguments, folder, arch):
             'samples': samples, 'repeatable': len({sample['rgb_sha256'] for sample in samples}) == 1}
         save(folder/'report.json', report)
 
-    def capture_window(frame, window, name):
-        nonlocal sequence
-        rectangle = g.coords(g.rect, window)
-        width, height = rectangle[2]-rectangle[0], rectangle[3]-rectangle[1]
+    def capture_desktop(frame, name):
         record = {'samples': []}
         for index in range(3):
-            if name == 'find-next-dialog-0':
-                report.setdefault('screen_diagnostics', {}).setdefault(name, {'before': [], 'after': []})['before'].append(capture_screen(frame))
-            assert g.message(frame, 0x8542, window, sequence) == 1
-            path = records/f'p41-ui-{sequence:06d}.bin'
-            raw = path.read_bytes()
-            assert raw[:8] == b'P41RGB01' and struct.unpack_from('<III', raw, 8) == (width, height, 7)
-            assert len(raw) == 20+width*height*3
-            pixels = raw[20:]
-            record['samples'].append({'record': path.relative_to(folder).as_posix(), 'fingerprint': info(path),
-                'rgb_sha256': hashlib.sha256(pixels).hexdigest(), 'dimensions': [width, height]})
-            if index == 0: Image.frombytes('RGB', (width, height), pixels).save(folder/(name+'.png'))
-            sequence += 1
-            if name == 'find-next-dialog-0':
-                report['screen_diagnostics'][name]['after'].append(capture_screen(frame))
+            sample = capture_screen(frame)
+            record['samples'].append(sample)
+            if index == 0:
+                raw = (folder/sample['record']).read_bytes()
+                Image.frombytes('RGB', tuple(sample['dimensions']), raw[20:]).save(folder/(name+'.png'))
             time.sleep(.15)
         record['repeatable'] = len({sample['rgb_sha256'] for sample in record['samples']}) == 1
         return record
@@ -418,20 +427,18 @@ def observe(exe, arguments, folder, arch):
         record = {'windows': {label: facts(window) for label, window in items.items()},
                   'menu': g.menurows(g.menu(frame)), 'focus': next((label for label, window in items.items() if window == focused), None),
                   'toolbar_parent': next((label for label, window in items.items() if window == parent(items['toolbar'])), None),
-                  'samples': [], 'dialogs': [], 'surfaces': {}}
+                  'samples': [], 'dialogs': []}
         record['gui_thread'] = thread_facts(frame)
         if capture:
-            record.update(capture_window(frame, frame, name))
-            # A hidden floating owner has no visible surface. Retain all window
-            # facts above, and capture every floating surface while visible.
-            if 'floating_frame' in items and g.visible(items['floating_frame']):
-                record['surfaces']['floating_frame'] = capture_window(frame, items['floating_frame'], name+'-floating')
-            for index, dialog in enumerate(dialogs()):
+            for dialog in dialogs():
                 children = g.collect(g.enumchild, dialog)
                 related = {'window': facts(dialog), 'children': [facts(window) for window in children],
                            'focus': next((position for position, window in enumerate(children) if window == focused), None)}
-                related.update(capture_window(frame, dialog, name+'-dialog-'+str(index)))
                 record['dialogs'].append(related)
+            # One complete actual desktop contains the frame, every visible
+            # owned popup, all nonclient pixels, shadows and the real caret.
+            # Hidden floating owners retain their full contracts above.
+            record.update(capture_desktop(frame, name))
         if clipboard: record['clipboard_text'] = clipboard_text()
         report['states'][name] = record; save(folder/'report.json', report)
 
@@ -693,9 +700,11 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
     native = json.loads((native_folder/'report.json').read_text())
     assert original['status'] == native['status'] == 'OBSERVED'
     assert original['arch'] == native['arch']
+    capture_method = 'GUI_THREAD_BitBlt_ACTIVE_OWNED_DESKTOP_COMPLETE_RGB_NO_MASKS'
+    assert original['captures'] == native['captures'] == capture_method
     assert set(original['states']) == set(native['states'])
     differences = []
-    counts = {'states': 0, 'complete_pixel_pairs': 0, 'window_contracts': 0, 'complete_desktop_pairs': 0}
+    counts = {'states': 0, 'complete_desktop_pairs': 0, 'window_contracts': 0, 'dialog_contracts': 0}
 
     def desktop_record(sample, folder):
         path = folder/sample['record']; assert info(path) == sample['fingerprint']
@@ -706,36 +715,41 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
         assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
         return raw
 
-    # These independent before/after screen reads diagnose the original's
-    # PrintWindow caret instability. They never replace its existing gate.
-    for report, folder in [(original, original_folder), (native, native_folder)]:
-        for record in report.get('screen_diagnostics', {}).values():
-            for stage in ('before', 'after'):
-                assert len(record[stage]) == 3
-                for sample in record[stage]: desktop_record(sample, folder)
+    def compare_surface(name, left, right):
+        for role, record, folder in [('original', left, original_folder), ('native', right, native_folder)]:
+            if not record['repeatable']: differences.append([name, role, 'desktop-capture-not-repeatable'])
+            assert len(record['samples']) == 3
+            first = record['samples'][0]
+            for sample in record['samples']:
+                desktop_record(sample, folder)
+                for prefix in ('gui', 'scene'):
+                    before, after = sample[prefix+'_before'], sample[prefix+'_after']
+                    if before != after:
+                        differences.append([name, role, prefix+'-changed-during-read', before, after])
+                    if before != first[prefix+'_before']:
+                        differences.append([name, role, prefix+'-changed-between-reads'])
+                assert sample['scene_before']['foreground_owned']
+        a, b = left['samples'][0], right['samples'][0]
+        for field in ('gui_before', 'scene_before'):
+            if a[field] != b[field]: differences.append([name, field, a[field], b[field]])
+        a_raw, b_raw = desktop_record(a, original_folder), desktop_record(b, native_folder)
+        if a_raw != b_raw:
+            changed = sum(a_raw[index:index+3] != b_raw[index:index+3]
+                          for index in range(20, min(len(a_raw), len(b_raw)), 3))
+            differences.append([name, 'complete-desktop-pixels', changed, a['rgb_sha256'], b['rgb_sha256']])
+        counts['complete_desktop_pairs'] += 1
 
     left_tracks, right_tracks = original.get('tracking_surfaces', {}), native.get('tracking_surfaces', {})
     if set(left_tracks) != set(right_tracks):
         differences.append(['tracking-surface-roles', sorted(left_tracks), sorted(right_tracks)])
     for name, left in left_tracks.items():
-        if name not in right_tracks: continue
-        right = right_tracks[name]
-        for role, record, folder in [('original', left, original_folder), ('native', right, native_folder)]:
-            if not record['repeatable']: differences.append([name, role, 'desktop-capture-not-repeatable'])
-            assert len(record['samples']) == 3
-            for sample in record['samples']:
-                desktop_record(sample, folder)
-                if sample['gui_before'] != sample['gui_after']:
-                    differences.append([name, role, 'desktop-gui-state-changed-during-read'])
-        a, b = left['samples'][0], right['samples'][0]
-        if a['gui_before'] != b['gui_before']:
-            differences.append([name, 'desktop-gui-state', a['gui_before'], b['gui_before']])
-        if desktop_record(a, original_folder) != desktop_record(b, native_folder):
-            differences.append([name, 'complete-desktop-pixels', a['rgb_sha256'], b['rgb_sha256']])
-        counts['complete_desktop_pairs'] += 1
+        if name in right_tracks: compare_surface(name, left, right_tracks[name])
     for name, left in original['states'].items():
         right = native['states'][name]
         if name == 'startup':
+            # CW_USEDEFAULT placement belongs to this host's window cascade.
+            # Check its initial dimensions, then compare the complete visible
+            # scene after the same explicit placement in both processes.
             for key in ['frame', 'log']:
                 a, b = left['windows'][key]['rect'], right['windows'][key]['rect']
                 if [a[2]-a[0], a[3]-a[1]] != [b[2]-b[0], b[3]-b[1]]:
@@ -749,14 +763,13 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
         for label, a in left['windows'].items():
             if label not in right['windows']: continue
             b = right['windows'][label]
-            # User-visible common controls must be the same actual Windows
-            # class. The replaced framework owner classes have explicit names.
+            # Only replaced framework owner class identities have an explicit
+            # mapping. Actual shared Windows control classes remain identical.
             if label in ['toolbar', 'status', 'log']:
                 assert a['class'] == b['class']
             else:
                 assert a['class'].startswith('Afx'), (label, a['class'])
-                if original_repeat:
-                    assert b['class'].startswith('Afx'), (label, b['class'])
+                if original_repeat: assert b['class'].startswith('Afx'), (label, b['class'])
                 else:
                     expected = {'frame': 'JPEGsnoop.Native.MainFrame', 'splitter': 'JPEGsnoop.Native.Splitter',
                                 'floating_frame': 'JPEGsnoop.Native.ToolFrame',
@@ -772,58 +785,12 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
         for index, (a, b) in enumerate(zip(left_dialogs, right_dialogs)):
             for field in ('window', 'children', 'focus'):
                 if a[field] != b[field]: differences.append([name, 'dialog-'+str(index), field, a[field], b[field]])
-            for role, record, folder in [('original', a, original_folder), ('native', b, native_folder)]:
-                if not record['repeatable']: differences.append([name, role, 'dialog-capture-not-repeatable', index])
-                assert len(record['samples']) == 3
-                for sample in record['samples']:
-                    path = folder/sample['record']; assert info(path) == sample['fingerprint']
-                    raw = path.read_bytes()
-                    width, height, flags = struct.unpack_from('<III', raw, 8)
-                    assert raw[:8] == b'P41RGB01' and flags == 7 and len(raw) == 20 + width*height*3
-                    assert sample['dimensions'] == [width, height]
-                    assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
-            a_raw = (original_folder/a['samples'][0]['record']).read_bytes()
-            b_raw = (native_folder/b['samples'][0]['record']).read_bytes()
-            if a_raw != b_raw: differences.append([name, 'dialog-'+str(index), 'complete-pixels', a['samples'][0]['rgb_sha256'], b['samples'][0]['rgb_sha256']])
-            counts['complete_pixel_pairs'] += 1
-        if set(left.get('surfaces', {})) != set(right.get('surfaces', {})):
-            differences.append([name, 'surface-roles', sorted(left.get('surfaces', {})), sorted(right.get('surfaces', {}))])
-        for label, a in left.get('surfaces', {}).items():
-            if label not in right.get('surfaces', {}): continue
-            b = right['surfaces'][label]
-            for role, record, folder in [('original', a, original_folder), ('native', b, native_folder)]:
-                if not record['repeatable']: differences.append([name, label, role, 'capture-not-repeatable'])
-                assert len(record['samples']) == 3
-                for sample in record['samples']:
-                    path = folder/sample['record']; assert info(path) == sample['fingerprint']
-                    raw = path.read_bytes(); width, height, flags = struct.unpack_from('<III', raw, 8)
-                    assert raw[:8] == b'P41RGB01' and flags == 7 and len(raw) == 20+width*height*3
-                    assert sample['dimensions'] == [width, height]
-                    assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
-            a_raw = (original_folder/a['samples'][0]['record']).read_bytes()
-            b_raw = (native_folder/b['samples'][0]['record']).read_bytes()
-            if a_raw != b_raw: differences.append([name, label, 'complete-pixels', a['samples'][0]['rgb_sha256'], b['samples'][0]['rgb_sha256']])
-            counts['complete_pixel_pairs'] += 1
-        for role, record, folder in [('original', left, original_folder), ('native', right, native_folder)]:
-            if not record['repeatable']: differences.append([name, role, 'capture-not-repeatable'])
-            assert len(record['samples']) == 3
-            for sample in record['samples']:
-                path = folder/sample['record']; assert info(path) == sample['fingerprint']
-                raw = path.read_bytes()
-                width, height, flags = struct.unpack_from('<III', raw, 8)
-                assert raw[:8] == b'P41RGB01' and flags == 7 and len(raw) == 20 + width*height*3
-                assert sample['dimensions'] == [width, height]
-                assert hashlib.sha256(raw[20:]).hexdigest() == sample['rgb_sha256']
-        a = (original_folder/left['samples'][0]['record']).read_bytes()
-        b = (native_folder/right['samples'][0]['record']).read_bytes()
-        if a != b:
-            changed = sum(a[index:index+3] != b[index:index+3] for index in range(20, min(len(a), len(b)), 3))
-            differences.append([name, 'complete-pixels', changed, left['samples'][0]['rgb_sha256'], right['samples'][0]['rgb_sha256']])
-        counts['complete_pixel_pairs'] += 1
+            counts['dialog_contracts'] += 1+len(a['children'])
+        compare_surface(name, left, right)
     result = {'status': 'PASS' if not differences else 'FAIL',
               'scope': 'FRAME_EMPTY_PREVIEW_COMPONENT_ONLY_FULL_APPLICATION_PENDING',
-              'comparison': 'EXACT_RAW_COMPLETE_RGB_AND_CONTROL_CONTRACTS',
-              'original_repeat_control': original_repeat,
+              'comparison': 'EXACT_RAW_COMPLETE_DESKTOP_RGB_AND_CONTROL_CONTRACTS',
+              'capture_method': capture_method, 'original_repeat_control': original_repeat,
               'arch': original['arch'], 'counts': counts, 'differences': differences}
     save(out, result)
     if require_match: assert not differences, ('frame parity mismatches', len(differences), str(out))

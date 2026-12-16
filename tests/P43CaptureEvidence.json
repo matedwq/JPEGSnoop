@@ -1,0 +1,291 @@
+{
+  "run": 49728473007,
+  "commit": "5dd9cbfd53cf26c3b0e72421bf153994b70b90ad",
+  "architecture": "ARM64",
+  "artifact": {
+    "id": 16966014839,
+    "sha256": "04d703520409bf74fc1dd39cb64c7cfbaa2189cb5b30add9b97b036defa2b747"
+  },
+  "case": "find-next-dialog-0",
+  "capture_sequence": "complete active desktop before PrintWindow, PrintWindow, complete active desktop after PrintWindow",
+  "primary_observation": "All three complete desktops before the first PrintWindow are byte-identical. The first PrintWindow changes 13 actual caret pixels in original-ui and native-ui, but not in original-repeat-ui. GUI caret flags and rectangle remain equal.",
+  "changed_pixels_after_call": 13,
+  "changed_bounds_screen": [
+    177,
+    281,
+    177,
+    293
+  ],
+  "samples": {
+    "original-ui": {
+      "before": {
+        "record": "records/p43-screen-000081.bin",
+        "fingerprint": {
+          "bytes": 2359316,
+          "sha256": "e5e74a0acd74386c714ee84799f62fac15b4fdf6a8ec828ff4fbf3ae61a00f73"
+        },
+        "rgb_sha256": "495c4e30d285ebfb9317324d6b1502a2bf264a725bc20a26fea150787e2f52ea",
+        "dimensions": [
+          1024,
+          768
+        ],
+        "gui_before": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        },
+        "gui_after": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        }
+      },
+      "after": {
+        "record": "records/p43-screen-000083.bin",
+        "fingerprint": {
+          "bytes": 2359316,
+          "sha256": "750a1ce7fa5d02768a0a3db1085b724c6472e04c3b95b182c9470d0ef05d4799"
+        },
+        "rgb_sha256": "9e9864cee031dfcfabc5561ba66b3af5f4f2cb7d3f40d9d2db4c8b23a7922ccd",
+        "dimensions": [
+          1024,
+          768
+        ],
+        "gui_before": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        },
+        "gui_after": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        }
+      },
+      "printed_dialog": {
+        "record": "records/p41-ui-000082.bin",
+        "fingerprint": {
+          "bytes": 176510,
+          "sha256": "d0639a80fc010d5e8c31f8788e7d0059c9f68dcacf2232c3b560bc1e616cb1fc"
+        },
+        "rgb_sha256": "e8630ad9fa1e37e88e4731aca68370a09cc25f5e3a3a04afbdbf60d1ec0d025f",
+        "dimensions": [
+          370,
+          159
+        ]
+      }
+    },
+    "original-repeat-ui": {
+      "before": {
+        "record": "records/p43-screen-000081.bin",
+        "fingerprint": {
+          "bytes": 2359316,
+          "sha256": "e5e74a0acd74386c714ee84799f62fac15b4fdf6a8ec828ff4fbf3ae61a00f73"
+        },
+        "rgb_sha256": "495c4e30d285ebfb9317324d6b1502a2bf264a725bc20a26fea150787e2f52ea",
+        "dimensions": [
+          1024,
+          768
+        ],
+        "gui_before": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        },
+        "gui_after": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        }
+      },
+      "after": {
+        "record": "records/p43-screen-000083.bin",
+        "fingerprint": {
+          "bytes": 2359316,
+          "sha256": "e5e74a0acd74386c714ee84799f62fac15b4fdf6a8ec828ff4fbf3ae61a00f73"
+        },
+        "rgb_sha256": "495c4e30d285ebfb9317324d6b1502a2bf264a725bc20a26fea150787e2f52ea",
+        "dimensions": [
+          1024,
+          768
+        ],
+        "gui_before": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        },
+        "gui_after": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        }
+      },
+      "printed_dialog": {
+        "record": "records/p41-ui-000082.bin",
+        "fingerprint": {
+          "bytes": 176510,
+          "sha256": "f493c6f2bd167115f4efaabb985414e7d4f422fe07e4a3848f5abe9c81ca4f05"
+        },
+        "rgb_sha256": "441400266d79356d97c1b470c9d2ca5b47cd0c5a7fcd92a26d258e20c5dc9b52",
+        "dimensions": [
+          370,
+          159
+        ]
+      }
+    },
+    "native-ui": {
+      "before": {
+        "record": "records/p43-screen-000081.bin",
+        "fingerprint": {
+          "bytes": 2359316,
+          "sha256": "e5e74a0acd74386c714ee84799f62fac15b4fdf6a8ec828ff4fbf3ae61a00f73"
+        },
+        "rgb_sha256": "495c4e30d285ebfb9317324d6b1502a2bf264a725bc20a26fea150787e2f52ea",
+        "dimensions": [
+          1024,
+          768
+        ],
+        "gui_before": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        },
+        "gui_after": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        }
+      },
+      "after": {
+        "record": "records/p43-screen-000083.bin",
+        "fingerprint": {
+          "bytes": 2359316,
+          "sha256": "750a1ce7fa5d02768a0a3db1085b724c6472e04c3b95b182c9470d0ef05d4799"
+        },
+        "rgb_sha256": "9e9864cee031dfcfabc5561ba66b3af5f4f2cb7d3f40d9d2db4c8b23a7922ccd",
+        "dimensions": [
+          1024,
+          768
+        ],
+        "gui_before": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        },
+        "gui_after": {
+          "flags": 1,
+          "caret": {
+            "class": "Edit",
+            "id": 1152,
+            "rect": [
+              1,
+              1,
+              2,
+              14
+            ]
+          }
+        }
+      },
+      "printed_dialog": {
+        "record": "records/p41-ui-000082.bin",
+        "fingerprint": {
+          "bytes": 176510,
+          "sha256": "d0639a80fc010d5e8c31f8788e7d0059c9f68dcacf2232c3b560bc1e616cb1fc"
+        },
+        "rgb_sha256": "e8630ad9fa1e37e88e4731aca68370a09cc25f5e3a3a04afbdbf60d1ec0d025f",
+        "dimensions": [
+          370,
+          159
+        ]
+      }
+    }
+  }
+}
