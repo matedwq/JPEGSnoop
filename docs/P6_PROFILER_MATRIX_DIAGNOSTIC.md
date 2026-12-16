@@ -1,6 +1,7 @@
 # P6: fixed counter-width / PATH diagnostic
 
-Status: **DRAFT / WINDOWS NOT RUN / DIAGNOSTIC_ONLY / UNRESOLVED**.
+Status: **LOCAL CORRECTION PREPARED / FIRST RUN FAILED BEFORE OBSERVATION /
+DIAGNOSTIC_ONLY / UNRESOLVED**.
 `release_ready` and `profile_adoption` remain false for every outcome, including
 early completion of all inputs. This support-only experiment does not replace
 P6 training, select a product, merge profiles, change a performance threshold,
@@ -196,5 +197,54 @@ qualification gates.
 
 Focused local checks are limited to plan/source/header identity, retained
 EXE/map descriptor parsing, exact link-transcript guards, and raw replay guard
-logic. No Windows/product process or new runtime measurement is authorized by
-this draft.
+logic. The local correction below has not been compiled or executed. These focused
+checks do not supply runtime observations or qualify any profile.
+
+
+## First matrix run: sampler compile failure retained
+
+The single published run
+[49842764840](https://github.com/matedwq/JPEGSnoop/actions/runs/49842764840),
+at support commit `f2f9ebe73e292826e8706e8c41683a9211ccde7f` / tree
+`5e0a820cb4cf04583cf443765ef15a4da6133081`, failed while compiling the
+support-only sampler. The unchanged `/W4 /WX` flags promoted warning C4456:
+the region-loop local `index` at line 428 shadowed the role-selection local
+`index` at line 379 of `P6ProfilerMatrixSampler.cpp`. C2220 is the consequent
+warning-as-error diagnostic. There was no linker/runtime failure in a product
+process: **no product or sampler process was launched**.
+
+The four product relinks, maps, PGDs, static descriptors, and generated header
+had completed before this failure. The artifact contains no `roles/`, no
+`seal.json`, no `runtime.json`, and no sampler EXE; the report retains
+`roles=[]` and `DIAGNOSTIC_ERROR`. Thus a whole runtime replay is unavailable,
+not a pass. The failure does not establish a cause for the earlier 900-second
+profile-collection slowdown.
+
+Retained artifact `17018884878` has 284,443,294 bytes and SHA-256
+`501a60a251cc37a6d1f26b3599788ba637a94a14b34ae7f98f7dda1f1de77c79`.
+All 1,700 member CRCs were verified; the expanded inventory is 720,959,817 bytes.
+The complete sampler build-error log is 389 bytes, SHA-256
+`c09e1afd3b5736c72d474b65317b6bfc7885c43e7c2c132dc055e221e39c5196`.
+The full failed job log and original ZIP are retained without altering their
+verdict.
+
+An independent build-only audit, using exact support source `f2f9ebe…` and the
+private Capstone 5.0.7 installation, verified all 871 tracked support/source
+identities, all 860 private product-source files, all 96 common link inputs
+(274,995,967 bytes), literal executed linker/response receipts for all four
+links, and all 12 static function descriptors. Source-before and source-after
+are identical. The generated header matches its retained descriptor exactly.
+The audit JSON is 10,037 bytes, SHA-256
+`feb30051fa96dd37bd7186923357ef5b7a356d8ed14ef09eff89f768f5864b16`.
+
+All four variants statically contain QWORD increments with R12-relative
+operands in these three functions: 383 Video, 444 CameraRaw, and 184 HEIF probes
+per variant. The NOPATH function bodies are shorter than their PATH counterparts.
+These are static facts only; loaded-runtime identity, sampled registers,
+alignment, throughput, and cleanup observations for this matrix are NOT RUN.
+
+The local correction changes only the six uses of the inner loop's identifier
+from `index` to `regionIndex`. It preserves `/WX`, the four link policies,
+source/fixture bindings, all observation deadlines, code-read limits, cleanup,
+and replay semantics. No rerun or runtime observation is implied by that
+identifier-only correction. The failed first run remains part of the evidence.

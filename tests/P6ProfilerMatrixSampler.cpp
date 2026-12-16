@@ -425,8 +425,8 @@ int Execute(int argc, wchar_t** argv) {
             }
             Need(base != 0 && base <= std::numeric_limits<U64>::max() - image.imageSize, "mapped image bound");
             DWORD readError{};
-            for (std::size_t index = 0; index != role.regions.size(); ++index) {
-                const Region& region = role.regions[index]; std::vector<unsigned char> live(region.bytes);
+            for (std::size_t regionIndex = 0; regionIndex != role.regions.size(); ++regionIndex) {
+                const Region& region = role.regions[regionIndex]; std::vector<unsigned char> live(region.bytes);
                 RequireSlot(process.value, stop.value, due, started, "before_live_code");
                 const U64 readBegin = GetTickCount64();
                 Need(ExactRead(process.value, base + region.rva, live.data(), live.size(), readError), "bounded sealed live code read");
@@ -434,10 +434,10 @@ int Execute(int argc, wchar_t** argv) {
                 const auto rawName = "live-" + std::string(region.name) + '-' + std::to_string(slot) + ".bin";
                 { std::ofstream bytes(out / rawName, std::ios::binary); bytes.exceptions(std::ios::failbit | std::ios::badbit);
                   bytes.write(reinterpret_cast<const char*>(live.data()), static_cast<std::streamsize>(live.size())); }
-                log.Row("\"event\":\"live_code\",\"slot\":" + std::to_string(slot) + ",\"region\":" + std::to_string(index) +
+                log.Row("\"event\":\"live_code\",\"slot\":" + std::to_string(slot) + ",\"region\":" + std::to_string(regionIndex) +
                     ",\"path\":" + Quote(rawName) + ",\"rva\":" + std::to_string(region.rva) +
                     ",\"bytes\":" + std::to_string(live.size()) + ",\"sha256\":" + Quote(Sha(live)) +
-                    ",\"matches_static\":" + (live == image.bodies[index] ? "true" : "false") +
+                    ",\"matches_static\":" + (live == image.bodies[regionIndex] ? "true" : "false") +
                     ",\"read_begin_tick\":" + std::to_string(readBegin) + ",\"read_end_tick\":" + std::to_string(readEnd));
                 ++completedRegions;
             }
