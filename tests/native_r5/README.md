@@ -124,6 +124,76 @@ zero, and all output-write/close checks remain. It does not change the generic
 checksum, sample selection or threshold. The corrected timing remains pending
 the next predefined native measurement.
 
+### Bounded signature comparison after the direct-loop correction
+
+Run [49758636199](https://github.com/matedwq/JPEGSnoop/actions/runs/49758636199),
+commit `855fbd7c0b08acd8843d40581d4368ed3f042d6e`, passed the actual Release-policy
+binding and both exact wires. ARM64 passed every phase; its signature ratio was
+`0.7640452859245181` and DICOM ratio `1.014429015760863`. On x64 the direct DICOM
+loop passed at `1.0000663863686656`, with reference/candidate medians
+`0.01581650` / `0.01581755` seconds. Its actual lookup loop contains only the
+`FindTag` call, followed by the original direct failed-lookup/index branches
+and checksum update. It has no per-lookup `require` call.
+
+The same x64 run retained signature wall-time `REVIEW` at
+`1.1471496685000173`: reference median `0.03281285` seconds, candidate
+`0.03764125` seconds. The x64 result remains `BLOCKED` and cross replay remains
+`FAIL`. Earlier failed measurements, their complete samples and their distinct
+diagnoses remain retained. The current failure is not waived by the DICOM pass.
+
+The measured x64 signature lookup has a concrete production difference. Its
+four immutable-literal comparisons first scan the literal to NUL to construct
+a `wstring_view`, then check its length and compare its contents. Calls at
+RVAs `0x8c19`, `0x8ca6`, `0x8d1a`, and `0x8d63` reach the literal-length scan
+at `0x17b90`. The frozen `CString` comparisons instead call the direct C-string
+comparator at `0x288780`, which can return on the first unequal code unit.
+This establishes extra literal-length scans in the real production lookup;
+it does not attribute the entire observed wall-time gap to them.
+
+The raw evidence belongs to
+[artifact 16980487476](https://github.com/matedwq/JPEGSnoop/actions/runs/49758636199/artifacts/16980487476)
+(54485904 bytes, ZIP SHA-256
+`0795f124a093c00cf0eb9b434acbc2321e7859f7a23d00d7929dc5602303cfb2`).
+The candidate EXE SHA-256 is
+`ab00abc5ee57ff204f155ebd7c7778b77bf3af06678d582b9b8d8711088547f7`;
+the frozen EXE remains
+`c06677b5f6ed5550f901c172a9cfb4ef6e531877a71a51ba792289042b9b55c7`.
+Native lookup bytes `[0x8b44, 0x8dc9)` are 645 bytes, SHA-256
+`0e34a75e79485ffa123bf308aefe0f8e23497c3b9713b5ba4dff24a3a29d7df5`;
+its length-scan leaf `[0x17b90, 0x17cd8)` is 328 bytes, SHA-256
+`8c48eabce1451eb0f9c56983d6fabfc4217202d403824c32477fb709bf20dde4`.
+Frozen lookup bytes `[0xac40, 0xae71)` are 561 bytes, SHA-256
+`ade11a04737a9f970445064499e3f77282201f021f2133d17b6e708ab6f63f30`;
+its direct comparator `[0x288780, 0x2887b6)` is 54 bytes, SHA-256
+`630e605cb932ccacbe711aaeca44174794aab71eb8b5a97ecdcbbe45caefb734`.
+
+The prospective correction changes only the four comparisons inside
+`SignatureDatabase::SearchSignatureExactInternal`. It retains `CText`, cache
+IDs, table layout and normal/rotated order. An explicit empty-input branch and
+`wcsncmp` bounded by the trimmed input length, followed by an exact literal
+terminator check, avoid the preliminary length scan without requiring a
+terminator beyond an input view. The terminator is read only after successful
+comparison of that many non-NUL input code units. No compiler policy, timing
+oracle, sample count or threshold changes.
+
+The existing table adapter gains a separate untimed 22-case boundary mode:
+exact-size nonterminated allocations, shorter/longer mismatches, embedded NUL
+and both null/non-null empty views in make/model/signature, plus an actual
+database row with empty make/model. Qualification executes it after the
+unchanged table timings; collection and cross replay require its complete
+result and retained log hash. The immutable 3347-row/6694-lookup oracle remains
+mandatory. The original `Provenance.json` records the historical port, and is
+not rewritten to claim its old qualification covers this new production SHA.
+The production file changes from SHA-256
+`68feb477e0670fd78a01d34b8ad604d6378bf8dcc41eeb56ac4589400e54506d` to
+`4b2a5b89499fe356e9d5215f94502b677d40e28263abbd7b98901baba282c750`.
+Targeted portable execution preserved both wire digests. AddressSanitizer and
+UBSan instrumented the actual signature database and adapter, passed all 22
+boundary vectors and reproduced the complete signature wire with no diagnostic.
+LeakSanitizer reported an unavailable ptrace environment; that failure was
+retained separately, and no leak-check pass is claimed. Fresh Windows timing
+and the final source-bound product gates remain pending.
+
 ## Bounds scope
 
 Sixteen independent positive seeds cover BMP, PNG/APNG, GIF, baseline and

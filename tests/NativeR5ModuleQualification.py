@@ -270,14 +270,21 @@ def run_tables(args):
     report['bounded_missing'] = execute([candidate, '--dicom-missing', 'unused'], args.out,
                                        args.out / 'dicom-missing.log')
     assert report['bounded_missing']['status'] == 'PASS'
+    report['signature_boundaries'] = execute([candidate, '--signature-boundaries', 'unused'], args.out,
+                                            args.out / 'signature-boundaries.log')
+    save(args, report)
+    assert report['signature_boundaries']['status'] == 'PASS'
+    report['signature_boundary_vectors'] = read(args.out / 'signature-boundaries.log')
+    save(args, report)
+    assert report['signature_boundary_vectors'] == {'status': 'PASS_SIGNATURE_BOUNDARIES', 'cases': 22}
     report['status'] = 'PASS_SIGNATURE_DICOM' if report['source_unchanged'] and all(
         row['status'] == 'PASS' and row['comparison']['status'] == 'PASS'
         for row in report['cases'].values()) else 'REVIEW'
-    report['scope'] = '3347 native signature rows and 6694 exact lookups; all3730 DICOM tags,38 UID rows, misses and original unchanged timing gates'
+    report['scope'] = '3347 native signature rows and 6694 exact lookups,22 bounded signature vectors; all3730 DICOM tags,38 UID rows, misses and original unchanged timing gates'
     if not args.reference_exe:
         report['status'] = 'PASS_EXACT_TABLE_WIRE' if report['source_unchanged'] else 'FAIL'
         report['timing'] = 'NOT_RUN_WINDOWS_REFERENCE'
-        report['scope'] = 'Exact cross-platform native table wire, both signature lookups and bounded DICOM misses; no Windows performance claim'
+        report['scope'] = 'Exact cross-platform native table wire, both signature lookups,22 bounded signature vectors and bounded DICOM misses; no Windows performance claim'
     save(args, report)
     assert report['status'] in ('PASS_SIGNATURE_DICOM', 'PASS_EXACT_TABLE_WIRE')
 
@@ -347,6 +354,8 @@ def collect(args):
     wanted = {'modules': 'PASS_RUNTIME_MODULES', 'tables': 'PASS_SIGNATURE_DICOM' if first['platform'] == 'Windows'
               else 'PASS_EXACT_TABLE_WIRE', 'codecs': 'PASS_INDEPENDENT_CODECS', 'bounds': 'PASS_CODEC_BOUNDS'}
     checks = {name: report['status'] == wanted[name] for name, report in phases.items()}
+    checks['signature_boundaries'] = phases['tables'].get('signature_boundaries', {}).get('status') == 'PASS' and \
+        phases['tables'].get('signature_boundary_vectors') == {'status': 'PASS_SIGNATURE_BOUNDARIES', 'cases': 22}
     if first['platform'] == 'Windows':
         tables = phases['tables']
         checks['table_release_ipo'] = tables.get('build_evidence', {}).get('status') == 'PASS_RELEASE_IPO_BINDING' and \
@@ -412,6 +421,11 @@ def cross(args):
     checks['same_source'] = all(r['tested_sources'] == modules[0]['tested_sources'] and
         r['source_revision'] == modules[0]['source_revision'] for r in modules)
     tables = [read(path / 'tables/report.json') for path in folders]
+    checks['signature_boundaries'] = all(table.get('signature_boundaries', {}).get('status') == 'PASS' and
+        table.get('signature_boundary_vectors') == {'status': 'PASS_SIGNATURE_BOUNDARIES', 'cases': 22} and
+        sha(path / 'tables/signature-boundaries.log') == table['signature_boundaries']['log_sha256'] and
+        read(path / 'tables/signature-boundaries.log') == table['signature_boundary_vectors']
+        for path, table in zip(folders, tables))
     checks['windows_table_release_ipo'] = all(table_build_evidence(path / 'build/bin/NativeR5TablesCli.exe', arch) ==
         table['build_evidence'] for arch, path, table in zip(('x64', 'ARM64'), folders[:2], tables[:2]))
     for name in TABLE_DIGESTS:

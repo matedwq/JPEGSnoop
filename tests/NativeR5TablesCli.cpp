@@ -4,12 +4,15 @@
 #include "../source/native_forensic/DicomDecoder.h"
 #include "../source/native_forensic/CpuFeatures.h"
 #include "../source/native_core/AnalysisLog.h"
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -119,6 +122,54 @@ void Signature(const std::filesystem::path& path) {
     wire.Close();
 }
 
+void SignatureBoundaries() {
+    const f::SignatureDatabase db;
+    f::CompSig row;
+    require(db.GetDBEntry(0, &row) && row.strXMake == L"10.0M 3X digital camera" &&
+        row.strXModel == L"DigitalCam" && row.strCSig == L"01ABDC51F42E1B9894AD6BA6180AEC08",
+        "signature boundary fixture changed");
+    using Query = std::array<std::wstring_view, 3>;
+    const Query original{row.strXMake, row.strXModel, row.strCSig};
+    unsigned checks = 0;
+    const auto check = [&](const Query& query, bool expected) {
+        require(db.SearchSignatureExactInternal(query[0], query[1], query[2]) == expected,
+            "bounded signature lookup changed");
+        ++checks;
+    };
+    check(original, true);
+    for (unsigned field = 0; field < original.size(); ++field) {
+        const auto text = original[field];
+        // Allocate exactly the visible code units: an unbounded comparison
+        // would read beyond this allocation at its missing terminator.
+        auto bounded = std::make_unique<wchar_t[]>(text.size());
+        std::copy(text.begin(), text.end(), bounded.get());
+        auto query = original;
+        query[field] = std::wstring_view(bounded.get(), text.size());
+        check(query, true);
+        query[field] = std::wstring_view(bounded.get(), text.size() - 1);
+        check(query, false);
+        auto longer = std::wstring(text) + L'!';
+        query[field] = longer;
+        check(query, false);
+        auto embedded = std::wstring(text);
+        embedded.push_back(L'\0'); embedded.push_back(L'X');
+        query[field] = embedded;
+        check(query, true);
+        query[field] = {};
+        check(query, false);
+        query[field] = std::wstring_view(L"!", 0);
+        check(query, false);
+    }
+    check(Query{}, false);
+    f::CompSig emptyFields;
+    require(db.GetDBEntry(3328, &emptyFields) && emptyFields.strXMake.empty() &&
+        emptyFields.strXModel.empty() && emptyFields.strCSig == L"01BBB1709AC9C1F89220D955A31A8F34",
+        "empty signature field fixture changed");
+    check({std::wstring_view{}, std::wstring_view{}, emptyFields.strCSig}, true);
+    check({std::wstring_view(L"!", 0), std::wstring_view(L"!", 0), emptyFields.strCSig}, true);
+    std::cout << "{\"status\":\"PASS_SIGNATURE_BOUNDARIES\",\"cases\":" << checks << "}\n";
+}
+
 struct DicomOwner {
     f::SignatureDatabase signatures;
     f::DecodeOptions options;
@@ -193,6 +244,7 @@ int DicomTime(const std::filesystem::path& path) {
 
 int Execute(std::string_view mode, const std::filesystem::path& destination) {
     if (mode == "--signature-db") Signature(destination);
+    else if (mode == "--signature-boundaries") SignatureBoundaries();
     else if (mode == "--dicom-tables") Dicom(destination);
     else if (mode == "--dicom-missing") DicomMissing();
     else if (mode == "--dicom-time") return DicomTime(destination);
