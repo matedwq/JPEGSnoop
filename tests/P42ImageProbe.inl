@@ -343,6 +343,17 @@ void Pump() {
 class View final {
 public:
     explicit View(Model& model) : model_(model) {
+        RECT work{};
+        Require(::SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0) != FALSE,
+                "P42 interactive work area");
+        // Keep the entire 700x500 tested leaf above the taskbar even on the
+        // ARM64 runner's smaller desktop. The cursor belongs outside the
+        // leaf during addressed-message tests: queued hardware mouse moves
+        // must not replace the exact point supplied by each test action.
+        Require(work.right - work.left >= 720 && work.bottom - work.top >= 540,
+                "P42 desktop contains the complete tested leaf");
+        Require(::SetCursorPos(work.right - 1, work.bottom - 1) != FALSE,
+                "P42 park cursor outside the observed leaf");
 #ifdef P42_NATIVE
         WNDCLASSW type{};
         type.lpfnWndProc = ::DefWindowProcW;
@@ -351,14 +362,15 @@ public:
         type.hbrBackground = ::GetSysColorBrush(COLOR_WINDOW);
         Require(::RegisterClassW(&type) != 0 || ::GetLastError() == ERROR_CLASS_ALREADY_EXISTS, "P42 owner class");
         parent_ = ::CreateWindowExW(0, type.lpszClassName, L"P42 image view oracle", WS_OVERLAPPEDWINDOW,
-            80, 40, 840, 700, nullptr, nullptr, type.hInstance, nullptr);
+            work.left, work.top, 840, 700, nullptr, nullptr, type.hInstance, nullptr);
         Require(parent_ != nullptr, "P42 native parent");
         Require(native_.Create(parent_, type.hInstance, 0xe900, {0, 0, 700, 500}, model.ViewHost()), "P42 native child");
         window_ = native_.Window();
 #else
         frame_ = new CFrameWnd;
         Require(frame_->Create(nullptr, L"P42 image view oracle", WS_OVERLAPPEDWINDOW,
-                               CRect(80, 40, 920, 740)) != FALSE, "P42 actual MFC owner");
+                               CRect(work.left, work.top, work.left + 840, work.top + 700)) != FALSE,
+                "P42 actual MFC owner");
         parent_ = frame_->GetSafeHwnd();
         theApp.m_pMainWnd = frame_;
         CCreateContext context{};
@@ -378,13 +390,20 @@ public:
         Require(status_->SetIndicators(indicators, 1) != FALSE, "P42 status pane");
         model.AttachStatus(status_);
 #endif
-        ::ShowWindow(parent_, SW_SHOWNOACTIVATE);
+        ::ShowWindow(parent_, SW_SHOWNORMAL);
+        Require(::SetWindowPos(parent_, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) != FALSE, "P42 visible owned test frame");
         Require(::SetWindowPos(window_, nullptr, 0, 0, 700, 500, SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,
                 "P42 common leaf rectangle");
         ::SetFocus(window_);
+        Draw();
+        // Process the frame's initial status/activation messages before
+        // seeding the common leaf input state. The full frame is qualified
+        // separately; the frozen image view and its message handlers are
+        // never substituted here.
+        Send(WM_MOUSEMOVE, 0, MAKELPARAM(-1, -1));
         model_.ClearLog();
         model_.SetGeneral(L"general retained");
-        Draw();
     }
     ~View() {
 #ifdef P42_NATIVE
@@ -420,6 +439,9 @@ public:
         return result;
     }
     void DragHorizontalThumb(const std::filesystem::path& folder) {
+        ::SetForegroundWindow(parent_);
+        ::BringWindowToTop(parent_);
+        Pump();
         SCROLLBARINFO bar{}; bar.cbSize = sizeof(bar);
         Require(::GetScrollBarInfo(window_, OBJID_HSCROLL, &bar) != FALSE, "P42 real horizontal scrollbar");
         const int width = bar.rcScrollBar.right - bar.rcScrollBar.left;
@@ -428,9 +450,6 @@ public:
         POINT begin{bar.rcScrollBar.left + (bar.xyThumbTop + bar.xyThumbBottom) / 2,
                     (bar.rcScrollBar.top + bar.rcScrollBar.bottom) / 2};
         POINT end{bar.rcScrollBar.right - bar.dxyLineButton - (bar.xyThumbBottom - bar.xyThumbTop) / 2 - 2, begin.y};
-        ::SetForegroundWindow(parent_);
-        ::BringWindowToTop(parent_);
-        Pump();
         Require(::GetForegroundWindow() == parent_ && ::WindowFromPoint(begin) == window_ &&
                 ::WindowFromPoint(end) == window_, "P42 input belongs to own visible scrollbar");
         DWORD process = 0;

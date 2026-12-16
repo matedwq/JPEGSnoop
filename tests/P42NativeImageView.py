@@ -20,6 +20,7 @@ import struct
 import subprocess
 import tarfile
 import tempfile
+import traceback
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -568,13 +569,26 @@ def execute(out, arch=None, sanitize=False):
                     report['observations'][variant][fixture['name']] = records
                     product_contract(records, fixture)
                 except Exception as error:
-                    report['failures'].append({'variant': variant, 'fixture': fixture['name'], 'error': repr(error)})
+                    report['failures'].append({'variant': variant, 'fixture': fixture['name'],
+                                               'error': repr(error), 'traceback': traceback.format_exc()})
                 save(out / 'p42-report.json', report)
         for fixture in FIXTURES:
             left = report['observations']['legacy'].get(fixture['name'])
             right = report['observations']['native'].get(fixture['name'])
             if left is None or right is None or left != right:
-                report['failures'].append({'fixture': fixture['name'], 'error': 'complete legacy/native records differ'})
+                differences = {}
+                for name in sorted(set(left or {}) | set(right or {})):
+                    first, second = (left or {}).get(name), (right or {}).get(name)
+                    if first == second:
+                        continue
+                    if first is None or second is None:
+                        differences[name] = {'present': [first is not None, second is not None]}
+                    else:
+                        differences[name] = {key: [first[key], second[key]] for key in first
+                                             if first[key] != second[key]}
+                report['failures'].append({'fixture': fixture['name'],
+                                           'error': 'complete legacy/native records differ',
+                                           'differences': differences})
         assert not report['failures'], report['failures']
         report['status'] = 'PASS'; save(out / 'p42-report.json', report)
         verdict = verify(out); save(out / 'verification.json', verdict)

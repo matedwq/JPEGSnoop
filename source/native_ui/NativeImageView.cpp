@@ -163,12 +163,20 @@ void NativeImageView::UpdateScrollBars() {
     ::ShowScrollBar(window_, SB_HORZ, horizontalNeeded);
     ::ShowScrollBar(window_, SB_VERT, verticalNeeded);
     ::GetClientRect(window_, &client);
-    SCROLLINFO horizontal{sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE | SIF_POS,
-        0, metrics_.total.cx - 1, static_cast<UINT>((std::max)(0L, client.right)), requested.x, 0};
-    SCROLLINFO vertical{sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE | SIF_POS,
-        0, metrics_.total.cy - 1, static_cast<UINT>((std::max)(0L, client.bottom)), requested.y, 0};
-    ::SetScrollInfo(window_, SB_HORZ, &horizontal, TRUE);
-    ::SetScrollInfo(window_, SB_VERT, &vertical, TRUE);
+    // The original CScrollView only publishes a new range/page for a bar
+    // that is needed. A hidden bar retains its last range and page (or the
+    // system's initial 0..100 range), while its position returns to zero.
+    // Keep this observable state as well as the visible scrollbar geometry.
+    if (horizontalNeeded) {
+        SCROLLINFO horizontal{sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE | SIF_POS,
+            0, metrics_.total.cx - 1, static_cast<UINT>((std::max)(0L, client.right)), requested.x, 0};
+        ::SetScrollInfo(window_, SB_HORZ, &horizontal, TRUE);
+    } else ::SetScrollPos(window_, SB_HORZ, 0, TRUE);
+    if (verticalNeeded) {
+        SCROLLINFO vertical{sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE | SIF_POS,
+            0, metrics_.total.cy - 1, static_cast<UINT>((std::max)(0L, client.bottom)), requested.y, 0};
+        ::SetScrollInfo(window_, SB_VERT, &vertical, TRUE);
+    } else ::SetScrollPos(window_, SB_VERT, 0, TRUE);
     updatingBars_ = false;
     const auto now = ScrollPosition();
     if (now.x != requested.x || now.y != requested.y) ::InvalidateRect(window_, nullptr, TRUE);
@@ -252,12 +260,14 @@ bool NativeImageView::BaseMouseWheel(UINT flags, short delta) {
         Bounded(static_cast<std::int64_t>(::MulDiv(-delta,
             static_cast<int>((std::min)(lines, static_cast<UINT>((std::numeric_limits<int>::max)()))),
             WHEEL_DELTA)) * line);
-    auto position = ScrollPosition();
+    const auto previous = ScrollPosition();
+    auto position = previous;
     const auto bounded = (std::clamp)(amount, -page, page);
     if (vertical) position.y = Bounded(static_cast<std::int64_t>(position.y) + bounded);
     else position.x = Bounded(static_cast<std::int64_t>(position.x) + bounded);
-    ScrollTo(position);
-    return true;
+    if (!ScrollTo(position)) return false;
+    const auto current = ScrollPosition();
+    return current.x != previous.x || current.y != previous.y;
 }
 
 void NativeImageView::ScrollCommand(bool vertical, UINT command, int thumb) {
@@ -272,7 +282,8 @@ void NativeImageView::ScrollCommand(bool vertical, UINT command, int thumb) {
     case SB_PAGEDOWN: value = Bounded(static_cast<std::int64_t>(value) + page); break;
     case SB_TOP: value = 0; break;
     case SB_BOTTOM: value = vertical ? metrics_.total.cy : metrics_.total.cx; break;
-    case SB_THUMBPOSITION:
+    // The original view reacts while the thumb is tracking. Its final
+    // SB_THUMBPOSITION notification is not a second absolute scroll request.
     case SB_THUMBTRACK: value = thumb; break;
     default: return;
     }
