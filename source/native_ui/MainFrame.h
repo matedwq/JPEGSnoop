@@ -30,6 +30,7 @@ struct MainFrameHost {
     std::function<void(UINT)> command;
     std::function<FrameCommandState(UINT)> commandState;
     std::function<void(std::wstring_view)> openPath;
+    std::function<void(std::size_t)> openRecent;
     // Explorer drops enter the document directly; menu/MRU opens use the
     // application's document-template save-modified and already-open checks.
     std::function<void(std::wstring_view)> droppedPath;

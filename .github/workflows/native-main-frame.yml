@@ -56,6 +56,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- source tests .github/workflows/native-main-frame.yml
           if ($LASTEXITCODE -ne 0) { throw 'Qualification modified checked-in source' }
+      - name: Diagnose capture API, redraw and real caret environment on original A/A
+        if: failure()
+        shell: pwsh
+        run: |
+          $frameProducts = @(Get-ChildItem -LiteralPath _inputs/md5/adopted/product -Filter *.exe -File)
+          if ($frameProducts.Count -ne 1) { throw 'Expected one admitted resource EXE' }
+          python tests/P43NativeMainFrame.py --diagnose-existing --resources $frameProducts[0].FullName --arch ${{ matrix.arch }} --out _p43
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

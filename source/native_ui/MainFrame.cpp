@@ -834,8 +834,12 @@ void MainFrame::Execute(UINT id)
         if (CommandState(id).enabled) SendMessageW(log_, id == editPaste ? WM_PASTE : EM_UNDO, 0, 0);
     }
     else if (id >= fileRecent && id < fileRecent + recentFiles_.size()) {
-        const auto& path = recentFiles_[id - fileRecent];
-        if (!path.empty() && host_.openPath) host_.openPath(path);
+        const auto index = static_cast<std::size_t>(id - fileRecent);
+        if (host_.openRecent) host_.openRecent(index);
+        else {
+            const auto& path = recentFiles_[index];
+            if (!path.empty() && host_.openPath) host_.openPath(path);
+        }
     } else {
         if (id == ID_FILE_STOPBATCHPROCESS) {
             if (!batchRunning_ || stopRequested_) return;
@@ -1618,16 +1622,21 @@ LRESULT CALLBACK MainFrame::ViewProc(HWND window, UINT message, WPARAM first, LP
     if (message == WM_SETFOCUS || message == WM_MOUSEACTIVATE) {
         self->activeView_ = window; self->RequestIdle();
     }
-    if (message == WM_DROPFILES) {
+    if (message == WM_DROPFILES && window == self->log_) {
         const HDROP drop = reinterpret_cast<HDROP>(first);
-        const UINT length = DragQueryFileW(drop, 0, nullptr, 0);
-        std::wstring path(static_cast<std::size_t>(length) + 1, L'\0');
-        const UINT copied = DragQueryFileW(drop, 0, path.data(), length + 1);
-        DragFinish(drop);
-        if (copied == length && length && !self->batchRunning_) {
-            path.resize(length);
-            if (self->host_.droppedPath) self->host_.droppedPath(path);
-            else if (self->host_.openPath) self->host_.openPath(path);
+        struct DropLifetime {
+            HDROP handle;
+            ~DropLifetime() { DragFinish(handle); }
+        } lifetime{drop};
+        // CJPEGsnoopView opens only the first MAX_PATH-buffer filename and
+        // releases the HDROP after the direct document handler returns.
+        wchar_t path[MAX_PATH]{};
+        if (DragQueryFileW(drop, 0xffffffffu, nullptr, 0) &&
+            DragQueryFileW(drop, 0, path, MAX_PATH)) {
+            try {
+                if (self->host_.droppedPath) self->host_.droppedPath(path);
+                else if (self->host_.openPath) self->host_.openPath(path);
+            } catch (...) { self->Fail(ERROR_UNHANDLED_EXCEPTION); }
         }
         return 0;
     }

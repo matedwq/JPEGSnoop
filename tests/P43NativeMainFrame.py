@@ -97,7 +97,9 @@ def build_legacy(folder, arch):
     for path in framework.rglob('*.cpp'):
         source = path.read_text(encoding='utf-8-sig', errors='replace')
         if any(name in source for name in ('CDC::GetHalftoneBrush(', 'CDC::DrawDragRect(',
-                                           'CWinApp::OnOpenRecentFile(', 'CWnd::GetSafeOwner_(')):
+                                           'CWinApp::OnOpenRecentFile(', 'CWnd::GetSafeOwner_(',
+                                           'CCommonDialog::PreModal(', 'CCommonDialog::PostModal(',
+                                           'CDialog::DoModal(', '_AfxResolveShortcut(')):
             reference_names.add(path.relative_to(framework).as_posix())
     for name in sorted(reference_names):
         path = framework/name
@@ -124,11 +126,13 @@ def build_legacy(folder, arch):
                     '_SetButton', 'RecalcLayout', 'OnGetMinMaxInfo', 'CalcMinTrackSize',
                     'OnSetMessageString', 'OnPopMessageString', 'm_nIDTracking', 'GetStreamFormat',
                     'PreTranslateMessage', 'CalcWindowRect', 'OnWindowPosChanging', 'OnOpenRecentFile',
-                    '_AfxResolveShortcut', '_AfxAppendFilterSuffix', 'CRichEditDoc::DeleteContents', 'GetSafeOwner_'))]
+                    '_AfxResolveShortcut', '_AfxAppendFilterSuffix', 'CRichEditDoc::DeleteContents', 'GetSafeOwner_',
+                    'CCommonDialog::PreModal', 'CCommonDialog::PostModal', 'CDialog::DoModal'))]
         after = 120 if name in ('viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp',
                                'bartool.cpp', 'barcore.cpp', 'winfrm2.cpp', 'dlgfile.cpp', 'filelist.cpp',
                                'doccore.cpp', 'docrich.cpp', 'wingdi.cpp', 'wingdi2.cpp', 'filecore.cpp',
-                               'appui1.cpp', 'appui2.cpp', 'docmgr.cpp', 'docsingl.cpp', 'doctempl.cpp') else 35
+                               'appui1.cpp', 'appui2.cpp', 'docmgr.cpp', 'docsingl.cpp', 'doctempl.cpp',
+                               'dlgcomm.cpp', 'dlgcore.cpp') else 35
         selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+after))})
         references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
     save(folder/'framework-behavior.json', references)
@@ -204,7 +208,7 @@ def owned_observe(original, native, resources, folder, arch):
     return {'executable': info(executable), 'evidence': info(evidence), 'fields': fields}
 
 
-def observe(exe, arguments, folder, arch):
+def observe(exe, arguments, folder, arch, diagnostics=False):
     import ctypes as C
     from ctypes import wintypes as W
     import winreg
@@ -232,6 +236,7 @@ def observe(exe, arguments, folder, arch):
     origin = g.api(g.U, 'ClientToScreen', W.BOOL, W.HWND, C.POINTER(W.POINT))
     get_blink = g.api(g.U, 'GetCaretBlinkTime', W.UINT)
     set_blink = g.api(g.U, 'SetCaretBlinkTime', W.BOOL, W.UINT)
+    redraw = g.api(g.U, 'RedrawWindow', W.BOOL, W.HWND, C.c_void_p, W.HANDLE, W.UINT)
     open_clipboard = g.api(g.U, 'OpenClipboard', W.BOOL, W.HWND)
     close_clipboard = g.api(g.U, 'CloseClipboard', W.BOOL)
     empty_clipboard = g.api(g.U, 'EmptyClipboard', W.BOOL)
@@ -247,7 +252,7 @@ def observe(exe, arguments, folder, arch):
     old_blink = get_blink()
     old_cursor = W.POINT(); assert g.getcursor(C.byref(old_cursor))
     report = {'status': 'FAIL', 'arch': arch, 'states': {}, 'exe': info(exe),
-              'caret_environment': {'original_interval_ms': old_blink, 'test_interval_ms': 0xffffffff},
+              'caret_environment': {'original_interval_ms': old_blink, 'requested_interval_ms': 0xffffffff},
               'captures': 'GUI_THREAD_BitBlt_ACTIVE_OWNED_DESKTOP_COMPLETE_RGB_NO_MASKS'}
 
     def remote(window, message, first, size, initial=b''):
@@ -343,26 +348,29 @@ def observe(exe, arguments, folder, arch):
     def thread_facts(frame):
         gui = GuiThreadInfo(); gui.size = C.sizeof(gui)
         assert gui_info(g.pidof(frame, None), C.byref(gui))
-        return {'flags': gui.flags,
+        return {'flags': gui.flags, 'owner_blink_ms': g.message(frame, 0x8547) & 0xffffffff,
+            'controller_blink_ms': get_blink(),
             'caret': {'class': g.txt(g.klass, gui.caret), 'id': g.controlid(gui.caret),
                       'rect': [gui.caret_rect.left, gui.caret_rect.top, gui.caret_rect.right, gui.caret_rect.bottom]}
                      if gui.caret else None}
 
-    def capture_screen(frame):
+    def capture_screen(frame, mode=0):
         nonlocal sequence
+        started = time.perf_counter_ns()
         before = thread_facts(frame)
         scene_before = scene_facts(frame)
-        assert g.message(frame, 0x8546, 0, sequence) == 1, 'complete active owned desktop capture'
+        assert g.message(frame, 0x8546, mode, sequence) == 1, 'complete active owned desktop capture'
         after = thread_facts(frame)
         scene_after = scene_facts(frame)
         path = records/f'p43-screen-{sequence:06d}.bin'; sequence += 1
         raw = path.read_bytes()
         width, height, flags = struct.unpack_from('<III', raw, 8)
-        assert raw[:8] == b'P43DSK01' and flags == 7 and len(raw) == 20+width*height*3
+        assert raw[:8] == b'P43DSK01' and flags == (7 | (mode << 8)) and len(raw) == 20+width*height*3
         return {'record': path.relative_to(folder).as_posix(), 'fingerprint': info(path),
                 'rgb_sha256': hashlib.sha256(raw[20:]).hexdigest(), 'dimensions': [width, height],
                 'gui_before': before, 'gui_after': after,
-                'scene_before': scene_before, 'scene_after': scene_after}
+                'scene_before': scene_before, 'scene_after': scene_after,
+                'capture_mode': mode, 'started_ns': started, 'completed_ns': time.perf_counter_ns()}
 
     def scene_facts(frame):
         items = windows(frame)
@@ -511,8 +519,64 @@ def observe(exe, arguments, folder, arch):
         if cancel: assert g.coords(g.rect, floating) == bounds
         else: assert g.coords(g.rect, floating) != bounds
 
+    def diagnose_capture(frame):
+        # This separate original A/A experiment diagnoses the capture itself.
+        # It never declares product qualification or filters any RGB pixels.
+        report['capture_diagnostics'] = []
+        controls = windows(frame)
+        find = None
+        for control in ('empty-rich-edit', 'find-edit'):
+            if control == 'find-edit':
+                g.message(frame, 0x111, 0xe124)
+                find = g.wait(lambda: next((window for window in dialogs()
+                    if g.txt(g.title, window) == 'Find'), None), 'diagnostic real Find')
+                edit = g.getdlgitem(find, 1152); assert edit
+            for environment in ('default-both', 'infinite-controller', 'infinite-owner'):
+                for source, api_name in enumerate(('GetDCEx_LOCKWINDOWUPDATE_CAPTUREBLT',
+                                                   'GetDC_NULL_CAPTUREBLT', 'GetDC_NULL_SRCCOPY')):
+                    for dwm in (False, True):
+                        for force_redraw in (False, True):
+                            assert set_blink(old_blink)
+                            assert g.message(frame, 0x8547, 1, old_blink) == old_blink
+                            if environment != 'default-both': assert set_blink(0xffffffff)
+                            if environment == 'infinite-owner':
+                                assert g.message(frame, 0x8547, 1, 0xffffffff) == 0xffffffff
+                            # Apply the same ordinary focus transition before
+                            # each fixed-duration observation, then leave the
+                            # real system caret entirely to Windows.
+                            if find:
+                                g.message(find, 0x28, g.getdlgitem(find, 2), 1)
+                                g.message(find, 0x28, edit, 1)
+                            else:
+                                g.message(frame, 0x8545, 0, controls['image'])
+                                g.message(frame, 0x8545, 0, controls['log'])
+                            assert g.post(frame, 0, 0, 0)
+                            time.sleep(.12)
+                            case = {'control': control, 'blink_environment': environment,
+                                    'source_api': api_name, 'owner_dwm_flush': dwm,
+                                    'forced_redraw_each_read': force_redraw,
+                                    'environment_readback': thread_facts(frame), 'samples': []}
+                            mode = source | (4 if dwm else 0)
+                            for _ in range(16):
+                                if force_redraw:
+                                    assert redraw(find or frame, None, None, 0x185)
+                                case['samples'].append(capture_screen(frame, mode))
+                                time.sleep(.13)
+                            case['full_rgb_states'] = sorted({sample['rgb_sha256'] for sample in case['samples']})
+                            report['capture_diagnostics'].append(case)
+                            save(folder/'report.json', report)
+        if find:
+            g.message(find, 0x111, 2, g.getdlgitem(find, 2))
+            g.wait(lambda: not g.iswindow(find), 'diagnostic Find closed')
+        assert g.message(frame, 0x8547, 1, old_blink) == old_blink
+        g.message(frame, 0x10)
+        assert process.wait(timeout=20) == 0
+        assert info(exe) == report['exe']
+        report['status'] = 'DIAGNOSTIC_OBSERVED'
+
     try:
         assert set_blink(0xffffffff), 'set deterministic hosted desktop caret interval'
+        report['caret_environment']['controller_readback_after_set_ms'] = get_blink()
         assert g.setcursor(0, 0)
         # Each real process starts with the same empty fixture clipboard. The
         # original exits after Copy and may leave rendered OLE data behind;
@@ -528,6 +592,7 @@ def observe(exe, arguments, folder, arch):
                 winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, value)
             winreg.SetValueEx(key, 'UserDbPath', 0, winreg.REG_SZ, str(db)+os.sep)
         environment = dict(os.environ, P43_CAPTURE_DIRECTORY=str(records))
+        if diagnostics: environment['P43_CAPTURE_DIAGNOSTICS'] = '1'
         process = subprocess.Popen([str(exe), *[str(x) for x in arguments]], cwd=folder, env=environment,
                                    stdout=(folder/'stdout.log').open('wb'), stderr=(folder/'stderr.log').open('wb'))
         def find_frame():
@@ -537,6 +602,11 @@ def observe(exe, arguments, folder, arch):
         frame = g.wait(find_frame, 'P43 real frame', 45)
         handle = open_process(0x438, False, process.pid); assert handle
         g.activate(frame, report)
+        report['caret_environment']['actual_after_activation'] = thread_facts(frame)
+        if diagnostics:
+            assert g.move(frame, None, 40, 40, 900, 700, 0x14)
+            diagnose_capture(frame)
+            return report
         snapshot(frame, 'startup', False)
         assert g.move(frame, None, 40, 40, 900, 700, 0x14)
         snapshot(frame, 'normalized')
@@ -804,6 +874,8 @@ def main():
     parser.add_argument('--arch', choices=RESOURCE_PRODUCTS)
     parser.add_argument('--replay', type=Path)
     parser.add_argument('--observe-pair', nargs=2, type=Path)
+    parser.add_argument('--diagnose-existing', action='store_true')
+    parser.add_argument('--observe-diagnostics', type=Path)
     args = parser.parse_args()
     if args.replay:
         compare(args.replay/'original-ui', args.replay/'original-repeat-ui',
@@ -816,6 +888,36 @@ def main():
     resources = args.resources.resolve()
     identity = info(resources)
     assert (identity['bytes'], identity['sha256']) == RESOURCE_PRODUCTS[args.arch]
+    if args.observe_diagnostics:
+        original = args.observe_diagnostics.resolve()
+        first = observe(original, [], args.out.resolve()/'original-a', args.arch, diagnostics=True)
+        second = observe(original, [], args.out.resolve()/'original-b', args.arch, diagnostics=True)
+        summary = {'status': 'DIAGNOSTIC_ONLY_NOT_QUALIFICATION', 'arch': args.arch, 'cases': []}
+        assert len(first['capture_diagnostics']) == len(second['capture_diagnostics']) == 72
+        for a, b in zip(first['capture_diagnostics'], second['capture_diagnostics']):
+            keys = ('control', 'blink_environment', 'source_api', 'owner_dwm_flush', 'forced_redraw_each_read')
+            assert all(a[key] == b[key] for key in keys)
+            summary['cases'].append({**{key: a[key] for key in keys},
+                'a_readback': a['environment_readback'], 'b_readback': b['environment_readback'],
+                'a_full_rgb_states': a['full_rgb_states'], 'b_full_rgb_states': b['full_rgb_states'],
+                'whole_rgb_state_sets_equal': a['full_rgb_states'] == b['full_rgb_states']})
+        save(args.out.resolve()/'matrix-summary.json', summary)
+        return
+    if args.diagnose_existing:
+        out = args.out.resolve()
+        original = out/'original/product/P43OriginalFrame.exe'
+        executable = out/'NativeUiDesktopRunner.exe'
+        assert original.is_file() and executable.is_file()
+        evidence = out/'capture-diagnostics-desktop.jsonl'
+        run([executable, evidence, '600', '--', sys.executable, Path(__file__).resolve(),
+             '--observe-diagnostics', original, '--resources', resources, '--arch', args.arch,
+             '--out', out/'capture-diagnostics'], out/'capture-diagnostics.log', 630)
+        fields = {}
+        for line in evidence.read_text(encoding='utf-8').splitlines(): fields.update(json.loads(line))
+        assert fields['input_active'] == fields['created'] and fields['input_restored'] == fields['input_before']
+        assert all(fields[key] == '0' for key in ('cleanup_error', 'observer_exit', 'owned_processes_remaining'))
+        assert fields['kill_owned_descendants_on_close'] == '1'
+        return
     if args.observe_pair:
         original, native = [path.resolve() for path in args.observe_pair]
         observe(original, [], args.out.resolve()/'original-ui', args.arch)

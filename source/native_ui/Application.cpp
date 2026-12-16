@@ -508,16 +508,21 @@ struct Application::State {
         document->ResetGuiDocument(); documentPath.clear(); openedDocumentPath.clear(); frame.ClearLog();
         frame.SetTitle(L"Untitled - JPEGsnoop"); image.Refresh();
     }
-    void Open(std::wstring_view input, bool dropped = false) {
-        if (frame.BatchRunning()) return;
+    enum class OpenOutcome { opened, cancelled, failed };
+    OpenOutcome Open(std::wstring_view input, bool dropped = false) {
+        // The log view's Explorer drop calls the document directly in the
+        // original, including while command routing is disabled for Batch.
+        // Batch owns independent configuration/decoder copies; this document
+        // and its frontend state remain on the UI thread.
+        if (frame.BatchRunning() && !dropped) return OpenOutcome::cancelled;
         const auto path = FullPath(input);
         if (!dropped) {
             if (!documentPath.empty() && lstrcmpiW(documentPath.c_str(), path.c_str()) == 0) {
                 ShowWindow(frame.Window(), IsIconic(frame.Window()) ? SW_RESTORE : SW_SHOW);
                 SetForegroundWindow(frame.Window());
-                return;
+                return OpenOutcome::opened;
             }
-            if (!SaveModified()) return;
+            if (!SaveModified()) return OpenOutcome::cancelled;
         }
         const LRESULT wasModified = SendMessageW(frame.LogWindow(), EM_GETMODIFY, 0, 0);
         if (!dropped) SendMessageW(frame.LogWindow(), EM_SETMODIFY, FALSE, 0);
@@ -525,7 +530,7 @@ struct Application::State {
             if (!dropped && !SendMessageW(frame.LogWindow(), EM_GETMODIFY, 0, 0))
                 SendMessageW(frame.LogWindow(), EM_SETMODIFY, wasModified, 0);
             frame.UpdateCommands();
-            return;
+            return OpenOutcome::failed;
         }
         document->ResetGuiDocument();
         openedDocumentPath.clear();
@@ -549,6 +554,18 @@ struct Application::State {
             if (!SendMessageW(frame.LogWindow(), EM_GETMODIFY, 0, 0))
                 SendMessageW(frame.LogWindow(), EM_SETMODIFY, wasModified, 0);
             else NewDocument();
+        }
+        return okay ? OpenOutcome::opened : OpenOutcome::failed;
+    }
+    void OpenRecent(std::size_t index) {
+        if (index >= recent.size()) return;
+        const std::wstring path = recent[index];
+        // CWinApp removes the selected MRU slot only when template Open
+        // fails. A cancelled SaveModified explicitly retains that slot.
+        // Keep the original index even if a late reopen has reordered MRU.
+        if (Open(path) == OpenOutcome::failed && index < recent.size()) {
+            recent.erase(recent.begin() + static_cast<std::ptrdiff_t>(index));
+            frame.SetRecentFiles(recent);
         }
     }
     void OpenDialog() {
@@ -1088,7 +1105,16 @@ struct Application::State {
         };
         host.commandState = [this](UINT id) { return Query(id); };
         host.openPath = [this](std::wstring_view path) { Open(path); };
-        host.droppedPath = [this](std::wstring_view path) { Open(path, true); };
+        host.openRecent = [this](std::size_t index) {
+            try { OpenRecent(index); }
+            catch (const std::bad_alloc&) { Error(L"Not enough memory to complete this operation."); }
+            catch (...) { Error(L"JPEGsnoop could not complete the operation."); }
+        };
+        host.droppedPath = [this](std::wstring_view path) {
+            try { Open(path, true); }
+            catch (const std::bad_alloc&) { Error(L"Not enough memory to complete this operation."); }
+            catch (...) { Error(L"JPEGsnoop could not complete the operation."); }
+        };
         host.closeRequested = [this] {
             try {
                 if (!SaveModified()) return false;

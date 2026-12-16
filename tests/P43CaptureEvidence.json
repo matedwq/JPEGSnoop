@@ -8,7 +8,8 @@
   },
   "case": "find-next-dialog-0",
   "capture_sequence": "complete active desktop before PrintWindow, PrintWindow, complete active desktop after PrintWindow",
-  "primary_observation": "All three complete desktops before the first PrintWindow are byte-identical. The first PrintWindow changes 13 actual caret pixels in original-ui and native-ui, but not in original-repeat-ui. GUI caret flags and rectangle remain equal.",
+  "primary_observation": "All three complete desktops before the first PrintWindow are byte-identical. Across the capture interval 13 actual caret pixels change in original-ui and native-ui, but not in original-repeat-ui. GUI caret flags and rectangle remain equal.",
+  "causal_attribution": "Not established: all-desktop follow-up run 49730974243 also changes caret state without PrintWindow. The requested infinite blink interval was not read back in the original report. Separate capture API/redraw/blink original A/A diagnostics retain complete raw surfaces and actual per-process interval readback.",
   "changed_pixels_after_call": 13,
   "changed_bounds_screen": [
     177,
