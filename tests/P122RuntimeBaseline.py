@@ -386,7 +386,7 @@ def filename_edit(w):
                 result.add(e)
     # Save dialog uses an Edit 1001 under ComboBox (ID 0), unlike Open.
     # Distinguish it from the address toolbar (also ID 1001) and from search.
-    if txt(title,w) in ('Save JPEGsnoop Log File','Save Exported JPEG file as','Output TIFF Filename'):
+    if txt(title,w) in ('Save JPEGsnoop Log File','Save Exported JPEG file as','Output TIFF Filename','Save As'):
         for e in collect(enumchild,w):
             if not iswindow(e) or not visible(e) or not enabled(e):continue
             if controlid(e)!=1001 or txt(klass,e).lower()!='edit':continue

@@ -21,8 +21,11 @@ ui, ROOT = ordinary.ui, ordinary.ROOT
 SOURCE_RUN = 49750524877
 SOURCE_COMMIT = '00829f544efcfe0f548caa05d953dc423b5b84b8'
 SCOPE = 'SCOPED_CONTROLLER_CHECK'
-PHASES = ('dirty-new-open', 'dirty-close-save')
-MODES = tuple(mode for phase in PHASES for mode in ordinary.FINAL_PHASES[phase])
+PRIMARY_PHASES = ('dirty-new-open', 'dirty-close-save')
+PRIMARY_MODES = tuple(mode for phase in PRIMARY_PHASES for mode in ordinary.FINAL_PHASES[phase])
+PREPARATION_MODES = ordinary.FINAL_PHASES['startup-shell']
+PHASES = ('startup-shell', *PRIMARY_PHASES)
+MODES = (*PREPARATION_MODES, *PRIMARY_MODES)
 ARTIFACTS = {
     'x64': {
         'selected': (16979406575, 1035650, '985919f60799353e783916517b82707bc36d90308be3ef73375bcb4f52d66750'),
@@ -119,7 +122,8 @@ def verify_provenance(out, arch):
 def check_mode(folder, report, mode, executable, desktop):
     from PIL import Image
     assert report['status'] == 'OBSERVED' and report['schema'] == ordinary.SCHEMA and report['scope'] == ordinary.SCOPE
-    assert report['mode'] == mode and report['exe'] == executable and report['exit_code'] == 0
+    assert report['mode'] == mode and report['exe'] == executable
+    assert report['exit_code'] == (2 if mode == 'first-run-decline' else 0)
     assert report['actual_dpi_required'] == 96 and report['profile_restored'] and report['default_directory_restored']
     assert not (folder / 'stdout.log').read_bytes() and not (folder / 'stderr.log').read_bytes()
     backend = report['external_capture']
@@ -129,7 +133,8 @@ def check_mode(folder, report, mode, executable, desktop):
     assert report['external_environment_preparation'] and all(row['phase'] == 'ordinary_initial_focus_only' and row['focus_preserved']
         for row in report['external_environment_preparation'])
     ordinary.verify_scenes(folder, report)
-    verify_editing(folder, report, None)  # These four modes contain no physical file drop.
+    if mode in PRIMARY_MODES:
+        verify_editing(folder, report, None)  # These four modes contain no physical file drop.
     for attempts in report.get('common_dialog_readiness', {}).values():
         assert len(attempts) >= 3
         rows = [(sample['before'], (folder / sample['file']).read_bytes(), sample['after']) for sample in attempts]
@@ -158,13 +163,18 @@ def check_mode(folder, report, mode, executable, desktop):
 def compare(out, arch):
     result = {'status': SCOPE, 'result': 'FAIL', 'release_ready': False, 'final_qualification': False,
         'arch': arch, 'candidate_source_commit': SOURCE_COMMIT, 'controller_commit': revision(),
-        'phases': list(PHASES), 'modes': list(MODES), 'actual_dpi': 96,
-        'comparison': 'EXACT_FULL_RGB_AND_APPLICATION_OBSERVATIONS', 'differences': [], 'counts': {'modes': 0, 'states': 0, 'question_dismissals': 0}}
+        'phases': list(PHASES), 'primary_editing_modes': list(PRIMARY_MODES),
+        'preparation_modes': list(PREPARATION_MODES), 'actual_dpi': 96,
+        'comparison': 'EXACT_FULL_RGB_AND_APPLICATION_OBSERVATIONS', 'differences': [],
+        'shell_preparatory_diagnostic_differences': [],
+        'counts': {'primary_editing_modes': 0, 'preparation_modes': 0, 'strict_states': 0,
+                   'shell_preparatory_states': 0, 'question_dismissals': 0}}
     try:
         evidence = verify_provenance(out, arch)
         execution = load(out / 'scoped-execution.json')
         assert execution['status'] == SCOPE and execution['release_ready'] is False and not execution['failures']
-        assert sum(len(EXPECTED_QUESTION_ANSWERS[mode]) for mode in MODES) == 10
+        assert len(PRIMARY_MODES) == 4 and len(PREPARATION_MODES) == 6
+        assert sum(len(EXPECTED_QUESTION_ANSWERS[mode]) for mode in PRIMARY_MODES) == 10
         fixtures = None
         for phase in PHASES:
             desktop = ui.verify_desktop(out / ('desktop-' + phase + '.jsonl'))
@@ -185,18 +195,29 @@ def compare(out, arch):
                             'database_before', 'database_after', 'application_results'):
                     if left[key] != right[key]: result['differences'].append({'mode': mode, 'property': key})
                 for name in left['states']:
+                    # This is the existing final-gate classification, limited
+                    # to actual Shell surfaces in its two preparatory modes.
+                    # Every editing state and every hot A/B pair stays exact.
+                    cold_shell = mode in ui.SHELL_PREPARATIONS and \
+                        ui.is_shell_dialog(left['states'][name]['state']) and ui.is_shell_dialog(right['states'][name]['state'])
+                    differences = result['shell_preparatory_diagnostic_differences'] if cold_shell else result['differences']
                     if ui.contract(left['states'][name]['state'], True) != ui.contract(right['states'][name]['state'], False):
-                        result['differences'].append({'mode': mode, 'state': name, 'property': 'complete-control-state'})
+                        differences.append({'mode': mode, 'state': name, 'property': 'complete-control-state'})
                     first, second = (out / role / mode / report['states'][name]['samples'][0]['file']
                                      for role, report in zip(('original', 'native'), reports))
-                    if first.read_bytes() != second.read_bytes(): result['differences'].append({
+                    if first.read_bytes() != second.read_bytes(): differences.append({
                         'mode': mode, 'state': name, 'property': 'complete-RGB', 'original': images[0][name], 'native': images[1][name]})
+                    result['counts']['shell_preparatory_states' if cold_shell else 'strict_states'] += 1
                 for name in left['outputs']:
                     if (out / 'original' / mode / 'outputs' / name).read_bytes() != (out / 'native' / mode / 'outputs' / name).read_bytes():
                         result['differences'].append({'mode': mode, 'property': 'exact-output', 'file': name})
-                result['counts']['modes'] += 1; result['counts']['states'] += len(left['states'])
-                result['counts']['question_dismissals'] += sum(len(report['question_dismissals']) for report in reports)
-        assert result['counts']['modes'] == 4 and result['counts']['question_dismissals'] == 20
+                result['counts']['primary_editing_modes' if mode in PRIMARY_MODES else 'preparation_modes'] += 1
+                result['counts']['question_dismissals'] += sum(len(report.get('question_dismissals', {})) for report in reports)
+        # Reuse the unchanged full-gate original A/A and native B/B literal
+        # checks. The loop above separately requires both hot A/B pairs.
+        result['shell_fixed_controls'] = ui.shell_controls(out)
+        assert result['counts']['primary_editing_modes'] == 4 and result['counts']['preparation_modes'] == 6
+        assert result['counts']['question_dismissals'] == 20
         assert not result['differences'], result['differences']
         result['result'] = 'PASS'
     except Exception:
