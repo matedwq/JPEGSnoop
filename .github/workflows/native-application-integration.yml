@@ -168,20 +168,23 @@ jobs:
         shell: pwsh
         run: |
           python tests/NativeApplicationValidationTiming.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --contract _native_app/evidence/validation --root _native_app/mixed-codec-work --report _native_app/mixed-codec-timing.json --arch ${{ matrix.arch }}
-          if ($LASTEXITCODE -ne 0) { throw 'Mixed-family native application performance did not qualify' }
+          $mixedPrimaryExit = $LASTEXITCODE
+          Write-Output "Original mixed measurement exit code: $mixedPrimaryExit"
+          python tests/NativeApplicationQualification.py primary-exit --folder _native_app --lane ${{ matrix.arch }} --exit-code $mixedPrimaryExit
+          if ($LASTEXITCODE -ne 0) { throw 'Primary mixed raw or actual exit-code binding is incomplete' }
       - name: Measure balanced timing after behavioral qualification
         if: ${{ !cancelled() && steps.behavior.outcome == 'success' && steps.recovery.outcome == 'success' && steps.stop.outcome == 'success' }}
         shell: pwsh
         run: |
           python tests/NativeApplicationTiming.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --root _native_app/timing-work --report _native_app/timing-control.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Native application balanced performance did not qualify' }
-      - name: Retain native source binary and every required report binding even on failure
+      - name: Seal native results without granting mixed performance qualification
         if: always()
         env:
           OWNERSHIP_UPSTREAM_STATUS: ${{ job.status }}
         shell: pwsh
         run: |
-          python tests/NativeApplicationQualification.py finish --folder _native_app --lane ${{ matrix.arch }}
+          python tests/NativeApplicationQualification.py seal --folder _native_app --lane ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Native ownership timing binding is blocked' }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -200,8 +203,51 @@ jobs:
             !_native_app/stop-work/**
             !_native_app/mixed-codec-work/**
             !_native_app/recovery-work/**/inputs/**
+  mixed-confirmation:
+    needs: native
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install pillow
+      # Default download scope is this caller run. The consumer additionally
+      # requires the exact run/attempt/SHA/source/PE producer receipt.
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-application-ownership-${{ matrix.arch }}
+          path: _mixed_producer
+      - name: Run the mandatory fixed cohort once on the same fresh binaries
+        shell: pwsh
+        run: |
+          python tests/NativeApplicationMixedConfirmation.py run --producer _mixed_producer --root _mixed_confirmation --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Fixed mixed confirmation did not qualify; no retries or resizing' }
+          git diff --exit-code -- source tests .github/workflows/native-application-integration.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Confirmation changed tracked source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-application-mixed-confirmation-${{ matrix.arch }}
+          if-no-files-found: error
+          path: _mixed_confirmation
   cross-architecture:
-    needs: [native, portable]
+    needs: [native, portable, mixed-confirmation]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-24.04
     outputs:
@@ -229,22 +275,31 @@ jobs:
         with:
           name: native-application-ownership-portable
           path: _native_app_cross/portable
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-application-mixed-confirmation-x64
+          path: _native_app_cross/x64/mixed-confirmation
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-application-mixed-confirmation-ARM64
+          path: _native_app_cross/ARM64/mixed-confirmation
       - name: Compare identical timing corpora and recovered bytes across architectures
         run: python tests/NativeApplicationTiming.py --cross-arch _native_app_cross _native_app_cross/cross-architecture.json
       - name: Compare Stop replay bytes across architectures
         run: python tests/NativeApplicationActiveStop.py --cross-arch _native_app_cross _native_app_cross/cross-stop.json
       - name: Compare actual native codec dispatch coverage and pixels
         run: python tests/NativeApplicationValidation.py --cross-arch _native_app_cross _native_app_cross/cross-validation.json
-      - name: Compare mixed-family corpus and exported bytes
-        run: python tests/NativeApplicationValidationTiming.py --cross-arch _native_app_cross _native_app_cross/cross-mixed-codecs.json
+      - name: Compare unchanged primary and mandatory long mixed corpus and exported bytes
+        run: python tests/NativeApplicationMixedConfirmation.py cross --root _native_app_cross --report _native_app_cross/cross-mixed-codecs.json
       - name: Require same-run ownership and every native timing verdict
         id: qualification
         if: ${{ always() && !cancelled() }}
         env:
           OWNERSHIP_NATIVE_RESULT: ${{ needs.native.result }}
           OWNERSHIP_PORTABLE_RESULT: ${{ needs.portable.result }}
+          OWNERSHIP_CONFIRMATION_RESULT: ${{ needs.mixed-confirmation.result }}
           OWNERSHIP_UPSTREAM_STATUS: ${{ job.status }}
-        run: python tests/NativeApplicationQualification.py collect --folder _native_app_cross --out _native_app_qualification
+        run: python tests/NativeApplicationQualification.py collect-confirmed --folder _native_app_cross --out _native_app_qualification
       - uses: actions/upload-artifact@v4
         if: always()
         with:

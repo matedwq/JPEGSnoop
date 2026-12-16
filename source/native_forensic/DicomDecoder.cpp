@@ -694,16 +694,13 @@ bool DicomDecoder::FindTag(unsigned nTagGroup,unsigned nTagElement,unsigned &nFl
     unsigned lo = 0, hi = kDicomTagCount;
     while (lo < hi) {
         const unsigned mid = lo + (hi-lo)/2;
-        const auto& tag = asDicomTags[kDicomTagOrder[mid]];
-        const unsigned found = (static_cast<unsigned>(tag.nTagGroup)<<16) | tag.nTagElement;
+        const unsigned found = kDicomTagKeys[mid];
         if (found < key) lo = mid+1;
         else hi = mid;
     }
     if (lo == kDicomTagCount) return false;
-    const unsigned idx = kDicomTagOrder[lo];
-    const auto& tag = asDicomTags[idx];
-    if (tag.nTagGroup != nTagGroup || tag.nTagElement != nTagElement) return false;
-    nFldInd = idx;
+    if (kDicomTagKeys[lo] != key) return false;
+    nFldInd = kDicomTagOrder[lo];
     return true;
 }
 
