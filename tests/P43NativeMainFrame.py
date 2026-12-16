@@ -83,7 +83,8 @@ def build_legacy(folder, arch):
     for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp',
                  'winfrm.cpp', 'winfrm2.cpp', 'viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp',
                  'winmini.cpp', 'oledata.cpp', '../../include/afxcmn.h', 'dlgfile.cpp', 'filelist.cpp',
-                 'filecore.cpp', 'doccore.cpp', 'winutil.cpp', 'docrich.cpp', 'wingdi.cpp',
+                 'filecore.cpp', 'doccore.cpp', 'winutil.cpp', 'docrich.cpp', 'wingdi.cpp', 'wingdi2.cpp',
+                 'appui1.cpp', 'appui2.cpp', 'docmgr.cpp', 'docsingl.cpp', 'doctempl.cpp',
                  '../../include/afxadv.h', '../../include/afxpriv.h', '../../include/afxres.h'):
         path = framework/name
         if not path.is_file(): continue
@@ -102,11 +103,14 @@ def build_legacy(folder, arch):
                     'CalcSize(', 'm_nMRUWidth', 'nWidth = 0', 'm_bLayoutQuery', 'OnLButtonDown', 'OnTimer',
                     'AfxGetFileTitle', 'GetDisplayName', 'GetFileTitle', 'UpdateMenu', 'm_bVistaStyle',
                     'ApplyOFNToShellDialog', 'OnInitDone', 'm_pIFileDialog', 'm_pIFileDialogCustomize',
-                    '_AfxAbbreviateName', 'ABBREVIATED_FILENAME_LEN', 'SaveModified', 'DoFileSave',
-                    'IsModified', 'OnSaveDocument', 'DrawDragRect', 'GetHalftoneBrush', 'AFX_IDP_ASK_TO_SAVE'))]
+                    '_AfxAbbreviateName', 'AFX_ABBREV_FILENAME_LEN', 'CRecentFileList(', 'SaveModified', 'DoFileSave',
+                    'IsModified', 'OnSaveDocument', 'DrawDragRect', 'GetHalftoneBrush', 'AFX_IDP_ASK_TO_SAVE',
+                    'CRichEditDoc::Serialize', 'CRichEditView::Stream', 'DoPromptFileName', 'OpenDocumentFile',
+                    'DoMessageBox', 'AfxComparePath', 'OnUpdateNeedFind', 'AFX_IDS_SAVEFILE'))]
         after = 120 if name in ('viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp',
                                'bartool.cpp', 'barcore.cpp', 'winfrm2.cpp', 'dlgfile.cpp', 'filelist.cpp',
-                               'doccore.cpp', 'docrich.cpp', 'wingdi.cpp') else 35
+                               'doccore.cpp', 'docrich.cpp', 'wingdi.cpp', 'wingdi2.cpp', 'filecore.cpp',
+                               'appui1.cpp', 'appui2.cpp', 'docmgr.cpp', 'docsingl.cpp', 'doctempl.cpp') else 35
         selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+after))})
         references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
     save(folder/'framework-behavior.json', references)
