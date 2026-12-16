@@ -793,7 +793,10 @@ void MainFrame::MenuHelp(WPARAM first, LPARAM second)
     }
     if (flags & (MF_POPUP | MF_SEPARATOR)) SetStatus(FrameStatusPart::general, L"");
     else {
-        auto help = ResourceString(LOWORD(first));
+        UINT id = LOWORD(first);
+        if (id >= 0xf000 && id < 0xf1f0) id = 0xef00 + ((id - 0xf000) >> 4);
+        else if (id >= 0xff00) id = 0xef1f;
+        auto help = ResourceString(id);
         const auto line = help.find(L'\n');
         if (line != std::wstring::npos) help.resize(line);
         SetStatus(FrameStatusPart::general, help);
@@ -1117,6 +1120,15 @@ bool MainFrame::FloatToolbar(POINT position)
         floatingFrame_ = CreateWindowExW(toolFrameExtended, toolFrameClass, L"", toolFrameStyle & ~WS_VISIBLE,
             position.x, position.y, Width(bounds), Height(bounds), window_, nullptr, options_.instance, this);
         if (!floatingFrame_) return Fail(GetLastError());
+        if (const HMENU system = GetSystemMenu(floatingFrame_, FALSE)) {
+            for (const UINT command : {SC_SIZE, SC_MINIMIZE, SC_MAXIMIZE, SC_RESTORE})
+                DeleteMenu(system, command, MF_BYCOMMAND);
+            const auto hide = ResourceString(0xf011);
+            if (!hide.empty()) {
+                DeleteMenu(system, SC_CLOSE, MF_BYCOMMAND);
+                AppendMenuW(system, MF_STRING | MF_ENABLED, SC_CLOSE, hide.c_str());
+            }
+        }
         floatingDock_ = CreateWindowExW(0, dockClass, L"", 0x54002000, 0, 0, 0, 0,
             floatingFrame_, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(0xe81f)), options_.instance, this);
         if (!floatingDock_) { DestroyWindow(floatingFrame_); return Fail(GetLastError()); }

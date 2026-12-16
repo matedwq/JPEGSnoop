@@ -66,6 +66,7 @@ jobs:
             _p43
             !_p43/native/objects/**
             !_p43/native/host-objects/**
+            !_p43/native/image-objects/**
             !_p43/original/objects/**
             !_p43/original/source/**
             !_p43/original/product/*.pdb

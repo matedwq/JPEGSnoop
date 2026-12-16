@@ -74,8 +74,8 @@ inline void CaptureDesktop(HWND owner, const std::filesystem::path& directory, s
     require(foregroundProcess == GetCurrentProcessId(), "P43 foreground belongs to observed process");
     const int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
     const int width = GetSystemMetrics(SM_CXVIRTUALSCREEN), height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    require(width > 0 && height > 0 && width <= jpeg_ui_capture::maximum_extent &&
-        height <= jpeg_ui_capture::maximum_extent, "P43 complete desktop dimensions");
+    require(width > 0 && height > 0 && static_cast<unsigned>(width) <= jpeg_ui_capture::maximum_extent &&
+        static_cast<unsigned>(height) <= jpeg_ui_capture::maximum_extent, "P43 complete desktop dimensions");
     require(GdiFlush() != FALSE, "P43 pre-capture GUI GDI completion");
     jpeg_ui_capture::detail::Surface surface(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
     const HWND desktopWindow = GetDesktopWindow();

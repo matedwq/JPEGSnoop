@@ -1,19 +1,12 @@
 // Isolated frame host. The actual application supplies the same callback
 // contract at integration; empty-document command states are not an app gate.
 #include "../source/native_ui/MainFrame.h"
+#include "../source/native_ui/NativeImageView.h"
 #include "../source/resource.h"
 #include "P43FrameObserver.h"
 #include <cstdio>
 #include <ole2.h>
 #include <vector>
-
-namespace {
-LRESULT CALLBACK EmptyPreview(HWND window, UINT message, WPARAM first, LPARAM second)
-{
-    if (message == WM_LBUTTONDOWN) SetFocus(window);
-    return DefWindowProcW(window, message, first, second);
-}
-}
 
 int wmain(int argc, wchar_t** argv)
 {
@@ -23,20 +16,20 @@ int wmain(int argc, wchar_t** argv)
     if (!resources) { OleUninitialize(); return 3; }
     int result = 0;
     {
+        jpegsnoop::ui::NativeImageView image;
         jpegsnoop::ui::MainFrame frame;
         jpegsnoop::ui::MainFrameOptions options;
         options.resources = resources;
         jpegsnoop::ui::MainFrameHost host;
-        host.createImage = [](HWND parent, HINSTANCE instance, int id, RECT bounds) {
-            WNDCLASSW type{};
-            type.lpfnWndProc = EmptyPreview; type.hInstance = instance;
-            type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-            type.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-            type.lpszClassName = L"P43.Empty.Native.Preview";
-            if (!RegisterClassW(&type)) return static_cast<HWND>(nullptr);
-            return CreateWindowExW(0, type.lpszClassName, nullptr, WS_CHILD | WS_VISIBLE,
-                bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
-                parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
+        host.createImage = [&frame, &image](HWND parent, HINSTANCE instance, int id, RECT bounds) {
+            jpegsnoop::ui::ImageViewHost preview;
+            preview.preview = [] { return jpegsnoop::forensic::PreviewSnapshot{}; };
+            preview.status = [&frame](jpegsnoop::ui::ImageStatusPart part, std::wstring_view text) {
+                frame.SetStatus(static_cast<jpegsnoop::ui::FrameStatusPart>(part), text);
+            };
+            preview.activate = [&frame] { frame.ActivateImage(); };
+            preview.failure = [](DWORD error) { std::fprintf(stderr, "P43 native image failure: %lu\n", error); };
+            return image.Create(parent, instance, id, bounds, std::move(preview)) ? image.Window() : nullptr;
         };
         host.commandState = [&frame](UINT id) -> jpegsnoop::ui::FrameCommandState {
             // Empty-document facts from the actual application, not a native

@@ -32,6 +32,11 @@ RESOURCE_PRODUCTS = {
 SOURCES = ('source/native_ui/MainFrame.h', 'source/native_ui/MainFrame.cpp',
            'source/native_ui/Dialogs.h', 'source/native_ui/DialogRuntime.h', 'source/native_ui/DialogRuntime.cpp',
            'source/native_ui/NativeMainFrame.vcxproj', 'tests/P43FrameObserver.h',
+           'source/native_ui/NativeImageView.vcxproj',
+           'source/native_ui/NativeImageView.h', 'source/native_ui/NativeImageView.cpp',
+           'source/native_ui/NativeImageModel.h', 'source/native_ui/NativeImageModel.cpp',
+           'source/native_ui/NativeImageRenderer.h', 'source/native_ui/NativeImageRenderer.cpp',
+           'source/native_forensic/PreviewSnapshot.h', 'source/native_forensic/Geometry.h', 'source/native_forensic/Raster32.h',
            'tests/P43NativeMainFrameHost.cpp', 'tests/P43NativeMainFrame.py',
            'tests/P41UiCapture.h', 'tests/NativeUiDesktopRunner.cpp', '.github/workflows/native-main-frame.yml')
 
@@ -84,7 +89,7 @@ def build_legacy(folder, arch):
                  'winfrm.cpp', 'winfrm2.cpp', 'viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp',
                  'winmini.cpp', 'oledata.cpp', '../../include/afxcmn.h', 'dlgfile.cpp', 'filelist.cpp',
                  'filecore.cpp', 'doccore.cpp', 'winutil.cpp', 'docrich.cpp', 'wingdi.cpp', 'wingdi2.cpp',
-                 'appui1.cpp', 'appui2.cpp', 'docmgr.cpp', 'docsingl.cpp', 'doctempl.cpp',
+                 'appui1.cpp', 'appui2.cpp', 'docmgr.cpp', 'docsingl.cpp', 'doctempl.cpp', 'wincore.cpp',
                  '../../include/afxadv.h', '../../include/afxpriv.h', '../../include/afxres.h',
                  '../../include/afxwin1.inl', '../../include/afxwin2.inl', '../../include/afxrich.h'}
     # Locate the exact installed implementation rather than assuming which
@@ -118,7 +123,7 @@ def build_legacy(folder, arch):
                     '_SetButton', 'RecalcLayout', 'OnGetMinMaxInfo', 'CalcMinTrackSize',
                     'OnSetMessageString', 'OnPopMessageString', 'm_nIDTracking', 'GetStreamFormat',
                     'PreTranslateMessage', 'CalcWindowRect', 'OnWindowPosChanging', 'OnOpenRecentFile',
-                    '_AfxResolveShortcut', '_AfxAppendFilterSuffix', 'CRichEditDoc::DeleteContents'))]
+                    '_AfxResolveShortcut', '_AfxAppendFilterSuffix', 'CRichEditDoc::DeleteContents', 'GetSafeOwner_'))]
         after = 120 if name in ('viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp',
                                'bartool.cpp', 'barcore.cpp', 'winfrm2.cpp', 'dlgfile.cpp', 'filelist.cpp',
                                'doccore.cpp', 'docrich.cpp', 'wingdi.cpp', 'wingdi2.cpp', 'filecore.cpp',
@@ -149,6 +154,12 @@ def build_native(folder, arch):
     library = folder/'JpegsnoopNativeMainFrame.lib'
     symbols = run(['dumpbin', '/nologo', '/symbols', library], folder/'symbols.txt')
     assert not re.search(r'\b(?:CWnd|CFrameWnd|CRichEditView|CToolBar|CStatusBar|CSplitterWnd|CWinApp|ATL|MFC)\b', symbols)
+    image_command = ['msbuild', ROOT/'source/native_ui/NativeImageView.vcxproj', '/m:2',
+                     '/p:Configuration=Release', '/p:Platform='+arch, '/p:OutDir='+str(folder)+os.sep,
+                     '/p:IntDir='+str(folder/'image-objects')+os.sep, '/v:normal']
+    image_output = run(image_command, folder/'image-build.log', 600)
+    assert not re.search(r'[/\\](?:atlmfc|afx\w*)[/\\.]', image_output, re.I), 'framework header in actual image component'
+    image_library = folder/'JpegsnoopNativeImageView.lib'
     project = folder/'NativeFrameHost.vcxproj'
     project.write_text(rf'''<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
@@ -158,7 +169,7 @@ def build_native(folder, arch):
 <PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><PlatformToolset>v145</PlatformToolset><UseOfMfc>false</UseOfMfc><UseOfAtl>false</UseOfAtl><UseDebugLibraries>false</UseDebugLibraries><CharacterSet>Unicode</CharacterSet></PropertyGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
 <PropertyGroup><OutDir>$(ProjectDir)</OutDir><IntDir>$(ProjectDir)host-objects\</IntDir><TargetName>P43NativeFrame</TargetName></PropertyGroup>
-<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{escape(str(library))};Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Comdlg32.lib;Uxtheme.lib;Ole32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link><Manifest><EnableDpiAwareness>true</EnableDpiAwareness><AdditionalManifestFiles>{escape(str(ROOT/'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
+<ItemDefinitionGroup><ClCompile><PrecompiledHeader>NotUsing</PrecompiledHeader><RuntimeLibrary>MultiThreaded</RuntimeLibrary><LanguageStandard>stdcpp23</LanguageStandard><Optimization>MaxSpeed</Optimization><ExceptionHandling>Sync</ExceptionHandling><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalOptions>/utf-8 /permissive- /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions></ClCompile><Link><SubSystem>Console</SubSystem><AdditionalDependencies>{escape(str(library))};{escape(str(image_library))};Comctl32.lib;User32.lib;Gdi32.lib;Shell32.lib;Comdlg32.lib;Uxtheme.lib;Ole32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link><Manifest><EnableDpiAwareness>true</EnableDpiAwareness><AdditionalManifestFiles>{escape(str(ROOT/'res/JPEGsnoop.manifest'))};%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest></ItemDefinitionGroup>
 <ItemGroup><ClCompile Include="{escape(str(ROOT/'tests/P43NativeMainFrameHost.cpp'))}" /></ItemGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>''', encoding='utf-8')
@@ -167,7 +178,8 @@ def build_native(folder, arch):
     imports = run(['dumpbin', '/nologo', '/imports', exe], folder/'imports.txt')
     libraries = sorted(set(re.findall(r'^\s+([\w.\-]+\.dll)\s*$', imports, re.M | re.I)))
     assert libraries and not re.search(r'(?:mfc|atl|msvcp|vcruntime|ucrtbase|api-ms-win-crt)', '\n'.join(libraries), re.I), libraries
-    return exe, {'exe': info(exe), 'library': info(library), 'imports': libraries, 'command': [str(x) for x in command]}
+    return exe, {'exe': info(exe), 'library': info(library), 'image_library': info(image_library),
+                 'imports': libraries, 'command': [str(x) for x in command], 'image_command': [str(x) for x in image_command]}
 
 
 def owned_observe(original, native, resources, folder, arch):
@@ -214,6 +226,7 @@ def observe(exe, arguments, folder, arch):
     read = g.api(kernel, 'ReadProcessMemory', W.BOOL, W.HANDLE, C.c_void_p, C.c_void_p, C.c_size_t, C.POINTER(C.c_size_t))
     get_long = g.api(g.U, 'GetWindowLongPtrW', C.c_ssize_t, W.HWND, C.c_int)
     parent = g.api(g.U, 'GetParent', W.HWND, W.HWND)
+    system_menu = g.api(g.U, 'GetSystemMenu', W.HMENU, W.HWND, W.BOOL)
     get_object = g.api(g.G, 'GetObjectW', C.c_int, W.HANDLE, C.c_int, C.c_void_p)
     origin = g.api(g.U, 'ClientToScreen', W.BOOL, W.HWND, C.POINTER(W.POINT))
     get_blink = g.api(g.U, 'GetCaretBlinkTime', W.UINT)
@@ -255,6 +268,9 @@ def observe(exe, arguments, folder, arch):
                'style': get_long(window, -16) & 0xffffffff, 'exstyle': get_long(window, -20) & 0xffffffff,
                'visible': bool(g.visible(window)), 'enabled': bool(g.enabled(window)), 'dpi': g.dpi(window),
                'dialog_code': g.message(window, 0x87)}
+        if row['style'] & 0x00080000 and not row['style'] & 0x40000000:
+            actual_system_menu = system_menu(window, False)
+            row['system_menu'] = g.menurows(actual_system_menu) if actual_system_menu else []
         font = g.message(window, 0x31)
         if font:
             font_bytes = C.create_string_buffer(92)
@@ -744,7 +760,7 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
                 else:
                     expected = {'frame': 'JPEGsnoop.Native.MainFrame', 'splitter': 'JPEGsnoop.Native.Splitter',
                                 'floating_frame': 'JPEGsnoop.Native.ToolFrame',
-                                'image': 'P43.Empty.Native.Preview'}.get(label, 'JPEGsnoop.Native.DockBar')
+                                'image': 'JPEGsnoop.NativeImageView'}.get(label, 'JPEGsnoop.Native.DockBar')
                     assert b['class'] == expected, (label, b['class'])
             for key in set(a) | set(b):
                 if key != 'class' and a.get(key) != b.get(key):
