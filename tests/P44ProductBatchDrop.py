@@ -8,6 +8,7 @@ through the complete original filename inventory.
 from __future__ import annotations
 import ctypes as C
 from ctypes import wintypes as W
+import errno
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -62,6 +63,7 @@ def validate_preserved_outputs(artifact, fixture, completed, files):
     with tempfile.TemporaryDirectory(prefix='replay-output-', dir=artifact) as temporary:
         root = Path(temporary)
         for kind in ('logs', 'recovered'): (root / kind).mkdir()
+        anchors = {}
         for name, expected in files.items():
             relative = PurePosixPath(name)
             assert not relative.is_absolute() and '..' not in relative.parts and relative.parts[0] in ('logs', 'recovered')
@@ -69,7 +71,14 @@ def validate_preserved_outputs(artifact, fixture, completed, files):
             assert file_info(original) == expected
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            os.link(original, target)
+            try:
+                os.link(anchors.get(expected['sha256'], original), target)
+            except OSError as error:
+                if error.errno != errno.EMLINK and getattr(error, 'winerror', None) != 1142:
+                    raise
+                # Start another group only at the filesystem's actual hard-link limit.
+                shutil.copyfile(original, target)
+                anchors[expected['sha256']] = target
         return validate_outputs(root, fixture, completed)
 
 

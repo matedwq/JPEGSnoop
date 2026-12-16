@@ -1,7 +1,7 @@
 """One mandatory prospective mixed-w4 confirmation on the same fresh EXE pair.
 
 The original 24-file process, command, timer, output checks and analyzer remain
-unchanged. This fixed cohort has 48 whole processes per observation on BOTH
+unchanged. This fixed cohort has 96 whole processes per observation on BOTH
 architectures. It cannot override any primary slowdown or qualify on its own.
 """
 from __future__ import annotations
@@ -24,12 +24,12 @@ from NativeApplicationValidation import counters, public_summary
 
 ROOT = Path(__file__).resolve().parents[1]
 LANES = ('x64', 'ARM64')
-REPEATS = 48
+REPEATS = 96
 COUNT = 24
 WORKERS = 4
 REFERENCE_MINIMUM_SECONDS = 8.0
 PHASE_LIMIT_SECONDS = 1800
-TOTAL_PROCESSES = 1728
+TOTAL_PROCESSES = 3456
 PENDING = 'UNQUALIFIED_MIXED_CONFIRMATION'
 REPORT = 'mixed-codec-long-confirmation.json'
 ALLOWED = ('PASS_PRIMARY_AND_LONG', 'PASS_LONGER_CONFIRMATION')
@@ -59,7 +59,7 @@ def policy():
     return {'schema': 1, 'workers': WORKERS, 'input_files': COUNT, 'profiles': list(mixed.PROFILES),
         'formats': '*', 'auto_repair': True, 'repair_existing': False,
         'complete_processes_per_observation': REPEATS, 'measured_blocks': timing.BLOCKS,
-        'warmup_processes': 192, 'measured_processes': 1536, 'total_processes': TOTAL_PROCESSES,
+        'warmup_processes': 384, 'measured_processes': 3072, 'total_processes': TOTAL_PROCESSES,
         'reference_minimum_seconds': REFERENCE_MINIMUM_SECONDS,
         'slowdown_limit': 1.05, 'same_binary_spread_limit': 1.05,
         'phase_limit_seconds': PHASE_LIMIT_SECONDS, 'process_limit_seconds': 300,

@@ -206,7 +206,60 @@ def run(out):
     ordinary.configure(); wrapped = ordinary.ui.observe; ordinary.configure()
     assert ordinary.ui.observe is wrapped
     assert len(ordinary.ui.MODES) == 18 and len(ordinary.ui.PHASES) == 8
+    expected_modes = ('edit-new', 'edit-open', 'edit-close', 'edit-save-as',
+                      'batch-drop-complete', 'batch-drop-stop')
+    assert shell.MODES == expected_modes
+    assert all(sum(mode in modes for modes in ordinary.FINAL_PHASES.values()) == 1 for mode in expected_modes)
     results.append({'case': 'full-configuration-and-single-wrapper', 'result': 'PASS'})
+
+    # Exercise the actual wrapper for all 18 modes without a process or registry.
+    events = []
+    marker = object()
+    class RoutingRole:
+        def __init__(self, *arguments):
+            assert arguments == (ordinary, *invocation[:4])
+        def __enter__(self): events.append('enter'); return self
+        def __exit__(self, kind, value, tb):
+            assert kind is None
+            events.append('exit')
+            return False
+    def routed_observe(*arguments):
+        assert arguments == invocation
+        events.append('observe')
+        return marker
+    original_role = shell.Role
+    shell.Role = RoutingRole
+    try:
+        routed = shell.wrap_observe(ordinary, routed_observe)
+        for mode in ordinary.ui.MODES:
+            events.clear()
+            invocation = ('image', mode, 'folder', 'work', {}, 96)
+            assert routed(*invocation) is marker
+            assert events == (['enter', 'observe', 'exit'] if mode in expected_modes else ['observe']), mode
+    finally: shell.Role = original_role
+    results.append({'case': 'six-mode-role-routing-all-eighteen-modes', 'result': 'PASS'})
+
+    # Missing or duplicated Batch phases must fail before registry access.
+    original_registry = shell.Registry
+    def unexpected_registry(): raise RuntimeError('invalid phase plan reached the registry')
+    shell.Registry = unexpected_registry
+    try:
+        for mode in expected_modes[-2:]:
+            for action in ('missing', 'duplicate'):
+                phases = dict(ordinary.FINAL_PHASES)
+                phase = next(name for name, modes in phases.items() if mode in modes)
+                if action == 'missing':
+                    phases[phase] = tuple(item for item in phases[phase] if item != mode)
+                else:
+                    phases['document-batch'] += (mode,)
+                name = mode + '-' + action
+                folder = out / name
+                try: shell.ShellEnvironmentOwner(ordinary, folder, phases)
+                except AssertionError: pass
+                else: raise AssertionError(('invalid Batch phase plan accepted', name))
+                assert not folder.exists()
+                results.append({'case': name, 'result': 'REJECTED_BEFORE_REGISTRY'})
+    finally: shell.Registry = original_registry
     report = {'status': 'PASS_PORTABLE_PROTOCOL_ONLY', 'windows_registry_runtime': 'NOT_RUN',
               'windows_timeout_runtime': 'NOT_RUN', 'cases': results}
     shell.save(out / 'preflight.json', report)

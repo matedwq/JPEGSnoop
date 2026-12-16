@@ -23,6 +23,7 @@ import P44NativeProductGui as ui
 import P44ProductBatch as batch
 import P44ProductBatchDrop as batch_drop
 import P7ShellEnvironment as shell_environment
+import P7CaretEnvironment as caret_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 MAGIC = b'P7DSK001'
@@ -30,7 +31,8 @@ FLAGS = 0x10000003  # External whole-desktop BitBlt plus controller-thread GdiFl
 STATIC_POSTPAINT_SETTLE_SECONDS = .35
 SCHEMA = 'jpeg-snoop-p7-ordinary-desktop-ui-v1'
 SCOPE = 'EXACT_ORDINARY_PRODUCT_WITH_EXTERNAL_FULL_DESKTOP_CAPTURE'
-SUPPORT = tuple(sorted(set(ui.SUPPORT) | {'tests/P7OrdinaryProductUi.py', 'tests/P7ShellEnvironment.py'}))
+SUPPORT = tuple(sorted(set(ui.SUPPORT) | {'tests/P7OrdinaryProductUi.py', 'tests/P7ShellEnvironment.py',
+                                         'tests/P7CaretEnvironment.py'}))
 FINAL_PHASES = {
     'startup-shell': ('first-run-decline', 'first-run-accept', 'shell-cold', 'shell-preparation',
                       'shell-control-a', 'shell-control-b'),
@@ -42,6 +44,145 @@ FINAL_PHASES = {
     'active-drop-complete': ('batch-drop-complete',),
     'active-drop-stop': ('batch-drop-stop',),
 }
+
+
+def verify_caret_observations(report):
+    """Check existing getters, including first-run relaunch and nested Shell preparation."""
+    preparations = report['external_capture_environment']
+    assert preparations, 'missing actual per-capture caret preparations'
+    for row in preparations:
+        assert type(row['caret_before']) is int and type(row['caret_after']) is int
+        assert row['caret_before'] == row['caret_after'] == caret_environment.INFINITE
+        assert row['set_succeeded'] is True and row['focus_preserved'] is True
+    initial = report.get('external_environment_preparation', [])
+    if report['mode'] == 'process-shell-preparation':
+        assert report['kind'] == 'FIXED_PROCESS_SHELL_PREPARATION' and initial == []
+        return
+    assert report['mode'] in ui.MODES
+    expected = [('frame-at-test-viewport', True)]
+    if report['mode'] == 'first-run-decline':
+        expected = [('license-initial', False)]
+    elif report['mode'] == 'first-run-accept':
+        expected = [('license-initial', False), ('frame-at-test-viewport', True),
+                    ('accepted-profile-relaunch', True)]
+    assert len(initial) == len(expected), 'complete ordinary initial-focus getter records'
+    if report['mode'] == 'first-run-accept':
+        assert initial[0]['pid'] == initial[1]['pid'] and initial[2]['pid'] != initial[0]['pid'], \
+            'accepted-profile relaunch has its actual second process'
+    for row, (name, pane_cycle) in zip(initial, expected):
+        state = report['states'][name]
+        assert len(state['samples']) == 3
+        pids = set()
+        for sample in state['samples']:
+            match = re.fullmatch(r'records/p7-desktop-(\d{6})\.bin', sample['file'])
+            assert match
+            scene = report['desktop_capture_scenes'][str(int(match[1]))]
+            pids.add(scene['before']['process_pid'])
+            assert scene['before']['process_pid'] == scene['after']['process_pid']
+        assert type(row['pid']) is int and row['pid'] > 0 and pids == {row['pid']}
+        assert row['window_class'] == state['state']['window']['class']
+        assert row['phase'] == 'ordinary_initial_focus_only'
+        assert row['ordinary_pane_cycle'] is pane_cycle and row['focus_preserved'] is True
+        assert type(row['caret_before']) is int and type(row['caret_after']) is int
+        assert row['caret_before'] == row['caret_after'] == caret_environment.INFINITE
+
+
+def caret_phase_proofs(out, rows, phases, complete=False):
+    """Re-read every actual drained prefix member; never substitute an earlier runner."""
+    out = Path(out)
+    names = list(phases)
+    assert names and type(rows) is list and len(rows) <= len(names)
+    assert [row['phase'] for row in rows] == names[:len(rows)], 'exact ordered cohort phase prefix'
+    proofs, identities, desktops = [], set(), set()
+    for index, row in enumerate(rows):
+        assert type(row['launch_attempted']) is bool and type(row['joined']) is bool
+        path = out / ('desktop-' + row['phase'] + '.jsonl')
+        if not row['launch_attempted']:
+            assert not complete and index == len(rows) - 1 and row['status'] == 'FAIL' and not row['joined']
+            assert row.get('unproved_launch', False) is False and not path.exists(), 'no unproved attempted launch'
+            assert not any(key in row for key in ('runner_identity', 'runner_dead', 'runner_return_code',
+                                                  'desktop', 'outer_forced_runner_exit', 'cleanup_proof_error'))
+            break
+        assert row['joined'] is True and row['status'] in ('PASS', 'FAIL')
+        assert 'unproved_launch' not in row and 'cleanup_proof_error' not in row
+        assert row['status'] == 'PASS' or (not complete and index == len(rows) - 1), 'no work after a failed phase'
+        dead = row['runner_dead']
+        code = dead['exit_code']
+        if 'runner_return_code' in row:
+            assert row['runner_return_code'] == code, 'held-handle and waited runner exit disagree'
+        forced = row.get('outer_forced_runner_exit', False)
+        assert type(forced) is bool
+        successful = row['status'] == 'PASS'
+        if successful:
+            assert row['runner_return_code'] == 0 and not any(
+                key in row for key in ('error', 'outer_forced_runner_exit'))
+        assert ui.info(path) == row['desktop'], 'actual phase desktop identity'
+        cleanup = shell_environment.desktop_cleanup(path, row['runner_identity'], successful=successful)
+        proof = {'state': 'DRAINED', 'launch_attempted': True, 'joined': True,
+                 'runner_identity': row['runner_identity'], 'runner_dead': dead,
+                 'runner_return_code': code, 'desktop': row['desktop'], 'desktop_cleanup': cleanup,
+                 'outer_forced_runner_exit': forced}
+        caret_environment.validate_runner_proof(proof)
+        token = tuple(proof['runner_identity'][name] for name in ('pid', 'creation_filetime'))
+        assert token not in identities and cleanup['created'] not in desktops, 'distinct actual phase runners'
+        identities.add(token); desktops.add(cleanup['created'])
+        proofs.append({'phase': row['phase'], 'proof': proof})
+    if complete:
+        assert len(proofs) == len(rows) == len(names), 'complete drained ordinary cohort'
+    return proofs
+
+
+class CaretCohortGate:
+    """Adapt the existing held-runner receipts without launching or waiting again."""
+    def __init__(self, shell_owner, out, phases):
+        self.shell_owner, self.out, self.phases = shell_owner, Path(out), dict(phases)
+        self.sid = shell_owner.registry.sid
+        assert self.sid == shell_owner.report['sid'], 'actual Shell owner SID'
+
+    @property
+    def safe(self):
+        if self.shell_owner.safe is not True:
+            return False
+        self.proof()
+        return True
+
+    def proof(self):
+        assert self.shell_owner.safe is True, 'caret cleanup requires the current Shell owner drain'
+        report = self.shell_owner.report
+        assert report['phases'] == list(self.phases)
+        proofs = caret_phase_proofs(self.out, report['phase_results'], self.phases)
+        return proofs[-1]['proof'] if proofs else {'state': 'NO_LAUNCH_ATTEMPTED'}
+
+
+def caret_context(out, arch, phases):
+    build = json.loads((Path(out) / 'build.json').read_bytes())
+    assert build['arch'] == arch
+    return {'scope': 'ONE_CARET_OWNER_FOR_COMPLETE_ORDINARY_UI_COHORT',
+            'arch': arch, 'candidate_commit': build['candidate_commit'],
+            'build': ui.info(Path(out) / 'build.json'),
+            'phases': {name: list(modes) for name, modes in phases.items()}}
+
+
+def verify_caret_cohort(out, arch):
+    out = Path(out)
+    assert ui.PHASES == FINAL_PHASES, 'caret receipt requires the complete ordinary cohort'
+    shell = json.loads((out / 'shell-environment/owner.json').read_bytes())
+    assert shell['phases'] == list(FINAL_PHASES) and shell['status'] == 'PASS'
+    assert shell['host_restored'] is True and shell['current_phase'] is None
+    proofs = caret_phase_proofs(out, shell['phase_results'], FINAL_PHASES, complete=True)
+    receipt = caret_environment.verify_receipt(out / 'caret-environment', 'persisted-and-runtime',
+        caret_context(out, arch, FINAL_PHASES), proofs[-1]['proof'])
+    assert receipt['owner_pid'] == shell['owner_pid'] and receipt['sid'] == shell['sid']
+    for phase, modes in FINAL_PHASES.items():
+        environment = json.loads((out / ('environment-' + phase + '.json')).read_bytes())
+        assert environment['arch'] == arch and environment['expected_dpi'] == 96
+        assert environment['phase'] == phase and environment['modes'] == list(modes)
+        assert all(type(environment[name]) is int and environment[name] == caret_environment.INFINITE
+                   for name in ('caret_before', 'caret_requested', 'caret_during', 'caret_end',
+                                'caret_restored_value')), 'whole phase caret environment was not preserved'
+        assert environment['caret_set_succeeded'] is True and environment['caret_restored'] is True
+        assert environment['cursor_restored'] is True and environment['failures'] == []
+    return receipt
 
 
 def decode(raw):
@@ -68,6 +209,7 @@ def verify_surface(raw, state):
 
 def verify_scenes(folder, report):
     """Bind every retained RGB surface to the observed isolated desktop."""
+    verify_caret_observations(report)
     captures = {}
     def visit(value):
         if isinstance(value, dict):
@@ -509,6 +651,7 @@ def verify_build(out, arch):
                     for sample in record['samples']:
                         verify_surface((out / role / mode / sample['file']).read_bytes(), record['state'])
     shell_environment.verify(sys.modules[__name__], out, ui.PHASES)
+    verify_caret_cohort(out, arch)
     return evidence
 
 
@@ -526,13 +669,23 @@ def configure():
 
 
 def run_phases(out, arch, original, native, runner):
-    """Own shared Shell state across full or explicitly scoped phase lists."""
+    """Own one caret treatment inside the existing complete Shell cohort."""
+    assert ui.PHASES == FINAL_PHASES
     with shell_environment.ShellEnvironmentOwner(sys.modules[__name__], out, ui.PHASES) as owner:
-        for phase in ui.PHASES:
-            desktop = out / ('desktop-' + phase + '.jsonl')
-            owner.run_phase(phase, [runner, desktop, '600', '--', sys.executable, Path(__file__).resolve(),
-                '--observe-pair', original, native, '--out', out, '--arch', arch, '--phase', phase],
-                out / ('observe-' + phase + '.log'), desktop)
+        gate = CaretCohortGate(owner, out, ui.PHASES)
+        with caret_environment.CaretEnvironmentOwner(out / 'caret-environment', 'persisted-and-runtime',
+                gate, caret_context(out, arch, ui.PHASES)) as caret_owner:
+            caret_owner.apply()
+            caret_owner.boundary('before-phase')
+            try:
+                for phase in ui.PHASES:
+                    desktop = out / ('desktop-' + phase + '.jsonl')
+                    owner.run_phase(phase, [runner, desktop, '600', '--', sys.executable, Path(__file__).resolve(),
+                        '--observe-pair', original, native, '--out', out, '--arch', arch, '--phase', phase],
+                        out / ('observe-' + phase + '.log'), desktop)
+            finally:
+                if gate.safe:
+                    caret_owner.boundary('after-phase')
 
 
 def native(out, arch, candidate, runner, selection):

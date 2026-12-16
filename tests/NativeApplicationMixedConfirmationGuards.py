@@ -31,15 +31,15 @@ def long_report(reference=10.0, candidate=10.1):
              for name in inputs for i, stream in enumerate(streams)]
     logs = {name + '_report.txt': {'bytes': 1, 'sha256': 'b' * 64} for name in inputs}
     result = {'schema': 1, 'status': 'COMPLETE_MEASUREMENT_ONLY', 'architecture': 'ARM64',
-        'policy': confirmation.policy(), 'completed_processes': 1728, 'phase_seconds': 0,
+        'policy': confirmation.policy(), 'completed_processes': 3456, 'phase_seconds': 0,
         'fixture': fixture, 'files': files, 'public_log_bytes': logs, 'semantic_summary': ['synthetic counts'],
         'warmup': [], 'blocks': []}
     for block in range(-1, 8):
         rows = []
         for position, role in enumerate(timing.plan(block)):
-            seconds = (reference if role == 'reference' else candidate) / 48
+            seconds = (reference if role == 'reference' else candidate) / 96
             calls = []
-            for repetition in range(48):
+            for repetition in range(96):
                 one = {'evidence': f'status/block{block}/{position}-{role}-{repetition}',
                     'seconds': seconds, 'process_seconds': seconds * .95, 'exact_outputs_checked': True,
                     'outputs': 216, 'memory': {'elapsed_seconds': seconds * .95, 'samples': 1,
@@ -91,10 +91,41 @@ def main():
     raw = long_report()
     actual, duration = confirmation.analyze_report(raw)
     assert actual['status'] == 'PASS' and duration['eligible']
-    passed.append('full-1728-synthetic-raw-positive')
+    passed.append('full-3456-synthetic-raw-positive')
     short_duration = long_report(reference=7, candidate=7.05)
     assert not confirmation.analyze_report(short_duration)[1]['eligible']
     passed.append('duration-derived-from-reference-raw')
+    # A complete internally consistent old cohort is still not a v2 result.
+    legacy48 = deepcopy(raw)
+    legacy48['policy'].update(complete_processes_per_observation=48,
+        warmup_processes=192, measured_processes=1536, total_processes=1728)
+    legacy48['policy']['schedule'] = [one for one in legacy48['policy']['schedule']
+                                      if one['repetition'] < 48]
+    legacy48['completed_processes'] = 1728
+    for rows in [legacy48['warmup'], *legacy48['blocks']]:
+        for row in rows:
+            row['invocations'] = row['invocations'][:48]
+            for one in row['invocations']:
+                one['seconds'] *= 2
+                one['process_seconds'] *= 2
+                one['memory']['elapsed_seconds'] = one['process_seconds']
+            row['seconds'] = sum(one['seconds'] for one in row['invocations'])
+    legacy48['phase_seconds'] = sum(row['seconds'] for rows in
+        [legacy48['warmup'], *legacy48['blocks']] for row in rows) + 1
+    legacy48['analysis'] = timing.analyze(legacy48['blocks'])
+    legacy48['duration_eligibility'] = {
+        'reference_median_seconds': legacy48['analysis']['median_seconds']['reference'],
+        'minimum_seconds': 8.0,
+        'eligible': legacy48['analysis']['median_seconds']['reference'] >= 8.0}
+    assert len(legacy48['policy']['schedule']) == legacy48['completed_processes'] == 1728
+    assert sum(len(row['invocations']) for rows in [legacy48['warmup'], *legacy48['blocks']]
+               for row in rows) == 1728
+    assert legacy48['analysis']['status'] == 'PASS' and legacy48['duration_eligibility']['eligible']
+    rejected('complete-legacy-48-policy-not-v2', lambda: confirmation.analyze_report(legacy48))
+    disguised48 = deepcopy(legacy48)
+    disguised48['policy'] = confirmation.policy()
+    disguised48['completed_processes'] = 3456
+    rejected('legacy-48-invocations-under-v2-label', lambda: confirmation.analyze_report(disguised48))
     mutations = (
         ('missing-invocation', lambda value: value['blocks'][0][0]['invocations'].pop()),
         ('changed-schedule', lambda value: value['policy']['schedule'][0].update(role='reference')),
@@ -136,7 +167,7 @@ def main():
         value = deepcopy(ca); mutate(value)
         rejected(name, lambda value=value: confirmation.verify_binding(cb, value, 'x64', ctx, sources, producer))
     rejected('missing-confirmation-architecture', lambda: confirmation.cross_result({'x64': {}}, {}))
-    assert len(confirmation.policy()['schedule']) == 1728
+    assert len(confirmation.policy()['schedule']) == 3456
     print(json.dumps({'status': 'PASS_SCOPED_PORTABLE_GUARDS', 'checks': passed, 'count': len(passed),
         'product_executions': 0, 'timing_measurements': 0}, indent=2))
 

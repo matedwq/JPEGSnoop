@@ -3,7 +3,7 @@
 
 Only ComDlg32 values/subkeys may be reconciled. Folder-view branches are read
 only. The real applications, their initial-folder logic and every existing
-editing capture remain unchanged. Registry key write times are not restored.
+ordinary capture remain unchanged. Registry key write times are not restored.
 """
 from __future__ import annotations
 import ctypes as C
@@ -21,7 +21,8 @@ COMMON = r'Software\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32'
 VIEWS = (r'Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags',
          r'Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\BagMRU')
 ROOTS = (COMMON, *VIEWS)
-MODES = ('edit-new', 'edit-open', 'edit-close', 'edit-save-as')
+MODES = ('edit-new', 'edit-open', 'edit-close', 'edit-save-as',
+         'batch-drop-complete', 'batch-drop-stop')
 LIMITS = {'keys': 512, 'values': 8192, 'depth': 16, 'bytes': 8 * 1024 * 1024,
           'value_bytes': 1024 * 1024, 'snapshot_seconds': 5, 'restore_seconds': 10}
 PREPARATION_SECONDS = 60
@@ -570,14 +571,14 @@ def _verify(api, out, phases):
             counts['roles'] += 1; counts['fixed_open_cancel_cycles'] += 2
         first, second = prepared
         # Only these new setup observations live outside the unchanged
-        # editing states. The second fixed Open and both surrounding frames
+        # ordinary states. The second fixed Open and both surrounding frames
         # are additional strict A/B surfaces, never a convenient retry.
         for name in ('frame-before', 'open-2-initial', 'frame-after'):
             assert api.ui.contract(first[0]['states'][name]['state'], True) == api.ui.contract(second[0]['states'][name]['state'], False), (
                 'fixed preparation A/B complete controls differ', mode, name)
             assert first[1][name] == second[1][name], ('fixed preparation A/B full RGB differs', mode, name)
         counts['second_open_exact_pairs'] += 1
-    assert counts == {'roles': 8, 'fixed_open_cancel_cycles': 16, 'second_open_exact_pairs': 4}
+    assert counts == {'roles': 12, 'fixed_open_cancel_cycles': 24, 'second_open_exact_pairs': 6}
     return counts
 
 

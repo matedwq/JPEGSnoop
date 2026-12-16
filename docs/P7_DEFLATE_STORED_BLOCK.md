@@ -90,15 +90,63 @@ contains the provenance referenced by its manifest.
 
 ## Verification state
 
-Preparation verifies full fetched source bytes against the exact parent Git
-blob identities, preserves the original snapshot, checks the single production
-hunk, and records immutable draft identities. The workspace is offline: no
-compiler, codec tests, Windows processes, or performance measurements have run
-for this candidate.
+### Initial preparation, before the fourth complete run
+
+Initial source preparation verified all fetched bytes against the exact parent
+Git blob identities, preserved the original snapshot, checked the single
+production hunk and recorded immutable draft identities. At that checkpoint
+the workspace was offline and this candidate had not yet been compiled,
+executed or measured. That is a historical preparation statement.
 
 Existing DEFLATE stored/fixed/dynamic/adaptive, empty, boundary, truncation,
-LEN/NLEN, and checksum vectors remain byte-identical. Before qualification the actual
-candidate must pass the existing portable codec/component suite, full
-Result/Coverage/diagnostic comparisons, and fresh Windows ownership/output and
-performance qualification on x64 and ARM64, followed by final same-source gates.
-No threshold, workload, build flag, retry policy, or previous verdict changes.
+LEN/NLEN and checksum vectors were retained byte-for-byte. The production patch
+did not change thresholds, workloads, build flags, retry policy or old verdicts.
+
+### Fourth complete run and focused PSD correction
+
+Full run [49881042943](https://github.com/matedwq/JPEGSnoop/actions/runs/49881042943)
+at `6a1120d8450ddd5f404ed5cfab4a6072c38a32d2` executed the compiler,
+component and Windows product workflows. Its final result remains FAILURE;
+ownership qualification is BLOCKED.
+
+The original portable codec artifact was independently inspected in
+[49887642675](https://github.com/matedwq/JPEGSnoop/actions/runs/49887642675):
+all 424 ZIP members' CRC/SHA, 871 source identities and 678 tested-source
+identities were verified. P51/P52 passed, then P53 stopped at its unchanged
+derivation-source assertion before its own compile. The exact 921-byte P53
+failure log has SHA256
+`bd74de20a7305ca4b51527c23cd65f6f30ef5a59746f35ad4b4f1a2e233143ea`.
+
+The PSD decoder is unchanged and still derives from the original DEFLATE
+snapshot. Its driver had incorrectly derived the expected PSD prefix from
+the newly changed general decoder. The correction selects the already
+admitted original snapshot in current-codec mode and preserves the strict
+historical path in historical mode. No PSD production bytes, vectors, limits
+or provenance checks are weakened.
+
+The corrected existing PSD suite and self-replay passed the focused Linux
+UBSan run [49885316023](https://github.com/matedwq/JPEGSnoop/actions/runs/49885316023)
+at `17e6a9d2fe9ffccd613db37e9640a8c5acd35e73`. This qualifies that correction
+only; it does not fill missing same-source final gates.
+
+The fourth run passed its primary mixed one-worker timings, but both mandatory
+fixed-48 confirmations were below the required reference duration, and AMD64
+also failed candidate repeat control. Those failures are preserved. Comparing
+different hosted machines does not establish a causal performance benefit from
+this DEFLATE change or explain the AMD64 variance.
+
+The separately reviewed FIXED96_V2 measurement design and its 33 passing
+portable guards are recorded in [P7_MIXED_LONG_V2_ADOPTION.md](P7_MIXED_LONG_V2_ADOPTION.md)
+and [P7_FOURTH_FINAL_RUN.md](P7_FOURTH_FINAL_RUN.md). Its first actual runtime
+results must come from the next complete candidate. It is not a retroactive
+extension or acceptance of fixed-48 results.
+
+### Remaining qualification
+
+The composed candidate must pass the existing portable/Windows component
+suite, complete Result/Coverage/diagnostic comparisons, exact ownership/output
+and current performance qualification on AMD64 and ARM64, followed by all
+final same-source gates. The workspace remains offline; hosted execution and
+retained evidence are distinguished from unavailable local execution.
+Main and Latest Stable remain 1.8.6.8. No full qualification or performance
+improvement is claimed by this ledger.
