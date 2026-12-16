@@ -81,7 +81,7 @@ def build_legacy(folder, arch):
     framework = Path(os.environ['VCToolsInstallDir'])/'atlmfc/src/mfc'
     references = {}
     for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp',
-                 'winfrm.cpp', 'viewrich.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp'):
+                 'winfrm.cpp', 'viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp'):
         path = framework/name
         if not path.is_file(): continue
         lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
@@ -90,10 +90,12 @@ def build_legacy(folder, arch):
                     'hIconSm', 'SM_CXSMICON', 'DrawGripper', 'DrawNCGripper',
                     'DrawNonThemedGripper', 'DrawThemedGripper', 'm_cyTopBorder', 'RP_GRIPPER', 'OnDrawSplitter',
                     'OnEditFindReplace', 'OnFindNext', 'FindText(', 'OnEditRepeat', 'OnEditReplace', 'AdjustDialogPosition',
+                    'CFindReplaceDialog::Create', 'OnInitDialog', 'OnUpdateNeedClipboard', 'OnEditPaste', 'FindTextSimple',
                     'StartDrag', 'ToggleDocking', 'FloatControlBar', 'DockControlBar', 'StartResize', 'CanDock',
                     'CalcFixedLayout', 'CalcDynamicLayout', 'SizeToolBar', 'WrapToolBar', 'OnNcHitTest',
                     'OnNcLButtonDblClk', 'OnLButtonDblClk', 'EndDrag', 'Move(CPoint', 'OnBarStyleChange'))]
-        selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+35))})
+        after = 110 if name in ('viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp') else 35
+        selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+after))})
         references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
     save(folder/'framework-behavior.json', references)
     product = folder/'product'; product.mkdir()

@@ -26,6 +26,7 @@ constexpr wchar_t dockClass[] = L"JPEGsnoop.Native.DockBar";
 constexpr UINT fileNew = 0xe100, fileOpen = 0xe101, fileSaveAs = 0xe104;
 constexpr UINT fileRecent = 0xe110, editCopy = 0xe122, editCut = 0xe123;
 constexpr UINT editFind = 0xe124, editPaste = 0xe125, editRepeat = 0xe128;
+constexpr UINT editReplace = 0xe129;
 constexpr UINT editSelectAll = 0xe12a, editUndo = 0xe12b;
 constexpr UINT appAbout = 0xe140, appExit = 0xe141;
 constexpr UINT nextPane = 0xe150, previousPane = 0xe151;
@@ -433,13 +434,14 @@ FrameCommandState MainFrame::CommandState(UINT id) const
     if (id == barStatus) return {true, statusVisible_};
     if (id == nextPane || id == previousPane || id == appExit) return {true};
     if (id == ID_FILE_STOPBATCHPROCESS) return {batchRunning_ && !stopRequested_};
-    if (id == editPaste || id == editUndo) return {};
+    if (id == editPaste) return {activeView_ == log_ && SendMessageW(log_, EM_CANPASTE, 0, 0) != 0};
+    if (id == editUndo) return {activeView_ == log_ && SendMessageW(log_, EM_CANUNDO, 0, 0) != 0};
     if (id == editCopy || id == editCut) {
         CHARRANGE selection{};
         if (activeView_ == log_) SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
         return {selection.cpMin != selection.cpMax};
     }
-    if (id == editFind || id == editRepeat || id == editSelectAll)
+    if (id == editFind || id == editReplace || id == editRepeat || id == editSelectAll)
         return {activeView_ == log_ && GetWindowTextLengthW(log_) > 0};
     if (id >= fileRecent && id < fileRecent + recentFiles_.size())
         return {!recentFiles_[id - fileRecent].empty()};
@@ -655,13 +657,15 @@ void MainFrame::Execute(UINT id)
     }
     else if (id == editSelectAll) {
         if (CommandState(id).enabled) { CHARRANGE all{0, -1}; SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&all)); }
-    } else if (id == editFind) { if (CommandState(id).enabled) StartFind(); }
+    } else if (id == editFind || id == editReplace) { if (CommandState(id).enabled) StartFind(id == editReplace); }
     else if (id == editRepeat) {
         if (CommandState(id).enabled) {
             if (!findText_[0]) StartFind();
             else FindNext((find_.Flags & FR_DOWN) != 0, (find_.Flags & FR_MATCHCASE) != 0, (find_.Flags & FR_WHOLEWORD) != 0);
         }
-    } else if (id == editCut || id == editPaste || id == editUndo) { /* Read-only log. */ }
+    } else if (id == editPaste || id == editUndo) {
+        if (CommandState(id).enabled) SendMessageW(log_, id == editPaste ? WM_PASTE : EM_UNDO, 0, 0);
+    }
     else if (id >= fileRecent && id < fileRecent + recentFiles_.size()) {
         const auto& path = recentFiles_[id - fileRecent];
         if (!path.empty() && host_.openPath) host_.openPath(path);
@@ -709,27 +713,34 @@ bool MainFrame::SetRecentFiles(std::span<const std::wstring> paths)
 
 UINT_PTR CALLBACK MainFrame::FindHook(HWND, UINT, WPARAM, LPARAM)
 {
-    // Standard common-dialog initialization; the shared owner-scoped runtime
-    // supplies the original application placement policy.
+    // Retain the standard modeless common-dialog initialization.
     return 0;
 }
 
-bool MainFrame::StartFind()
+bool MainFrame::StartFind(bool replace)
 {
-    if (findWindow_) { SetActiveWindow(findWindow_); return true; }
+    if (findWindow_) {
+        if (findOnly_ != replace) { SetActiveWindow(findWindow_); ShowWindow(findWindow_, SW_SHOW); return true; }
+        SendMessageW(findWindow_, WM_CLOSE, 0, 0);
+    }
     CHARRANGE selection{}; SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
     if (selection.cpMax > selection.cpMin && selection.cpMax - selection.cpMin < static_cast<LONG>(findText_.size()))
         SendMessageW(log_, EM_GETSELTEXT, 0, reinterpret_cast<LPARAM>(findText_.data()));
     const DWORD searchFlags = find_.Flags & (FR_DOWN | FR_MATCHCASE | FR_WHOLEWORD);
     find_ = {};
-    find_.lStructSize = sizeof(find_); find_.hwndOwner = window_;
+    find_.lStructSize = sizeof(find_); find_.hwndOwner = log_;
     find_.Flags = FR_ENABLEHOOK | (searchFlags ? searchFlags : FR_DOWN);
     find_.lpstrFindWhat = findText_.data(); find_.wFindWhatLen = static_cast<WORD>(findText_.size());
+    find_.lpstrReplaceWith = replacementText_.data(); find_.wReplaceWithLen = static_cast<WORD>(replacementText_.size());
     find_.lpfnHook = FindHook; find_.lCustData = reinterpret_cast<LPARAM>(this);
-    const jpeg_ui::detail::SystemDialogPlacement placement({options_.resources, window_, L"JPEGsnoop", true});
-    if (placement.error()) return Fail(placement.error());
-    findWindow_ = FindTextW(&find_);
-    return findWindow_ != nullptr || Fail(CommDlgExtendedError());
+    // The inherited modeless common dialog retains its template position
+    // relative to the view. Unlike application modal prompts it is not
+    // automatically centered; its owner then explicitly activates/shows it.
+    findWindow_ = replace ? ReplaceTextW(&find_) : FindTextW(&find_);
+    if (!findWindow_) return Fail(CommDlgExtendedError());
+    findOnly_ = !replace;
+    SetActiveWindow(findWindow_); ShowWindow(findWindow_, SW_SHOW);
+    return true;
 }
 
 bool MainFrame::FindNext(bool down, bool matchCase, bool wholeWord)
@@ -745,16 +756,27 @@ bool MainFrame::FindNext(bool down, bool matchCase, bool wholeWord)
         match = SendMessageW(log_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&query));
     }
     if (match == -1) {
-        const auto prompt = std::wstring(L"Cannot find \"") + findText_.data() + L"\".";
-        const HWND owner = findWindow_ ? findWindow_ : window_;
-        const jpeg_ui::detail::SystemDialogPlacement placement({options_.resources, owner, L"JPEGsnoop", true});
-        MessageBoxW(owner, prompt.c_str(), L"JPEGsnoop", MB_OK | MB_ICONEXCLAMATION);
+        MessageBeep(MB_ICONHAND);
         return false;
     }
     SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&query.chrgText));
     SendMessageW(log_, EM_SCROLLCARET, 0, 0);
     RequestIdle();
     return true;
+}
+
+void MainFrame::AdjustFindPosition()
+{
+    if (!findWindow_) return;
+    CHARRANGE selection{}; SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    POINT point{};
+    SendMessageW(log_, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&point), selection.cpMin);
+    ClientToScreen(log_, &point);
+    RECT bounds{}; GetWindowRect(findWindow_, &bounds);
+    if (!PtInRect(&bounds, point)) return;
+    if (point.y > Height(bounds)) OffsetRect(&bounds, 0, point.y - bounds.bottom - 20);
+    else if (point.y + Height(bounds) < GetSystemMetrics(SM_CYSCREEN)) OffsetRect(&bounds, 0, 40 + point.y - bounds.top);
+    MoveWindow(findWindow_, bounds.left, bounds.top, Width(bounds), Height(bounds), TRUE);
 }
 
 LRESULT CALLBACK MainFrame::FrameProc(HWND window, UINT message, WPARAM first, LPARAM second)
@@ -779,9 +801,10 @@ LRESULT MainFrame::Handle(UINT message, WPARAM first, LPARAM second)
         const auto* request = reinterpret_cast<const FINDREPLACEW*>(second);
         if (request == &find_) {
             if (request->Flags & FR_DIALOGTERM) findWindow_ = nullptr;
-            else if (request->Flags & FR_FINDNEXT)
-                FindNext((request->Flags & FR_DOWN) != 0, (request->Flags & FR_MATCHCASE) != 0,
-                         (request->Flags & FR_WHOLEWORD) != 0);
+            else if (request->Flags & FR_FINDNEXT) {
+                if (FindNext((request->Flags & FR_DOWN) != 0, (request->Flags & FR_MATCHCASE) != 0,
+                             (request->Flags & FR_WHOLEWORD) != 0)) AdjustFindPosition();
+            }
         }
         return 0;
     }
@@ -936,6 +959,7 @@ LRESULT CALLBACK MainFrame::ViewProc(HWND window, UINT message, WPARAM first, LP
                                    UINT_PTR subclass, DWORD_PTR reference)
 {
     auto* self = reinterpret_cast<MainFrame*>(reference);
+    if (message == self->findMessage_ && window == self->log_) return self->Handle(message, first, second);
     if (message == WM_SETFOCUS || message == WM_MOUSEACTIVATE) {
         self->activeView_ = window; self->RequestIdle();
     }

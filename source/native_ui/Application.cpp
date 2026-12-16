@@ -15,6 +15,7 @@
 #include "../native_forensic/Text.h"
 #include "../NativeShell.h"
 #include "../SafeExport.h"
+#include "../ExportSizeRange.h"
 #include "../resource.h"
 #include <commctrl.h>
 #include <richedit.h>
@@ -661,6 +662,7 @@ struct Application::State {
         configuration.nBatchWorkers = model.workers; configuration.nBatchMinExportValue = model.minimum_value;
         configuration.nBatchMinExportUnit = static_cast<unsigned>(model.minimum_unit); configuration.nBatchMaxExportValue = model.maximum_value;
         configuration.nBatchMaxExportUnit = static_cast<unsigned>(model.maximum_unit);
+        if (model.maximum_unit == modernexport::MiB) configuration.nBatchExportLimitMb = model.maximum_value;
         configuration.nBatchVideoMinValue = model.video.minimum_value; configuration.nBatchVideoMinUnit = static_cast<unsigned>(model.video.minimum_unit);
         configuration.nBatchVideoMaxValue = model.video.maximum_value; configuration.nBatchVideoMaxUnit = static_cast<unsigned>(model.video.maximum_unit);
         configuration.bBatchAutoRepair = model.auto_repair; configuration.Dirty(); configuration.RegistryStore();
@@ -668,12 +670,16 @@ struct Application::State {
         request.inputDirectory = model.source_directory; request.logDirectory = model.log_directory;
         request.extractDirectory = model.extraction_directory; request.formats = model.formats;
         request.recurse = model.recurse; request.workers = model.workers;
-        request.minExportBytes = static_cast<std::uint64_t>(model.minimum_value) << (10 * model.minimum_unit);
-        request.maxExportBytes = static_cast<std::uint64_t>(model.maximum_value) << (10 * model.maximum_unit);
-        request.videoMinBytes = static_cast<std::uint64_t>(model.video.minimum_value) << (10 * model.video.minimum_unit);
-        request.videoMaxBytes = static_cast<std::uint64_t>(model.video.maximum_value) << (10 * model.video.maximum_unit);
+        request.minExportBytes = modernexport::ToBytes(model.minimum_value, static_cast<unsigned>(model.minimum_unit));
+        request.maxExportBytes = modernexport::ToBytes(model.maximum_value, static_cast<unsigned>(model.maximum_unit));
+        request.videoMinBytes = modernexport::ToBytes(model.video.minimum_value, static_cast<unsigned>(model.video.minimum_unit));
+        request.videoMaxBytes = modernexport::ToBytes(model.video.maximum_value, static_cast<unsigned>(model.video.maximum_unit));
         request.autoRepair = model.auto_repair; request.repairExisting = model.repair_existing;
+        if (request.repairExisting) request.autoRepair = false;
         batchInteractive = configuration.bInteractive; stop.store(false); deliveryError.store(ERROR_SUCCESS);
+        configuration.bInteractive = false;
+        frame.ClearLog();
+        Append(L"Batch processing started...\n");
         frame.SetBatchRunning(true);
         try {
             worker = std::thread([this, request = std::move(request), settings = configuration] {
@@ -681,10 +687,14 @@ struct Application::State {
                 catch (const std::exception& error) {
                     batchResult = {}; batchResult.completion = app::BatchCompletion::failed;
                     const std::string text(error.what()); batchResult.error.assign(text.begin(), text.end());
-                } catch (...) { batchResult = {}; batchResult.completion = app::BatchCompletion::failed; batchResult.error = L"Unknown error"; }
+                } catch (...) { batchResult = {}; batchResult.completion = app::BatchCompletion::failed; batchResult.error = L"Unexpected error during batch processing"; }
                 if (!PostMessageW(frame.Window(), batchFinishedMessage, 0, 0)) deliveryError.store(GetLastError());
             });
-        } catch (...) { frame.SetBatchRunning(false); throw; }
+        } catch (...) {
+            frame.SetBatchRunning(false);
+            configuration.bInteractive = batchInteractive;
+            Message(L"Unable to start the background batch worker.");
+        }
     }
     void BatchProgress(const app::BatchProgress& value) {
         const bool stage = !value.activeStage.empty();
@@ -704,6 +714,7 @@ struct Application::State {
         const bool okay = batchResult.Succeeded();
         frame.SetStatus(FrameStatusPart::general, stopped ? L"Batch processing stopped by user" :
                         okay ? L"Batch processing complete" : L"Batch processing failed");
+        configuration.bInteractive = batchInteractive;
         if (okay) Append(L"Batch processing complete\n", RGB(1, 180, 1));
         else if (stopped) Append(L"Batch processing stopped: " + batchResult.error + L"\n", RGB(160, 95, 10));
         else Append(L"Batch processing failed: " + batchResult.error + L"\n", RGB(220, 20, 20));

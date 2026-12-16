@@ -110,8 +110,9 @@ private:
     void TrackSplitter(UINT, WPARAM, LPARAM);
     void DrawTracker();
     void SetActive(HWND);
-    bool StartFind();
+    bool StartFind(bool replace = false);
     bool FindNext(bool down, bool matchCase, bool wholeWord);
+    void AdjustFindPosition();
     std::wstring ResourceString(UINT) const;
     void RequestIdle();
 
@@ -136,7 +137,8 @@ private:
     std::wstring savedTitle_, tooltipText_, generalStatus_ = L"Ready";
     std::array<std::wstring, 4> recentFiles_;
     FINDREPLACEW find_{};
-    std::array<wchar_t, 129> findText_{};
+    std::array<wchar_t, 128> findText_{}, replacementText_{};
+    bool findOnly_ = true;
     UINT findMessage_ = 0;
 };
 
