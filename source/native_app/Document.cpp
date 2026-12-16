@@ -1,6 +1,7 @@
 // JPEGsnoop native document and legacy recovery owner. GPL-2.0-or-later.
 // Derived from JPEGsnoopCore.cpp / JPEGsnoopDoc.cpp, Copyright (C) 2017 Calvin Hass.
 #include "Document.h"
+#include "ThreadRuntime.h"
 #include "../native_forensic/Text.h"
 #include "../native_forensic/TiffExport.h"
 #include <algorithm>
@@ -36,6 +37,7 @@ Document::Document(Configuration& configuration,
       host_(std::move(host)), context_{options_, state_, window_, log_, signatures, host_},
       image_(std::make_unique<forensic::ScanDecoder>(context_, &log_, &window_)),
       decoder_(std::make_unique<forensic::JpegDecoder>(context_, &log_, &window_, image_.get())) {
+    RetainThreadCodecApartment();
     Reset();
 }
 
@@ -68,6 +70,7 @@ bool Document::Open(std::wstring path, std::uint64_t start, std::uint64_t bytes)
 }
 
 bool Document::Reopen() {
+    RetainThreadCodecApartment();
     Close();
     size_ = 0;
     if (!file_.Open({state_.strCurFname, {}}, ioError_)) return false;

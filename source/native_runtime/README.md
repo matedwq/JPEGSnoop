@@ -53,6 +53,12 @@ multiple workers and must not throw. Copy the notice into the frontend's queue.
 Do not destroy callback state, mutate signatures, or close the owning window
 until the call has returned and all children have joined.
 
+Native Document entry points and every Batch worker retain a thread-local COM
+apartment reference before any preserved codec cache is created. This includes
+compatible STA ownership on the GUI/CLI thread. Codec factories are therefore
+released before the last native apartment reference during ordinary thread/CRT
+shutdown; completion does not use `ExitProcess` to bypass destruction.
+
 `SignatureStore` preserves the qualified original DB serialization and upgrade
 ordering. Complete encodings replace the destination atomically. Invalid header
 startup behavior retains the old file in `.bak` before creating defaults; other
@@ -78,14 +84,16 @@ behavior, command-line boundary cases and filesystem DB bytes. Native Windows
 additionally compares the actual new Batch with an independently built frozen
 MFC product, including exact output paths/counts/source bytes, repair, repeated
 JPEG 2000, large sparse files with both JPEG routes, and remaining-worker stages.
+The command-line comparison observes the complete original parser state, console
+messages, log bytes, and exports at identical input/output paths; each check is
+reported independently so an unrelated Batch failure cannot hide CLI results.
 
 Portable builds execute real portable owners and serializers, but do not execute
 or claim Windows Batch qualification. `RunBatch` returns `platform_unavailable`
 outside Windows so OS decode dependencies cannot disappear behind a false pass.
 
 An ownership gate passing is not sufficient for Stable. The integrated executable
-still requires the full frontend comparison, native command-line differential
-(including OS/localized I/O diagnostics and text-file encoding), balanced reference
-performance, complete stage/Stop stress and packaged release checks. The existing
+still requires the full frontend comparison, balanced reference performance,
+complete stage/Stop stress and packaged release checks. The existing
 P3 TIFF encoder's 512 MiB output bound remains explicit; the wider product profile
 must be checked before a final unqualified compatibility statement.

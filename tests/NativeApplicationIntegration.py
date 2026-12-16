@@ -97,6 +97,7 @@ def exact_batch(reference, candidate, root):
 def windows_checks(build, arch, out):
     import P34NativeForensic as forensic
     import WindowsNativeBatchRegression as batch
+    from NativeApplicationCommandLine import compare as compare_cli
     candidate = build / 'NativeApplicationBatchCli.exe'
     result = {'binary': native_binary(candidate, arch, out)}
     for archive in build.rglob('*.lib'):
@@ -110,6 +111,8 @@ def windows_checks(build, arch, out):
         ('all_format_repair', lambda: batch.wic_batch(reference, candidate, out / 'repair')),
         ('large_sparse_both_jpeg_routes', lambda: batch.large_sparse_batch(candidate, out / 'large_sparse')),
         ('remaining_worker_stage', lambda: batch.native_remaining_stage(candidate, out / 'remaining_stage')),
+        ('command_line', lambda: compare_cli(out / 'reference',
+            build / 'NativeApplicationCommandLineCli.exe', arch, out / 'command_line')),
     ]
     failures = []
     for label, action in actions:
@@ -122,10 +125,6 @@ def windows_checks(build, arch, out):
             print(result[label]['traceback'], file=sys.stderr, flush=True)
         save(out / 'native-batch-comparison.json', result)
     assert not failures, failures
-    from NativeApplicationCommandLine import compare as compare_cli
-    result['command_line'] = compare_cli(out / 'reference', build / 'NativeApplicationCommandLineCli.exe',
-                                         arch, out / 'command_line')
-    save(out / 'native-batch-comparison.json', result)
     return result
 
 def main():

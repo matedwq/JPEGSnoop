@@ -7,6 +7,7 @@
 #include "BatchCatalog.h"
 #include "LegacyBatchDecoder.h"
 #include "NativePaths.h"
+#include "ThreadRuntime.h"
 #include "../BatchActiveStages.h"
 #include "../JpegCarver.h"
 #include "../JpegIntegrity.h"
@@ -1428,6 +1429,7 @@ void ReportVideoBatchProgress(const modernvideo::Progress& p,void* opaque)
 
 unsigned RunBatchChild(void* parameter)
 {
+	RetainThreadCodecApartment();
 	BatchPool& pool = *static_cast<BatchPool*>(parameter);
 	try {
 	// Non-JPEG batches only use standalone carvers. Allocating the legacy

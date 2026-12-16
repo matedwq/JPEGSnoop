@@ -78,7 +78,8 @@ endif()
 add_library(JpegsnoopNativeRuntime STATIC
   ../native_app/Document.cpp ../native_app/BatchCatalog.cpp
   ../native_app/LegacyBatchDecoder.cpp ../native_app/Batch.cpp
-  ../native_app/SignatureStore.cpp ../native_app/CommandLine.cpp)
+  ../native_app/SignatureStore.cpp ../native_app/CommandLine.cpp
+  ../native_app/ThreadRuntime.cpp)
 target_compile_features(JpegsnoopNativeRuntime PUBLIC cxx_std_23)
 target_compile_definitions(JpegsnoopNativeRuntime PRIVATE NDEBUG UNICODE _UNICODE NOMINMAX)
 target_include_directories(JpegsnoopNativeRuntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../native_app")
