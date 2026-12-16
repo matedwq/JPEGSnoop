@@ -395,7 +395,6 @@ public:
             SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) != FALSE, "P42 visible owned test frame");
         Require(::SetWindowPos(window_, nullptr, 0, 0, 700, 500, SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,
                 "P42 common leaf rectangle");
-        ActivateFrame();
         ::SetFocus(window_);
         Draw();
         // Process the frame's initial status/activation messages before
@@ -573,12 +572,16 @@ private:
         POINT original{};
         Require(::GetCursorPos(&original) != FALSE, "P42 activation cursor position");
         bool clicked = false;
+        HWND lastHit = nullptr;
+        POINT lastPoint{};
+        LRESULT lastPart = HTNOWHERE;
         for (const int y : {12, 18, 24, 30, 36}) {
             for (const int divisor : {3, 2, 4}) {
                 const POINT point{frame.left + (frame.right - frame.left) / divisor, frame.top + y};
                 const auto hit = ::WindowFromPoint(point);
-                if (!hit || ::GetAncestor(hit, GA_ROOT) != parent_ ||
-                    ::SendMessageW(parent_, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y)) != HTCAPTION)
+                const auto part = ::SendMessageW(parent_, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y));
+                lastHit = hit; lastPoint = point; lastPart = part;
+                if (!hit || ::GetAncestor(hit, GA_ROOT) != parent_ || part != HTCAPTION)
                     continue;
                 Require(::SetCursorPos(point.x, point.y) != FALSE, "P42 activation cursor placement");
                 const auto verified = ::WindowFromPoint(point);
@@ -603,7 +606,46 @@ private:
             }
             if (clicked) break;
         }
-        Require(clicked && ::GetForegroundWindow() == parent_, "P42 verified own-frame foreground activation");
+        if (!clicked || ::GetForegroundWindow() != parent_) {
+            const auto objectName = [](HANDLE object) {
+                wchar_t wide[256]{};
+                DWORD needed = 0;
+                if (!object || !::GetUserObjectInformationW(object, UOI_NAME, wide, sizeof(wide), &needed))
+                    return std::string("unavailable:") + std::to_string(::GetLastError());
+                char text[1024]{};
+                ::WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, sizeof(text), nullptr, nullptr);
+                return std::string(text);
+            };
+            const auto station = ::GetProcessWindowStation();
+            USEROBJECTFLAGS flags{};
+            DWORD needed = 0, session = 0, foregroundProcess = 0, hitProcess = 0;
+            ::GetUserObjectInformationW(station, UOI_FLAGS, &flags, sizeof(flags), &needed);
+            ::ProcessIdToSessionId(::GetCurrentProcessId(), &session);
+            const auto foreground = ::GetForegroundWindow();
+            ::GetWindowThreadProcessId(foreground, &foregroundProcess);
+            ::GetWindowThreadProcessId(lastHit, &hitProcess);
+            const auto inputDesktop = ::OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+            const auto inputName = objectName(inputDesktop);
+            if (inputDesktop) ::CloseDesktop(inputDesktop);
+            const auto desktopName = objectName(::GetThreadDesktop(::GetCurrentThreadId()));
+            const auto stationName = objectName(station);
+            GUITHREADINFO gui{}; gui.cbSize = sizeof(gui);
+            ::GetGUIThreadInfo(::GetCurrentThreadId(), &gui);
+            char diagnostic[2048]{};
+            std::snprintf(diagnostic, sizeof(diagnostic),
+                "P42 verified own-frame foreground activation: clicked=%u foreground=%u foreground_pid=%lu "
+                "hit_parent=%u hit_pid=%lu caption_part=%lld point=(%ld,%ld) frame=(%ld,%ld,%ld,%ld) "
+                "session=%lu station=%s visible_station=%u desktop=%s input_desktop=%s "
+                "gui_active_parent=%u gui_focus_leaf=%u gui_flags=%lu",
+                static_cast<unsigned>(clicked), static_cast<unsigned>(foreground == parent_), foregroundProcess,
+                static_cast<unsigned>(lastHit && ::GetAncestor(lastHit, GA_ROOT) == parent_), hitProcess,
+                static_cast<long long>(lastPart), lastPoint.x, lastPoint.y,
+                frame.left, frame.top, frame.right, frame.bottom, session, stationName.c_str(),
+                static_cast<unsigned>((flags.dwFlags & WSF_VISIBLE) != 0), desktopName.c_str(), inputName.c_str(),
+                static_cast<unsigned>(gui.hwndActive == parent_), static_cast<unsigned>(gui.hwndFocus == window_),
+                gui.flags);
+            throw std::runtime_error(diagnostic);
+        }
     }
     Model& model_;
     HWND parent_ = nullptr;

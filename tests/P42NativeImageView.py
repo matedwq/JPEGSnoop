@@ -557,7 +557,9 @@ def execute(out, arch=None, sanitize=False):
                 command += [fixture['input'], folder, str(fixture['kind'])]
                 try:
                     result = run(command, folder.parent / (fixture['name'] + '.log'), 120, out / 'inputs', False)
-                    assert result.returncode == 0 and not result.stdout and not result.stderr, ('observer process', result.returncode)
+                    assert result.returncode == 0 and not result.stdout and not result.stderr, (
+                        'observer process', result.returncode, result.stdout.decode('utf-8', 'replace'),
+                        result.stderr.decode('utf-8', 'replace'))
                     actual = {p.name for p in folder.iterdir() if p.suffix in ('.render', '.view', '.track')}
                     assert actual == expected_records(fixture['kind']), ('missing actual observations', sorted(actual))
                     records = {}
