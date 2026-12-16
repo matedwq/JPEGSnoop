@@ -14,7 +14,7 @@ import io
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import random
 import re
 import shutil
@@ -402,7 +402,69 @@ def link_inputs(build, product_source):
     return result
 
 
-def build_mode(out, mode, database, product_source):
+def profile_increment_policy(arch):
+    assert arch in ('x64', 'ARM64'), ('unsupported profile architecture', arch)
+    return 'NOEXACT' if arch == 'x64' else 'EXACT'
+
+
+def verify_profile_link_options(flags, mode, arch, database):
+    assert mode in ('OFF', 'INSTRUMENT', 'USE')
+    policy = profile_increment_policy(arch)
+    database = PureWindowsPath(database)
+    assert database.is_absolute() and database.suffix.lower() == '.pgd'
+    assert not any(char in str(database) for char in ',;\"\r\n')
+    assert '/LTCG' in flags.upper()
+    switches = []
+    # CMake quotes the complete switch when its PGD path contains spaces.
+    # Read through that closing quote, or to the end of an unquoted token.
+    # A partial/malformed spelling is rejected, never prefix-matched.
+    for match in re.finditer(r'(?i)(?<![^\s\"])[/-](?:GENPROFILE|FASTGENPROFILE|USEPROFILE)(?=[:\s\"]|$)', flags):
+        start = match.start()
+        if start and flags[start - 1] == '\"':
+            assert start == 1 or flags[start - 2].isspace(), 'profile switch begins inside another argument'
+            end = flags.find('\"', start)
+            assert end >= 0, 'unterminated quoted profile switch'
+            assert end + 1 == len(flags) or flags[end + 1].isspace(), 'profile switch has a quoted suffix'
+        else:
+            end = start + len(re.match(r'[^\s\"]+', flags[start:])[0])
+            assert end == len(flags) or flags[end].isspace(), 'profile switch contains a partial quote'
+        token = flags[start:end]
+        name, separator, argument = token.partition(':')
+        assert separator and argument, ('bare or empty profile switch', token)
+        name = '/' + name[1:].upper()
+        assert name != '/FASTGENPROFILE', token
+        if mode == 'INSTRUMENT':
+            assert name == '/GENPROFILE', (mode, token)
+            values = argument.split(',')
+            assert len(values) == 3 and [part.upper() for part in values[:2]] == [policy, 'COUNTER32'], token
+            pgd = values[2]
+        elif mode == 'USE':
+            assert name == '/USEPROFILE' and ',' not in argument, (mode, token)
+            pgd = argument
+        else:
+            raise AssertionError(('profile switch in ordinary link', token))
+        assert pgd[:4].upper() == 'PGD=' and pgd[4:], token
+        assert PureWindowsPath(pgd[4:]) == database, ('profile database differs', token, str(database))
+        switches.append(token)
+    assert bool(switches) == (mode != 'OFF'), (mode, switches)
+
+
+def retained_profile_link_options(out, mode, arch, database):
+    command = (out / (mode + '-commands.txt')).read_text(encoding='utf-8-sig')
+    links = [line for line in command.splitlines() if 'vs_link_exe' in line and 'JPEGsnoop.exe' in line]
+    assert len(links) == 1
+    response = (out / (mode + '-responses.txt')).read_text(encoding='utf-8-sig')
+    verify_profile_link_options(links[0] + '\n' + response, mode, arch, database)
+    build_log = (out / (mode + '-build.log')).read_text(encoding='utf-8-sig')
+    actual = [line for line in build_log.splitlines()
+              if 'link.exe' in line.lower() and 'vs_link_exe' not in line.lower()
+              and re.search(r'(?i)/out:(?:\"[^\"]*|[^\s\"]*)JPEGsnoop\.exe(?=[\s\"]|$)', line)]
+    assert actual, 'missing actual product linker command'
+    for line in actual:
+        verify_profile_link_options(line + '\n' + response, mode, arch, database)
+
+
+def build_mode(out, mode, database, product_source, arch):
     print('P6 product link', mode, flush=True)
     build = out / 'build'
     run(['cmake', '-G', 'Ninja', '-S', product_source / 'source/native_ui', '-B', build,
@@ -426,11 +488,7 @@ def build_mode(out, mode, database, product_source):
     response = '\n'.join(p.read_text(encoding='utf-8-sig', errors='strict') for p in sorted(build.rglob('*.rsp')))
     (out / (mode + '-responses.txt')).write_text(response, encoding='utf-8')
     shutil.copyfile(build / 'product/JPEGsnoop.map', out / (mode + '-product.map'))
-    flags = links[0] + '\n' + response
-    assert '/LTCG' in flags.upper()
-    assert ('/GENPROFILE:' in flags.upper()) == (mode == 'INSTRUMENT')
-    if mode == 'INSTRUMENT': assert '/GENPROFILE:EXACT,COUNTER32,PGD=' in flags.upper()
-    assert ('/USEPROFILE:' in flags.upper()) == (mode == 'USE')
+    retained_profile_link_options(out, mode, arch, database)
     compiler = load(build / 'compile_commands.json')
     assert compiler and all('/GL' in row['command'] for row in compiler if '/source/native_' in row['file'].replace('\\', '/'))
     save(out / (mode + '-compiler.json'), compiler)
@@ -530,8 +588,12 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
     names = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
     sources = {name: info(ROOT / name) for name in names if name}
     save(out / 'sources.json', sources)
+    database = out / 'JPEGsnoop.pgd'
     report = {'status': 'RUNNING', 'scope': 'FRESH_UNMODIFIED_NATIVE_PRODUCT_PGO', 'arch': arch,
               'commit': revision, 'release_ready': False, 'training_seed': TRAIN_SEED, 'holdout_seed': HOLD_SEED,
+              'profile_increment_policy': profile_increment_policy(arch),
+              'profile_probe_increments_thread_safe': profile_increment_policy(arch) == 'EXACT',
+              'profile_database_path': str(database),
               'feasibility_only': feasibility,
               'clean_source_build': clean_manifest is not None,
               'completion_limits': {'instrumented_training': TRAINING_COMPLETION_SECONDS,
@@ -547,8 +609,7 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
     held = fixtures(out / 'holdout-input', HOLD_SEED)
     assert set(row['sha256'] for group in train.values() for row in group['streams']).isdisjoint(
         row['sha256'] for group in held.values() for row in group['streams'])
-    database = out / 'JPEGsnoop.pgd'
-    exe, compiler, objects = build_mode(out, 'OFF', database, product_source)
+    exe, compiler, objects = build_mode(out, 'OFF', database, product_source, arch)
     if clean_manifest is not None:
         from P8CleanSource import compiler_closure
         actual_closure = compiler_closure(compiler, (out / 'OFF-dependencies.txt').read_text(encoding='utf-8-sig'))
@@ -559,7 +620,7 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
         save(out / 'report.json', report)
     reference = out / 'reference/JPEGsnoop.exe'; reference.parent.mkdir(); shutil.copyfile(exe, reference)
     admission = inspect(reference, arch, out / 'reference-admission.json')
-    exe, second_compiler, second_objects = build_mode(out, 'INSTRUMENT', database, product_source)
+    exe, second_compiler, second_objects = build_mode(out, 'INSTRUMENT', database, product_source, arch)
     assert compiler == second_compiler and objects == second_objects, 'instrumentation changed an input object'
     instrumented = out / 'instrumented/JPEGsnoop.exe'
     instrumented.parent.mkdir(); shutil.copyfile(exe, instrumented)
@@ -602,7 +663,7 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
     assert 0 < maximum_counter < 0xffffffff // 2, ('profile counter headroom', maximum_counter)
     assert not re.search(r'(?i)counter.*overflow|overflow.*counter', detail)
     assert info(database) == merged == info(retained / 'merged.pgd.evidence')
-    exe, final_compiler, final_objects = build_mode(out, 'USE', database, product_source)
+    exe, final_compiler, final_objects = build_mode(out, 'USE', database, product_source, arch)
     assert compiler == final_compiler and objects == final_objects, 'profile relink changed an input object'
     build_log = (out / 'USE-build.log').read_text(errors='replace')
     assert not re.search(r'(?i)LNK(?:1268|1257|1269|1270|1271|1272|1273|1274|1275)|profile.*(?:ignored|not found|mismatch|out of date|invalid)', build_log)
@@ -680,6 +741,10 @@ def replay(out):
     assert report['status'] in ('PASS_EXPERIMENT', 'PASS_FEASIBILITY') and not report['release_ready']
     assert report['commit'] == subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     assert load(out / 'sources.json') == {name: info(ROOT / name) for name in load(out / 'sources.json')}
+    assert report['profile_increment_policy'] == profile_increment_policy(report['arch'])
+    assert report['profile_probe_increments_thread_safe'] is (profile_increment_policy(report['arch']) == 'EXACT')
+    for mode in ('OFF', 'INSTRUMENT', 'USE'):
+        retained_profile_link_options(out, mode, report['arch'], report['profile_database_path'])
     assert report['compiler_commands_unchanged'] and report['input_objects_unchanged']
     assert load(out / 'OFF-compiler.json') == load(out / 'INSTRUMENT-compiler.json') == load(out / 'USE-compiler.json')
     assert load(out / 'OFF-inputs.json') == load(out / 'INSTRUMENT-inputs.json') == load(out / 'USE-inputs.json')
@@ -766,7 +831,65 @@ def replay(out):
             'scope': 'Independent retained raw observation and balanced timing replay'}
 
 
+def profile_link_preflight():
+    accepted, rejected = 0, 0
+    for arch in ('x64', 'ARM64'):
+        for database in ('D:/profile.pgd', 'D:/work space/profile.pgd'):
+            for mode in ('OFF', 'INSTRUMENT', 'USE'):
+                option = '' if mode == 'OFF' else (
+                    '/GENPROFILE:' + profile_increment_policy(arch) + ',COUNTER32,PGD=' + database
+                    if mode == 'INSTRUMENT' else '/USEPROFILE:PGD=' + database)
+                quoted = '\"' + option + '\"' if ' ' in option else option
+                verify_profile_link_options('/LTCG ' + quoted, mode, arch, database)
+                accepted += 1
+    database = 'D:/profile.pgd'
+    valid = '/LTCG /GENPROFILE:NOEXACT,COUNTER32,PGD=' + database
+    invalid = [
+        ('x64', 'INSTRUMENT', valid.replace('NOEXACT', 'EXACT')),
+        ('ARM64', 'INSTRUMENT', valid),
+        ('x64', 'INSTRUMENT', valid.replace('COUNTER32', 'COUNTER64')),
+        ('x64', 'INSTRUMENT', valid + ',NOPATH'),
+        ('x64', 'INSTRUMENT', valid + ',NOTRACKEH'),
+        ('x64', 'INSTRUMENT', valid + ',EXACT'),
+        ('x64', 'INSTRUMENT', valid + ',COUNTER64'),
+        ('x64', 'INSTRUMENT', valid + ' /GENPROFILE'),
+        ('x64', 'INSTRUMENT', valid + ' /FASTGENPROFILE'),
+        ('x64', 'INSTRUMENT', valid + ' /USEPROFILE:PGD=' + database),
+        ('x64', 'INSTRUMENT', valid + ' /GENPROFILE:EXACT,COUNTER32,PGD=' + database),
+        ('x64', 'INSTRUMENT', valid + ' -GENPROFILE:EXACT,COUNTER32,PGD=' + database),
+        ('x64', 'INSTRUMENT', valid + ' -FASTGENPROFILE'),
+        ('x64', 'INSTRUMENT', valid + '\",NOPATH\"'),
+        ('x64', 'INSTRUMENT', valid.replace(database, '')),
+        ('x64', 'INSTRUMENT', valid.replace(database, 'D:/other.pgd')),
+        ('x64', 'INSTRUMENT', '/LTCG \"' + valid[6:] + '\"EXACT'),
+        ('x64', 'INSTRUMENT', '/LTCG \"' + valid[6:]),
+        ('x64', 'OFF', valid),
+        ('x64', 'USE', valid),
+        ('x64', 'USE', '/LTCG /USEPROFILE'),
+        ('ARM', 'INSTRUMENT', valid),
+    ]
+    for arch, mode, flags in invalid:
+        try: verify_profile_link_options(flags, mode, arch, database)
+        except AssertionError: rejected += 1
+        else: raise AssertionError(('invalid profile options accepted', arch, mode, flags))
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        declared = 'cmake -E vs_link_exe -- link.exe /out:product/JPEGsnoop.exe ' + valid
+        actual = 'D:/tools/link.exe /out:product/JPEGsnoop.exe ' + valid
+        (folder / 'INSTRUMENT-commands.txt').write_text(declared, encoding='utf-8')
+        (folder / 'INSTRUMENT-responses.txt').write_text('', encoding='utf-8')
+        (folder / 'INSTRUMENT-build.log').write_text(actual, encoding='utf-8')
+        retained_profile_link_options(folder, 'INSTRUMENT', 'x64', database); accepted += 1
+        for wrong in (actual + ',NOPATH', actual.replace('NOEXACT', 'EXACT'), actual + ' /GENPROFILE', declared):
+            (folder / 'INSTRUMENT-build.log').write_text(wrong, encoding='utf-8')
+            try: retained_profile_link_options(folder, 'INSTRUMENT', 'x64', database)
+            except AssertionError: rejected += 1
+            else: raise AssertionError(('invalid actual link evidence accepted', wrong))
+    return {'accepted': accepted, 'expected_rejections': rejected, 'status': 'PASS_PORTABLE_LINK_POLICY_ONLY'}
+
+
 def preflight():
+    policy = profile_link_preflight()
     from PIL import Image
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -788,6 +911,7 @@ def preflight():
     assert analyze(observations())['status'] == 'PASS'
     assert analyze(observations(1.1))['status'] == 'REVIEW_SLOWDOWN'
     assert analyze(observations(1., 1.1))['status'] == 'REVIEW_CONTROL_BIAS'
+    print(json.dumps(policy, sort_keys=True))
     print('P6 fixture independence, PSD bytes and timing negative controls PASS')
 
 

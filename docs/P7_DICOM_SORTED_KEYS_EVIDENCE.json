@@ -1,0 +1,509 @@
+{
+  "schema": 1,
+  "status": "ADOPTED_FOR_COMPOSED_CANDIDATE_PENDING_FINAL_QUALIFICATION",
+  "release_ready": false,
+  "date": "2026-12-16",
+  "source_base_commit": "94077311ba485d235407f681093cbe6f2c3679c4",
+  "evaluation": {
+    "url": "https://github.com/matedwq/JPEGSnoop/actions/runs/49838403742",
+    "run_id": 49838403742,
+    "attempt": 1,
+    "controller_commit": "8f250f9718958f3a2fc768bb44c489e5632ed1ba",
+    "controller_tree": "30fe54b9cf3b18f39553174b8bb50f747ba9feb9",
+    "branch": "R5_Dicom_Keys_Target_Evaluation",
+    "native_and_linux_jobs": "success"
+  },
+  "independent_audit": {
+    "bytes": 33907,
+    "sha256": "f2c359426ddc4cac6cee94048d1953112b370705713b3bbda51a16cf2183b3e9"
+  },
+  "exact_controller_replay": {
+    "bytes": 422189,
+    "sha256": "3983a0a2859badff74e8e2ebd2ee6cfd7915946e85f6a493977c0de7fb2f26d0"
+  },
+  "ci_replay_literal_equal": true,
+  "frozen_production_patch": {
+    "bytes": 53301,
+    "sha256": "eaeb01007f8ef880f1382c7dbad9b85ea32b3c54af0c3a8625a492e3a72be2b9"
+  },
+  "production_files": {
+    "source/native_forensic/DicomDecoder.cpp": {
+      "A": {
+        "bytes": 22813,
+        "sha256": "78996974f91259edcedc3d23cd316d4268e2c020826b3af519d2d248db446310"
+      },
+      "B": {
+        "bytes": 22605,
+        "sha256": "b98727ef60c9ad4212af4c633edab9ceb4dd6ffe727c7ea5b51b17a5251174a7"
+      }
+    },
+    "source/native_forensic/DicomDecoder.h": {
+      "A": {
+        "bytes": 4508,
+        "sha256": "0229cc4d3e38186c9f44616b3ea2f33a4649ecb43382ba176dac990f6aad441c"
+      },
+      "B": {
+        "bytes": 4571,
+        "sha256": "ac9103482f5222efc8467ab2c172969d41e192a7c3b32f259e7433f8c8eca967"
+      }
+    },
+    "source/native_forensic/DicomTags.cpp": {
+      "A": {
+        "bytes": 266312,
+        "sha256": "01bcffa8d38ddcedf355d25b1425b12b66bc6635eaca642c04001d0f94b107d7"
+      },
+      "B": {
+        "bytes": 317031,
+        "sha256": "33b2adc72e70f77e88342971d4169e9f29bd50c4ea7ed2df413e4fbaed75e098"
+      }
+    }
+  },
+  "artifacts": [
+    {
+      "id": 17020665479,
+      "name": "dicom-keys-windows-replay",
+      "size_in_bytes": 83599,
+      "url": "https://api.github.com/repos/matedwq/JPEGSnoop/actions/artifacts/17020665479",
+      "archive_download_url": "https://api.github.com/repos/matedwq/JPEGSnoop/actions/artifacts/17020665479/zip",
+      "expired": false,
+      "created_at": "2026-12-16T15:57:15Z",
+      "expires_at": "2027-03-16T15:52:28Z",
+      "updated_at": "2026-12-16T15:57:15Z",
+      "digest": "sha256:bdfab36ff7ec7b0614ecf76abcc28673981d753ddb6bcf8ee0fadd9a5af2c687",
+      "workflow_run": {
+        "id": 49838403742,
+        "repository_id": 1445577784,
+        "head_repository_id": 1445577784,
+        "head_branch": "R5_Dicom_Keys_Target_Evaluation",
+        "head_sha": "8f250f9718958f3a2fc768bb44c489e5632ed1ba"
+      }
+    },
+    {
+      "id": 17020205495,
+      "name": "dicom-keys-windows-x64",
+      "size_in_bytes": 99705880,
+      "url": "https://api.github.com/repos/matedwq/JPEGSnoop/actions/artifacts/17020205495",
+      "archive_download_url": "https://api.github.com/repos/matedwq/JPEGSnoop/actions/artifacts/17020205495/zip",
+      "expired": false,
+      "created_at": "2026-12-16T15:56:53Z",
+      "expires_at": "2027-03-16T15:52:28Z",
+      "updated_at": "2026-12-16T15:56:53Z",
+      "digest": "sha256:cacedf8a597646b799ddace54d2a57be600db8bed3e972b665003f8ea926c92d",
+      "workflow_run": {
+        "id": 49838403742,
+        "repository_id": 1445577784,
+        "head_repository_id": 1445577784,
+        "head_branch": "R5_Dicom_Keys_Target_Evaluation",
+        "head_sha": "8f250f9718958f3a2fc768bb44c489e5632ed1ba"
+      }
+    },
+    {
+      "id": 17019731211,
+      "name": "dicom-keys-windows-ARM64",
+      "size_in_bytes": 99146523,
+      "url": "https://api.github.com/repos/matedwq/JPEGSnoop/actions/artifacts/17019731211",
+      "archive_download_url": "https://api.github.com/repos/matedwq/JPEGSnoop/actions/artifacts/17019731211/zip",
+      "expired": false,
+      "created_at": "2026-12-16T15:56:45Z",
+      "expires_at": "2027-03-16T15:52:28Z",
+      "updated_at": "2026-12-16T15:56:45Z",
+      "digest": "sha256:4f53fb24b20a998e2cfddb74c261ad318d2d8ae8d587153eebbcf6d74abf3686",
+      "workflow_run": {
+        "id": 49838403742,
+        "repository_id": 1445577784,
+        "head_repository_id": 1445577784,
+        "head_branch": "R5_Dicom_Keys_Target_Evaluation",
+        "head_sha": "8f250f9718958f3a2fc768bb44c489e5632ed1ba"
+      }
+    }
+  ],
+  "wire": {
+    "bytes": 272970,
+    "sha256": "000e8ebace93d54a759c42aa82c5737f79d773129e22ed798c1825f44489934c"
+  },
+  "query_input": {
+    "bytes": 66435,
+    "sha256": "9792e5e80d632c91a57392125be235c7bdcb6941021a44415ecca2a13ddb336f"
+  },
+  "query_oracle": {
+    "bytes": 370451,
+    "sha256": "12256194053324998ad732dfc7796018b1fc6c6d908534d5b3973c41a5a8e4b5"
+  },
+  "readonly_keys": {
+    "bytes": 14920,
+    "sha256": "b913ef3883331bd72e011813d156bd062dcd6679b770672f0e1f14218b6797f8"
+  },
+  "architectures": {
+    "x64": {
+      "verification": "PASS_INDEPENDENT_RAW_AUDIT",
+      "native_status_preserved": "PASS_SCOPED_WINDOWS_DICOM_NONREGRESSION",
+      "source_base_files": 860,
+      "source_controller_files": 875,
+      "same_declared_and_executed_compiler_policy": true,
+      "same_actual_archive_before_after_both_links": true,
+      "binaries": {
+        "A": {
+          "timed": {
+            "bytes": 1072128,
+            "sha256": "f54c3ad275688dd8dc325cd868549a21adb15b4930814fe63e33264dd5eab024"
+          },
+          "query": {
+            "bytes": 1106944,
+            "sha256": "7b44d5433e03d5cb4bd9dfa1a80f4770427b726f79bb4dd2ea4dd9c3c4629da6"
+          },
+          "archive": {
+            "bytes": 23566312,
+            "sha256": "05595bf89fb092cbf383356f6b32dc59bb1dc2f2b4255782d1f848d844c29c4a"
+          },
+          "readonly_payload": []
+        },
+        "B": {
+          "timed": {
+            "bytes": 1086464,
+            "sha256": "5b326cf559ed66fbbdc497836bd0a80360eb0eded25dce4d9f422f3af6d72263"
+          },
+          "query": {
+            "bytes": 1121792,
+            "sha256": "3fa3937355cc11400cd1c4aafbb919aa7e8071d7b523ea065e27147dadbf8632"
+          },
+          "archive": {
+            "bytes": 23596056,
+            "sha256": "389163fd382ba95da983f160d8b8d787fc6ca85d1e9df6461577ac03195a9e93"
+          },
+          "readonly_payload": [
+            {
+              "section": ".rdata",
+              "file_offset": 525088,
+              "rva": 530720,
+              "bytes": 14920,
+              "sha256": "b913ef3883331bd72e011813d156bd062dcd6679b770672f0e1f14218b6797f8"
+            }
+          ]
+        }
+      },
+      "raws": {
+        "untimed/processes.jsonl": {
+          "bytes": 1144674,
+          "sha256": "2b8058119d774a683be216a1c6c3d5142a933cf3ff9778216c442ece19552dc1"
+        },
+        "original/original-processes.jsonl": {
+          "bytes": 739605,
+          "sha256": "5ce1f847ceee1ac76eedf13ddfefc220ff706d7ab5a3b0d87b772f0404626bb9"
+        },
+        "balanced/processes.jsonl": {
+          "bytes": 6345417,
+          "sha256": "3dce92da92e43dbc3c5cc9047fa9a90003b092ca9e88ed2beaa6808fe6a5a988"
+        }
+      },
+      "invocations": {
+        "untimed": 6,
+        "original": 17,
+        "balanced": 7200,
+        "total": 7223
+      },
+      "timed_processes": 7214,
+      "lookups_per_timed_process": 373000,
+      "timed_lookups": 2690822000,
+      "warmup_balanced_processes": 800,
+      "scored_balanced_processes": 6400,
+      "all_child_returncodes_zero": true,
+      "all_stderr_empty": true,
+      "untimed_query_stdout_exact": true,
+      "timed_stdout_empty": true,
+      "original_gate": {
+        "status": "PASS",
+        "tags": 3730,
+        "uid_rows_including_sentinel": 38,
+        "old_sha256": "000e8ebace93d54a759c42aa82c5737f79d773129e22ed798c1825f44489934c",
+        "candidate_sha256": "000e8ebace93d54a759c42aa82c5737f79d773129e22ed798c1825f44489934c",
+        "explicit_unicode_corrections": [],
+        "bounded_missing": true,
+        "lookups_per_sample": 373000,
+        "native_seconds": {
+          "reference": [
+            0.0203824,
+            0.0205423,
+            0.020721,
+            0.0203734,
+            0.0203196,
+            0.0236493
+          ],
+          "candidate": [
+            0.0097759,
+            0.0091996,
+            0.0091913,
+            0.0091377,
+            0.0091778,
+            0.014747
+          ]
+        },
+        "medians": {
+          "reference": 0.020462349999999997,
+          "candidate": 0.00919545
+        },
+        "candidate_over_reference": 0.4493838684217601
+      },
+      "balanced_analysis": {
+        "status": "PASS",
+        "slowdown_gate_pass": true,
+        "control_gate_pass": true,
+        "median_seconds": {
+          "reference": 4.1173237,
+          "candidate": 1.8591286500000002
+        },
+        "candidate_over_reference": 0.4515381314323186,
+        "median_block_ratio": 0.45247685367114826,
+        "block_ratios": [
+          0.44901871369377466,
+          0.4570871718242736,
+          0.44965854654750853,
+          0.4509711078596581,
+          0.4524809743452984,
+          0.45247273299699814,
+          0.4530205017577587,
+          0.4549326080353539
+        ],
+        "same_binary_second_over_first": {
+          "reference": [
+            0.9972066544486536,
+            1.0030273568117385,
+            0.9959756040175389,
+            1.0033786760521,
+            1.0009139171905042,
+            0.9994994281275725,
+            0.9986227642685651,
+            0.9985399115331498
+          ],
+          "candidate": [
+            1.0002043714145763,
+            1.0057837287772482,
+            0.9949850226402326,
+            1.000168595649995,
+            0.9977997375953943,
+            0.993976420996069,
+            0.998783650967789,
+            0.9737131910764766
+          ]
+        },
+        "same_binary_median_drift": {
+          "reference": 0.9990610961980688,
+          "candidate": 0.9982916942815916
+        },
+        "same_binary_median_spread": {
+          "reference": 1.0021316968150313,
+          "candidate": 1.0036226841773104
+        }
+      },
+      "phase_seconds": 158.59880810000004,
+      "size_delta_bytes": 14336,
+      "positive_benefit_criterion": true,
+      "inventory": {
+        "bytes": 317051,
+        "sha256": "7db332d76a5aa19b1b17e09b40a99de4b8e93dbbc1e410e718d08baa6d2b7b6b"
+      },
+      "native": {
+        "bytes": 140528,
+        "sha256": "47df366bf0cbd1c19dacf2a15c28f4ee709b5a22e81933d64e03a75f722ae344"
+      },
+      "build": {
+        "bytes": 32946,
+        "sha256": "0988e0a103ba3f9d855d2116760b84eca3e10c69c89cff549025c80e5003719e"
+      },
+      "prepare": {
+        "bytes": 573113,
+        "sha256": "9d4fc1a2cff0fa4fcf408e2404bed00336c6316737c77bc4e232ab68ebfde9e7"
+      }
+    },
+    "ARM64": {
+      "verification": "PASS_INDEPENDENT_RAW_AUDIT",
+      "native_status_preserved": "PASS_SCOPED_WINDOWS_DICOM_NONREGRESSION",
+      "source_base_files": 860,
+      "source_controller_files": 875,
+      "same_declared_and_executed_compiler_policy": true,
+      "same_actual_archive_before_after_both_links": true,
+      "binaries": {
+        "A": {
+          "timed": {
+            "bytes": 1073664,
+            "sha256": "49b375b374134fd60e77089a5d0beb69458e56d0dfe50e0c363c2020ebd7479b"
+          },
+          "query": {
+            "bytes": 1114624,
+            "sha256": "5f828499081f40bb7a86dfe65f3d3e5871275d49fb9fe842155df3ad5fe3b45c"
+          },
+          "archive": {
+            "bytes": 23496514,
+            "sha256": "4e8d1f233dcb87eb5f1851c182945de03d626b32355d69fb7f4fc622d4acb078"
+          },
+          "readonly_payload": []
+        },
+        "B": {
+          "timed": {
+            "bytes": 1088512,
+            "sha256": "7beaa3f54507439bc8e884479ff426118beb2e117417e222efafb3f71ee8b92c"
+          },
+          "query": {
+            "bytes": 1129472,
+            "sha256": "b60593ca51f1f9fdc9035fd334eceade51b9fdf56eaa4c3eac08384e3bffd6cc"
+          },
+          "archive": {
+            "bytes": 23526254,
+            "sha256": "b1173645fe08ed4e3571ec086aaa8c71d047684dfd8052dc01445a8968ad51c9"
+          },
+          "readonly_payload": [
+            {
+              "section": ".rdata",
+              "file_offset": 527712,
+              "rva": 530784,
+              "bytes": 14920,
+              "sha256": "b913ef3883331bd72e011813d156bd062dcd6679b770672f0e1f14218b6797f8"
+            }
+          ]
+        }
+      },
+      "raws": {
+        "untimed/processes.jsonl": {
+          "bytes": 1144670,
+          "sha256": "a83ef4deea34ba8bbe4ce3800a7da520e522bb23fac743440919cafc13bc115a"
+        },
+        "original/original-processes.jsonl": {
+          "bytes": 739601,
+          "sha256": "885fae7f2354455a0eeb762434ea9bbfe1b1d2ac014c3ae6d4352f13c2bb92d4"
+        },
+        "balanced/processes.jsonl": {
+          "bytes": 6354332,
+          "sha256": "b593a507d750d2a655082369e5e86ecd06b3fcebcf50a4389ff975bf92a91cd3"
+        }
+      },
+      "invocations": {
+        "untimed": 6,
+        "original": 17,
+        "balanced": 7200,
+        "total": 7223
+      },
+      "timed_processes": 7214,
+      "lookups_per_timed_process": 373000,
+      "timed_lookups": 2690822000,
+      "warmup_balanced_processes": 800,
+      "scored_balanced_processes": 6400,
+      "all_child_returncodes_zero": true,
+      "all_stderr_empty": true,
+      "untimed_query_stdout_exact": true,
+      "timed_stdout_empty": true,
+      "original_gate": {
+        "status": "PASS",
+        "tags": 3730,
+        "uid_rows_including_sentinel": 38,
+        "old_sha256": "000e8ebace93d54a759c42aa82c5737f79d773129e22ed798c1825f44489934c",
+        "candidate_sha256": "000e8ebace93d54a759c42aa82c5737f79d773129e22ed798c1825f44489934c",
+        "explicit_unicode_corrections": [],
+        "bounded_missing": true,
+        "lookups_per_sample": 373000,
+        "native_seconds": {
+          "reference": [
+            0.0122823,
+            0.0122899,
+            0.0122857,
+            0.0122834,
+            0.0122912,
+            0.0123257
+          ],
+          "candidate": [
+            0.0065091,
+            0.0065041,
+            0.0064999,
+            0.0065134,
+            0.0064779,
+            0.0064971
+          ]
+        },
+        "medians": {
+          "reference": 0.0122878,
+          "candidate": 0.006502
+        },
+        "candidate_over_reference": 0.5291427269324045
+      },
+      "balanced_analysis": {
+        "status": "PASS",
+        "slowdown_gate_pass": true,
+        "control_gate_pass": true,
+        "median_seconds": {
+          "reference": 2.4984773000000002,
+          "candidate": 1.30788175
+        },
+        "candidate_over_reference": 0.5234715360431731,
+        "median_block_ratio": 0.5235611775922756,
+        "block_ratios": [
+          0.5239502877066753,
+          0.5232230014951191,
+          0.5218859237124093,
+          0.5234804666436204,
+          0.5226510004372497,
+          0.524130282308137,
+          0.5236418885409309,
+          0.5245618438045638
+        ],
+        "same_binary_second_over_first": {
+          "reference": [
+            1.0007992484176265,
+            1.0032457492857016,
+            1.0064147525635199,
+            0.9975460074125619,
+            1.0013353966187588,
+            0.9995124217712269,
+            1.0001026222878546,
+            0.9979491555338075
+          ],
+          "candidate": [
+            1.006990795364685,
+            1.0008909077738142,
+            0.9935620502818816,
+            1.0011289698656953,
+            1.000338048667069,
+            0.998758693138816,
+            1.0011735892667173,
+            0.9971827141679223
+          ]
+        },
+        "same_binary_median_drift": {
+          "reference": 1.0004509353527404,
+          "candidate": 1.0006144782204416
+        },
+        "same_binary_median_spread": {
+          "reference": 1.0016952278457392,
+          "candidate": 1.0012082194428302
+        }
+      },
+      "phase_seconds": 129.18948480000006,
+      "size_delta_bytes": 14848,
+      "positive_benefit_criterion": true,
+      "inventory": {
+        "bytes": 317260,
+        "sha256": "d25032c5613a699aa1f1d3daa5fcda16c4296c9c286c5b785586ddc966d047b3"
+      },
+      "native": {
+        "bytes": 140518,
+        "sha256": "830a9bf70f028d462e463e16a4358f0782e690f344aa74818cf1127788a921fd"
+      },
+      "build": {
+        "bytes": 33004,
+        "sha256": "4adc4fc8d433a53237928f7d8f8996b0224346209015a4a6ba049bb84be8996c"
+      },
+      "prepare": {
+        "bytes": 574639,
+        "sha256": "9055ae6f679b573103a7ac32cc4b8c141946b0e44e1d506096ba2ad87c723a1f"
+      }
+    }
+  },
+  "historical_results_preserved": {
+    "original_failed_controller_run": 49831797618,
+    "full_final_r5_run": 49807169918,
+    "local_gcc_result": "INCONCLUSIVE_LOCAL_CONTROL_SPREAD"
+  },
+  "required_before_release": [
+    "complete same-source R5 and application ownership qualification",
+    "fresh final product profile and selected-EXE qualification",
+    "strict ordinary UI and functional gates",
+    "owner 125/150/200-percent DPI checks"
+  ]
+}

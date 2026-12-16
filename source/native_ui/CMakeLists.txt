@@ -83,8 +83,19 @@ if(NOT JPEGSNOOP_PGO_MODE STREQUAL "OFF")
     message(FATAL_ERROR "PGO requires one absolute database filename")
   endif()
   if(JPEGSNOOP_PGO_MODE STREQUAL "INSTRUMENT")
+    # The NOEXACT AMD64 cells completed the fixed ordinary-GUI observation.
+    # This increment policy affects training probes only; a fresh profile and
+    # unchanged product holdout gates still decide whether PGO is selected.
+    # Keep the already completed ARM64 experiment's atomic increment policy.
+    if(JPEGSNOOP_CODEC_X64 AND NOT JPEGSNOOP_CODEC_ARM64)
+      set(jpegsnoop_profile_increment NOEXACT)
+    elseif(JPEGSNOOP_CODEC_ARM64 AND NOT JPEGSNOOP_CODEC_X64)
+      set(jpegsnoop_profile_increment EXACT)
+    else()
+      message(FATAL_ERROR "PGO requires one verified AMD64 or ARM64 target")
+    endif()
     target_link_options(JPEGsnoopNativeGUI PRIVATE
-      "$<$<CONFIG:Release>:/GENPROFILE:EXACT,COUNTER32,PGD=${JPEGSNOOP_PGO_DATABASE}>")
+      "$<$<CONFIG:Release>:/GENPROFILE:${jpegsnoop_profile_increment},COUNTER32,PGD=${JPEGSNOOP_PGO_DATABASE}>")
   else()
     if(NOT EXISTS "${JPEGSNOOP_PGO_DATABASE}")
       message(FATAL_ERROR "The native product training database does not exist")

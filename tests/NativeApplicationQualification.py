@@ -27,6 +27,8 @@ LANES = ('portable', 'x64', 'ARM64')
 PIN = 'a3b71686340c479512bf4e1a47ba5fc873fcc6d7'
 PASS = 'PASS_NATIVE_APPLICATION_QUALIFICATION'
 ARTIFACT = 'native-application-qualification'
+PENDING = 'UNQUALIFIED_NATIVE_RESULTS'
+PRIMARY_RECEIPT = 'qualification/mixed-primary-execution.json'
 BEHAVIOR = ('exact_batch', 'jpeg2000_repeat', 'all_format_repair',
     'product_native_validation', 'ordinary_return_lifetimes',
     'large_sparse_both_jpeg_routes', 'remaining_worker_stage', 'command_line')
@@ -161,7 +163,7 @@ def jpeg_qualification(report):
     return actual
 
 
-def mixed_qualification(report):
+def mixed_analysis(report):
     assert report['plan'] == {'blocks': timing.BLOCKS, 'complete_processes_per_observation': mixed.REPEATS,
         'workers': list(mixed.WORKERS), 'auto_repair': True, 'slowdown_limit': 1.05, 'same_binary_spread_limit': 1.05}
     fixture = report['fixture']
@@ -177,12 +179,66 @@ def mixed_qualification(report):
         actual[name] = reanalyze_case(case, mixed.REPEATS, fixture['expected_files'])
     expected_status = 'PASS' if all(row['status'] == 'PASS' for row in actual.values()) else 'REVIEW'
     assert report['status'] == expected_status
+    return actual
+
+
+def mixed_qualification(report):
+    actual = mixed_analysis(report)
+    expected_status = 'PASS' if all(row['status'] == 'PASS' for row in actual.values()) else 'REVIEW'
     assert expected_status == 'PASS', ('mixed native timing did not qualify',
         {name: row['status'] for name, row in actual.items()})
     return actual
 
 
-def report_checks(folder, lane, binaries):
+def primary_receipt(folder, lane, exit_code):
+    """Retain the original command's actual exit, without qualifying a REVIEW."""
+    assert lane in ('x64', 'ARM64') and exit_code in (0, 1)
+    report = load(folder / 'mixed-codec-timing.json')
+    actual = mixed_analysis(report)
+    expected_exit = 0 if report['status'] == 'PASS' else 1
+    assert exit_code == expected_exit, 'Original measurement exit disagrees with complete raw report'
+    assert report['architecture'] == lane
+    owner = load(folder / 'evidence/report.json')
+    assert owner['status'] == 'PASS'
+    assert report['ownership_report_sha256'] == info(folder / 'evidence/report.json')['sha256']
+    paths = binary_paths(lane)
+    binaries = {role: verify_binary(folder / paths[name], lane) for role, name in
+                (('reference', 'LegacyForensic'), ('candidate', 'NativeApplicationBatchCli'))}
+    assert report['harnesses'] == {role: value['sha256'] for role, value in binaries.items()}
+    from P12HistoricalBaseline import input_manifest
+    source = folder / 'mixed-codec-work/inputs'
+    assert input_manifest(source) == report['fixture']['inputs']
+    assert set(report['fixture']['inputs']) == {f'mixed{i:04}.bin' for i in range(mixed.COUNT)}
+    target = folder / 'qualification/mixed-inputs'
+    assert not target.exists()
+    shutil.copytree(source, target)
+    assert input_manifest(target) == report['fixture']['inputs']
+    value = {'schema': 1, 'status': 'PRIMARY_TIMING_COLLECTED_ONLY', 'context': context(),
+        'lane': lane, 'actual_exit_code': exit_code, 'primary_status': report['status'],
+        'report': info(folder / 'mixed-codec-timing.json'), 'analysis': actual,
+        'method': info(ROOT / 'tests/NativeApplicationValidationTiming.py'),
+        'binaries': binaries, 'inputs': input_manifest(target)}
+    save(folder / PRIMARY_RECEIPT, value)
+    return value
+
+
+def verify_primary_receipt(folder, lane, report, binaries):
+    receipt = load(folder / PRIMARY_RECEIPT)
+    assert receipt['schema'] == 1 and receipt['status'] == 'PRIMARY_TIMING_COLLECTED_ONLY'
+    assert receipt['context'] == context() and receipt['lane'] == lane
+    assert receipt['report'] == info(folder / 'mixed-codec-timing.json')
+    assert receipt['primary_status'] == report['status']
+    assert receipt['actual_exit_code'] == (0 if report['status'] == 'PASS' else 1)
+    assert receipt['analysis'] == mixed_analysis(report)
+    assert receipt['method'] == info(ROOT / 'tests/NativeApplicationValidationTiming.py')
+    assert receipt['binaries'] == {role: binaries[name]['identity'] for role, name in
+                                 (('reference', 'LegacyForensic'), ('candidate', 'NativeApplicationBatchCli'))}
+    from P12HistoricalBaseline import input_manifest
+    assert receipt['inputs'] == report['fixture']['inputs'] == input_manifest(folder / 'qualification/mixed-inputs')
+    return receipt
+
+
+def report_checks(folder, lane, binaries, *, pending=False):
     report = load(folder / 'evidence/report.json')
     assert report['status'] == 'PASS' and report['release_ready'] is False
     assert report['owner_output'] == (folder / 'evidence/owner.log').read_bytes().decode('utf-8', errors='replace')
@@ -241,13 +297,17 @@ def report_checks(folder, lane, binaries):
     assert jpeg['reference_pin'] == PIN
     assert jpeg['methodology_sha256'] == info(ROOT / 'tests/P12HistoricalTimingControl.py')['sha256']
     assert stop['historical_oracle_sha256'] == info(ROOT / 'tests/P12HistoricalActiveStop.py')['sha256']
+    mixed_result = mixed_qualification(codec) if not pending else {
+        'status': PENDING, 'primary': mixed_analysis(codec),
+        'actual_exit_code': verify_primary_receipt(folder, lane, codec, binaries)['actual_exit_code']}
     return {'ownership': 'PASS', 'behavior_groups': len(BEHAVIOR), 'cli_cases': len(CLI_CASES),
         'validation_cases': 14, 'validation_workers': 128, 'recovery_groups': len(RECOVERY),
-        'active_stop_cases': len(stopped), 'jpeg': jpeg_qualification(jpeg), 'mixed': mixed_qualification(codec)}
+        'active_stop_cases': len(stopped), 'jpeg': jpeg_qualification(jpeg), 'mixed': mixed_result}
 
 
-def finish(folder, lane):
-    result = {'schema': 1, 'status': 'BLOCKED', 'lane': lane,
+def finish(folder, lane, *, pending=False):
+    assert not pending or lane in ('x64', 'ARM64')
+    result = {'schema': 2 if pending else 1, 'status': 'BLOCKED', 'lane': lane,
               'time_ns': time.time_ns(), 'binaries': {}, 'files': {}, 'errors': []}
     def retain(label, operation):
         try:
@@ -279,7 +339,7 @@ def finish(folder, lane):
                 assert info(target) == identity
             result['binaries'][name] = {'compiled_path': relative, 'retained_path': retained, 'identity': identity}
         retain('binary:' + name, bind_binary)
-    reports = COMMON_REPORTS + (() if lane == 'portable' else NATIVE_REPORTS)
+    reports = COMMON_REPORTS + (() if lane == 'portable' else NATIVE_REPORTS) + ((PRIMARY_RECEIPT,) if pending else ())
     for name in reports:
         identity = retain('file:' + name, lambda name=name: info(folder / name))
         if identity is not None: result['files'][name] = identity
@@ -290,34 +350,45 @@ def finish(folder, lane):
             shutil.copyfile(folder / name, target)
             result['files']['qualification/build/' + Path(name).name] = info(target)
         retain('build:' + name, retain_build)
-    result['checks'] = retain('required_reports', lambda: report_checks(folder, lane, result['binaries']))
+    result['checks'] = retain('required_reports', lambda: report_checks(folder, lane, result['binaries'], pending=pending))
     if not result['errors']:
-        result['status'] = 'PASS_NATIVE_APPLICATION_LANE'
+        result['status'] = PENDING if pending else 'PASS_NATIVE_APPLICATION_LANE'
     save(folder / 'qualification/after.json', result)
     return result
 
 
-def replay_lane(folder, lane, expected_context, expected_sources):
-    before = load(folder / 'qualification/before.json'); after = load(folder / 'qualification/after.json')
-    assert before['status'] == 'BOUND_BEFORE_BUILD' and after['status'] == 'PASS_NATIVE_APPLICATION_LANE'
+def verify_lane_header(before, after, lane, expected_context, expected_sources, *, pending=False):
+    assert not pending or lane in ('x64', 'ARM64')
+    assert before['status'] == 'BOUND_BEFORE_BUILD' and after['status'] == (PENDING if pending else 'PASS_NATIVE_APPLICATION_LANE')
     assert after['previous_job_status'] == 'success'
-    assert before['schema'] == after['schema'] == 1 and before['lane'] == after['lane'] == lane
+    assert before['schema'] == 1 and after['schema'] == (2 if pending else 1) and before['lane'] == after['lane'] == lane
     assert before['context'] == after['context'] == expected_context
     assert before['sources'] == after['sources'] == expected_sources
-    assert after['before'] == info(folder / 'qualification/before.json') and before['time_ns'] < after['time_ns']
+    assert before['time_ns'] < after['time_ns']
     assert after['errors'] == [] and set(after['binaries']) == set(binary_paths(lane))
     for name, row in after['binaries'].items():
         assert row['compiled_path'] == binary_paths(lane)[name]
         expected = 'qualification/binaries/' + name if lane == 'portable' else row['compiled_path']
         assert row['retained_path'] == expected
+
+
+def replay_lane(folder, lane, expected_context, expected_sources, *, pending=False):
+    before = load(folder / 'qualification/before.json'); after = load(folder / 'qualification/after.json')
+    verify_lane_header(before, after, lane, expected_context, expected_sources, pending=pending)
+    assert after['before'] == info(folder / 'qualification/before.json')
+    for name, row in after['binaries'].items():
+        assert row['compiled_path'] == binary_paths(lane)[name]
+        expected = 'qualification/binaries/' + name if lane == 'portable' else row['compiled_path']
+        assert row['retained_path'] == expected
         assert verify_binary(folder / expected, lane) == row['identity']
-    required = set(COMMON_REPORTS + (() if lane == 'portable' else NATIVE_REPORTS))
+    required = set(COMMON_REPORTS + (() if lane == 'portable' else NATIVE_REPORTS) + ((PRIMARY_RECEIPT,) if pending else ()))
     build = {'qualification/build/' + name for name in ('configure.log', 'build.log', 'CMakeCache.txt')}
     if lane != 'portable': build.add('qualification/build/build.ninja')
     assert set(after['files']) == required | build
     assert all(info(folder / name) == identity for name, identity in after['files'].items())
-    assert report_checks(folder, lane, after['binaries']) == after['checks']
-    verify_checks(lane, after['checks'])
+    assert report_checks(folder, lane, after['binaries'], pending=pending) == after['checks']
+    if not pending:
+        verify_checks(lane, after['checks'])
     return {'status': after['status'], 'before': info(folder / 'qualification/before.json'),
             'after': info(folder / 'qualification/after.json'), 'checks': after['checks'],
             'binaries': after['binaries'], 'reports': after['files']}
@@ -375,7 +446,7 @@ def verify_checks(lane, checks):
                for row in checks['mixed'].values())
 
 
-def verify_bundle(folder):
+def verify_original_bundle(folder):
     report = load(folder / 'qualification.json')
     assert report['schema'] == 1 and report['status'] == PASS and report['release_ready'] is False
     assert report['context'] == context() and report['source_sha'] == revision() and report['sources'] == sources()
@@ -402,22 +473,170 @@ def verify_bundle(folder):
     return report
 
 
+def collect_confirmed(folder, out):
+    """Only this fresh full join can turn unqualified producer inputs into a PASS."""
+    import NativeApplicationMixedConfirmation as confirmation
+    assert not out.exists(), 'fresh qualification bundle required'
+    result = {'schema': 2, 'status': 'BLOCKED', 'release_ready': False, 'context': context(),
+        'source_sha': revision(), 'sources': sources(), 'lanes': {}, 'cross_reports': {}, 'errors': [],
+        'policy': confirmation.policy(),
+        'scope': 'Fresh ownership/JPEG plus unchanged primary mixed and one mandatory fixed long w4 cohort per architecture; primary REVIEW retained'}
+    result['workflow_status'] = {name: os.environ.get(variable) for name, variable in (
+        ('native', 'OWNERSHIP_NATIVE_RESULT'), ('portable', 'OWNERSHIP_PORTABLE_RESULT'),
+        ('confirmation', 'OWNERSHIP_CONFIRMATION_RESULT'), ('cross_previous_steps', 'OWNERSHIP_UPSTREAM_STATUS'))}
+    if any(value != 'success' for value in result['workflow_status'].values()):
+        result['errors'].append({'check': 'workflow_status', 'value': result['workflow_status']})
+    out.mkdir(parents=True)
+    primary_reports, long_reports = {}, {}
+    for lane in LANES:
+        try:
+            lane_folder = folder / lane
+            producer = replay_lane(lane_folder, lane, result['context'], result['sources'], pending=lane != 'portable')
+            for name in ('before.json', 'after.json'):
+                target = out / lane / name; target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(lane_folder / 'qualification' / name, target)
+            if lane == 'portable':
+                result['lanes'][lane] = producer
+                continue
+            primary = load(lane_folder / 'mixed-codec-timing.json')
+            long_folder = lane_folder / 'mixed-confirmation'
+            checked = confirmation.verify(long_folder, lane, result['context'], result['sources'], producer, primary)
+            assert confirmation.accepted(checked['qualification']), ('mixed qualification blocked', checked['qualification'])
+            destination = out / lane / 'confirmation'; destination.mkdir()
+            for name in ('before.json', 'after.json', 'plan.json', 'primary.json', confirmation.REPORT):
+                shutil.copyfile(long_folder / name, destination / name)
+            shutil.copyfile(lane_folder / PRIMARY_RECEIPT, out / lane / 'primary-execution.json')
+            result['lanes'][lane] = {'status': 'PASS_NATIVE_APPLICATION_LANE', 'producer': producer,
+                'confirmation': checked, 'mixed_qualification': checked['qualification'],
+                'primary_execution': info(out / lane / 'primary-execution.json')}
+            primary_reports[lane] = primary
+            long_reports[lane] = load(long_folder / confirmation.REPORT)
+        except Exception:
+            result['errors'].append({'lane': lane, 'traceback': traceback.format_exc()})
+    for name in CROSS:
+        try:
+            report = load(folder / name)
+            assert report['status'] == 'PASS'
+            if name == 'cross-mixed-codecs.json':
+                assert report == confirmation.cross_result(primary_reports, long_reports)
+                assert all(confirmation.accepted(value) for value in report['qualification'].values())
+            else:
+                if 'native_timing_status' in report: assert report['native_timing_status'] == ['PASS', 'PASS']
+                if 'native_status' in report: assert report['native_status'] == ['PASS', 'PASS']
+            result['cross_reports'][name] = info(folder / name)
+            shutil.copyfile(folder / name, out / name)
+        except Exception:
+            result['errors'].append({'cross': name, 'traceback': traceback.format_exc()})
+    if not result['errors'] and set(result['lanes']) == set(LANES) and set(result['cross_reports']) == set(CROSS):
+        result['status'] = PASS
+    save(out / 'qualification.json', result)
+    if result['status'] == PASS:
+        # The published compact record must itself replay the mixed decision.
+        verify_bundle(out)
+    return result
+
+
+def verify_bundle(folder):
+    """Final consumers accept only the prospective v2 full join, never a seal."""
+    import NativeApplicationMixedConfirmation as confirmation
+    report = load(folder / 'qualification.json')
+    assert report['schema'] == 2 and report['status'] == PASS and report['release_ready'] is False
+    assert report['context'] == context() and report['source_sha'] == revision() and report['sources'] == sources()
+    assert report['policy'] == confirmation.policy()
+    assert report['workflow_status'] == {'native': 'success', 'portable': 'success', 'confirmation': 'success', 'cross_previous_steps': 'success'}
+    assert report['errors'] == [] and set(report['lanes']) == set(LANES) and set(report['cross_reports']) == set(CROSS)
+    primary_reports, long_reports = {}, {}
+    for lane, row in report['lanes'].items():
+        before = load(folder / lane / 'before.json'); after = load(folder / lane / 'after.json')
+        verify_lane_header(before, after, lane, report['context'], report['sources'], pending=lane != 'portable')
+        producer = row if lane == 'portable' else row['producer']
+        assert producer['status'] == after['status']
+        assert producer['before'] == after['before'] == info(folder / lane / 'before.json')
+        assert producer['after'] == info(folder / lane / 'after.json')
+        assert producer['checks'] == after['checks'] and producer['binaries'] == after['binaries'] and producer['reports'] == after['files']
+        if lane == 'portable':
+            verify_checks(lane, producer['checks'])
+            continue
+        assert row['status'] == 'PASS_NATIVE_APPLICATION_LANE' and producer['status'] == PENDING
+        checks = producer['checks']
+        assert set(checks) == {'ownership', 'behavior_groups', 'cli_cases', 'validation_cases', 'validation_workers', 'recovery_groups', 'active_stop_cases', 'jpeg', 'mixed'}
+        assert checks['ownership'] == 'PASS' and checks['behavior_groups'] == len(BEHAVIOR)
+        assert checks['cli_cases'] == len(CLI_CASES) and checks['validation_cases'] == 14 and checks['validation_workers'] == 128
+        assert checks['recovery_groups'] == len(RECOVERY) and checks['active_stop_cases'] == 8
+        assert set(checks['jpeg']) == {name for name, *_ in timing.CASES}
+        assert all(value in ('PASS', 'PASS_LONGER_CONFIRMATION') for value in checks['jpeg'].values())
+        confirmation_folder = folder / lane / 'confirmation'
+        cb = load(confirmation_folder / 'before.json'); ca = load(confirmation_folder / 'after.json')
+        confirmation.verify_binding(cb, ca, lane, report['context'], report['sources'], producer)
+        recorded = row['confirmation']
+        assert recorded['status'] == confirmation.PENDING
+        assert recorded['before'] == ca['before'] == info(confirmation_folder / 'before.json')
+        assert recorded['after'] == info(confirmation_folder / 'after.json')
+        assert recorded['files'] == ca['files'] == {name: info(confirmation_folder / name) for name in ('plan.json', 'primary.json', confirmation.REPORT)}
+        assert cb['primary'] == ca['files']['primary.json'] == producer['reports']['mixed-codec-timing.json']
+        primary = load(confirmation_folder / 'primary.json'); longer = load(confirmation_folder / confirmation.REPORT)
+        primary_reports[lane] = primary; long_reports[lane] = longer
+        assert primary['architecture'] == longer['architecture'] == lane and longer['context'] == report['context']
+        assert longer['primary'] == ca['files']['primary.json'] and longer['plan'] == ca['files']['plan.json']
+        assert longer['fixture'] == primary['fixture'] and longer['harnesses'] == primary['harnesses']
+        assert longer['files'] == primary['cases']['mixed-repair1-w4']['files']
+        assert load(confirmation_folder / 'plan.json') == {'context': report['context'], 'policy': confirmation.policy(),
+            'fixture': primary['fixture'], 'harnesses': primary['harnesses'], 'primary': ca['files']['primary.json'],
+            'methods': {name: report['sources']['tests/' + name] for name in
+                ('NativeApplicationTiming.py', 'NativeApplicationValidationTiming.py', 'WindowsNativeBatchRegression.py', 'NativeApplicationMixedConfirmation.py')}}
+        binaries = {role: producer['binaries'][name]['identity'] for role, name in
+                    (('reference', 'LegacyForensic'), ('candidate', 'NativeApplicationBatchCli'))}
+        assert cb['binaries'] == ca['binaries'] == recorded['binaries'] == binaries
+        assert primary['harnesses'] == {role: value['sha256'] for role, value in binaries.items()}
+        primary_actual = mixed_analysis(primary)
+        longer_actual, duration = confirmation.analyze_report(longer)
+        decision = confirmation.qualify(primary_actual, longer_actual, duration['eligible'])
+        assert confirmation.accepted(decision)
+        assert checks['mixed']['status'] == PENDING and checks['mixed']['primary'] == primary_actual
+        assert row['mixed_qualification'] == recorded['qualification'] == decision
+        assert recorded['primary'] == primary_actual and recorded['confirmation'] == longer_actual and recorded['duration_eligibility'] == duration
+        execution = load(folder / lane / 'primary-execution.json')
+        assert row['primary_execution'] == producer['reports'][PRIMARY_RECEIPT] == info(folder / lane / 'primary-execution.json')
+        assert execution['schema'] == 1 and execution['status'] == 'PRIMARY_TIMING_COLLECTED_ONLY'
+        assert execution['context'] == report['context'] and execution['lane'] == lane
+        assert execution['report'] == ca['files']['primary.json'] and execution['analysis'] == primary_actual
+        assert execution['actual_exit_code'] == checks['mixed']['actual_exit_code'] == (0 if primary['status'] == 'PASS' else 1)
+        assert execution['primary_status'] == primary['status'] and execution['inputs'] == primary['fixture']['inputs']
+        assert execution['binaries'] == binaries and execution['method'] == report['sources']['tests/NativeApplicationValidationTiming.py']
+    for name, identity in report['cross_reports'].items():
+        assert info(folder / name) == identity
+        cross = load(folder / name)
+        assert cross['status'] == 'PASS'
+        if name == 'cross-mixed-codecs.json':
+            assert cross == confirmation.cross_result(primary_reports, long_reports)
+            assert all(confirmation.accepted(value) for value in cross['qualification'].values())
+        else:
+            if 'native_timing_status' in cross: assert cross['native_timing_status'] == ['PASS', 'PASS']
+            if 'native_status' in cross: assert cross['native_status'] == ['PASS', 'PASS']
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('begin', 'finish', 'collect', 'verify'))
+    parser.add_argument('action', choices=('begin', 'finish', 'seal', 'primary-exit', 'collect', 'collect-confirmed', 'verify'))
     parser.add_argument('--folder', type=Path, required=True)
     parser.add_argument('--lane', choices=LANES)
     parser.add_argument('--out', type=Path)
+    parser.add_argument('--exit-code', type=int)
     args = parser.parse_args()
     folder = args.folder.resolve()
     if args.action == 'begin': result = begin(folder, args.lane)
+    elif args.action == 'primary-exit': result = primary_receipt(folder, args.lane, args.exit_code)
+    elif args.action == 'seal': result = finish(folder, args.lane, pending=True)
     elif args.action == 'finish': result = finish(folder, args.lane)
     elif args.action == 'collect': result = collect(folder, args.out.resolve())
+    elif args.action == 'collect-confirmed': result = collect_confirmed(folder, args.out.resolve())
     else: result = verify_bundle(folder)
     print(json.dumps({key: result[key] for key in ('status', 'source_sha', 'lane', 'errors') if key in result}))
     if args.action == 'finish': assert result['status'] == 'PASS_NATIVE_APPLICATION_LANE'
-    if args.action in ('collect', 'verify'): assert result['status'] == PASS
-    if args.action == 'collect' and 'GITHUB_OUTPUT' in os.environ:
+    if args.action == 'seal': assert result['status'] == PENDING
+    if args.action in ('collect', 'collect-confirmed', 'verify'): assert result['status'] == PASS
+    if args.action in ('collect', 'collect-confirmed') and 'GITHUB_OUTPUT' in os.environ:
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
             output.write('source_sha=' + result['source_sha'] + '\nqualification_status=' + result['status'] +
                          '\nqualification_artifact=' + ARTIFACT + '\n')

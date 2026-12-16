@@ -25,6 +25,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include "../native_core/ByteWindow.h"
 #include "Definitions.h"
 #include "Context.h"
@@ -58,6 +59,7 @@ struct tsDicomTagSpec {
 extern const tsDicomTag asDicomTags[];
 extern const unsigned kDicomTagCount;
 extern const unsigned short kDicomTagOrder[];
+extern const std::uint32_t kDicomTagKeys[];
 extern const tsDicomTagSpec asTagSpecial[];
 extern const unsigned kDicomSpecialCount;
 
