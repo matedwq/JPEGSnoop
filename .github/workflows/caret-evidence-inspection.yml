@@ -1,0 +1,41 @@
+name: Inspect retained caret diagnostic evidence
+
+on:
+  push:
+    branches: [P7_Caret_Evidence_Inspection]
+    paths:
+      - tests/P7CaretEvidenceInspection.py
+      - .github/workflows/caret-evidence-inspection.yml
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Read both pinned failed ZIPs, every CRC and seal, and actual retained caret/RGB data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B tests/P7CaretEvidenceInspection.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: caret-retained-evidence-inspection
+          path: _caret_evidence_inspection
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
