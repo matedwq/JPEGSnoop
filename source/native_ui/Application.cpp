@@ -25,6 +25,7 @@
 #include <atomic>
 #include <cwchar>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <thread>
@@ -308,7 +309,14 @@ struct Application::State {
         SetCursor(previous);
         FlushLog(true);
         if (okay) {
-            frame.SetTitle(std::filesystem::path(path).filename().wstring() + L" - JPEGsnoop");
+            // GetFileTitle follows the shell's display-name preference,
+            // including whether known extensions are shown on this host.
+            std::wstring title(path.size() + 1, L'\0');
+            if (title.size() <= std::numeric_limits<WORD>::max() &&
+                GetFileTitleW(path.c_str(), title.data(), static_cast<WORD>(title.size())) == 0)
+                title.resize(wcslen(title.c_str()));
+            else title = std::filesystem::path(path).filename().wstring();
+            frame.SetTitle(title + L" - JPEGsnoop");
             AddRecent(path);
         }
     }

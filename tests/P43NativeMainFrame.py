@@ -82,7 +82,8 @@ def build_legacy(folder, arch):
     references = {}
     for name in ('winsplit.cpp', 'appdata.cpp', 'afxglobals.cpp', 'barcore.cpp', 'bartool.cpp',
                  'winfrm.cpp', 'winfrm2.cpp', 'viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp',
-                 'winmini.cpp', 'oledata.cpp', '../../include/afxcmn.h'):
+                 'winmini.cpp', 'oledata.cpp', '../../include/afxcmn.h', 'dlgfile.cpp', 'filelist.cpp',
+                 'filecore.cpp', 'doccore.cpp', 'winutil.cpp'):
         path = framework/name
         if not path.is_file(): continue
         lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
@@ -96,8 +97,12 @@ def build_legacy(folder, arch):
                     'CalcFixedLayout', 'CalcDynamicLayout', 'SizeToolBar', 'WrapToolBar', 'OnNcHitTest',
                     'OnNcLButtonDblClk', 'OnLButtonDblClk', 'EndDrag', 'Move(CPoint', 'OnBarStyleChange',
                     'DrawFocusRect', 'OnSelChange', 'CMiniDockFrameWnd::Create', 'CalcBorders',
-                    'ReplaceSel(', 'OnUpdateEditUndo', 'cfRichTextFormat', 'cfFileName', '_AfxAdjustRectangle'))]
-        after = 110 if name in ('viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp') else 35
+                    'ReplaceSel(', 'OnUpdateEditUndo', 'cfRichTextFormat', 'cfFileName', '_AfxAdjustRectangle',
+                    'CalcSize(', 'm_nMRUWidth', 'nWidth = 0', 'm_bLayoutQuery', 'OnLButtonDown', 'OnTimer',
+                    'AfxGetFileTitle', 'GetDisplayName', 'GetFileTitle', 'UpdateMenu', 'm_bVistaStyle',
+                    'ApplyOFNToShellDialog', 'OnInitDone', 'm_pIFileDialog', 'm_pIFileDialogCustomize'))]
+        after = 120 if name in ('viewrich.cpp', 'dlgfr.cpp', 'bardock.cpp', 'dockcont.cpp', 'winmini.cpp',
+                               'bartool.cpp', 'barcore.cpp', 'winfrm2.cpp', 'dlgfile.cpp', 'filelist.cpp') else 35
         selected = sorted({j for i in matches for j in range(max(0, i-10), min(len(lines), i+after))})
         references[name] = {'file': info(path), 'lines': [[j+1, lines[j]] for j in selected]}
     save(folder/'framework-behavior.json', references)

@@ -107,6 +107,7 @@ private:
     void LayoutFloatingToolbar();
     void UpdateStatusParts(int width);
     void UpdateMenu(HMENU);
+    void RebuildRecentMenu();
     void Execute(UINT);
     FrameCommandState CommandState(UINT) const;
     void MenuHelp(WPARAM, LPARAM);
