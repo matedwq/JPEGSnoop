@@ -61,6 +61,28 @@ processes. Every case records READY and all intermediate owner/controller
 readbacks, verifies actual focused HWNDs, and retains 16 complete desktop RGB
 samples. This diagnosis selects no native sample and declares no product pass.
 
+The corrected compact diagnosis
+[49739276140](https://github.com/matedwq/JPEGSnoop/actions/runs/49739276140)
+completed all 16 fixed cases, each in fresh original A/A processes, on both
+architectures. Real next/previous pane commands were checked against the actual
+focused HWND. Returning to RichEdit reset a previously set infinite interval
+to 530 ms. Setting the interval **after** the verified focus transition kept
+both actual getters infinite throughout all samples. For RichEdit and Find,
+with full redraw both on and off, all 128 selected samples per architecture
+retained one identical complete RGB state in each A/A pair. The full images
+show the visible black caret. Deactivate/set/reactivate did not prevent
+RichEdit's return to 530 ms and is not the selected protocol.
+
+`P43CaretSetupEvidence.json` retains the diagnostic artifact identities and
+selected full-RGB hashes. The earlier compact attempts are retained as failed
+setup experiments: the temporary controller was first placed beyond the
+1024-pixel desktop, then used a STATIC control without an ordinary activation
+procedure. The corrected diagnostic uses a registered DefWindowProc window,
+pumps its input, and destroys it before capture. The selected post-focus
+protocol does not need that temporary window. An initial-exposure animation
+seen before the first raw read is handled by a fixed 350 ms settle before all
+16 reads, not by discarding or choosing samples.
+
 A separate original A/A diagnostic matrix compares three complete-desktop
 source paths (`GetDCEx` with `DCX_LOCKWINDOWUPDATE`/`CAPTUREBLT`, `GetDC(NULL)`
 with `CAPTUREBLT`, and `GetDC(NULL)` with `SRCCOPY`), owner-thread `DwmFlush`
@@ -80,11 +102,14 @@ Three complete RGB samples must be identical within each state. The independent
 original/original control must pass on both native architectures before the
 original/native comparison can qualify the frame.
 
-The fixture reapplies and reads back the infinite blink interval after the
-actual application is ready. Standard `ID_NEXT_PANE`/`ID_PREV_PANE` commands
-move focus image-to-log before observation; no private caret operation is used.
-Actual controller and owner interval getters must remain infinite before and
-after every complete read. Stable states receive the same full exposure through
+Standard `ID_NEXT_PANE`/`ID_PREV_PANE` commands establish and verify the initial
+image-to-log focus transition. After every later route has finished, the fixture
+records the current interval and reapplies the infinite interval before that
+observation series. It verifies that the focused HWND did not change. This
+also handles returning from Find, other dialogs, and floating toolbar actions;
+no private caret operation is used. Actual controller and owner interval
+getters must remain infinite before and after every complete read. Stable
+states receive the same full exposure through
 `RedrawWindow` with invalidation, erase, children, immediate update and nonclient
 frame flags. This asks the real controls to handle ordinary paint messages and
 removes partial invalidation history from earlier docking. Held drag feedback

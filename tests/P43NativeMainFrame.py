@@ -257,7 +257,7 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
               'selected_capture': {'source': 'GetDC(NULL)', 'raster_operation': 'SRCCOPY|CAPTUREBLT',
                   'completion': 'owner GUI thread GdiFlush and DwmFlush',
                   'stable_state_redraw_flags': 0x585, 'held_drag_redraw': False,
-                  'caret_setup': 'infinite reapplied after application startup, ordinary image-to-log focus'}}
+                  'caret_setup': 'controller infinite applied after route/focus completion before every observation series'}}
 
     def remote(window, message, first, size, initial=b''):
         assert 0 < size <= 16384 and len(initial) <= size
@@ -358,6 +358,21 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
                       'rect': [gui.caret_rect.left, gui.caret_rect.top, gui.caret_rect.right, gui.caret_rect.bottom]}
                      if gui.caret else None}
 
+    def prepare_environment(frame, phase):
+        # RichEdit restores its stored interval on a real return of focus.
+        # Establish the same global test environment only after that route
+        # has completed; preserve the focused window and the actual caret.
+        focused = g.message(frame, 0x8544)
+        before = thread_facts(frame)
+        started = time.perf_counter_ns()
+        assert set_blink(0xffffffff) and get_blink() == 0xffffffff
+        after = thread_facts(frame)
+        assert g.message(frame, 0x8544) == focused
+        assert after['owner_blink_ms'] == after['controller_blink_ms'] == 0xffffffff
+        report.setdefault('capture_environment_preparations', []).append({
+            'phase': phase, 'started_ns': started, 'completed_ns': time.perf_counter_ns(),
+            'before': before, 'after': after, 'focus_preserved': True})
+
     def capture_screen(frame, mode=5):
         nonlocal sequence
         started = time.perf_counter_ns()
@@ -395,6 +410,7 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
 
     def capture_tracking(frame, name):
         samples = []
+        prepare_environment(frame, 'held-' + name)
         time.sleep(.35)
         for _ in range(3):
             samples.append(capture_screen(frame)); time.sleep(.15)
@@ -429,6 +445,7 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
         finally: assert close_clipboard()
 
     def snapshot(frame, name, capture=True, clipboard=False):
+        prepare_environment(frame, name)
         # SendMessage bypasses the application's message queue. Queue the same
         # harmless input barrier to both owners so their normal idle command
         # updates finish before collecting toolbar state or pixels.
@@ -626,18 +643,15 @@ def observe(exe, arguments, folder, arch, diagnostics=False):
             assert g.move(frame, None, 40, 40, 900, 700, 0x14)
             diagnose_capture(frame)
             return report
-        # Loading/initializing the real rich edit control resets the shared
-        # blink interval to the system setting. Apply the fixture only after
-        # startup, then use the real pane commands to create the visible caret
-        # in that established environment. No caret is hidden or repainted here.
-        assert set_blink(0xffffffff) and get_blink() == 0xffffffff
+        # Use actual pane commands and verify both focused HWNDs. The subsequent
+        # snapshot establishes the global interval after the real focus route,
+        # because returning to RichEdit restores its cached system interval.
         controls = windows(frame)
         g.message(frame, 0x111, 0xe150)
         assert g.message(frame, 0x8544) == controls['image']
         g.message(frame, 0x111, 0xe151)
         assert g.message(frame, 0x8544) == controls['log']
-        report['caret_environment']['actual_after_ready_reapply'] = thread_facts(frame)
-        assert report['caret_environment']['actual_after_ready_reapply']['owner_blink_ms'] == 0xffffffff
+        report['caret_environment']['actual_after_ready_focus'] = thread_facts(frame)
         snapshot(frame, 'startup', False)
         assert g.move(frame, None, 40, 40, 900, 700, 0x14)
         snapshot(frame, 'normalized')
@@ -805,6 +819,13 @@ def compare(original_folder, native_folder, out, original_repeat=False, require_
     assert original['captures'] == native['captures'] == capture_method
     assert original['selected_capture'] == native['selected_capture']
     assert set(original['states']) == set(native['states'])
+    for report in (original, native):
+        phases = set(report['states']) | {'held-' + name for name in report.get('tracking_surfaces', {})}
+        preparations = report['capture_environment_preparations']
+        assert len(preparations) == len(phases) and {row['phase'] for row in preparations} == phases
+        for row in preparations:
+            assert row['focus_preserved'] and row['completed_ns'] >= row['started_ns']
+            assert row['after']['owner_blink_ms'] == row['after']['controller_blink_ms'] == 0xffffffff
     differences = []
     counts = {'states': 0, 'complete_desktop_pairs': 0, 'window_contracts': 0, 'dialog_contracts': 0}
 
