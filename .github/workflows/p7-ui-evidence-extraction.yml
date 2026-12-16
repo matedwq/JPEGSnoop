@@ -1,0 +1,57 @@
+name: P7 retained failed UI metadata extraction
+on:
+  push:
+    branches: [P7_UI_Evidence_Inspection]
+    paths:
+      - tests/P7UiEvidenceExtraction.py
+      - .github/workflows/p7-ui-evidence-extraction.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            artifact: 16978803265
+            job: 153280055326
+          - arch: ARM64
+            artifact: 16980092964
+            job: 153280055327
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Retrieve fixed failed job and artifact identities
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir _ui-inspection-cache _ui-inspection
+          gh api repos/matedwq/JPEGSnoop/actions/artifacts/${{ matrix.artifact }} > _ui-inspection-cache/artifact.json
+          gh api repos/matedwq/JPEGSnoop/actions/runs/49750524877 > _ui-inspection-cache/run.json
+          gh api repos/matedwq/JPEGSnoop/actions/jobs/${{ matrix.job }} > _ui-inspection-cache/job.json
+          gh api repos/matedwq/JPEGSnoop/actions/jobs/${{ matrix.job }}/logs > _ui-inspection-cache/job.log
+          python tests/P7UiEvidenceExtraction.py --arch ${{ matrix.arch }} --cache _ui-inspection-cache --out _ui-inspection --verify-api-only
+      - name: Download bound ZIP and copy all metadata without executing artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/matedwq/JPEGSnoop/actions/artifacts/${{ matrix.artifact }}/zip > _ui-inspection-cache/source.zip
+          python tests/P7UiEvidenceExtraction.py --arch ${{ matrix.arch }} --cache _ui-inspection-cache --out _ui-inspection
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p7-ui-inspection-${{ matrix.arch }}
+          path: _ui-inspection
+          if-no-files-found: error
+          retention-days: 30
