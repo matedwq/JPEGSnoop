@@ -1,0 +1,30 @@
+name: 1.8.6.9 P4.3 installed shell source contract
+on:
+  push:
+    branches: [P4.3_Native_Main_Frame]
+    paths:
+      - .github/workflows/native-shell-source.yml
+      - tests/P43ShellSource.py
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Read exact installed helper definitions
+        run: python tests/P43ShellSource.py --out _p43-shell/source-contracts.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p43-installed-shell-source
+          path: _p43-shell
+          if-no-files-found: error

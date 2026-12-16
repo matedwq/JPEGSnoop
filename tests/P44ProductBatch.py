@@ -24,6 +24,11 @@ COMPLETE_JPEGS = (
 STOP_JPEG = {'bytes': 1471187, 'sha256': 'ad6f06216d213b4e02e9b0e89c9731bb3e7c637f3bae57723b72bb89bb71381b'}
 
 
+def verify_capture_surface(raw, state):
+    from P44NativeProductGui import read_capture
+    assert read_capture(raw) == (900, 700, 7)
+
+
 def fingerprint(raw):
     return {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
 
@@ -204,13 +209,10 @@ def batch_scenario(p, frame, work, ids, stop):
     def dynamic(name):
         # This records the complete live window. A progressing log can change
         # around a GUI-thread RGB request, so retain both states explicitly.
-        from P44NativeProductGui import read_capture
         before = p.state(frame)
-        assert g.message(frame, 0x8542, frame, p.sequence) == 1
-        path = p.folder / 'records' / f'p41-ui-{p.sequence:06d}.bin'
-        raw = path.read_bytes()
-        width, height, _ = read_capture(raw)
-        assert width == 900 and height == 700
+        path, raw = p.read_raw_capture(frame)
+        width, height, _ = p.decode_capture(raw)
+        assert [width, height] == p.capture_dimensions(before)
         after = p.state(frame)
         p.sequence += 1
         state['dynamic_observations'][name] = {'file': path.relative_to(p.folder).as_posix(), 'raw': fingerprint(raw),
@@ -414,7 +416,8 @@ def verify_batch(folder, report):
         relative = PurePosixPath(item['file'])
         assert not relative.is_absolute() and '..' not in relative.parts
         raw = (folder / relative).read_bytes()
-        assert read_capture(raw) == (900, 700, 7) and fingerprint(raw) == item['raw']
+        verify_capture_surface(raw, item['before'])
+        assert fingerprint(raw) == item['raw']
     final = state['dynamic_observations']['final']
     assert final['before']['window']['text'] == final['after']['window']['text'] == state['title_before']
     return state

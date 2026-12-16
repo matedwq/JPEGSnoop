@@ -15,6 +15,7 @@
 #include <cwchar>
 #include <exception>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -23,9 +24,11 @@ namespace {
 constexpr wchar_t frameClass[] = L"JPEGsnoop.Native.MainFrame";
 constexpr wchar_t splitterClass[] = L"JPEGsnoop.Native.Splitter";
 constexpr wchar_t dockClass[] = L"JPEGsnoop.Native.DockBar";
+constexpr wchar_t toolFrameClass[] = L"JPEGsnoop.Native.ToolFrame";
 constexpr UINT fileNew = 0xe100, fileOpen = 0xe101, fileSaveAs = 0xe104;
 constexpr UINT fileRecent = 0xe110, editCopy = 0xe122, editCut = 0xe123;
 constexpr UINT editFind = 0xe124, editPaste = 0xe125, editRepeat = 0xe128;
+constexpr UINT editReplace = 0xe129;
 constexpr UINT editSelectAll = 0xe12a, editUndo = 0xe12b;
 constexpr UINT appAbout = 0xe140, appExit = 0xe141;
 constexpr UINT nextPane = 0xe150, previousPane = 0xe151;
@@ -33,7 +36,9 @@ constexpr UINT barToolbar = 0xe800, barStatus = 0xe801;
 constexpr UINT paneLog = 0xe900, paneImage = 0xe910;
 constexpr std::array<UINT, 4> dockIds{0xe81b, 0xe81e, 0xe81c, 0xe81d};
 constexpr std::array<DWORD, 4> dockStyles{0x56002800, 0x56008200, 0x56001400, 0x56004100};
-constexpr int splitterBorder = 2, splitterGap = 7, topBarHeight = 24;
+constexpr int splitterBorder = 2, splitterGap = 7;
+constexpr DWORD toolFrameStyle = 0x94cc3300;
+constexpr DWORD toolFrameExtended = WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE;
 
 int Width(RECT rectangle) noexcept { return rectangle.right - rectangle.left; }
 int Height(RECT rectangle) noexcept { return rectangle.bottom - rectangle.top; }
@@ -87,6 +92,115 @@ std::wstring WindowText(HWND window)
     return text;
 }
 
+int WrapButtons(std::span<TBBUTTON> buttons, int width, int buttonWidth)
+{
+    for (auto& button : buttons) button.fsState &= static_cast<BYTE>(~TBSTATE_WRAP);
+    int rows = 1, used = 0;
+    for (int index = 0; index < static_cast<int>(buttons.size()); ++index) {
+        const auto& button = buttons[static_cast<std::size_t>(index)];
+        if (button.fsState & TBSTATE_HIDDEN) continue;
+        const int extent = button.fsStyle & BTNS_SEP ? button.iBitmap : buttonWidth;
+        if (used + extent <= width) { used += extent; continue; }
+        int boundary = -1;
+        for (int candidate = index; candidate >= 0; --candidate) {
+            const auto& previous = buttons[static_cast<std::size_t>(candidate)];
+            if (previous.fsState & TBSTATE_WRAP) break;
+            if ((previous.fsStyle & BTNS_SEP) && !previous.idCommand && !(previous.fsState & TBSTATE_HIDDEN)) {
+                boundary = candidate; break;
+            }
+        }
+        if (boundary < 0) for (int candidate = index - 1; candidate >= 0; --candidate) {
+            const auto& previous = buttons[static_cast<std::size_t>(candidate)];
+            if (previous.fsState & TBSTATE_WRAP) break;
+            if (!(previous.fsState & TBSTATE_HIDDEN) && !(previous.fsStyle & BTNS_SEP)) {
+                boundary = candidate; break;
+            }
+        }
+        if (boundary < 0) used += extent;
+        else {
+            buttons[static_cast<std::size_t>(boundary)].fsState |= TBSTATE_WRAP;
+            index = boundary; used = 0; ++rows;
+        }
+    }
+    return rows;
+}
+
+SIZE MeasureButtons(std::span<const TBBUTTON> buttons, SIZE buttonSize)
+{
+    SIZE extent{};
+    LONG x = 0, y = 0;
+    for (const auto& button : buttons) {
+        if (button.fsState & TBSTATE_HIDDEN) continue;
+        const bool separator = (button.fsStyle & BTNS_SEP) != 0;
+        const bool wrap = (button.fsState & TBSTATE_WRAP) != 0;
+        const LONG width = separator ? (wrap ? 0 : button.iBitmap) : buttonSize.cx;
+        const LONG height = separator ? (wrap ? buttonSize.cy + button.iBitmap : 0) : buttonSize.cy;
+        extent.cx = std::max(extent.cx, x + width);
+        extent.cy = std::max(extent.cy, y + height);
+        x += width;
+        if (wrap) { x = 0; y += buttonSize.cy + (separator ? button.iBitmap : 0); }
+    }
+    return extent;
+}
+
+SIZE ArrangeButtons(std::span<TBBUTTON> buttons, SIZE buttonSize, int length, bool lengthy)
+{
+    if (!lengthy) {
+        int high = std::max(0, length), low = 0;
+        const int wantedRows = WrapButtons(buttons, high, buttonSize.cx);
+        if (WrapButtons(buttons, low, buttonSize.cx) != wantedRows) {
+            while (high > low) {
+                const int middle = (low + high) / 2;
+                if (WrapButtons(buttons, middle, buttonSize.cx) == wantedRows) high = middle;
+                else if (middle == low) { WrapButtons(buttons, high, buttonSize.cx); break; }
+                else low = middle;
+            }
+        }
+        const SIZE result = MeasureButtons(buttons, buttonSize);
+        WrapButtons(buttons, result.cx, buttonSize.cx);
+        return result;
+    }
+    WrapButtons(buttons, 0, buttonSize.cx);
+    SIZE narrow = MeasureButtons(buttons, buttonSize);
+    WrapButtons(buttons, 32767, buttonSize.cx);
+    SIZE wide = MeasureButtons(buttons, buttonSize);
+    while (narrow.cx < wide.cx) {
+        WrapButtons(buttons, (narrow.cx + wide.cx) / 2, buttonSize.cx);
+        const SIZE middle = MeasureButtons(buttons, buttonSize);
+        if (length < middle.cy) {
+            if (middle.cx == narrow.cx && middle.cy == narrow.cy) {
+                WrapButtons(buttons, wide.cx, buttonSize.cx); break;
+            }
+            narrow = middle;
+        } else if (length > middle.cy) {
+            if (middle.cx == wide.cx && middle.cy == wide.cy) {
+                WrapButtons(buttons, narrow.cx, buttonSize.cx); break;
+            }
+            wide = middle;
+        } else break;
+    }
+    return MeasureButtons(buttons, buttonSize);
+}
+
+void IncludePoint(RECT& rectangle, POINT point)
+{
+    if (point.x < rectangle.left) OffsetRect(&rectangle, point.x - rectangle.left, 0);
+    else if (point.x > rectangle.right) OffsetRect(&rectangle, point.x - rectangle.right, 0);
+    if (point.y < rectangle.top) OffsetRect(&rectangle, 0, point.y - rectangle.top);
+    else if (point.y > rectangle.bottom) OffsetRect(&rectangle, 0, point.y - rectangle.bottom);
+}
+
+void InvertDragBorder(HDC dc, RECT rectangle, SIZE thickness, HBRUSH brush)
+{
+    if (!thickness.cx || !thickness.cy) return;
+    const int saved = SaveDC(dc);
+    RECT inside = rectangle; InflateRect(&inside, -thickness.cx, -thickness.cy);
+    ExcludeClipRect(dc, inside.left, inside.top, inside.right, inside.bottom);
+    SelectObject(dc, brush);
+    PatBlt(dc, rectangle.left, rectangle.top, Width(rectangle), Height(rectangle), PATINVERT);
+    RestoreDC(dc, saved);
+}
+
 } // namespace
 
 MainFrame::~MainFrame()
@@ -114,6 +228,7 @@ void MainFrame::DestroyResources() noexcept
     if (rebarTheme_) { CloseThemeData(rebarTheme_); rebarTheme_ = nullptr; }
     if (toolbarBitmap_) { DeleteObject(toolbarBitmap_); toolbarBitmap_ = nullptr; }
     if (statusFont_) { DeleteObject(statusFont_); statusFont_ = nullptr; }
+    if (trackingBrush_) { DeleteObject(trackingBrush_); trackingBrush_ = nullptr; }
     if (menu_) { DestroyMenu(menu_); menu_ = nullptr; }
     if (richEditModule_) { FreeLibrary(richEditModule_); richEditModule_ = nullptr; }
     accelerators_ = nullptr; // Shared resource handle, not DestroyAcceleratorTable.
@@ -129,6 +244,13 @@ bool MainFrame::Create(MainFrameOptions options, MainFrameHost host)
     if (!host_.createImage) return Fail(ERROR_INVALID_PARAMETER);
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_BAR_CLASSES};
     if (!InitCommonControlsEx(&controls)) return Fail(GetLastError());
+    const std::array<WORD, 8> pattern{0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa};
+    const HBITMAP halftone = CreateBitmap(8, 8, 1, 1, pattern.data());
+    if (!halftone) return Fail(GetLastError());
+    trackingBrush_ = CreatePatternBrush(halftone);
+    const DWORD brushError = GetLastError();
+    DeleteObject(halftone);
+    if (!trackingBrush_) return Fail(brushError);
     richEditModule_ = LoadLibraryExW(L"Msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!richEditModule_) return Fail(GetLastError());
     const HICON icon = static_cast<HICON>(LoadImageW(options_.resources, MAKEINTRESOURCEW(IDR_MAINFRAME),
@@ -139,7 +261,9 @@ bool MainFrame::Create(MainFrameOptions options, MainFrameHost host)
         !Register(options_.instance, splitterClass, SplitterProc, LoadCursorW(nullptr, IDC_ARROW),
                   reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1)) ||
         !Register(options_.instance, dockClass, DockProc, LoadCursorW(nullptr, IDC_ARROW),
-                  reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1))) return Fail(GetLastError());
+                  reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1)) ||
+        !Register(options_.instance, toolFrameClass, ToolFrameProc, LoadCursorW(nullptr, IDC_ARROW),
+                  reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1))) return Fail(GetLastError());
     menu_ = LoadMenuW(options_.resources, MAKEINTRESOURCEW(IDR_MAINFRAME));
     accelerators_ = LoadAcceleratorsW(options_.resources, MAKEINTRESOURCEW(IDR_MAINFRAME));
     findMessage_ = RegisterWindowMessageW(FINDMSGSTRINGW);
@@ -291,6 +415,8 @@ bool MainFrame::CreateToolbar()
     SIZE extent{};
     if (!SendMessageW(toolbar_, TB_GETMAXSIZE, 0, reinterpret_cast<LPARAM>(&extent))) return Fail(ERROR_INVALID_DATA);
     toolbarWidth_ = extent.cx + 11;
+    toolbarSize_ = {toolbarWidth_, 26};
+    floatWidth_ = extent.cx;
     rebarTheme_ = OpenThemeData(toolbar_, L"Rebar");
     SetWindowPos(toolbar_, nullptr, -2, -2, toolbarWidth_, 26, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     // MFC has tooltip support without TBSTYLE_TOOLTIPS in its observed style.
@@ -433,13 +559,28 @@ FrameCommandState MainFrame::CommandState(UINT id) const
     if (id == barStatus) return {true, statusVisible_};
     if (id == nextPane || id == previousPane || id == appExit) return {true};
     if (id == ID_FILE_STOPBATCHPROCESS) return {batchRunning_ && !stopRequested_};
-    if (id == editPaste || id == editUndo) return {};
+    if (id == editPaste) {
+        // The inherited rich-edit owner accepts these formats even when its
+        // read-only control reports EM_CANPASTE false. The command itself
+        // still goes through the control's ordinary WM_PASTE processing.
+        static const std::array<UINT, 9> formats{CF_TEXT,
+            RegisterClipboardFormatW(L"Rich Text Format"), RegisterClipboardFormatW(L"Embed Source"),
+            RegisterClipboardFormatW(L"Embedded Object"), RegisterClipboardFormatW(L"FileName"),
+            RegisterClipboardFormatW(L"FileNameW"), CF_METAFILEPICT, CF_DIB, CF_BITMAP};
+        return {activeView_ == log_ && CountClipboardFormats() != 0 &&
+            (std::any_of(formats.begin(), formats.end(), [](UINT format) {
+                return format && IsClipboardFormatAvailable(format);
+            }) || SendMessageW(log_, EM_CANPASTE, 0, 0) != 0)};
+    }
+    if (id == editUndo) return {activeView_ == log_ && SendMessageW(log_, EM_CANUNDO, 0, 0) != 0};
     if (id == editCopy || id == editCut) {
         CHARRANGE selection{};
         if (activeView_ == log_) SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
         return {selection.cpMin != selection.cpMax};
     }
-    if (id == editFind || id == editRepeat || id == editSelectAll)
+    if (id == editRepeat)
+        return {activeView_ == log_ && GetWindowTextLengthW(log_) > 0 && !searchText_.empty()};
+    if (id == editFind || id == editReplace || id == editSelectAll)
         return {activeView_ == log_ && GetWindowTextLengthW(log_) > 0};
     if (id >= fileRecent && id < fileRecent + recentFiles_.size())
         return {!recentFiles_[id - fileRecent].empty()};
@@ -498,21 +639,38 @@ void MainFrame::Layout()
 {
     if (!splitter_ || !toolbar_ || !status_) return;
     RECT client{}; GetClientRect(window_, &client);
-    const int top = toolbarVisible_ ? topBarHeight : 0;
-    const int bottom = Height(client) - (statusVisible_ ? statusHeight_ : 0);
+    const bool docked = toolbarVisible_ && !floatingFrame_;
+    const int top = docked && dockIndex_ == 0 ? toolbarSize_.cy - 2 : 0;
+    const int bottomHeight = docked && dockIndex_ == 1 ? toolbarSize_.cy - 2 : 0;
+    const int left = docked && dockIndex_ == 2 ? toolbarSize_.cx - 4 : 0;
+    const int right = docked && dockIndex_ == 3 ? toolbarSize_.cx - 4 : 0;
+    const int statusTop = Height(client) - (statusVisible_ ? statusHeight_ : 0);
+    const int bottom = statusTop - bottomHeight;
     HDWP positions = BeginDeferWindowPos(6);
     if (!positions) { Fail(GetLastError()); return; }
     const auto place = [&](HWND item, int x, int y, int width, int height) {
         if (positions) positions = DeferWindowPos(positions, item, nullptr, x, y, std::max(0, width),
             std::max(0, height), SWP_NOZORDER | SWP_NOACTIVATE);
     };
-    place(splitter_, 0, top, Width(client), bottom - top);
-    if (statusVisible_) place(status_, 0, bottom, Width(client), statusHeight_);
+    place(splitter_, left, top, Width(client) - left - right, bottom - top);
+    if (statusVisible_) place(status_, 0, statusTop, Width(client), statusHeight_);
     place(docks_[0], 0, 0, Width(client), top);
-    place(docks_[1], 0, bottom, Width(client), 0);
-    place(docks_[2], 0, top, 0, bottom - top);
-    place(docks_[3], Width(client), top, 0, bottom - top);
+    place(docks_[1], 0, bottom, Width(client), bottomHeight);
+    place(docks_[2], 0, top, left, bottom - top);
+    place(docks_[3], Width(client) - right, top, right, bottom - top);
     if (!positions || !EndDeferWindowPos(positions)) { Fail(GetLastError()); return; }
+    if (docked) {
+        RECT dock{}; GetClientRect(docks_[dockIndex_], &dock);
+        if (dockIndex_ < 2) {
+            dockPosition_.x = std::clamp(dockPosition_.x, -2L, std::max(-2L, dock.right - toolbarSize_.cx + 2));
+            dockPosition_.y = -2;
+        } else {
+            dockPosition_.x = -2;
+            dockPosition_.y = std::clamp(dockPosition_.y, -2L, std::max(-2L, dock.bottom - toolbarSize_.cy + 2));
+        }
+        SetWindowPos(toolbar_, nullptr, dockPosition_.x, dockPosition_.y, toolbarSize_.cx, toolbarSize_.cy,
+            SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     UpdateStatusParts(Width(client));
     LayoutPanes();
 }
@@ -549,7 +707,7 @@ void MainFrame::DrawTracker()
     HDC dc = GetDC(splitter_);
     if (!dc) return;
     RECT client{}; GetClientRect(splitter_, &client);
-    const HBRUSH previous = static_cast<HBRUSH>(SelectObject(dc, GetStockObject(GRAY_BRUSH)));
+    const HBRUSH previous = static_cast<HBRUSH>(SelectObject(dc, trackingBrush_));
     PatBlt(dc, 0, trackerPosition_ + 2, Width(client), 7, PATINVERT);
     SelectObject(dc, previous); ReleaseDC(splitter_, dc);
 }
@@ -599,18 +757,22 @@ void MainFrame::PaintToolbarBorder(HWND window, HDC dc)
     Fill(dc, {1, 0, 2, bounds.bottom}, GetSysColor(COLOR_BTNHIGHLIGHT));
     Fill(dc, {bounds.right - 2, 0, bounds.right - 1, bounds.bottom}, GetSysColor(COLOR_BTNSHADOW));
     Fill(dc, {bounds.right - 1, 0, bounds.right, bounds.bottom}, GetSysColor(COLOR_BTNHIGHLIGHT));
-    // A horizontal toolbar has a vertical gripper. Use the theme's true
-    // part width inside the seven-pixel docking margin.
+    if (floatingFrame_) return;
+    // The gripper rotates with the toolbar, retaining the inherited seven
+    // pixel docking margin and theme-defined grip thickness.
+    const bool horizontal = dockIndex_ < 2;
+    const int part = horizontal ? RP_GRIPPERVERT : RP_GRIPPER;
     SIZE size{};
-    if (rebarTheme_ && SUCCEEDED(GetThemePartSize(rebarTheme_, dc, RP_GRIPPERVERT, 0, nullptr, TS_TRUE, &size))) {
-        const int available = 7 - (7 < size.cx ? 1 : 0);
-        const LONG left = 2 + (available - size.cx) / 2;
-        const RECT gripper{left, 2, left + size.cx, bounds.bottom - 2};
-        const RECT clip{2, gripper.top, 9, gripper.bottom};
-        DrawThemeBackground(rebarTheme_, dc, RP_GRIPPERVERT, 0, &gripper, &clip);
+    if (rebarTheme_ && SUCCEEDED(GetThemePartSize(rebarTheme_, dc, part, 0, nullptr, TS_TRUE, &size))) {
+        const LONG thickness = horizontal ? size.cx : size.cy;
+        const LONG inset = 2 + (7 - (7 < thickness ? 1 : 0) - thickness) / 2;
+        const RECT gripper = horizontal ? RECT{inset, 2, inset + thickness, bounds.bottom - 2} :
+            RECT{2, inset, bounds.right - 2, inset + thickness};
+        const RECT clip = horizontal ? RECT{2, 2, 9, bounds.bottom - 2} : RECT{2, 2, bounds.right - 2, 9};
+        DrawThemeBackground(rebarTheme_, dc, part, 0, &gripper, &clip);
     }
     else {
-        RECT grip{3, 4, 6, bounds.bottom - 4};
+        const RECT grip = horizontal ? RECT{3, 4, 6, bounds.bottom - 4} : RECT{4, 3, bounds.right - 4, 6};
         Border(dc, grip, GetSysColor(COLOR_BTNHIGHLIGHT), GetSysColor(COLOR_BTNSHADOW));
     }
 }
@@ -631,7 +793,10 @@ void MainFrame::MenuHelp(WPARAM first, LPARAM second)
     }
     if (flags & (MF_POPUP | MF_SEPARATOR)) SetStatus(FrameStatusPart::general, L"");
     else {
-        auto help = ResourceString(LOWORD(first));
+        UINT id = LOWORD(first);
+        if (id >= 0xf000 && id < 0xf1f0) id = 0xef00 + ((id - 0xf000) >> 4);
+        else if (id >= 0xff00) id = 0xef1f;
+        auto help = ResourceString(id);
         const auto line = help.find(L'\n');
         if (line != std::wstring::npos) help.resize(line);
         SetStatus(FrameStatusPart::general, help);
@@ -644,6 +809,12 @@ void MainFrame::Execute(UINT id)
     if (id == barToolbar) {
         toolbarVisible_ = !toolbarVisible_;
         ShowWindow(toolbar_, toolbarVisible_ ? SW_SHOWNOACTIVATE : SW_HIDE);
+        if (floatingFrame_) {
+            if (toolbarVisible_ && floatingCollapsed_) {
+                RECT bounds{}; GetWindowRect(floatingFrame_, &bounds);
+                FloatToolbar({bounds.left, bounds.top});
+            } else ShowWindow(floatingFrame_, toolbarVisible_ ? SW_SHOWNOACTIVATE : SW_HIDE);
+        }
         Layout();
     } else if (id == barStatus) {
         statusVisible_ = !statusVisible_;
@@ -656,16 +827,19 @@ void MainFrame::Execute(UINT id)
     }
     else if (id == editSelectAll) {
         if (CommandState(id).enabled) { CHARRANGE all{0, -1}; SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&all)); }
-    } else if (id == editFind) { if (CommandState(id).enabled) StartFind(); }
+    } else if (id == editFind || id == editReplace) { if (CommandState(id).enabled) StartFind(id == editReplace); }
     else if (id == editRepeat) {
-        if (CommandState(id).enabled) {
-            if (!findText_[0]) StartFind();
-            else FindNext((find_.Flags & FR_DOWN) != 0, (find_.Flags & FR_MATCHCASE) != 0, (find_.Flags & FR_WHOLEWORD) != 0);
-        }
-    } else if (id == editCut || id == editPaste || id == editUndo) { /* Read-only log. */ }
+        if (CommandState(id).enabled) FindNext(searchDown_, searchCase_, searchWord_);
+    } else if (id == editPaste || id == editUndo) {
+        if (CommandState(id).enabled) SendMessageW(log_, id == editPaste ? WM_PASTE : EM_UNDO, 0, 0);
+    }
     else if (id >= fileRecent && id < fileRecent + recentFiles_.size()) {
-        const auto& path = recentFiles_[id - fileRecent];
-        if (!path.empty() && host_.openPath) host_.openPath(path);
+        const auto index = static_cast<std::size_t>(id - fileRecent);
+        if (host_.openRecent) host_.openRecent(index);
+        else {
+            const auto& path = recentFiles_[index];
+            if (!path.empty() && host_.openPath) host_.openPath(path);
+        }
     } else {
         if (id == ID_FILE_STOPBATCHPROCESS) {
             if (!batchRunning_ || stopRequested_) return;
@@ -771,52 +945,370 @@ void MainFrame::RebuildRecentMenu()
 
 UINT_PTR CALLBACK MainFrame::FindHook(HWND, UINT, WPARAM, LPARAM)
 {
-    // Standard common-dialog initialization; the shared owner-scoped runtime
-    // supplies the original application placement policy.
+    // Retain the standard modeless common-dialog initialization.
     return 0;
 }
 
-bool MainFrame::StartFind()
+bool MainFrame::StartFind(bool replace)
 {
-    if (findWindow_) { SetActiveWindow(findWindow_); return true; }
-    CHARRANGE selection{}; SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
-    if (selection.cpMax > selection.cpMin && selection.cpMax - selection.cpMin < static_cast<LONG>(findText_.size()))
-        SendMessageW(log_, EM_GETSELTEXT, 0, reinterpret_cast<LPARAM>(findText_.data()));
-    const DWORD searchFlags = find_.Flags & (FR_DOWN | FR_MATCHCASE | FR_WHOLEWORD);
+    firstSearch_ = true;
+    if (findWindow_) {
+        if (findOnly_ != replace) { SetActiveWindow(findWindow_); ShowWindow(findWindow_, SW_SHOW); return true; }
+        SendMessageW(findWindow_, WM_CLOSE, 0, 0);
+    }
+    auto selected = SelectedText();
+    if (selected.empty() || selected.find_first_of(L"\n\r") != std::wstring::npos) selected = searchText_;
+    wcsncpy_s(findText_.data(), findText_.size(), selected.c_str(), _TRUNCATE);
+    wcsncpy_s(replacementText_.data(), replacementText_.size(), replaceText_.c_str(), _TRUNCATE);
+    const DWORD searchFlags = (searchDown_ ? FR_DOWN : 0u) | (searchCase_ ? FR_MATCHCASE : 0u) |
+        (searchWord_ ? FR_WHOLEWORD : 0u);
     find_ = {};
-    find_.lStructSize = sizeof(find_); find_.hwndOwner = window_;
-    find_.Flags = FR_ENABLEHOOK | (searchFlags ? searchFlags : FR_DOWN);
+    find_.lStructSize = sizeof(find_); find_.hwndOwner = log_;
+    find_.Flags = FR_ENABLEHOOK | searchFlags;
     find_.lpstrFindWhat = findText_.data(); find_.wFindWhatLen = static_cast<WORD>(findText_.size());
+    find_.lpstrReplaceWith = replacementText_.data(); find_.wReplaceWithLen = static_cast<WORD>(replacementText_.size());
     find_.lpfnHook = FindHook; find_.lCustData = reinterpret_cast<LPARAM>(this);
-    const jpeg_ui::detail::SystemDialogPlacement placement({options_.resources, window_, L"JPEGsnoop", true});
-    if (placement.error()) return Fail(placement.error());
-    findWindow_ = FindTextW(&find_);
-    return findWindow_ != nullptr || Fail(CommDlgExtendedError());
+    // The inherited modeless common dialog retains its template position
+    // relative to the view. Unlike application modal prompts it is not
+    // automatically centered; its owner then explicitly activates/shows it.
+    findWindow_ = replace ? ReplaceTextW(&find_) : FindTextW(&find_);
+    if (!findWindow_) return Fail(CommDlgExtendedError());
+    findOnly_ = !replace;
+    SetActiveWindow(findWindow_); ShowWindow(findWindow_, SW_SHOW);
+    return true;
 }
 
 bool MainFrame::FindNext(bool down, bool matchCase, bool wholeWord)
 {
+    if (FindMatch(down, matchCase, wholeWord)) return true;
+    firstSearch_ = true;
+    MessageBeep(MB_ICONHAND);
+    return false;
+}
+
+std::wstring MainFrame::SelectedText() const
+{
     CHARRANGE selection{}; SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    if (selection.cpMax <= selection.cpMin) return {};
+    std::wstring text(static_cast<std::size_t>(selection.cpMax - selection.cpMin) + 1, L'\0');
+    const auto length = SendMessageW(log_, EM_GETSELTEXT, 0, reinterpret_cast<LPARAM>(text.data()));
+    text.resize(static_cast<std::size_t>(length));
+    return text;
+}
+
+bool MainFrame::FindMatch(bool down, bool matchCase, bool wholeWord)
+{
     FINDTEXTEXW query{};
-    query.chrg = {down ? selection.cpMax : selection.cpMin, down ? -1 : 0};
-    query.lpstrText = findText_.data();
+    SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&query.chrg));
+    if (firstSearch_) {
+        initialSearchPosition_ = down ? query.chrg.cpMin : query.chrg.cpMax;
+        firstSearch_ = false; changedFindRange_ = false;
+    }
+    const LONG length = GetWindowTextLengthW(log_);
+    if (query.chrg.cpMin != query.chrg.cpMax)
+        query.chrg.cpMin = down ? std::min(query.chrg.cpMin + 1, length) : std::max(query.chrg.cpMin - 1, 0L);
+    query.chrg.cpMax = down ? length : 0;
+    query.lpstrText = searchText_.data();
     const DWORD flags = (down ? FR_DOWN : 0u) | (matchCase ? FR_MATCHCASE : 0u) | (wholeWord ? FR_WHOLEWORD : 0u);
-    LRESULT match = SendMessageW(log_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&query));
-    if (match == -1) {
-        query.chrg = {down ? 0 : GetWindowTextLengthW(log_), down ? selection.cpMin : selection.cpMax};
-        match = SendMessageW(log_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&query));
+    const auto select = [&] {
+        if (SendMessageW(log_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&query)) == -1) return false;
+        SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&query.chrgText));
+        SendMessageW(log_, EM_SCROLLCARET, 0, 0); RequestIdle();
+        return true;
+    };
+    if (select()) { changedFindRange_ = true; return true; }
+    if (changedFindRange_) return false;
+    changedFindRange_ = true;
+    const auto textLength = static_cast<LONG>(searchText_.size());
+    if (down) {
+        query.chrg = {0, std::min(initialSearchPosition_ + textLength, length)};
+        initialSearchPosition_ = 0;
+    } else {
+        query.chrg = {length, std::max(initialSearchPosition_ - textLength, 0L)};
+        initialSearchPosition_ = length;
     }
-    if (match == -1) {
-        const auto prompt = std::wstring(L"Cannot find \"") + findText_.data() + L"\".";
-        const HWND owner = findWindow_ ? findWindow_ : window_;
-        const jpeg_ui::detail::SystemDialogPlacement placement({options_.resources, owner, L"JPEGsnoop", true});
-        MessageBoxW(owner, prompt.c_str(), L"JPEGsnoop", MB_OK | MB_ICONEXCLAMATION);
-        return false;
+    return select();
+}
+
+void MainFrame::ReplaceFound(bool all)
+{
+    if (!all) {
+        const auto selected = SelectedText();
+        const bool matches = searchCase_ ? lstrcmpW(selected.c_str(), searchText_.c_str()) == 0 :
+            lstrcmpiW(selected.c_str(), searchText_.c_str()) == 0;
+        if (matches) SendMessageW(log_, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(replaceText_.c_str()));
+        if (FindNext(searchDown_, searchCase_, searchWord_)) AdjustFindPosition();
+        return;
     }
-    SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&query.chrgText));
-    SendMessageW(log_, EM_SCROLLCARET, 0, 0);
-    RequestIdle();
+    searchDown_ = true;
+    CHARRANGE selection{}; SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    LONG initial = selection.cpMin;
+    SendMessageW(log_, EM_HIDESELECTION, TRUE, FALSE);
+    selection = {0, 0}; SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    while (FindMatch(true, searchCase_, searchWord_)) {
+        SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+        SendMessageW(log_, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(replaceText_.c_str()));
+        if (selection.cpMin < initial)
+            initial += static_cast<LONG>(replaceText_.size()) - static_cast<LONG>(searchText_.size());
+    }
+    firstSearch_ = true; MessageBeep(MB_ICONHAND);
+    selection = {initial, initial}; SendMessageW(log_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    SendMessageW(log_, EM_HIDESELECTION, FALSE, FALSE); RequestIdle();
+}
+
+void MainFrame::AdjustFindPosition()
+{
+    if (!findWindow_) return;
+    CHARRANGE selection{}; SendMessageW(log_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    POINT point{};
+    SendMessageW(log_, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&point), selection.cpMin);
+    ClientToScreen(log_, &point);
+    RECT bounds{}; GetWindowRect(findWindow_, &bounds);
+    if (!PtInRect(&bounds, point)) return;
+    if (point.y > Height(bounds)) OffsetRect(&bounds, 0, point.y - bounds.bottom - 20);
+    else if (point.y + Height(bounds) < GetSystemMetrics(SM_CYSCREEN)) OffsetRect(&bounds, 0, 40 + point.y - bounds.top);
+    MoveWindow(findWindow_, bounds.left, bounds.top, Width(bounds), Height(bounds), TRUE);
+}
+
+SIZE MainFrame::ConfigureToolbar(bool horizontal, bool floating, int length, bool lengthy, bool commit)
+{
+    const int count = static_cast<int>(SendMessageW(toolbar_, TB_BUTTONCOUNT, 0, 0));
+    std::vector<TBBUTTON> buttons(static_cast<std::size_t>(count));
+    for (int index = 0; index < count; ++index)
+        SendMessageW(toolbar_, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&buttons[static_cast<std::size_t>(index)]));
+    const DWORD packed = static_cast<DWORD>(SendMessageW(toolbar_, TB_GETBUTTONSIZE, 0, 0));
+    const SIZE buttonSize{LOWORD(packed), HIWORD(packed)};
+    const SIZE content = ArrangeButtons(buttons, buttonSize, length, lengthy);
+    const SIZE result{content.cx + 4 + (horizontal && !floating ? 7 : 0),
+                      content.cy + 4 + (!horizontal && !floating ? 7 : 0)};
+    if (commit) {
+        for (int index = 0; index < count; ++index) {
+            TBBUTTON existing{};
+            SendMessageW(toolbar_, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&existing));
+            const auto& replacement = buttons[static_cast<std::size_t>(index)];
+            if (existing.fsState == replacement.fsState) continue;
+            // Reinsert changed wrap states as the inherited toolbar does.
+            // Updating TBIF_STATE alone leaves native item rectangles stale.
+            if (!SendMessageW(toolbar_, TB_DELETEBUTTON, index, 0) ||
+                !SendMessageW(toolbar_, TB_INSERTBUTTONW, index, reinterpret_cast<LPARAM>(&replacement)))
+                throw std::runtime_error("cannot update wrapped toolbar buttons");
+        }
+        toolbarSize_ = result;
+        if (floating) floatWidth_ = content.cx;
+    }
+    return result;
+}
+
+bool MainFrame::ToggleToolbarFloating()
+{
+    if (floatingFrame_) {
+        RECT position{dockPosition_.x, dockPosition_.y, dockPosition_.x, dockPosition_.y};
+        MapWindowPoints(docks_[dockIndex_], nullptr, reinterpret_cast<POINT*>(&position), 2);
+        return DockToolbar(dockIndex_, position);
+    }
+    POINT position = lastFloatPosition_;
+    if (position.x < 0 || position.y < 0) {
+        position = dockPosition_; ClientToScreen(docks_[dockIndex_], &position);
+    }
+    return FloatToolbar(position);
+}
+
+bool MainFrame::FloatToolbar(POINT position)
+{
+    const bool create = !floatingFrame_;
+    floatingCollapsed_ = false;
+    const SIZE size = ConfigureToolbar(true, true, floatWidth_, false, true);
+    RECT bounds{0, 0, size.cx - 4, size.cy - 4};
+    if (!AdjustWindowRectEx(&bounds, toolFrameStyle, FALSE, toolFrameExtended)) return Fail(GetLastError());
+    if (create) {
+        floatingFrame_ = CreateWindowExW(toolFrameExtended, toolFrameClass, L"", toolFrameStyle & ~WS_VISIBLE,
+            position.x, position.y, Width(bounds), Height(bounds), window_, nullptr, options_.instance, this);
+        if (!floatingFrame_) return Fail(GetLastError());
+        if (const HMENU system = GetSystemMenu(floatingFrame_, FALSE)) {
+            for (const UINT command : {SC_SIZE, SC_MINIMIZE, SC_MAXIMIZE, SC_RESTORE})
+                DeleteMenu(system, command, MF_BYCOMMAND);
+            const auto hide = ResourceString(0xf011);
+            if (!hide.empty()) {
+                DeleteMenu(system, SC_CLOSE, MF_BYCOMMAND);
+                AppendMenuW(system, MF_STRING | MF_ENABLED, SC_CLOSE, hide.c_str());
+            }
+        }
+        floatingDock_ = CreateWindowExW(0, dockClass, L"", 0x54002000, 0, 0, 0, 0,
+            floatingFrame_, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(0xe81f)), options_.instance, this);
+        if (!floatingDock_) { DestroyWindow(floatingFrame_); return Fail(GetLastError()); }
+        SetParent(toolbar_, floatingDock_);
+    } else SetWindowPos(floatingFrame_, nullptr, position.x, position.y, Width(bounds), Height(bounds),
+                       SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(toolbar_, nullptr, -2, -2, size.cx, size.cy,
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    lastFloatPosition_ = position;
+    LayoutFloatingToolbar(); Layout();
+    ShowWindow(floatingFrame_, toolbarVisible_ ? SW_SHOWNOACTIVATE : SW_HIDE);
+    SendMessageW(floatingFrame_, WM_NCACTIVATE, GetActiveWindow() == window_, 0);
+    UpdateWindow(floatingFrame_);
     return true;
+}
+
+bool MainFrame::DockToolbar(unsigned index, RECT position)
+{
+    if (index >= docks_.size()) return Fail(ERROR_INVALID_PARAMETER);
+    if (floatingFrame_) {
+        RECT previous{}; GetWindowRect(floatingFrame_, &previous);
+        lastFloatPosition_ = {previous.left, previous.top};
+    }
+    const HWND oldFrame = floatingFrame_;
+    MapWindowPoints(nullptr, docks_[index], reinterpret_cast<POINT*>(&position), 2);
+    dockIndex_ = index; dockPosition_ = {position.left, position.top};
+    SetParent(toolbar_, docks_[index]);
+    floatingFrame_ = nullptr; floatingDock_ = nullptr; floatingCollapsed_ = false;
+    const SIZE size = ConfigureToolbar(index < 2, false, index < 2 ? 32767 : 0, false, true);
+    SetWindowPos(toolbar_, nullptr, dockPosition_.x, dockPosition_.y, size.cx, size.cy,
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (oldFrame) DestroyWindow(oldFrame);
+    Layout();
+    if (activeView_) SetFocus(activeView_);
+    return true;
+}
+
+void MainFrame::TrackToolbar(POINT point, UINT sizing)
+{
+    if (toolbarTracking_ || GetCapture()) return;
+    MSG pending{};
+    while (PeekMessageW(&pending, nullptr, WM_PAINT, WM_PAINT, PM_REMOVE)) DispatchMessageW(&pending);
+    const bool wasFloating = floatingFrame_ != nullptr;
+    const bool wasHorizontal = wasFloating || dockIndex_ < 2;
+    RECT bar{}; GetWindowRect(toolbar_, &bar);
+    const auto anchored = [&](SIZE size) { return RECT{bar.left, bar.top, bar.left + size.cx, bar.top + size.cy}; };
+    RECT horizontal = anchored(ConfigureToolbar(true, wasFloating, 32767, false, false));
+    RECT vertical = anchored(ConfigureToolbar(false, wasFloating, 0, false, false));
+    RECT floating = anchored(ConfigureToolbar(true, wasFloating, floatWidth_, false, false));
+    RECT requested = floating;
+    RECT actual = floating;
+    AdjustWindowRectEx(&floating, toolFrameStyle, FALSE, WS_EX_PALETTEWINDOW);
+    InflateRect(&floating, -2, -2);
+    const SIZE frameBorder{Width(floating) - Width(actual), Height(floating) - Height(actual)};
+    if (!sizing) { IncludePoint(horizontal, point); IncludePoint(vertical, point); IncludePoint(floating, point); }
+    const HWND desktop = GetDesktopWindow();
+    const bool locked = LockWindowUpdate(desktop) != FALSE;
+    HDC dc = GetDCEx(desktop, nullptr, DCX_WINDOW | DCX_CACHE | (locked ? DCX_LOCKWINDOWUPDATE : 0));
+    if (!dc) { if (locked) LockWindowUpdate(nullptr); Fail(GetLastError()); return; }
+    SetLayout(dc, 0); // GDI's left-to-right layout has no flags set.
+    RECT previous{};
+    SIZE previousThickness{};
+    bool previousDither = false, forceFloat = false, flip = false, accepted = false;
+    int candidate = -1;
+    const auto intersectsDock = [&](RECT rectangle, bool horizontalOnly) {
+        for (unsigned index = 0; index < docks_.size(); ++index) {
+            if ((index < 2) != horizontalOnly || !IsWindowVisible(docks_[index])) continue;
+            RECT bounds{}, overlap{}; GetWindowRect(docks_[index], &bounds);
+            if (bounds.left == bounds.right) ++bounds.right;
+            if (bounds.top == bounds.bottom) ++bounds.bottom;
+            if (IntersectRect(&overlap, &bounds, &rectangle)) return static_cast<int>(index);
+        }
+        return -1;
+    };
+    const auto chooseDock = [&] {
+        if (forceFloat || sizing) return -1;
+        const bool horizontalFirst = wasHorizontal != flip;
+        int match = intersectsDock(horizontalFirst ? horizontal : vertical, horizontalFirst);
+        if (!flip && match < 0) {
+            const int a = intersectsDock(vertical, true), b = intersectsDock(horizontal, true);
+            if (a == b) match = a;
+        }
+        if (!flip && match < 0) {
+            const int a = intersectsDock(horizontal, false), b = intersectsDock(vertical, false);
+            if (a == b) match = a;
+        }
+        return match;
+    };
+    const auto feedback = [&] {
+        InvertDragBorder(dc, previous, previousThickness,
+            previousDither ? trackingBrush_ : static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+        previousDither = candidate < 0;
+        previous = candidate < 0 ? floating : candidate < 2 ? horizontal : vertical;
+        previousThickness = candidate < 0 ? SIZE{GetSystemMetrics(SM_CXFRAME) - 1, GetSystemMetrics(SM_CYFRAME) - 1} : SIZE{1, 1};
+        if (candidate >= 0) InflateRect(&previous, -1, -1);
+        InvertDragBorder(dc, previous, previousThickness,
+            previousDither ? trackingBrush_ : static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    };
+    const auto cleanup = [&] {
+        InvertDragBorder(dc, previous, previousThickness,
+            previousDither ? trackingBrush_ : static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+        if (GetCapture() == toolbar_) ReleaseCapture();
+        if (locked) LockWindowUpdate(nullptr);
+        ReleaseDC(desktop, dc); toolbarTracking_ = false;
+    };
+    try {
+        toolbarTracking_ = true;
+        candidate = chooseDock(); feedback();
+        SetCapture(toolbar_);
+        while (GetCapture() == toolbar_) {
+            MSG message{};
+            const BOOL received = GetMessageW(&message, nullptr, 0, 0);
+            if (received <= 0) {
+                if (!received) PostQuitMessage(static_cast<int>(message.wParam));
+                else Fail(GetLastError());
+                break;
+            }
+            if (message.message == WM_LBUTTONUP) { accepted = true; break; }
+            if (message.message == WM_RBUTTONDOWN ||
+                (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE)) break;
+            if (message.message == WM_MOUSEMOVE) {
+                const LONG dx = message.pt.x - point.x, dy = message.pt.y - point.y;
+                if (!sizing) {
+                    OffsetRect(&horizontal, dx, dy); OffsetRect(&vertical, dx, dy); OffsetRect(&floating, dx, dy);
+                    candidate = chooseDock();
+                } else {
+                    const bool lengthy = sizing == HTTOP || sizing == HTBOTTOM;
+                    if (sizing == HTLEFT) requested.left += dx;
+                    else if (sizing == HTRIGHT) requested.right += dx;
+                    else if (sizing == HTTOP) requested.top += dy;
+                    else requested.bottom += dy;
+                    const SIZE size = ConfigureToolbar(true, true,
+                        std::max(0, (lengthy ? Height(requested) : Width(requested)) - 4), lengthy, false);
+                    RECT next = floating;
+                    if (sizing == HTLEFT || sizing == HTTOP) {
+                        next.left = next.right - size.cx - frameBorder.cx;
+                        next.top = next.bottom - size.cy - frameBorder.cy;
+                    } else {
+                        next.right = next.left + size.cx + frameBorder.cx;
+                        next.bottom = next.top + size.cy + frameBorder.cy;
+                    }
+                    RECT screen{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), 0, 0}, overlap{};
+                    screen.right = screen.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+                    screen.bottom = screen.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+                    if (IntersectRect(&overlap, &screen, &next)) {
+                        floating = next;
+                        if (sizing == HTLEFT || sizing == HTTOP) {
+                            actual.left = actual.right - size.cx; actual.top = actual.bottom - size.cy;
+                        } else { actual.right = actual.left + size.cx; actual.bottom = actual.top + size.cy; }
+                    }
+                }
+                point = message.pt; feedback();
+            } else if (message.message == WM_KEYDOWN || message.message == WM_KEYUP) {
+                if (!sizing && (message.wParam == VK_CONTROL || message.wParam == VK_SHIFT)) {
+                    const bool down = message.message == WM_KEYDOWN;
+                    if (message.wParam == VK_CONTROL) forceFloat = down; else flip = down;
+                    candidate = chooseDock(); feedback();
+                }
+            } else DispatchMessageW(&message);
+        }
+    } catch (...) { cleanup(); throw; }
+    cleanup();
+    if (!accepted || !window_ || !toolbar_) return;
+    if (sizing) {
+        ConfigureToolbar(true, true, Width(actual) - 4, false, true);
+        FloatToolbar({floating.left, floating.top});
+    } else if (candidate >= 0) DockToolbar(static_cast<unsigned>(candidate), candidate < 2 ? horizontal : vertical);
+    else FloatToolbar({floating.left, floating.top});
+}
+
+void MainFrame::LayoutFloatingToolbar()
+{
+    if (!floatingFrame_ || !floatingDock_) return;
+    RECT client{}; GetClientRect(floatingFrame_, &client);
+    SetWindowPos(floatingDock_, nullptr, 0, 0, floatingCollapsed_ ? 0 : Width(client),
+        floatingCollapsed_ ? 0 : Height(client), SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 LRESULT CALLBACK MainFrame::FrameProc(HWND window, UINT message, WPARAM first, LPARAM second)
@@ -841,9 +1333,18 @@ LRESULT MainFrame::Handle(UINT message, WPARAM first, LPARAM second)
         const auto* request = reinterpret_cast<const FINDREPLACEW*>(second);
         if (request == &find_) {
             if (request->Flags & FR_DIALOGTERM) findWindow_ = nullptr;
-            else if (request->Flags & FR_FINDNEXT)
-                FindNext((request->Flags & FR_DOWN) != 0, (request->Flags & FR_MATCHCASE) != 0,
-                         (request->Flags & FR_WHOLEWORD) != 0);
+            else {
+                searchText_ = findText_.data();
+                searchDown_ = (request->Flags & FR_DOWN) != 0;
+                searchCase_ = (request->Flags & FR_MATCHCASE) != 0;
+                searchWord_ = (request->Flags & FR_WHOLEWORD) != 0;
+                if (request->Flags & FR_FINDNEXT) {
+                    if (FindNext(searchDown_, searchCase_, searchWord_)) AdjustFindPosition();
+                } else if (request->Flags & (FR_REPLACE | FR_REPLACEALL)) {
+                    replaceText_ = replacementText_.data();
+                    ReplaceFound((request->Flags & FR_REPLACEALL) != 0);
+                }
+            }
         }
         return 0;
     }
@@ -852,6 +1353,12 @@ LRESULT MainFrame::Handle(UINT message, WPARAM first, LPARAM second)
     case WM_SIZE: if (first != SIZE_MINIMIZED) Layout(); return 0;
     case WM_SETFOCUS: if (activeView_) SetFocus(activeView_); return 0;
     case WM_ACTIVATE: if (LOWORD(first) != WA_INACTIVE && activeView_ && !HIWORD(first)) SetFocus(activeView_); break;
+    case WM_NCACTIVATE:
+        if (floatingFrame_) DefWindowProcW(floatingFrame_, WM_NCACTIVATE, first, second);
+        break;
+    case WM_ENABLE:
+        if (floatingFrame_) EnableWindow(floatingFrame_, first != FALSE);
+        break;
     case WM_INITMENUPOPUP: if (!HIWORD(second)) UpdateMenu(reinterpret_cast<HMENU>(first)); return 0;
     case WM_MENUSELECT: MenuHelp(first, second); return 0;
     case WM_COMMAND:
@@ -869,7 +1376,8 @@ LRESULT MainFrame::Handle(UINT message, WPARAM first, LPARAM second)
         } else if (notice->hwndFrom == log_ && notice->code == EN_SELCHANGE) RequestIdle();
         else if (notice->hwndFrom == toolbar_ && notice->code == TBN_HOTITEMCHANGE) {
             const auto* hot = reinterpret_cast<const NMTBHOTITEM*>(second);
-            if (hot->dwFlags & HICF_LEAVING) SetStatus(FrameStatusPart::general, L"Ready");
+            toolbarHelpActive_ = (hot->dwFlags & HICF_LEAVING) == 0;
+            if (!toolbarHelpActive_) SetStatus(FrameStatusPart::general, L"Ready");
             else MenuHelp(MAKEWPARAM(hot->idNew, 0), 0);
         }
         return 0;
@@ -942,6 +1450,7 @@ LRESULT CALLBACK MainFrame::DockProc(HWND window, UINT message, WPARAM first, LP
     if (message == WM_NCCALCSIZE) {
         RECT* rectangle = first ? &reinterpret_cast<NCCALCSIZE_PARAMS*>(second)->rgrc[0] : reinterpret_cast<RECT*>(second);
         const int id = GetDlgCtrlID(window);
+        if (id == 0xe81f) return 0;
         if (id == static_cast<int>(dockIds[1])) rectangle->bottom -= 2;
         else {
             rectangle->top += 2;
@@ -953,9 +1462,14 @@ LRESULT CALLBACK MainFrame::DockProc(HWND window, UINT message, WPARAM first, LP
         HDC dc = GetWindowDC(window);
         if (dc) {
             RECT bounds{}; GetWindowRect(window, &bounds);
-            if (GetDlgCtrlID(window) == static_cast<int>(dockIds[0])) {
+            const int id = GetDlgCtrlID(window);
+            if (id != 0xe81f && id != static_cast<int>(dockIds[1])) {
                 Fill(dc, {0, 0, Width(bounds), 1}, GetSysColor(COLOR_BTNSHADOW));
                 Fill(dc, {0, 1, Width(bounds), 2}, GetSysColor(COLOR_BTNHIGHLIGHT));
+            }
+            if (id != 0xe81f && id != static_cast<int>(dockIds[0])) {
+                Fill(dc, {0, Height(bounds) - 2, Width(bounds), Height(bounds) - 1}, GetSysColor(COLOR_BTNSHADOW));
+                Fill(dc, {0, Height(bounds) - 1, Width(bounds), Height(bounds)}, GetSysColor(COLOR_BTNHIGHLIGHT));
             }
             ReleaseDC(window, dc);
         }
@@ -965,14 +1479,120 @@ LRESULT CALLBACK MainFrame::DockProc(HWND window, UINT message, WPARAM first, LP
     return DefWindowProcW(window, message, first, second);
 }
 
+LRESULT CALLBACK MainFrame::ToolFrameProc(HWND window, UINT message, WPARAM first, LPARAM second)
+{
+    auto* self = reinterpret_cast<MainFrame*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (message == WM_NCCREATE) {
+        self = static_cast<MainFrame*>(reinterpret_cast<CREATESTRUCTW*>(second)->lpCreateParams);
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    }
+    if (!self) return DefWindowProcW(window, message, first, second);
+    try {
+        switch (message) {
+        case WM_MOUSEACTIVATE:
+            SetActiveWindow(self->window_);
+            return MA_NOACTIVATE;
+        case WM_NCACTIVATE:
+            return DefWindowProcW(window, message, GetActiveWindow() == self->window_ || first, second);
+        case WM_GETMINMAXINFO: {
+            DefWindowProcW(window, message, first, second);
+            RECT outer{}, client{};
+            GetWindowRect(window, &outer); GetClientRect(window, &client);
+            auto* limits = reinterpret_cast<MINMAXINFO*>(second);
+            limits->ptMinTrackSize = {Width(outer) - Width(client), Height(outer) - Height(client)};
+            return 0;
+        }
+        case WM_NCHITTEST: {
+            const LRESULT hit = DefWindowProcW(window, message, first, second);
+            if (GetKeyState(VK_RBUTTON) < 0) return HTNOWHERE;
+            if (hit == HTSYSMENU) return HTCAPTION;
+            RECT bounds{}; GetWindowRect(window, &bounds);
+            InflateRect(&bounds, -GetSystemMetrics(SM_CXFRAME), -GetSystemMetrics(SM_CYFRAME));
+            const LONG y = GET_Y_LPARAM(second);
+            if (hit == HTTOPLEFT) return y < bounds.top ? HTTOP : HTLEFT;
+            if (hit == HTTOPRIGHT) return y < bounds.top ? HTTOP : HTRIGHT;
+            if (hit == HTBOTTOMLEFT) return y > bounds.bottom ? HTBOTTOM : HTLEFT;
+            if (hit == HTBOTTOMRIGHT || hit == HTGROWBOX) return y > bounds.bottom ? HTBOTTOM : HTRIGHT;
+            return hit;
+        }
+        case WM_NCLBUTTONDOWN:
+            if (first == HTCAPTION || (first >= HTLEFT && first <= HTBOTTOMRIGHT)) {
+                SetActiveWindow(self->window_);
+                self->TrackToolbar({GET_X_LPARAM(second), GET_Y_LPARAM(second)},
+                    first == HTCAPTION ? 0 : static_cast<UINT>(first));
+                return 0;
+            }
+            break;
+        case WM_NCLBUTTONDBLCLK:
+            if (first == HTCAPTION) { self->ToggleToolbarFloating(); return 0; }
+            break;
+        case WM_SIZE: self->LayoutFloatingToolbar(); return 0;
+        case WM_CLOSE:
+            if (self->toolbarVisible_) self->Execute(barToolbar);
+            // Closing the mini-frame hides all its bars and recalculates
+            // the empty dock. View > Toolbar merely hides it and retains
+            // its previous dimensions. Let the native caption/nonclient
+            // implementation constrain the zero-content window size.
+            self->floatingCollapsed_ = true;
+            {
+                RECT empty{};
+                if (!AdjustWindowRectEx(&empty, toolFrameStyle, FALSE, WS_EX_PALETTEWINDOW))
+                    self->Fail(GetLastError());
+                else SetWindowPos(window, nullptr, 0, 0, Width(empty), Height(empty),
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER);
+                self->LayoutFloatingToolbar();
+            }
+            return 0;
+        case WM_SYSCOMMAND:
+            if ((first & 0xfff0) != SC_CLOSE || (GetKeyState(VK_F4) < 0 && GetKeyState(VK_MENU) < 0))
+                return SendMessageW(self->window_, WM_SYSCOMMAND, first, second);
+            break;
+        case WM_COMMAND: case WM_NOTIFY: return SendMessageW(self->window_, message, first, second);
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            if (self->floatingFrame_ == window) { self->floatingFrame_ = nullptr; self->floatingDock_ = nullptr; }
+            break;
+        default: break;
+        }
+    } catch (...) { self->Fail(ERROR_UNHANDLED_EXCEPTION); }
+    return DefWindowProcW(window, message, first, second);
+}
+
 LRESULT CALLBACK MainFrame::ToolbarProc(HWND window, UINT message, WPARAM first, LPARAM second,
                                       UINT_PTR subclass, DWORD_PTR reference)
 {
     auto* self = reinterpret_cast<MainFrame*>(reference);
     if (message == WM_NCCALCSIZE) {
         RECT* rectangle = first ? &reinterpret_cast<NCCALCSIZE_PARAMS*>(second)->rgrc[0] : reinterpret_cast<RECT*>(second);
-        rectangle->left += 9; rectangle->top += 2; rectangle->right -= 2; rectangle->bottom -= 2;
+        rectangle->left += !self->floatingFrame_ && self->dockIndex_ < 2 ? 9 : 2;
+        rectangle->top += !self->floatingFrame_ && self->dockIndex_ >= 2 ? 9 : 2;
+        rectangle->right -= 2; rectangle->bottom -= 2;
         return 0;
+    }
+    if (message == WM_NCHITTEST) return HTCLIENT;
+    if (message == WM_LBUTTONDOWN) {
+        POINT point{GET_X_LPARAM(second), GET_Y_LPARAM(second)};
+        if (SendMessageW(window, TB_HITTEST, 0, reinterpret_cast<LPARAM>(&point)) < 0) {
+            ClientToScreen(window, &point);
+            try { self->TrackToolbar(point); }
+            catch (...) { self->Fail(ERROR_UNHANDLED_EXCEPTION); }
+            return 0;
+        }
+    }
+    if (message == WM_CANCELMODE && self->toolbarTracking_ && GetCapture() == window) ReleaseCapture();
+    if (message == WM_MOUSEMOVE) {
+        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, window, 0};
+        TrackMouseEvent(&tracking);
+    }
+    if (message == WM_MOUSELEAVE && self->toolbarHelpActive_) {
+        self->toolbarHelpActive_ = false;
+        self->SetStatus(FrameStatusPart::general, L"Ready");
+    }
+    if (message == WM_LBUTTONDBLCLK) {
+        POINT point{GET_X_LPARAM(second), GET_Y_LPARAM(second)};
+        if (SendMessageW(window, TB_HITTEST, 0, reinterpret_cast<LPARAM>(&point)) < 0) {
+            self->ToggleToolbarFloating(); return 0;
+        }
     }
     if (message == WM_NCPAINT) {
         HDC dc = GetWindowDC(window);
@@ -998,17 +1618,25 @@ LRESULT CALLBACK MainFrame::ViewProc(HWND window, UINT message, WPARAM first, LP
                                    UINT_PTR subclass, DWORD_PTR reference)
 {
     auto* self = reinterpret_cast<MainFrame*>(reference);
+    if (message == self->findMessage_ && window == self->log_) return self->Handle(message, first, second);
     if (message == WM_SETFOCUS || message == WM_MOUSEACTIVATE) {
         self->activeView_ = window; self->RequestIdle();
     }
-    if (message == WM_DROPFILES) {
+    if (message == WM_DROPFILES && window == self->log_) {
         const HDROP drop = reinterpret_cast<HDROP>(first);
-        const UINT length = DragQueryFileW(drop, 0, nullptr, 0);
-        std::wstring path(static_cast<std::size_t>(length) + 1, L'\0');
-        const UINT copied = DragQueryFileW(drop, 0, path.data(), length + 1);
-        DragFinish(drop);
-        if (copied == length && length && self->host_.openPath && !self->batchRunning_) {
-            path.resize(length); self->host_.openPath(path);
+        struct DropLifetime {
+            HDROP handle;
+            ~DropLifetime() { DragFinish(handle); }
+        } lifetime{drop};
+        // CJPEGsnoopView opens only the first MAX_PATH-buffer filename and
+        // releases the HDROP after the direct document handler returns.
+        wchar_t path[MAX_PATH]{};
+        if (DragQueryFileW(drop, 0xffffffffu, nullptr, 0) &&
+            DragQueryFileW(drop, 0, path, MAX_PATH)) {
+            try {
+                if (self->host_.droppedPath) self->host_.droppedPath(path);
+                else if (self->host_.openPath) self->host_.openPath(path);
+            } catch (...) { self->Fail(ERROR_UNHANDLED_EXCEPTION); }
         }
         return 0;
     }

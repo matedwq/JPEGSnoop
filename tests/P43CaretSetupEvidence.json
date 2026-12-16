@@ -1,0 +1,102 @@
+{
+  "status": "DIAGNOSTIC_METHOD_EVIDENCE_NOT_PRODUCT_QUALIFICATION",
+  "run_id": 49739276140,
+  "source_commit": "5f1415b4ee78cc3392c9ad73b053b442e668626c",
+  "diagnostic_source_sha256": "ceceb2a0c82f594e069be3349719cbc0352807d8febb139772944da8ce7f931a",
+  "selected_protocol": "verified real focus transition; controller sets INFINITE; actual owner/controller readback; fixed 350 ms settle; full repaint for stable observations",
+  "capture": "complete GetDC(NULL) SRCCOPY|CAPTUREBLT RGB after owner GdiFlush/DwmFlush",
+  "architectures": [
+    {
+      "arch": "x64",
+      "artifact_id": 16972061224,
+      "artifact_sha256": "6acab3f7be52a2cb00ae904b76dcfa19182661b1eb193dfb14623c043ccd88dd",
+      "fixed_cases": 16,
+      "total_complete_rgb_samples": 512,
+      "selected_complete_rgb_samples": 128,
+      "selected_cases": [
+        {
+          "case": "empty-rich-edit-infinite-after-focus-redraw-0",
+          "samples_per_process": 16,
+          "original_a_rgb_sha256": "dd6cc2294325cef598b994314c311cdb6d8a81b31e2cadd83f21e56478a47e15",
+          "original_b_rgb_sha256": "dd6cc2294325cef598b994314c311cdb6d8a81b31e2cadd83f21e56478a47e15",
+          "actual_getters_before_after_ms": 4294967295,
+          "focus_assertions": true,
+          "gui_caret_visible_flag_all_samples": true
+        },
+        {
+          "case": "empty-rich-edit-infinite-after-focus-redraw-1",
+          "samples_per_process": 16,
+          "original_a_rgb_sha256": "dd6cc2294325cef598b994314c311cdb6d8a81b31e2cadd83f21e56478a47e15",
+          "original_b_rgb_sha256": "dd6cc2294325cef598b994314c311cdb6d8a81b31e2cadd83f21e56478a47e15",
+          "actual_getters_before_after_ms": 4294967295,
+          "focus_assertions": true,
+          "gui_caret_visible_flag_all_samples": true
+        },
+        {
+          "case": "find-edit-infinite-after-focus-redraw-0",
+          "samples_per_process": 16,
+          "original_a_rgb_sha256": "6d9f8e0a0fe4f801e7ee501f6d5ebc4918dc1f8d772e2a3e2bd0ba2d9ff47d79",
+          "original_b_rgb_sha256": "6d9f8e0a0fe4f801e7ee501f6d5ebc4918dc1f8d772e2a3e2bd0ba2d9ff47d79",
+          "actual_getters_before_after_ms": 4294967295,
+          "focus_assertions": true,
+          "gui_caret_visible_flag_all_samples": true
+        },
+        {
+          "case": "find-edit-infinite-after-focus-redraw-1",
+          "samples_per_process": 16,
+          "original_a_rgb_sha256": "6d9f8e0a0fe4f801e7ee501f6d5ebc4918dc1f8d772e2a3e2bd0ba2d9ff47d79",
+          "original_b_rgb_sha256": "6d9f8e0a0fe4f801e7ee501f6d5ebc4918dc1f8d772e2a3e2bd0ba2d9ff47d79",
+          "actual_getters_before_after_ms": 4294967295,
+          "focus_assertions": true,
+          "gui_caret_visible_flag_all_samples": true
+        }
+      ]
+    },
+    {
+      "arch": "arm64",
+      "artifact_id": 16971103734,
+      "artifact_sha256": "c48978e7c828c0a446cef0c2ce8e3c0a8c378e257d2a2408bc7c1b3699ebb27a",
+      "fixed_cases": 16,
+      "total_complete_rgb_samples": 512,
+      "selected_complete_rgb_samples": 128,
+      "selected_cases": [
+        {
+          "case": "empty-rich-edit-infinite-after-focus-redraw-0",
+          "samples_per_process": 16,
+          "original_a_rgb_sha256": "82652786fb231789a5e946eac0d2e853fdc8677ea08aa258215c12e43d8c8ed9",
+          "original_b_rgb_sha256": "82652786fb231789a5e946eac0d2e853fdc8677ea08aa258215c12e43d8c8ed9",
+          "actual_getters_before_after_ms": 4294967295,
+          "focus_assertions": true,
+          "gui_caret_visible_flag_all_samples": true
+        },
+        {
+          "case": "empty-rich-edit-infinite-after-focus-redraw-1",
+          "samples_per_process": 16,
+          "original_a_rgb_sha256": "82652786fb231789a5e946eac0d2e853fdc8677ea08aa258215c12e43d8c8ed9",
+          "original_b_rgb_sha256": "82652786fb231789a5e946eac0d2e853fdc8677ea08aa258215c12e43d8c8ed9",
+          "actual_getters_before_after_ms": 4294967295,
+          "focus_assertions": true,
+          "gui_caret_visible_flag_all_samples": true
+        },
+        {
+          "case": "find-edit-infinite-after-focus-redraw-0",
+          "samples_per_process": 16,
+          "original_a_rgb_sha256": "cf5f65183414785c3c0be32b81723f8ec74eff332e053391591f3f0e28fd6f51",
+          "original_b_rgb_sha256": "cf5f65183414785c3c0be32b81723f8ec74eff332e053391591f3f0e28fd6f51",
+          "actual_getters_before_after_ms": 4294967295,
+          "focus_assertions": true,
+          "gui_caret_visible_flag_all_samples": true
+        },
+        {
+          "case": "find-edit-infinite-after-focus-redraw-1",
+          "samples_per_process": 16,
+          "original_a_rgb_sha256": "7474daaacbf8ecd5c773ff543f0f8f64b1ad721013c5e09aec46bd1da321e5e9",
+          "original_b_rgb_sha256": "7474daaacbf8ecd5c773ff543f0f8f64b1ad721013c5e09aec46bd1da321e5e9",
+          "actual_getters_before_after_ms": 4294967295,
+          "focus_assertions": true,
+          "gui_caret_visible_flag_all_samples": true
+        }
+      ]
+    }
+  ]
+}

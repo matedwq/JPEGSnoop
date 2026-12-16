@@ -30,6 +30,10 @@ struct MainFrameHost {
     std::function<void(UINT)> command;
     std::function<FrameCommandState(UINT)> commandState;
     std::function<void(std::wstring_view)> openPath;
+    std::function<void(std::size_t)> openRecent;
+    // Explorer drops enter the document directly; menu/MRU opens use the
+    // application's document-template save-modified and already-open checks.
+    std::function<void(std::wstring_view)> droppedPath;
     std::function<bool()> closeRequested;
     std::function<void(DWORD)> failure;
 };
@@ -89,6 +93,7 @@ private:
     static LRESULT CALLBACK FrameProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK SplitterProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK DockProc(HWND, UINT, WPARAM, LPARAM);
+    static LRESULT CALLBACK ToolFrameProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK ToolbarProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     static LRESULT CALLBACK ViewProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     static UINT_PTR CALLBACK FindHook(HWND, UINT, WPARAM, LPARAM);
@@ -102,6 +107,12 @@ private:
     void LayoutPanes();
     void PaintSplitter(HDC);
     void PaintToolbarBorder(HWND, HDC);
+    bool ToggleToolbarFloating();
+    bool FloatToolbar(POINT);
+    bool DockToolbar(unsigned, RECT);
+    void TrackToolbar(POINT, UINT sizing = 0);
+    SIZE ConfigureToolbar(bool horizontal, bool floating, int length, bool lengthy, bool commit);
+    void LayoutFloatingToolbar();
     void UpdateStatusParts(int width);
     void UpdateMenu(HMENU);
     void RebuildRecentMenu();
@@ -111,8 +122,12 @@ private:
     void TrackSplitter(UINT, WPARAM, LPARAM);
     void DrawTracker();
     void SetActive(HWND);
-    bool StartFind();
+    bool StartFind(bool replace = false);
     bool FindNext(bool down, bool matchCase, bool wholeWord);
+    bool FindMatch(bool down, bool matchCase, bool wholeWord);
+    void ReplaceFound(bool all);
+    std::wstring SelectedText() const;
+    void AdjustFindPosition();
     std::wstring ResourceString(UINT) const;
     void RequestIdle();
 
@@ -121,23 +136,38 @@ private:
     DWORD ownerThread_ = 0, error_ = ERROR_SUCCESS;
     HWND window_ = nullptr, splitter_ = nullptr, log_ = nullptr, image_ = nullptr;
     HWND toolbar_ = nullptr, status_ = nullptr, activeView_ = nullptr, findWindow_ = nullptr;
+    HWND floatingFrame_ = nullptr, floatingDock_ = nullptr;
     std::array<HWND, 4> docks_{};
     HMODULE richEditModule_ = nullptr;
     HMENU menu_ = nullptr;
     HACCEL accelerators_ = nullptr;
     HFONT statusFont_ = nullptr;
+    HBRUSH trackingBrush_ = nullptr;
     HBITMAP toolbarBitmap_ = nullptr;
     HANDLE rebarTheme_ = nullptr;
     int upperHeight_ = 0, toolbarWidth_ = 0, statusHeight_ = 0;
+    int floatWidth_ = 32767;
+    SIZE toolbarSize_{};
+    unsigned dockIndex_ = 0;
+    POINT dockPosition_{-2, -2};
     std::array<int, 3> statusWidths_{};
     bool toolbarVisible_ = true, statusVisible_ = true, idlePending_ = false;
+    bool toolbarHelpActive_ = false;
+    bool toolbarTracking_ = false;
+    bool floatingCollapsed_ = false;
     bool batchRunning_ = false, stopRequested_ = false;
     bool tracking_ = false;
     int trackerPosition_ = 0, savedUpperHeight_ = 0;
+    POINT lastFloatPosition_{-1, -1};
     std::wstring savedTitle_, tooltipText_, generalStatus_ = L"Ready";
     std::array<std::wstring, 4> recentFiles_;
     FINDREPLACEW find_{};
-    std::array<wchar_t, 129> findText_{};
+    std::array<wchar_t, 128> findText_{}, replacementText_{};
+    bool findOnly_ = true;
+    bool searchDown_ = true, searchCase_ = false, searchWord_ = false;
+    bool firstSearch_ = false, changedFindRange_ = false;
+    LONG initialSearchPosition_ = 0;
+    std::wstring searchText_, replaceText_;
     UINT findMessage_ = 0;
 };
 

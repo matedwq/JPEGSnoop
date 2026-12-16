@@ -26,15 +26,26 @@ ROOT = Path(__file__).resolve().parents[1]
 PIN = 'a3b71686340c479512bf4e1a47ba5fc873fcc6d7'
 SCHEMA = 'jpeg-snoop-p44-actual-product-gui-v1'
 SCOPE = 'ACTUAL_COMPLETE_APPLICATION_GUI_COMMAND_ROUTING'
+CARET_INTERVAL = 0xffffffff
 SHELL_PREPARATIONS = ('shell-cold', 'shell-preparation')
 SHELL_CONTROLS = ('shell-control-a', 'shell-control-b')
 SHELL_MODES = (*SHELL_PREPARATIONS, *SHELL_CONTROLS)
-MODES = ('first-run-decline', 'first-run-accept', *SHELL_MODES, 'document', 'batch-complete', 'batch-stop')
+from P44ProductEditing import MODES as EDITING_MODES
+from P44ProductBatchDrop import MODES as BATCH_DROP_MODES
+MODES = ('first-run-decline', 'first-run-accept', *SHELL_MODES, 'document', 'batch-complete', 'batch-stop',
+         *EDITING_MODES, *BATCH_DROP_MODES)
 PHASES = {'startup-shell': ('first-run-decline', 'first-run-accept', *SHELL_MODES),
-          'document-batch': ('document', 'batch-complete', 'batch-stop')}
+          'document-batch': ('document', 'batch-complete', 'batch-stop'),
+          'dirty-new-open': ('edit-new', 'edit-open'),
+          'dirty-close-save': ('edit-close', 'edit-save-as'),
+          'direct-drop-admission': ('file-drop', 'failed-open'),
+          'dirty-modeless-owner': ('edit-modeless-owner',),
+          'active-drop-complete': ('batch-drop-complete',),
+          'active-drop-stop': ('batch-drop-stop',)}
 JPEG_SHA = '19bcaa9c56b61f56caff21f19bb216e3bb0bf09db2459e8449968353f917461b'
 TIFF_SHA = '7f22c9177a7918ebb6fa6a226cd3f9878af3850eab98a681767b6580f47965f3'
 SUPPORT = ('tests/P44NativeProductGui.py', 'tests/P44ProductRoutes.py', 'tests/P44ProductBatch.py',
+           'tests/P44ProductEditing.py', 'tests/P44FileDropSource.cpp', 'tests/P44ProductBatchDrop.py',
            'tests/P44UiObserver.h', 'tests/P41UiCapture.h',
            'tests/NativeUiDesktopRunner.cpp', 'tests/P122RuntimeBaseline.py', 'tests/P122CommandBaseline.py',
            'tests/P24ProductBitmapGui.py', 'tests/P44NativeProductResources.py')
@@ -151,6 +162,13 @@ def build(out, arch):
          ROOT / 'tests/NativeUiDesktopRunner.cpp', 'user32.lib', '/Fo' + str(out / 'build/desktop.obj'),
          '/Fe' + str(runner), '/link', '/SUBSYSTEM:CONSOLE'], out / 'build/desktop-build.log', 180)
     evidence['desktop_runner'] = info(runner)
+    drop_source = out / 'build/P44FileDropSource.exe'
+    run(['cl', '/nologo', '/std:c++latest', '/EHsc', '/MT', '/W4', '/WX', '/utf-8', '/permissive-',
+         '/DUNICODE', '/D_UNICODE', ROOT / 'tests/P44FileDropSource.cpp',
+         'user32.lib', 'ole32.lib', 'shell32.lib', 'uuid.lib',
+         '/Fo' + str(out / 'build/drop-source.obj'), '/Fe' + str(drop_source), '/link', '/SUBSYSTEM:CONSOLE'],
+        out / 'build/drop-source-build.log', 180)
+    evidence['file_drop_source'] = info(drop_source)
     save(out / 'build.json', evidence)
     return products, runner
 
@@ -268,6 +286,48 @@ class Probe:
         assert self.g.enabled(frame)
         assert self.g.post(frame, 0x111, command, 0)
 
+    def focus(self, window):
+        """Read focus using this qualification's declared observer backend."""
+        return self.g.message(self.own(window), 0x8544)
+
+    def capture_backend_ready(self, window):
+        self.own(window)
+        assert self.g.message(window, 0x854f) == 0x504434, 'read-only observer not attached'
+
+    def read_raw_capture(self, window):
+        """Return an existing, complete capture without consuming its sequence.
+
+        A final-product driver can override this operation with an external
+        PrintWindow capture of its exact admitted EXE. The P44 implementation
+        remains the declared same-thread observer, including its health check
+        and unchanged raw format. The caller retains sequence ownership.
+        """
+        assert self.g.message(self.own(window), 0x8542, window, self.sequence) == 1
+        path = self.folder / 'records' / f'p41-ui-{self.sequence:06d}.bin'
+        return path, path.read_bytes()
+
+    def decode_capture(self, raw):
+        # External capture must declare and validate its own completion
+        # provenance; it cannot claim the same-thread observer's flags.
+        return read_capture(raw)
+
+    def capture_dimensions(self, state):
+        rect = state['window']['rect']
+        return [rect[2] - rect[0], rect[3] - rect[1]]
+
+    def prepare_capture(self, window):
+        assert self.redraw(window, None, None, 0x185)
+
+    def prepare_environment(self, window):
+        """Declared per-launch external test environment, after real UI init.
+
+        The observer backend leaves its historical product behavior intact.
+        An external driver can establish and read back the selected caret
+        cadence here, after RichEdit initialization, using ordinary input for
+        any declared focus transition. This is separate from capture itself.
+        """
+        pass
+
     def facts(self, window):
         self.own(window)
         g, C = self.g, self.C
@@ -282,6 +342,7 @@ class Probe:
             selected = g.message(window, 0xb0)
             row['selection'] = [selected & 65535, (selected >> 16) & 65535]
         if kind in ('edit', 'richedit50w'): row['first_line'] = g.message(window, 0xce)
+        if kind == 'richedit50w': row['modified'] = bool(g.message(window, 0xb8))
         if kind == 'listbox':
             count = g.message(window, 0x18b)
             assert 0 <= count <= 300
@@ -302,7 +363,7 @@ class Probe:
 
     def state(self, window):
         g = self.g
-        focused = g.message(window, 0x8544)
+        focused = self.focus(window)
         children = g.collect(g.enumchild, self.own(window))
         parent_index = {window: -1, **{child: index for index, child in enumerate(children)}}
         tab_order, child = [], focused if focused in children else None
@@ -331,7 +392,7 @@ class Probe:
         g = self.g
         self.own(window)
         assert name not in self.report['states']
-        assert g.message(window, 0x854f) == 0x504434, 'read-only observer not attached'
+        self.capture_backend_ready(window)
         # Ordinary idle processing is part of the real application. No focus,
         # selection, caret or control data is rewritten for capture.
         assert g.post(window, 0, 0, 0)
@@ -341,13 +402,10 @@ class Probe:
         for index in range(3):
             if index: time.sleep(.15)
             before = self.state(window)
-            assert self.redraw(window, None, None, 0x185)
-            assert g.message(window, 0x8542, window, self.sequence) == 1
-            path = self.folder / 'records' / f'p41-ui-{self.sequence:06d}.bin'
-            raw = path.read_bytes()
-            width, height, flags = read_capture(raw)
-            assert [width, height] == [state['window']['rect'][2] - state['window']['rect'][0],
-                                       state['window']['rect'][3] - state['window']['rect'][1]]
+            self.prepare_capture(window)
+            path, raw = self.read_raw_capture(window)
+            width, height, flags = self.decode_capture(raw)
+            assert [width, height] == self.capture_dimensions(state)
             after = self.state(window)
             samples.append({'file': path.relative_to(self.folder).as_posix(), 'raw': digest(raw),
                             'before': before, 'after': after})
@@ -368,18 +426,16 @@ class Probe:
         enforced three-sample capture. Continuous changes remain a failure.
         """
         self.own(window)
-        assert self.g.message(window, 0x854f) == 0x504434
+        self.capture_backend_ready(window)
         observations, same, previous = [], 0, None
         deadline = time.monotonic() + 15
         self.report.setdefault('common_dialog_readiness', {})[name] = observations
         while time.monotonic() < deadline:
             time.sleep(.25)
             before = self.state(window)
-            assert self.redraw(window, None, None, 0x185)
-            assert self.g.message(window, 0x8542, window, self.sequence) == 1
-            path = self.folder / 'records' / f'p41-ui-{self.sequence:06d}.bin'
-            raw = path.read_bytes()
-            read_capture(raw)
+            self.prepare_capture(window)
+            path, raw = self.read_raw_capture(window)
+            self.decode_capture(raw)
             after = self.state(window)
             self.sequence += 1
             record = {'file': path.relative_to(self.folder).as_posix(), 'raw': digest(raw),
@@ -584,6 +640,13 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
         if accepted_profile:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG + r'\Coach') as key:
                 for name in ('DecodeIdct', 'ReprocessAuto'): winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, 0)
+        if mode == 'failed-open':
+            from P44ProductEditing import retain_shortcut_fixture
+            shortcut = retain_shortcut_fixture(work, folder / 'shortcut-fixture')
+            assert shortcut['target']['raw'] == fixture['jpeg']
+            report['application_results']['shortcut_fixture'] = shortcut
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG + r'\Recent File List') as key:
+                winreg.SetValueEx(key, 'File1', 0, winreg.REG_SZ, shortcut['shortcut']['path'])
         report['profile_before'] = registry_snapshot()
         environment = dict(os.environ, P44_CAPTURE_DIRECTORY=str(folder / 'records'))
         with (folder / 'stdout.log').open('wb') as stdout, (folder / 'stderr.log').open('wb') as stderr:
@@ -591,6 +654,7 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
             p = Probe(process, folder, report, expected_dpi)
             if not accepted_profile:
                 license_window = p.opened('JPEGsnoop License Agreement')
+                p.prepare_environment(license_window)
                 p.capture(license_window, 'license-initial')
                 if mode == 'first-run-accept':
                     p.toggle(license_window, 1005)
@@ -606,7 +670,9 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
                 # An explicit user-size scenario, applied to each real frame.
                 # Initial OS-assigned cascade positions remain recorded above.
                 assert g.move(frame, None, 40, 40, 900, 700, 0x14)
+                p.prepare_environment(frame)
                 p.capture(frame, 'frame-at-test-viewport')
+                finished = False
                 if mode == 'document': document_scenario(p, frame, work, fixture)
                 elif mode in SHELL_MODES:
                     p.choose(frame, 'Open Image / Video file', work / 'inputs/p44-fixture.jpg', 'control-load', 0xe101)
@@ -619,6 +685,11 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
                     for repeat in range(3):
                         p.choose(frame, 'Open Image / Video file', None, f'control-open-{repeat}', 0xe101, cancel=True)
                         p.choose(frame, 'Save JPEGsnoop Log File', None, f'control-save-{repeat}', 0xe104, cancel=True)
+                elif mode in BATCH_DROP_MODES:
+                    from P44ProductBatchDrop import batch_drop_scenario
+                    header = (ROOT / 'source/resource.h').read_text(encoding='utf-8-sig')
+                    ids = {name: int(value) for name, value in re.findall(r'^#define\s+(\w+)\s+(\d+)\s*$', header, re.M)}
+                    batch_drop_scenario(p, frame, work, ids, mode, work.parent / 'build/P44FileDropSource.exe')
                 elif mode.startswith('batch-'):
                     from P44ProductBatch import batch_scenario
                     header = (ROOT / 'source/resource.h').read_text(encoding='utf-8-sig')
@@ -627,7 +698,13 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
                     g.wait(lambda: g.enabled(frame), 'preexisting document loaded', 40)
                     p.capture(frame, 'batch-preexisting-analysis')
                     batch_scenario(p, frame, work, ids, mode == 'batch-stop')
-                assert g.post(frame, 0x10, 0, 0)
+                elif mode in EDITING_MODES:
+                    from P44ProductEditing import editing_scenario
+                    header = (ROOT / 'source/resource.h').read_text(encoding='utf-8-sig')
+                    ids = {name: int(value) for name, value in re.findall(r'^#define\s+(\w+)\s+(\d+)\s*$', header, re.M)}
+                    finished = editing_scenario(p, frame, work, ids, mode, work.parent / 'build/P44FileDropSource.exe')
+                if not finished: assert g.post(frame, 0x10, 0, 0)
+                else: assert mode == 'edit-close' and process.poll() == 0
             report['exit_code'] = process.wait(timeout=30)
             # The original MFC startup path retains IDCANCEL as its process
             # exit code when the first-run license is declined. This is an
@@ -650,6 +727,7 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
                 report['relaunch_startup'] = p.state(frame)
                 g.activate(frame, report)
                 assert g.move(frame, None, 40, 40, 900, 700, 0x14)
+                p.prepare_environment(frame)
                 p.capture(frame, 'accepted-profile-relaunch')
                 assert g.post(frame, 0x10, 0, 0)
                 code = process.wait(timeout=30)
@@ -664,7 +742,8 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
         assert info(work / 'inputs/p44-fixture.jpg') == fixture['jpeg']
         assert info(work / 'inputs/p44-concatenated.jpg') == fixture['concatenated']
         outputs = work / 'outputs'
-        expected = {'exported-rgb8.tif', 'exported.jpg', 'saved-report.txt'} if mode == 'document' else set()
+        expected = {'exported-rgb8.tif', 'exported.jpg', 'saved-report.txt'} if mode == 'document' else \
+            {'edited-document.jpg'} if mode == 'edit-save-as' else set()
         assert {p.name for p in outputs.iterdir()} == expected
         report['outputs'] = {p.name: info(p) for p in sorted(outputs.iterdir())}
         if expected:
@@ -715,16 +794,27 @@ def observe_pair(original, native, out, arch, expected_dpi, phase):
     get_blink = g.api(g.U, 'GetCaretBlinkTime', W.UINT)
     set_blink = g.api(g.U, 'SetCaretBlinkTime', W.BOOL, W.UINT)
     before_blink = get_blink()
+    during_blink, set_blink_succeeded = None, False
     before_cursor = W.POINT()
     assert g.getcursor(C.byref(before_cursor))
     failures = []
     try:
         # Same disposable-session caret environment used by the frame gate.
         # No product pixels are removed, altered or replaced.
-        assert set_blink(0xffffffff)
+        set_blink_succeeded = bool(set_blink(CARET_INTERVAL))
+        during_blink = get_blink()
+        assert set_blink_succeeded and during_blink == CARET_INTERVAL, (
+            'requested caret interval differs from actual Windows readback', CARET_INTERVAL, during_blink)
         assert g.setcursor(0, 0)
         for mode in PHASES[phase]:
-            if mode.startswith('batch-'):
+            if mode == 'failed-open':
+                from P44ProductEditing import prepare_shortcut_fixture
+                prepare_shortcut_fixture(work)
+            if mode in BATCH_DROP_MODES:
+                from P44ProductBatch import create_fixture
+                create_fixture(work / mode, True, 512)
+                for name in ('logs', 'recovered'): (work / mode / name).mkdir(exist_ok=True)
+            elif mode.startswith('batch-'):
                 from P44ProductBatch import create_fixture
                 create_fixture(work / mode, mode == 'batch-stop')
                 for name in ('logs', 'recovered'): (work / mode / name).mkdir(exist_ok=True)
@@ -732,11 +822,17 @@ def observe_pair(original, native, out, arch, expected_dpi, phase):
                 try: observe(executable, mode, out / variant / mode, work, fixture, expected_dpi)
                 except Exception: failures.append({'mode': mode, 'variant': variant, 'error': traceback.format_exc()})
     finally:
-        assert set_blink(before_blink) and g.setcursor(before_cursor.x, before_cursor.y)
+        end_blink = get_blink()
+        restored = bool(set_blink(before_blink))
+        restored_blink = get_blink()
+        restored_cursor = bool(g.setcursor(before_cursor.x, before_cursor.y))
         save(out / ('environment-' + phase + '.json'), {'arch': arch, 'expected_dpi': expected_dpi,
              'phase': phase, 'modes': list(PHASES[phase]),
-             'caret_before': before_blink, 'caret_during': 0xffffffff,
-             'caret_restored': get_blink() == before_blink, 'failures': failures, 'fixtures': fixture})
+             'caret_before': before_blink, 'caret_requested': CARET_INTERVAL,
+             'caret_set_succeeded': set_blink_succeeded, 'caret_during': during_blink, 'caret_end': end_blink,
+             'caret_restored_value': restored_blink, 'caret_restored': restored and restored_blink == before_blink,
+             'cursor_restored': restored_cursor, 'failures': failures, 'fixtures': fixture})
+        assert restored and restored_blink == before_blink and restored_cursor
     assert not failures, failures
 
 
@@ -827,6 +923,7 @@ def verify_build(out, arch):
             actual = {tuple(keys): digest(value) for keys, value, codepage in pe_resources(raw) if keys[0] not in (16, 24)}
             assert actual == resources
     assert info(out / 'build/NativeUiDesktopRunner.exe') == evidence['desktop_runner']
+    assert info(out / 'build/P44FileDropSource.exe') == evidence['file_drop_source']
     for phase in PHASES: verify_desktop(out / ('desktop-' + phase + '.jsonl'))
     return evidence
 
@@ -850,9 +947,11 @@ def compare(out, arch):
     differences, counts = [], {'scenarios': 0, 'states': 0, 'complete_pixel_pairs': 0}
     environments = [json.loads((out / ('environment-' + phase + '.json')).read_text()) for phase in PHASES]
     assert all(value['arch'] == arch and value['caret_restored'] and not value['failures'] for value in environments)
+    assert all(value['caret_set_succeeded'] and value['caret_requested'] == value['caret_during'] == CARET_INTERVAL
+               and value['cursor_restored'] for value in environments)
     assert [name for value in environments for name in value['modes']] == list(MODES)
     assert len({value['expected_dpi'] for value in environments}) == 1
-    assert environments[0]['fixtures'] == environments[1]['fixtures']
+    assert all(value['fixtures'] == environments[0]['fixtures'] for value in environments)
     shell_evidence = shell_controls(out)
     cold_differences = []
     for mode in MODES:
@@ -923,6 +1022,20 @@ def compare(out, arch):
                 with Image.open(directory / 'exported-rgb8.tif') as image:
                     image.load()
                     assert image.size == (64, 48) and image.format == 'TIFF'
+        elif mode in BATCH_DROP_MODES:
+            from P44ProductBatchDrop import verify_batch_drop
+            batches = [verify_batch_drop(out / variant / mode, report, build_evidence['file_drop_source'])
+                       for variant, report in zip(('original', 'native'), reports)]
+            for key in ('fixture', 'workers', 'stop_requested', 'input_directory', 'title_before', 'final_status',
+                        'dropped_document', 'dropped_document_after', 'database_before', 'database_after'):
+                if batches[0][key] != batches[1][key]:
+                    differences.append({'mode': mode, 'property': 'active-drop-' + key})
+            if mode == 'batch-drop-complete' and batches[0]['preserved_output_files'] != batches[1]['preserved_output_files']:
+                differences.append({'mode': mode, 'property': 'active-drop-complete-exact-output-filenames-and-bytes'})
+        elif mode in EDITING_MODES:
+            from P44ProductEditing import verify_editing
+            for variant, report in zip(('original', 'native'), reports):
+                verify_editing(out / variant / mode, report, build_evidence['file_drop_source'])
         elif mode.startswith('batch-'):
             from P44ProductBatch import verify_batch
             batches = [verify_batch(out / variant / mode, report) for variant, report in zip(('original', 'native'), reports)]

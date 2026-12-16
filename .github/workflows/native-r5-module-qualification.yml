@@ -1,0 +1,227 @@
+name: 1.8.6.9 native R5 module qualification
+on:
+  push:
+    # The final candidate workflow calls this exact committed workflow once.
+    # Its push must not also start a second independent R5 run.
+    branches-ignore: ['P7_Final_Candidate']
+    paths:
+      - 'tests/NativeR5*'
+      - 'tests/native_r5/**'
+      - '.github/workflows/native-r5-module-qualification.yml'
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      source_sha:
+        description: Exact caller commit qualified by all three module lanes
+        value: ${{ jobs.cross-architecture.outputs.source_sha }}
+      qualification_status:
+        description: Result of the independent cross-architecture replay
+        value: ${{ jobs.cross-architecture.outputs.qualification_status }}
+      comparison_artifact:
+        description: Cross-architecture evidence artifact in this caller run
+        value: ${{ jobs.cross-architecture.outputs.comparison_artifact }}
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            python: x64
+            developer: amd64
+          - runner: windows-11-arm
+            arch: ARM64
+            python: arm64
+            developer: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Build actual native modules and separate frozen recovery tools
+        id: build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force _native_r5 | Out-Null
+          git worktree add --detach _r5_reference a3b71686340c479512bf4e1a47ba5fc873fcc6d7
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen module reference checkout failed' }
+          pwsh -NoProfile -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }} *> _native_r5/restore-candidate.log
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate fallback restore failed' }
+          pwsh -NoProfile -File ./_r5_reference/Restore_WebP.ps1 -Platform ${{ matrix.arch }} *> _native_r5/restore-reference.log
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen reference fallback restore failed' }
+          $reference = (Resolve-Path _r5_reference).Path
+          cmake -G Ninja -S tests/native_r5 -B _native_r5/build -DCMAKE_BUILD_TYPE=Release "-DR5_REFERENCE_ROOT=$reference" *> _native_r5/configure.log
+          if ($LASTEXITCODE -ne 0) { Get-Content _native_r5/configure.log -Tail 100; throw 'Native R5 configuration failed' }
+          cmake --build _native_r5/build --parallel 3 *> _native_r5/build.log
+          if ($LASTEXITCODE -ne 0) { Get-Content _native_r5/build.log -Tail 120; throw 'Native R5 build failed' }
+      - uses: actions/download-artifact@v4
+        id: reference
+        with:
+          name: native-application-ownership-${{ matrix.arch }}
+          path: _retained_r5_tables
+          github-token: ${{ github.token }}
+          run-id: 49722133918
+      - name: Execute full active carver reader and export runtime suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/NativeR5ModuleQualification.py modules --build _native_r5/build --out _native_r5/modules --arch ${{ matrix.arch }} --baseline-bin _native_r5/build/reference-bin --reference-source _r5_reference
+          if ($LASTEXITCODE -ne 0) { throw 'Native R5 runtime modules did not qualify' }
+      - name: Compare every signature and DICOM row and original timing controls
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.reference.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force _native_r5/reference-tables | Out-Null
+          Copy-Item _retained_r5_tables/evidence/reference/LegacyForensic.exe _native_r5/reference-tables/LegacyForensic.exe
+          Copy-Item _retained_r5_tables/evidence/report.json _native_r5/reference-tables/ownership.json
+          python tests/NativeR5ModuleQualification.py tables --exe _native_r5/build/bin/NativeR5TablesCli.exe --reference-exe _native_r5/reference-tables/LegacyForensic.exe --reference-ownership _native_r5/reference-tables/ownership.json --out _native_r5/tables --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Native signature/DICOM exact or performance gate remains unqualified' }
+      - name: Run unchanged independent codec conformance and external oracle suites
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/NativeR5ModuleQualification.py codecs --out _native_r5/codecs --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Independent native codec suites did not qualify' }
+      - name: Measure bounded mutation allocation failure and declared 30k dimensions
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/NativeR5ModuleQualification.py bounds --build _native_r5/build --out _native_r5/bounds --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Native codec bounds did not qualify' }
+      - name: Require all native module gates without historical wiring substitutions
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/NativeR5ModuleQualification.py collect --folder _native_r5 --report _native_r5/qualification.json
+          if ($LASTEXITCODE -ne 0) { throw 'At least one mandatory native module gate remains open' }
+          git diff --exit-code -- source tests .github/workflows/native-r5-module-qualification.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Source or oracle bytes changed during qualification' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-r5-modules-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            _native_r5
+            !_native_r5/build/**/CMakeFiles/**
+            !_native_r5/codecs/**/obj/**
+  cross-architecture:
+    needs: [native, portable]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      source_sha: ${{ steps.replay.outputs.source_sha }}
+      qualification_status: ${{ steps.replay.outputs.qualification_status }}
+      comparison_artifact: ${{ steps.replay.outputs.comparison_artifact }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-r5-modules-x64
+          path: _r5_cross/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-r5-modules-ARM64
+          path: _r5_cross/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-r5-modules-portable
+          path: _r5_cross/portable
+      - name: Replay exact tables original exports codecs and bounded mutations
+        id: replay
+        run: |
+          python tests/NativeR5ModuleQualification.py cross --folder _r5_cross --report _r5_cross/comparison.json
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          result = json.loads(Path('_r5_cross/comparison.json').read_text())
+          assert result['status'] == 'PASS_NATIVE_R5_CROSS_ARCHITECTURE'
+          assert result['source_revision'] == os.environ['GITHUB_SHA']
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('source_sha=' + result['source_revision'] + '\n')
+              output.write('qualification_status=' + result['status'] + '\n')
+              output.write('comparison_artifact=native-r5-modules-cross\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-r5-modules-cross
+          if-no-files-found: error
+          path: |
+            _r5_cross/comparison.json
+            _r5_cross/P51-cross.json
+            _r5_cross/P52-cross.json
+            _r5_cross/P53-cross.json
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Build actual portable modules and instrument codec bounds
+        id: build
+        run: |
+          mkdir -p _native_r5
+          git worktree add --detach _r5_reference a3b71686340c479512bf4e1a47ba5fc873fcc6d7
+          cmake -S tests/native_r5 -B _native_r5/build -DCMAKE_BUILD_TYPE=Release -DR5_REFERENCE_ROOT="$PWD/_r5_reference" -DR5_BOUNDS_UBSAN=ON > _native_r5/configure.log 2>&1
+          cmake --build _native_r5/build --parallel 3 > _native_r5/build.log 2>&1
+      - name: Execute portable production runtime and frozen output comparison
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python tests/NativeR5ModuleQualification.py modules --build _native_r5/build --baseline-bin _native_r5/build/reference-bin --reference-source _r5_reference --out _native_r5/modules --arch x64
+      - name: Verify native signature and DICOM wire against historical fixed digests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python tests/NativeR5ModuleQualification.py tables --exe _native_r5/build/bin/NativeR5TablesCli --out _native_r5/tables --arch x64
+      - name: Run original independent codec suites with nonrecovering UBSan
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python tests/NativeR5ModuleQualification.py codecs --out _native_r5/codecs --arch x64 --sanitize
+      - name: Run exact bounded mutations and allocation failures under UBSan
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python tests/NativeR5ModuleQualification.py bounds --build _native_r5/build --out _native_r5/bounds --arch x64
+      - name: Require all portable module gates and unchanged oracles
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python tests/NativeR5ModuleQualification.py collect --folder _native_r5 --report _native_r5/qualification.json
+          git diff --exit-code -- source tests .github/workflows/native-r5-module-qualification.yml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-r5-modules-portable
+          if-no-files-found: error
+          path: |
+            _native_r5
+            !_native_r5/build/**/CMakeFiles/**
+            !_native_r5/codecs/**/obj/**

@@ -1,0 +1,55 @@
+name: P4.3 retained original tracking diagnosis
+on:
+  push:
+    branches: [P4.3_Tracking_Diagnostics]
+    paths:
+      - tests/P43TrackingSetup.py
+      - .github/workflows/native-frame-tracking-diagnostics.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            python: x64
+            artifact: 16972847644
+            sha256: 74e1789b6a07417ca77facd2db8e1cc270ba6eedaf6ba1ffbe49384d9eef7c10
+          - runner: windows-11-arm
+            arch: ARM64
+            python: arm64
+            artifact: 16972498805
+            sha256: 722db477fc64fa1f6a27704a20bbc13ac6c9a84ce61ab7c148c3d1257a35fdbc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Download frozen artifact and verify its exact ZIP identity
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          Invoke-WebRequest -Uri "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" -Headers $headers -OutFile _prior.zip
+          $actual = (Get-FileHash -LiteralPath _prior.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne '${{ matrix.sha256 }}') { throw 'Frozen artifact ZIP identity mismatch' }
+          Expand-Archive -LiteralPath _prior.zip -DestinationPath _prior
+      - name: Observe two bounded protocols on the retained original without rebuilding
+        run: python tests/P43TrackingSetup.py --prior _prior --arch ${{ matrix.arch }} --out _tracking
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p43-tracking-setup-${{ matrix.arch }}
+          path: _tracking
+          if-no-files-found: error

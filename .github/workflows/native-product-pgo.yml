@@ -1,0 +1,81 @@
+name: 1.8.6.9 P6 fresh native product PGO
+on:
+  push:
+    branches: ['P6.1_Native_Product_PGO']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  native_profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            developer: amd64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            developer: arm64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Check independent held-out fixtures and timing negative controls
+        run: python tests/P6NativeProductPgo.py --preflight
+      - name: Establish fresh PGO feasibility using the actual ordinary application
+        shell: pwsh
+        run: |
+          python tests/P6NativeProductPgo.py --out _p6_product --arch ${{ matrix.arch }} --feasibility
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh ordinary product PGO feasibility failed' }
+          git diff --exit-code -- source res tests .github/workflows/native-product-pgo.yml
+          if ($LASTEXITCODE -ne 0) { throw 'PGO changed tracked source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p6-native-product-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            _p6_product/**
+            !_p6_product/build/**
+            !_p6_product/owned-work/**
+            !_p6_product/desktop.obj
+  replay:
+    needs: native_profile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p6-native-product-x64
+          path: p6/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: p6-native-product-ARM64
+          path: p6/ARM64
+      - name: Independently replay complete retained product observations
+        run: |
+          python tests/P6NativeProductPgo.py --replay p6/x64
+          python tests/P6NativeProductPgo.py --replay p6/ARM64

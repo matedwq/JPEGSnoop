@@ -41,7 +41,7 @@ jobs:
       - name: Observe actual original and native applications on an owned desktop
         shell: pwsh
         run: |
-          python -W error -m py_compile tests/P44NativeProductGui.py tests/P44ProductRoutes.py tests/P44ProductBatch.py
+          python -W error -m py_compile tests/P44NativeProductGui.py tests/P44ProductRoutes.py tests/P44ProductBatch.py tests/P44ProductEditing.py tests/P44ProductBatchDrop.py
           if ($LASTEXITCODE -ne 0) { throw 'Product GUI observer syntax failed' }
           python tests/P44NativeProductGui.py --native ${{ matrix.arch }} --expected-dpi 96 --out _p44_gui
           if ($LASTEXITCODE -ne 0) { throw 'Actual product GUI comparison failed' }
