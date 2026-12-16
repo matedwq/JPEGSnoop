@@ -7,6 +7,7 @@ run_suite, qualification, or replay. All original results remain unchanged.
 """
 import binascii
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -22,10 +23,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 REPO = "matedwq/JPEGSnoop"
 SOURCE = "6a1120d8450ddd5f404ed5cfab4a6072c38a32d2"
 SOURCE_TREE = "b58c5b20957e89604f33ff17404831a78bc77ccf"
+INSPECTION_PARENT = "e94e3eb8a50bc8611c4d0d6a4185874a389c663a"
 RUN, PRODUCER_JOB, REPLAY_JOB = 49881042943, 153728999326, 153732295673
 PRODUCER_NAME = "ordinary_functional (windows-2025-vs2026, x64, x64)"
 ARTIFACT, ARTIFACT_NAME = 17039463059, "final-functional-x64"
@@ -297,6 +300,83 @@ def first_bytes(archive, retained, path, regenerated):
             offset += len(left)
 
 
+
+def png_evidence(raw, role):
+    """Decode only the two exact retained diagnostic PNGs; never encode an image."""
+    from PIL import Image
+    require(len(raw) <= 1024 and raw[:8] == b"\x89PNG\r\n\x1a\n", "bounded PNG signature")
+    at, chunks, idat = 8, [], []
+    ihdr = (96).to_bytes(4, "big") * 2 + b"\x08\x02\x00\x00\x00"
+    while at < len(raw):
+        require(at + 12 <= len(raw), "truncated PNG chunk header")
+        length = int.from_bytes(raw[at:at + 4], "big")
+        tag = raw[at + 4:at + 8]
+        require(length <= len(raw) - at - 12, "PNG chunk bounds")
+        body = raw[at + 8:at + 8 + length]
+        crc = int.from_bytes(raw[at + 8 + length:at + 12 + length], "big")
+        require((binascii.crc32(tag + body) & 0xffffffff) == crc, "PNG chunk CRC")
+        require(tag in (b"IHDR", b"IDAT", b"IEND"), "unexpected chunk in the exact plain RGB fixture")
+        if not chunks:
+            require(tag == b"IHDR" and body == ihdr, "exact 96x96 RGB8 noninterlaced IHDR")
+        else:
+            require(tag != b"IHDR", "duplicate IHDR")
+        if tag == b"IDAT":
+            idat.append(body)
+        if tag == b"IEND":
+            require(length == 0 and at + 12 == len(raw), "exact terminal IEND")
+        chunks.append({"type": tag.decode("ascii"), "offset": at, "data_bytes": length,
+                       "data_sha256": digest(body)["sha256"], "crc32": f"{crc:08x}"})
+        at += length + 12
+    require(chunks[-1]["type"] == "IEND" and idat, "complete PNG with IDAT and IEND")
+    compressed = b"".join(idat)
+    decoder = zlib.decompressobj()
+    filtered = decoder.decompress(compressed, 96 * (1 + 96 * 3) + 1)
+    require(decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail
+            and len(filtered) == 96 * (1 + 96 * 3), "bounded complete zlib RGB scanlines")
+    filters = [filtered[row * (1 + 96 * 3)] for row in range(96)]
+    require(all(value in range(5) for value in filters), "PNG row filter range")
+    with Image.open(io.BytesIO(raw)) as image:
+        image.load()
+        require(image.format == "PNG" and image.mode == "RGB" and image.size == (96, 96)
+                and image.n_frames == 1, "exact decoded PNG representation")
+        pixels = image.tobytes()
+    require(pixels == b"\xff\xba\x28" * (96 * 96), "decoded pixels differ from the historical generator color")
+    with (OUT / (role + "-filtered-scanlines.bin")).open("xb") as output:
+        output.write(filtered)
+    return {"role": role, "identity": digest(raw), "raw_hex": raw.hex(),
+            "all_chunk_crc_verified": True, "chunks": chunks, "idat": digest(compressed),
+            "filtered_scanlines": digest(filtered), "filter_counts": {str(value): filters.count(value) for value in range(5)},
+            "decoded": {"mode": "RGB", "width": 96, "height": 96, "frames": 1,
+                        "pixels": digest(pixels), "all_pixels_equal_rgb_hex": "ffba28"},
+            "stdlib_zlib_runtime": zlib.ZLIB_RUNTIME_VERSION}, filtered, pixels
+
+
+def video_png_evidence(archive, inventory, report, regenerated_cases):
+    retained = {"bytes": 269, "sha256": "20b14c01edcc64d94486e968ffaaf11efb4f20725b6ac1b70e6089de24da4877"}
+    regenerated = {"bytes": 272, "sha256": "807fdad966cec5da3f207a5330addb812f010c967815f7156a537cb876b34e2b"}
+    labels = [label for label, case in report["cases"].items() if case["kind"] == "video"]
+    require(len(labels) == 3, "three original video cases")
+    for label in labels:
+        require(report["cases"][label]["inputs"]["image.png"] == retained
+                and regenerated_cases[label]["inputs"]["image.png"] == regenerated,
+                "observed original and regenerated video PNG identities")
+    old_raw = read_member(archive, inventory, "blobs/" + retained["sha256"], cap=1024)
+    new_path = OUT / "regenerated-mismatch-blobs" / regenerated["sha256"]
+    require(file_info(new_path) == regenerated, "retained regenerated PNG identity")
+    new_raw = new_path.read_bytes()
+    require(digest(old_raw) == retained and digest(new_raw) == regenerated, "exact two small PNG bytes")
+    old, old_filtered, old_pixels = png_evidence(old_raw, "windows-retained")
+    new, new_filtered, new_pixels = png_evidence(new_raw, "linux-regenerated")
+    require(old_pixels == new_pixels, "two literal decoded pixel arrays differ")
+    result = {"scope": "Diagnostic PNG representation comparison; no input or qualification normalization",
+              "video_cases": labels, "pngs": [old, new], "decoded_pixels_equal": old_pixels == new_pixels,
+              "filtered_scanlines_equal": old_filtered == new_filtered,
+              "original_generator": "tests/P12HistoricalVideoPerformance.py::video_fixture",
+              "original_generator_color_rgb_hex": "ffba28", "image_encoding_calls_added": 0}
+    save("video-png-evidence.json", result)
+    return result
+
+
 def no_external_execution(event, args):
     if event == "subprocess.Popen" or event in ("os.system", "os.exec", "os.posix_spawn", "os.spawn"):
         raise AssertionError("external process execution is forbidden in this fixture inspection: " + event)
@@ -310,9 +390,9 @@ def inspect():
     controller = os.environ["GITHUB_SHA"]
     base = "/repos/" + REPO
     commit = api(base + "/git/commits/" + controller)
-    require([row["sha"] for row in commit["parents"]] == [SOURCE], "inspection parent changed")
+    require([row["sha"] for row in commit["parents"]] == [INSPECTION_PARENT], "inspection parent changed")
     comparison = api(base + "/compare/" + SOURCE + "..." + controller)
-    require(comparison["total_commits"] == 1 and comparison["status"] == "ahead", "inspection commit count")
+    require(comparison["total_commits"] == 2 and comparison["status"] == "ahead", "inspection commit count")
     require({row["filename"]: row["status"] for row in comparison["files"]}
             == {name: "added" for name in NEW_FILES}, "only the two diagnostic support files may change")
     run = api(base + "/actions/runs/" + str(RUN))
@@ -480,6 +560,7 @@ def inspect():
                 "fixture generation changed original source")
         save("regenerated-cases.json", regenerated_cases)
         save("project-imports.json", imported)
+        png_comparison = video_png_evidence(archive, inventory, report, regenerated_cases)
         result = {"status": "DIAGNOSTIC_ONLY_FIXTURE_COMPARISON_COMPLETE", "release_ready": False,
             "original_result_unchanged": True, "original_producer_conclusion": producer["conclusion"],
             "original_replay_conclusion": replay["conclusion"], "product_executions": 0,
@@ -501,6 +582,7 @@ def inspect():
             "regenerated_mismatch_blob_count": len(saved_generated),
             "regenerated_mismatch_blob_bytes": saved_generated_bytes,
             "elapsed_seconds": time.monotonic() - START,
+            "video_png_evidence": png_comparison,
             "scope": "Exact retained Windows inputs versus one Linux generation; no correction or qualification"}
         require(len(canonical(result)) <= 900 * 1024, "complete mismatch result must fit the fixed readable output budget")
         save("inspection.json", result)
