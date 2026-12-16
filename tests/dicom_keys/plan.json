@@ -1,0 +1,311 @@
+{
+  "schema": 1,
+  "status": "PREIMPLEMENTATION_PLAN_APPROVED_RUNTIME_NOT_RUN",
+  "release_ready": false,
+  "purpose": "First target-platform MSVC evaluation of the new exact sorted-key implementation; not a retry or waiver of a historical final verdict",
+  "windows_B_ever_executed": false,
+  "base_production_commit": "94077311ba485d235407f681093cbe6f2c3679c4",
+  "base_production_tree": "eddefe7c833a24730cadf940bc1eb373d1c6f21b",
+  "production_delta_paths": [
+    "source/native_forensic/DicomDecoder.cpp",
+    "source/native_forensic/DicomDecoder.h",
+    "source/native_forensic/DicomTags.cpp"
+  ],
+  "production_sources": {
+    "source/native_forensic/DicomDecoder.cpp": {
+      "A": {
+        "bytes": 22813,
+        "sha256": "78996974f91259edcedc3d23cd316d4268e2c020826b3af519d2d248db446310"
+      },
+      "B": {
+        "bytes": 22605,
+        "sha256": "b98727ef60c9ad4212af4c633edab9ceb4dd6ffe727c7ea5b51b17a5251174a7"
+      }
+    },
+    "source/native_forensic/DicomDecoder.h": {
+      "A": {
+        "bytes": 4508,
+        "sha256": "0229cc4d3e38186c9f44616b3ea2f33a4649ecb43382ba176dac990f6aad441c"
+      },
+      "B": {
+        "bytes": 4571,
+        "sha256": "ac9103482f5222efc8467ab2c172969d41e192a7c3b32f259e7433f8c8eca967"
+      }
+    },
+    "source/native_forensic/DicomTags.cpp": {
+      "A": {
+        "bytes": 266312,
+        "sha256": "01bcffa8d38ddcedf355d25b1425b12b66bc6635eaca642c04001d0f94b107d7"
+      },
+      "B": {
+        "bytes": 317031,
+        "sha256": "33b2adc72e70f77e88342971d4169e9f29bd50c4ea7ed2df413e4fbaed75e098"
+      }
+    }
+  },
+  "production_patch": {
+    "bytes": 53301,
+    "sha256": "eaeb01007f8ef880f1382c7dbad9b85ea32b3c54af0c3a8625a492e3a72be2b9"
+  },
+  "common_caller_overlay": {
+    "bytes": 12491,
+    "sha256": "84668493462eca0220ac590142cbbb27b3b40c5c6aefccf9a6e21cf39a0e69a2"
+  },
+  "query_input": {
+    "bytes": 66435,
+    "sha256": "9792e5e80d632c91a57392125be235c7bdcb6941021a44415ecca2a13ddb336f"
+  },
+  "query_expected": {
+    "bytes": 370451,
+    "sha256": "12256194053324998ad732dfc7796018b1fc6c6d908534d5b3973c41a5a8e4b5"
+  },
+  "wire": {
+    "bytes": 272970,
+    "sha256": "000e8ebace93d54a759c42aa82c5737f79d773129e22ed798c1825f44489934c"
+  },
+  "query_count": 7988,
+  "hits": 3730,
+  "misses": 4258,
+  "out_of_range": 20,
+  "historical_reference": {
+    "role": "H",
+    "source_pin": "a3b71686340c479512bf4e1a47ba5fc873fcc6d7",
+    "artifact_run_id": 49722133918,
+    "artifact_name_template": "native-application-ownership-{architecture}",
+    "artifact_member": "evidence/reference/LegacyForensic.exe",
+    "x64": {
+      "bytes": 4769792,
+      "sha256": "c06677b5f6ed5550f901c172a9cfb4ef6e531877a71a51ba792289042b9b55c7"
+    },
+    "ARM64": {
+      "bytes": 5563904,
+      "sha256": "743fbc42990d74e116f862bdedc7bbb151b57a9f38fb604943ccddaef7675fac"
+    }
+  },
+  "build": {
+    "policy": "Actual current Windows R5 Release IPO",
+    "target": "NativeR5TablesCli",
+    "cmake_source": "tests/native_r5",
+    "same_job_same_toolchain_for_A_B": true,
+    "flags_required": [
+      "/O2",
+      "/GL",
+      "/Gy",
+      "/Gw",
+      "/UNDEBUG"
+    ],
+    "x64_additional_existing_policy": [
+      "/Os"
+    ],
+    "link_required": [
+      "/LTCG",
+      "matching /machine"
+    ],
+    "separate_actual_translation_units": true,
+    "LTO_enabled": true,
+    "additional_no_LTO_comparator": false,
+    "forbidden_overrides": [
+      "/GL-",
+      "/LTCG:OFF",
+      "/Ot",
+      "PGO",
+      "new microarchitecture switches"
+    ],
+    "record_actual_EXE_archive_sections_sizes": true,
+    "verify_readonly_key_payload_bytes": 14920,
+    "runners": {
+      "x64": "windows-2025-vs2026",
+      "ARM64": "windows-11-arm"
+    },
+    "timed_caller_byte_identical_base": true,
+    "query_overlay_separate_untimed_target": true,
+    "same_actual_forensic_archive_before_after_both_links": true,
+    "query_binaries_distinct_and_never_timed": true
+  },
+  "original_latency_gate": {
+    "driver": "tests/DicomTableParity.py",
+    "driver_identity": {
+      "bytes": 3552,
+      "sha256": "01613ff4f8a5327eff870fc52510d196f61de8c364e980fe1d2a57e0441e1aae"
+    },
+    "reference_role": "H",
+    "candidate_role": "B",
+    "driver_bytes_unchanged": true,
+    "warmup_per_role": 1,
+    "scored_per_role": 6,
+    "lookups_per_process": 373000,
+    "ratio_limit": 1.05,
+    "timed_processes": 14,
+    "all_processes_including_wire_and_missing": 17,
+    "read_only_observer": "Only a private imported driver module subprocess field is replaced with a namespace proxy. Real run is forwarded unmodified; real CompletedProcess or original exception is returned. No global stdlib monkeypatch.",
+    "no_balanced_override_of_original_REVIEW": true
+  },
+  "balanced": {
+    "reference_role": "A",
+    "candidate_role": "B",
+    "unchanged_mode": "--dicom-time",
+    "existing_sweeps_per_process": 100,
+    "lookups_per_process": 373000,
+    "checksum_per_process": 695458500,
+    "complete_processes_per_observation": 200,
+    "measured_value": "Sum of all 200 original internal elapsed values; retain outer durations separately",
+    "unit_derivation": {
+      "source": "Native A940 medians from run49807169918, not historical H and not Windows B",
+      "target_useful_seconds": 2.0,
+      "known_A_medians_seconds": {
+        "x64": 0.01319845,
+        "ARM64": 0.01245675
+      },
+      "ceil_count": 161,
+      "rounding_rule": "One prospective rounding upward to the next 100 complete processes",
+      "chosen_count": 200,
+      "predicted_A_seconds_if_latency_unchanged": {
+        "x64": 2.63969,
+        "ARM64": 2.49135
+      },
+      "prediction_is_not_a_measured_guarantee": true
+    },
+    "warmup_blocks": 1,
+    "warmup_order": [
+      "B",
+      "A",
+      "A",
+      "B"
+    ],
+    "scored_blocks": 8,
+    "even_block_order": [
+      "A",
+      "B",
+      "B",
+      "A"
+    ],
+    "odd_block_order": [
+      "B",
+      "A",
+      "A",
+      "B"
+    ],
+    "observations": 36,
+    "warmup_processes": 800,
+    "scored_processes": 6400,
+    "processes_per_architecture": 7200,
+    "lookups_per_architecture": 2685600000,
+    "per_process_timeout_seconds": 10,
+    "whole_phase_timeout_seconds": 1800,
+    "ratio_limit": 1.05,
+    "control_spread_limit": 1.05,
+    "analysis": "Unchanged pinned NativeApplicationTiming plan/analyze",
+    "analysis_identity": {
+      "bytes": 11921,
+      "sha256": "a5bb0bebce1371fad1842b979a7d662861d8f6e7002b8c737bba86049d343ddd"
+    },
+    "adaptive_count_changes": false,
+    "additional_confirmation": false,
+    "sample_exclusion": false,
+    "retry": false
+  },
+  "completeness": {
+    "untimed_A_B_processes": 6,
+    "original_gate_processes": 17,
+    "balanced_processes": 7200,
+    "total_actual_EXE_invocations_per_architecture": 7223,
+    "timed_invocations_per_architecture": 7214,
+    "timed_lookups_per_architecture": 2690822000,
+    "architectures_required": [
+      "x64",
+      "ARM64"
+    ],
+    "allow_success_from_partial_data": false
+  },
+  "execution_rules": [
+    "All builds/restores complete before timing on each native runner",
+    "No affinity, priority, power, security or machine-setting changes",
+    "One precommitted run and attempt1 only; no inputs selecting volume, thresholds or architecture",
+    "Semantic/source/execution failure stops measurement and preserves partial evidence",
+    "A completed original timing REVIEW is retained and does not cancel the prospectively fixed balanced cohort",
+    "Every sample and every control is retained; no until-green continuation"
+  ],
+  "status_rules": {
+    "semantic_or_binding_or_completeness_failure": "FAIL",
+    "original_H_B_REVIEW": "remains mandatory blocking REVIEW",
+    "control_failure": "INCONCLUSIVE_TARGET_CONTROL_SPREAD",
+    "balanced_slowdown": "REVIEW_TARGET_SLOWDOWN",
+    "all_required_checks": "PASS_SCOPED_WINDOWS_DICOM_NONREGRESSION; release_ready remains false"
+  },
+  "publication": {
+    "proposed_isolated_branch": "R5_Dicom_Keys_Target_Evaluation",
+    "not_final_branch": true,
+    "support_only_patch_bundle": true,
+    "production_paths_on_evaluation_branch_unchanged": true,
+    "reason": "Avoid triggering the existing mandatory ownership workflow by pushing source/native_forensic changes",
+    "private_B_source_identity": "Explicit base940 + exact three-file patch; timed caller entirely unchanged. A separate common untimed query source links the same actual forensic archive; never claimed to be final product HEAD.",
+    "existing_workflows_or_gates_changed": false,
+    "trigger": "Single push to fixed R5_Dicom_Keys_Target_Evaluation branch after freeze/review; no configurable dispatch inputs"
+  },
+  "replay": "Independent Linux replay of full raw records, counts, source/input/binary/flag bindings, original gate and all eight balanced blocks; preserve any REVIEW/INCONCLUSIVE",
+  "prior_local_evidence": {
+    "summary": {
+      "bytes": 3622,
+      "sha256": "5bffaa68d459efc8cbb7afd5abd66c54ed08c7b8ebea9f6bb3fd690b7cdb256e"
+    },
+    "status": "INCONCLUSIVE_LOCAL_CONTROL_SPREAD",
+    "timing": {
+      "bytes": 128696,
+      "sha256": "a1fd280da01bb95b43ec09fab3afbca929183322a44ee0d626c4a08cb7a99bd7"
+    },
+    "replay": {
+      "bytes": 1723,
+      "sha256": "5b263eeba18d70afcb15ebf593bdde624779c46f9c75cd559de290741a59f3d5"
+    }
+  },
+  "prior_Windows_R5_x64": {
+    "run_id": 49807169918,
+    "ratio": 1.0511039878949568,
+    "status": "UNCHANGED_REVIEW"
+  },
+  "source_basis": {
+    "tests/NativeR5TablesCli.cpp": {
+      "bytes": 11193,
+      "sha256": "c94fa1b76b4524d85f50ef1cee50fc4b8b640746a64336e546df7de7835f8513"
+    },
+    "tests/DicomTableParity.py": {
+      "bytes": 3552,
+      "sha256": "01613ff4f8a5327eff870fc52510d196f61de8c364e980fe1d2a57e0441e1aae"
+    },
+    "tests/NativeR5ModuleQualification.py": {
+      "bytes": 34279,
+      "sha256": "ba0e184773b95a6bee86f2dab43919a875ec33eafbf48ea79f5c2454b4364a96"
+    },
+    "tests/NativeApplicationTiming.py": {
+      "bytes": 11921,
+      "sha256": "a5bb0bebce1371fad1842b979a7d662861d8f6e7002b8c737bba86049d343ddd"
+    },
+    "tests/native_r5/CMakeLists.txt": {
+      "bytes": 10770,
+      "sha256": "fddc933325d179e375dd3ef19c3a41247d4a73a4a2bde2d3a770355d1b3d520b"
+    },
+    "source/native_runtime/CMakeLists.txt": {
+      "bytes": 6671,
+      "sha256": "56b054e4d629d3589fad14aaa470d5045e561e2fc62cd3961439fbe6ec3cec26"
+    },
+    ".github/workflows/native-r5-module-qualification.yml": {
+      "bytes": 11630,
+      "sha256": "5841b5345ce8970cef276562b193a879da24676017c40905732e01e8136b1c5c"
+    },
+    ".github/workflows/native-application-integration.yml": {
+      "bytes": 13149,
+      "sha256": "145b6a8ea2cd178e266377d51ae2c1afabc099d7f9ee810d1a422f75932571c0"
+    }
+  },
+  "russian_plan": {
+    "bytes": 23245,
+    "sha256": "f735f8277c5f02df62f61cc2c19d4d579c838d47a978aff06089090ef160f97d"
+  },
+  "adoption_eligibility": {
+    "nonregression_PASS_is_not_benefit": true,
+    "size_measure": "Actual ordinary timed NativeR5TablesCli PE file bytes in each architecture",
+    "if_B_larger": "Both B/A aggregate ratios must be strictly below 1 and both repeat controls must pass on that architecture",
+    "without_required_benefit": "Remain experimental; no production adoption",
+    "positive_status_is_only_eligibility_for_root_review_not_final_admission": true
+  }
+}

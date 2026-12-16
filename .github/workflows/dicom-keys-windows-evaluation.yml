@@ -1,0 +1,99 @@
+name: Scoped Windows DICOM sorted-key evaluation
+on:
+  push:
+    branches: ['R5_Dicom_Keys_Target_Evaluation']
+    paths:
+      - 'tests/DicomKeysWindows*'
+      - 'tests/dicom_keys/**'
+      - 'docs/DICOM_KEYS_WINDOWS_EVALUATION.md'
+      - '.github/workflows/dicom-keys-windows-evaluation.yml'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            python: x64
+            developer: amd64
+          - runner: windows-11-arm
+            arch: ARM64
+            python: arm64
+            developer: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Build and execute the one frozen scoped evaluation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          python -B tests/DicomKeysWindows.py native --arch ${{ matrix.arch }} --out "$env:RUNNER_TEMP/dicom-keys-evidence"
+          if ($LASTEXITCODE -ne 0) { throw 'Scoped DICOM evaluation blocked; no retry or sample replacement' }
+      - name: Retain every result and actual source/build/binary receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dicom-keys-windows-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/dicom-keys-evidence/**
+            !${{ runner.temp }}/dicom-keys-evidence/dependencies/**
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 6
+  replay:
+    if: always()
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: dicom-keys-windows-x64
+          path: _dicom_windows/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: dicom-keys-windows-ARM64
+          path: _dicom_windows/ARM64
+      - name: Independently replay both full raw records and preserve every verdict
+        run: python -B tests/DicomKeysWindows.py compare --folder _dicom_windows --report _dicom_replay/comparison.json
+      - name: Require both actual native jobs to have succeeded
+        if: always()
+        env:
+          NATIVE_RESULT: ${{ needs.native.result }}
+        run: python -B -c "import os; assert os.environ['NATIVE_RESULT']=='success', os.environ['NATIVE_RESULT']"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dicom-keys-windows-replay
+          path: _dicom_replay
+          if-no-files-found: error

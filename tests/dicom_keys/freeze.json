@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "base_commit": "94077311ba485d235407f681093cbe6f2c3679c4",
+  "base_tree": "eddefe7c833a24730cadf940bc1eb373d1c6f21b",
+  "baseline_files": [
+    "tests/NativeR5TablesCli.cpp",
+    "tests/DicomTableParity.py",
+    "tests/NativeR5ModuleQualification.py",
+    "tests/NativeApplicationTiming.py",
+    "tests/native_r5/CMakeLists.txt",
+    "source/native_runtime/CMakeLists.txt",
+    ".github/workflows/native-r5-module-qualification.yml",
+    ".github/workflows/native-application-integration.yml"
+  ],
+  "added_files": [
+    ".github/workflows/dicom-keys-windows-evaluation.yml",
+    "docs/DICOM_KEYS_WINDOWS_EVALUATION.md",
+    "tests/DicomKeysWindows.py",
+    "tests/DicomKeysWindowsPreflight.py",
+    "tests/dicom_keys/NativeR5TablesCli.overlay.cpp",
+    "tests/dicom_keys/ObserveOriginal.py",
+    "tests/dicom_keys/expected-queries.json",
+    "tests/dicom_keys/freeze.json",
+    "tests/dicom_keys/oracle-dicom.bin",
+    "tests/dicom_keys/plan.json",
+    "tests/dicom_keys/production.patch",
+    "tests/dicom_keys/queries.txt",
+    "tests/dicom_keys/query/CMakeLists.txt",
+    "tests/dicom_keys/reference-pins.json"
+  ],
+  "files": {
+    ".github/workflows/dicom-keys-windows-evaluation.yml": {
+      "bytes": 3297,
+      "sha256": "7046eb73d74c5e38628433b13883882a33c94591592c967e32ca737feeaf24c9"
+    },
+    ".github/workflows/native-application-integration.yml": {
+      "bytes": 13149,
+      "sha256": "145b6a8ea2cd178e266377d51ae2c1afabc099d7f9ee810d1a422f75932571c0"
+    },
+    ".github/workflows/native-r5-module-qualification.yml": {
+      "bytes": 11630,
+      "sha256": "5841b5345ce8970cef276562b193a879da24676017c40905732e01e8136b1c5c"
+    },
+    "docs/DICOM_KEYS_WINDOWS_EVALUATION.md": {
+      "bytes": 23245,
+      "sha256": "f735f8277c5f02df62f61cc2c19d4d579c838d47a978aff06089090ef160f97d"
+    },
+    "source/native_runtime/CMakeLists.txt": {
+      "bytes": 6671,
+      "sha256": "56b054e4d629d3589fad14aaa470d5045e561e2fc62cd3961439fbe6ec3cec26"
+    },
+    "tests/DicomKeysWindows.py": {
+      "bytes": 63057,
+      "sha256": "7a8581502a1e6aa09562fa1853c9a7abf8a3b368979c4627ac500862c71b6f0c"
+    },
+    "tests/DicomKeysWindowsPreflight.py": {
+      "bytes": 6893,
+      "sha256": "5745eac2d0d5cc3e2995d6b0b606b44c3d06b2697463725f628c80712d74e9cd"
+    },
+    "tests/DicomTableParity.py": {
+      "bytes": 3552,
+      "sha256": "01613ff4f8a5327eff870fc52510d196f61de8c364e980fe1d2a57e0441e1aae"
+    },
+    "tests/NativeApplicationTiming.py": {
+      "bytes": 11921,
+      "sha256": "a5bb0bebce1371fad1842b979a7d662861d8f6e7002b8c737bba86049d343ddd"
+    },
+    "tests/NativeR5ModuleQualification.py": {
+      "bytes": 34279,
+      "sha256": "ba0e184773b95a6bee86f2dab43919a875ec33eafbf48ea79f5c2454b4364a96"
+    },
+    "tests/NativeR5TablesCli.cpp": {
+      "bytes": 11193,
+      "sha256": "c94fa1b76b4524d85f50ef1cee50fc4b8b640746a64336e546df7de7835f8513"
+    },
+    "tests/dicom_keys/NativeR5TablesCli.overlay.cpp": {
+      "bytes": 12491,
+      "sha256": "84668493462eca0220ac590142cbbb27b3b40c5c6aefccf9a6e21cf39a0e69a2"
+    },
+    "tests/dicom_keys/ObserveOriginal.py": {
+      "bytes": 517,
+      "sha256": "054c6d2b1e78bb21f91b50fe63445dbaf21f01cfb8f8e0109fe2a0961da47af1"
+    },
+    "tests/dicom_keys/expected-queries.json": {
+      "bytes": 370451,
+      "sha256": "12256194053324998ad732dfc7796018b1fc6c6d908534d5b3973c41a5a8e4b5"
+    },
+    "tests/dicom_keys/oracle-dicom.bin": {
+      "bytes": 272970,
+      "sha256": "000e8ebace93d54a759c42aa82c5737f79d773129e22ed798c1825f44489934c"
+    },
+    "tests/dicom_keys/plan.json": {
+      "bytes": 11291,
+      "sha256": "4e4e8ad0f8d0f333561f064d6569136669a602d547901cdadc4116646340f2e8"
+    },
+    "tests/dicom_keys/production.patch": {
+      "bytes": 53301,
+      "sha256": "eaeb01007f8ef880f1382c7dbad9b85ea32b3c54af0c3a8625a492e3a72be2b9"
+    },
+    "tests/dicom_keys/queries.txt": {
+      "bytes": 66435,
+      "sha256": "9792e5e80d632c91a57392125be235c7bdcb6941021a44415ecca2a13ddb336f"
+    },
+    "tests/dicom_keys/query/CMakeLists.txt": {
+      "bytes": 1828,
+      "sha256": "557bb57c6cb6e11ffff99b8aa43bccd4c938e62e4372d5c8f80ad2b9c4552900"
+    },
+    "tests/dicom_keys/reference-pins.json": {
+      "bytes": 2112,
+      "sha256": "5fa93fc30090e2ec5d78cf0f818b31040839ad6fc05db9b464a09c0b36073b7f"
+    },
+    "tests/native_r5/CMakeLists.txt": {
+      "bytes": 10770,
+      "sha256": "fddc933325d179e375dd3ef19c3a41247d4a73a4a2bde2d3a770355d1b3d520b"
+    }
+  },
+  "release_ready": false,
+  "status": "FROZEN_SUPPORT_DRAFT_WINDOWS_NOT_RUN"
+}
