@@ -1,0 +1,101 @@
+name: Scoped ordinary UI controller check
+on:
+  push:
+    branches: ['P7_Scoped_Controller_Check']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  scoped_controller:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            developer: amd64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            developer: arm64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Check four routes with fixed first-final products and exact RGB
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python tests/P7ScopedControllerCheck.py --native ${{ matrix.arch }} --out _scoped_ui
+          if ($LASTEXITCODE -ne 0) { throw 'SCOPED_CONTROLLER_CHECK failed; no final qualification' }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Controller check changed tracked source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scoped-controller-summary-${{ matrix.arch }}
+          path: |
+            _scoped_ui/*.json
+            _scoped_ui/*.jsonl
+            _scoped_ui/*.log
+            _scoped_ui/original/*/report.json
+            _scoped_ui/native/*/report.json
+            _scoped_ui/build/original/*.log
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scoped-controller-full-${{ matrix.arch }}
+          path: |
+            _scoped_ui/**
+            !_scoped_ui/workspace/**
+            !_scoped_ui/build/original/source/**
+            !_scoped_ui/build/original/objects/**
+          if-no-files-found: error
+  replay:
+    needs: scoped_controller
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: scoped-controller-full-${{ matrix.arch }}
+          path: _scoped_ui
+      - run: python tests/P7ScopedControllerCheck.py --verify _scoped_ui --arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scoped-controller-replay-${{ matrix.arch }}
+          path: _scoped_ui/scoped-comparison.json
+          if-no-files-found: error
