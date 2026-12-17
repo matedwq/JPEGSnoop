@@ -1,0 +1,46 @@
+name: Windows fixture metadata probe
+on:
+  push:
+    branches: ['P7_Windows_Fixture_Metadata_Probe']
+    paths:
+      - 'tests/P7WindowsFixtureMetadataProbe.py'
+      - '.github/workflows/windows-fixture-metadata-probe.yml'
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  probe:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13.17'
+          architecture: x64
+      - run: python -m pip install Pillow==11.3.0
+      - name: Record the bounded owned-fixture metadata
+        shell: pwsh
+        run: |
+          python -B tests/P7WindowsFixtureMetadataProbe.py --out _windows_fixture_metadata *> _windows_fixture_metadata.log
+          $code = $LASTEXITCODE
+          Get-Content _windows_fixture_metadata.log
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-fixture-metadata-probe
+          path: |
+            _windows_fixture_metadata/
+            _windows_fixture_metadata.log
+            !_windows_fixture_metadata/workspace/**
+          include-hidden-files: true
+          if-no-files-found: error
