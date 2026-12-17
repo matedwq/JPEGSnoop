@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Read the retained sixth x64 comparison failure without executing any product.
+"""Package complete retained frames for the nine sixth-run x64 RGB differences.
 
-The producer job remains failed. All original ZIP bytes and members are checked.
-Literal diagnostic text is emitted with complete-file byte/SHA identities;
-missing or unprinted files are recorded. No UI gate is replayed or reclassified.
+The producer remains failed. The whole source ZIP is streamed and verified;
+only exact selected bytes and provenance metadata enter the small handoff ZIP.
+No product, producer module or qualification replay is executed.
 """
 import argparse
 import base64
 import binascii
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -27,10 +28,12 @@ REPO = "matedwq/JPEGSnoop"
 SOURCE = "0ea8d4f1aacf4ede9d0d76a0b44e71b88156ffda"
 SOURCE_TREE = "6fea73e6283cb9074a65166f165d3b9d4ae674a7"
 SOURCE_FILES = 880
+READER_PARENT = "0cff286dbaebe8ad2e0fcec981e4a6215ccb9144"
+READER_PARENT_TREE = "495641be2cfe0b53d163d8271c9840d0b37eb94b"
 RUN = 49965373458
 PRODUCER_BRANCH = "P7_Final_Candidate"
 BRANCH = "P7_Sixth_X64_Evidence"
-NEW_FILES = (".github/workflows/sixth-x64-evidence.yml",
+READER_FILES = (".github/workflows/sixth-x64-evidence.yml",
              "tests/P7SixthX64Evidence.py")
 PIN = {
     "job": 154018171033,
@@ -46,6 +49,47 @@ ZIP_LIMIT, ENTRY_LIMIT = 640 * 1024**2, 12000
 EXPANDED_LIMIT, MEMBER_LIMIT = 24 * 1024**3, 128 * 1024**2
 API_LIMIT, JSON_LIMIT = 4 * 1024**2, 16 * 1024**2
 PRINT_LIMIT, TEXT_BUDGET = 4 * 1024**2, 2 * 1024**2
+COMPARISON = {"bytes": 8301, "sha256": "d2063c24331a0d2c7e36dc1216b2e67e033f8cc8acaaf50aa3db64d226a0dddc"}
+FULL_INVENTORY = {"bytes": 1673039, "sha256": "5a3dc64b91cb33f49bc7194874d7d82d55f06037698080e55a349500b6f85d27"}
+ORIGINAL_MEMBERS, ORIGINAL_EXPANDED = 4335, 6984751897
+MODES = ("batch-complete", "batch-drop-complete", "batch-stop", "file-drop")
+ROLES = ("original", "native")
+PILLOW_VERSION = "11.3.0"
+SELECTED_LIMIT, PACKAGE_LIMIT = 256 * 1024**2, 24 * 1024**2
+REPORTS = {
+    "original/batch-complete/report.json": {
+        "bytes": 1907225,
+        "sha256": "3da8675c66a4bae47b03e0d4429769ff2fce926426e5fef297d5d81036f8c6f8"
+    },
+    "native/batch-complete/report.json": {
+        "bytes": 1903658,
+        "sha256": "5e56656539a67360b57f8f778c473a4b7c8ebe677382160e6a27c92e971c2c41"
+    },
+    "original/batch-stop/report.json": {
+        "bytes": 2365018,
+        "sha256": "675ac82e43ed936b2e9451b2f8db9addd1c086ef48a58c31d40de71e37fb47d0"
+    },
+    "native/batch-stop/report.json": {
+        "bytes": 2365676,
+        "sha256": "8261ce201443ba7251803a272adc9faafcaddab2ebffbcbb3cc290e5d1c1fa26"
+    },
+    "original/file-drop/report.json": {
+        "bytes": 3276661,
+        "sha256": "dab88a47f89d5a0f2e701697895a404d62636b261c12d9ae15ab8760f43046c7"
+    },
+    "native/file-drop/report.json": {
+        "bytes": 3270054,
+        "sha256": "afa5e2c5a37d0c65e1cb766dbe0153112d4d019152ee9c9230387c29671695eb"
+    },
+    "original/batch-drop-complete/report.json": {
+        "bytes": 4622999,
+        "sha256": "4f0b335b5abd1b1c76dc0da324a74afa892be6897016c8ff3fca627f94f3ef4c"
+    },
+    "native/batch-drop-complete/report.json": {
+        "bytes": 4615914,
+        "sha256": "92459f1cc7010775efa1d81533574605aa8676d47fc291f98fb33c6ad0e62c4d"
+    }
+}
 EMITTED = 0
 READ_MEMBERS = {}
 
@@ -162,14 +206,18 @@ def verify_source():
             "reader repository/attempt/branch/event")
     base = "/repos/" + REPO
     commit = api(base + "/git/commits/" + os.environ["GITHUB_SHA"])
-    require([row["sha"] for row in commit["parents"]] == [SOURCE],
-            "reader must be a direct child of the exact producer")
-    comparison = api(base + "/compare/" + SOURCE + "..." + os.environ["GITHUB_SHA"])
+    require([row["sha"] for row in commit["parents"]] == [READER_PARENT],
+            "selected reader must be a direct child of the pinned first reader")
+    parent = api(base + "/git/commits/" + READER_PARENT)
+    require(parent["sha"] == READER_PARENT and parent["tree"]["sha"] == READER_PARENT_TREE
+            and [row["sha"] for row in parent["parents"]] == [SOURCE],
+            "reader-parent and original-producer identities stay separate")
+    comparison = api(base + "/compare/" + READER_PARENT + "..." + os.environ["GITHUB_SHA"])
     require(comparison["total_commits"] == 1 and comparison["status"] == "ahead",
             "reader commit count")
     require({row["filename"]: row["status"] for row in comparison["files"]}
-            == {name: "added" for name in NEW_FILES},
-            "only the two reader support files may differ")
+            == {name: "modified" for name in READER_FILES},
+            "only the two existing reader support files may be modified")
     tree = api(base + "/git/trees/" + SOURCE_TREE + "?recursive=1")
     require(tree["sha"] == SOURCE_TREE and tree["truncated"] is False,
             "complete exact producer source tree")
@@ -183,7 +231,7 @@ def verify_source():
     for row in rows:
         name = safe_name(row["path"])
         path = ROOT / name
-        require(name not in NEW_FILES and path.is_file() and not path.is_symlink()
+        require(name not in READER_FILES and path.is_file() and not path.is_symlink()
                 and path.resolve().is_relative_to(ROOT), "source path binding")
         raw = path.read_bytes()
         require(hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
@@ -191,7 +239,7 @@ def verify_source():
         sources[name] = digest(raw)
     save("producer-source-before.json", sources)
     emit("source_verified", source=SOURCE, source_tree=SOURCE_TREE,
-         files=len(sources), support_additions=list(NEW_FILES),
+         files=len(sources), reader_parent=READER_PARENT, support_modifications=list(READER_FILES),
          product_execution=False, gate_replay=False)
     return sources
 
@@ -292,8 +340,8 @@ def read_member(archive, inventory, name, cap=JSON_LIMIT, retain=False):
     require(digest(raw) == identity, "selected bytes differ from full stream: " + name)
     READ_MEMBERS[name] = identity
     if retain:
-        target = OUT / "x64/selected" / name
-        require(target.resolve().is_relative_to(OUT / "x64/selected"), "selected path escaped")
+        target = OUT / "selected-evidence/retained" / name
+        require(target.resolve().is_relative_to(OUT / "selected-evidence/retained"), "selected path escaped")
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists(): require(target.read_bytes() == raw, "retained member changed")
         else:
@@ -317,80 +365,142 @@ def emit_literal_text(name, raw):
              base64=encoded[index * 6000:(index + 1) * 6000])
 
 
-def inspect():
-    sources = verify_source()
-    (OUT / "x64").mkdir()
-    job = verify_api()
-    archive_identity = download("x64", PIN)
-    archive_path = OUT / "x64/original-artifact.zip"
-    with zipfile.ZipFile(archive_path) as archive:
-        inventory = inspect_zip(archive)
-        primary = [name for name in inventory
-                   if PurePosixPath(name).name == "comparison.json"]
-        require(len(primary) == 1, "one complete retained comparison.json")
-        # The complete comparison is the first text payload. The full inventory
-        # stays in the artifact so its thousands of rows cannot hide that payload.
-        comparison_raw = read_member(archive, inventory, primary[0], retain=True)
-        require(len(comparison_raw) <= TEXT_BUDGET, "complete comparison text budget")
-        emit_literal_text(primary[0], comparison_raw)
-        inventory_path = OUT / "x64/full-stream-inventory.json"
-        emit("retained_full_member_inventory", architecture="x64",
-             path="x64/full-stream-inventory.json", identity=digest(inventory_path.read_bytes()),
-             entries=len(inventory), full_inventory_retained=True,
-             inventory_rows_printed=False, reason="fixed stdout budget reserved for complete diagnostic texts")
-        wanted = ("environment-startup-shell.json",
-                  "shell-environment/owner.json",
-                  "shell-environment/startup/admission.json",
-                  "shell-environment/startup/seed.json",
-                  "shell-environment/canonical.json",
-                  "shell-environment/verification.json",
-                  "caret-environment.json", "build.json", "candidate-selection.json")
-        presence = {key: [name for name in inventory if name == key or name.endswith("/" + key)]
-                    for key in wanted}
-        packet("requested_receipt_presence", "x64", presence)
+def decode_raw(raw):
+    require(len(raw) >= 20 and raw[:8] == MAGIC, "selected P7 full-frame magic")
+    width, height, flags = struct.unpack_from("<III", raw, 8)
+    require(0 < width <= 8192 and 0 < height <= 8192 and flags == FLAGS,
+            "selected full-frame dimensions/flags")
+    require(len(raw) == 20 + width * height * 3, "selected complete RGB length")
+    return width, height
 
-        def priority(name):
-            if name == primary[0]:
-                return (0, name)
-            if PurePosixPath(name).name.startswith("observe-") and name.endswith(".log"):
-                return (1, name)
-            if any(name in paths for paths in presence.values()):
-                return (2, name)
-            if "/shell-environment/startup/" in "/" + name:
-                return (3, name)
-            if "caret" in name.lower() or "environment" in name.lower():
-                return (4, name)
-            if name.endswith(".log"):
-                return (5, name)
-            return (6, name)
 
-        texts = sorted((name for name, row in inventory.items()
-                        if not row["directory"] and PurePosixPath(name).suffix in (".log", ".json")),
-                       key=priority)
-        selected = {primary[0]: member_identity(inventory, primary[0])}
-        omitted, spent = {}, len(comparison_raw)
-        for name in texts:
-            if name == primary[0]:
-                continue
-            identity = member_identity(inventory, name)
-            if identity["bytes"] > JSON_LIMIT or spent + identity["bytes"] > TEXT_BUDGET:
-                omitted[name] = {**identity, "reason": "fixed complete-file stdout byte budget",
-                                 "retained_in_original_zip": True}
-                continue
+def select_targets(comparison):
+    require(comparison["schema"] == "jpeg-snoop-p7-ordinary-desktop-ui-v1"
+            and comparison["scope"] == "EXACT_ORDINARY_PRODUCT_WITH_EXTERNAL_FULL_DESKTOP_CAPTURE"
+            and comparison["arch"] == "x64" and comparison["actual_dpi"] == 96
+            and comparison["status"] == "FAIL", "exact retained failed comparison schema")
+    rows = comparison["differences"]
+    require(type(rows) is list and len(rows) == 9, "all nine difference records")
+    keys = []
+    for row in rows:
+        require(set(row) == {"mode", "state", "property", "original", "native"}
+                and row["property"] == "complete-RGB", "all selected differences are complete RGB")
+        require(row["mode"] in MODES and re.fullmatch(r"[a-z0-9-]+", row["state"]),
+                "bounded mode/state target")
+        keys.append((row["mode"], row["state"]))
+        for role in ROLES:
+            value = row[role]
+            require(set(value) == {"bytes", "sha256"} and type(value["bytes"]) is int
+                    and value["bytes"] == 2359316
+                    and re.fullmatch(r"[0-9a-f]{64}", value["sha256"]),
+                    "pinned comparison full-frame identity")
+    require(len(set(keys)) == 9 and {mode for mode, _ in keys} == set(MODES),
+            "nine distinct states across exactly four modes")
+    return rows
+
+
+def verify_png(raw, rgb, size):
+    from PIL import Image
+    with Image.open(io.BytesIO(raw)) as image:
+        require(image.format == "PNG" and image.mode == "RGB"
+                and image.size == size and image.n_frames == 1, "literal complete PNG format/size")
+        image.verify()
+    with Image.open(io.BytesIO(raw)) as image:
+        image.load()
+        require(image.mode == "RGB" and image.size == size and image.tobytes() == rgb,
+                "whole PNG RGB equals the complete retained raw frame")
+
+
+def extract_selected(archive, inventory):
+    import PIL
+    require(PIL.__version__ == PILLOW_VERSION, "exact read-only PNG decoder version")
+    comparison_raw = read_member(archive, inventory, "comparison.json", retain=True)
+    require(digest(comparison_raw) == COMPARISON, "literal complete comparison identity")
+    comparison = parse(comparison_raw)
+    targets = select_targets(comparison)
+    reports = {}
+    for mode in MODES:
+        for role in ROLES:
+            name = f"{role}/{mode}/report.json"
             raw = read_member(archive, inventory, name, retain=True)
-            try:
-                raw.decode("utf-8-sig", errors="strict")
-            except UnicodeDecodeError:
-                omitted[name] = {**identity, "reason": "not valid UTF-8",
-                                 "retained_in_original_zip": True}
-                continue
-            emit_literal_text(name, raw)
-            spent += len(raw)
-            selected[name] = identity
-        save("x64/text-emission.json", {"selected": selected, "omitted": omitted,
-             "raw_text_bytes": spent, "budget": TEXT_BUDGET, "presence": presence})
-        packet("text_emission_inventory", "x64", {"selected": selected, "omitted": omitted,
-               "raw_text_bytes": spent, "budget": TEXT_BUDGET, "presence": presence})
+            require(digest(raw) == REPORTS[name], "exact complete underlying report identity: " + name)
+            report = parse(raw)
+            require(report["schema"] == comparison["schema"] and report["scope"] == comparison["scope"]
+                    and report["mode"] == mode and report["status"] == "OBSERVED"
+                    and type(report["exit_code"]) is int and report["exit_code"] == 0
+                    and report["actual_dpi_required"] == 96 and report["profile_restored"] is True
+                    and report["default_directory_restored"] is True,
+                    "retained report identity/status binding: " + name)
+            reports[(role, mode)] = report
+    records, raw_names, png_names = [], set(), set()
+    for pair_index, difference in enumerate(targets):
+        mode, state_name = difference["mode"], difference["state"]
+        pair = {"index": pair_index, "mode": mode, "state": state_name,
+                "property": difference["property"], "roles": {}}
+        for role in ROLES:
+            report_name = f"{role}/{mode}/report.json"
+            record = reports[(role, mode)]["states"][state_name]
+            require(type(record["samples"]) is list and len(record["samples"]) == 3,
+                    "complete selected triple")
+            samples, first_raw, size = [], None, None
+            for sample in record["samples"]:
+                relative = safe_name(sample["file"])
+                require(re.fullmatch(r"records/p7-desktop-[0-9]{6}\.bin", relative),
+                        "actual retained frame reference")
+                name = f"{role}/{mode}/{relative}"
+                require(name not in raw_names, "one distinct retained filename per sample")
+                raw_names.add(name)
+                raw = read_member(archive, inventory, name, retain=True)
+                current_size = decode_raw(raw)
+                require(digest(raw) == sample["raw"] == difference[role],
+                        "raw/report/comparison complete-byte identity")
+                require(sample["before"] == sample["after"] == record["state"],
+                        "complete selected controls stayed equal within sample")
+                if first_raw is None:
+                    first_raw, size = raw, current_size
+                else:
+                    require(raw == first_raw and current_size == size, "all three complete frames are literal equal")
+                samples.append({"member": name, **digest(raw)})
+            png_name = f"{role}/{mode}/{state_name}.png"
+            safe_name(png_name)
+            require(png_name not in png_names, "one original PNG per selected state/role")
+            png_names.add(png_name)
+            png = read_member(archive, inventory, png_name, retain=True)
+            verify_png(png, first_raw[20:], size)
+            pair["roles"][role] = {"report": {"member": report_name, **REPORTS[report_name]},
+                "record_pointer": ["states", state_name], "png": {"member": png_name, **digest(png)},
+                "samples": samples, "size": list(size), "whole_PNG_equals_raw_RGB": True,
+                "three_complete_raw_frames_equal": True, "complete_sample_controls_equal": True}
+        records.append(pair)
+        emit("selected_pair", index=pair_index, mode=mode, state=state_name,
+             original_png=pair["roles"]["original"]["png"], native_png=pair["roles"]["native"]["png"],
+             raw_triples_verified=True, original_failure_reclassified=False)
+    require(len(records) == 9 and len(raw_names) == 54 and len(png_names) == 18
+            and len(reports) == 8, "exact selected evidence counts")
+    expected = {"comparison.json", *REPORTS, *raw_names, *png_names}
+    require(set(READ_MEMBERS) == expected and len(expected) == 81, "only requested retained payload files")
+    total = sum(READ_MEMBERS[name]["bytes"] for name in expected)
+    require(total <= SELECTED_LIMIT, "selected complete-byte payload bound")
+    manifest = {"schema": "jpegsnoop-sixth-x64-selected-evidence-v1",
+        "status": "EXACT_RETAINED_FRAMES_EXTRACTED", "release_ready": False,
+        "producer": {"source": SOURCE, "tree": SOURCE_TREE, "run": RUN, "attempt": 1,
+                     "job": PIN["job"], "artifact": PIN["artifact"],
+                     "archive": {"bytes": PIN["zip_bytes"], "sha256": PIN["zip_sha256"]},
+                     "job_conclusion": "failure"},
+        "reader": {"source": os.environ["GITHUB_SHA"], "parent": READER_PARENT,
+                   "run": os.environ["GITHUB_RUN_ID"], "attempt": 1, "Pillow": PIL.__version__},
+        "comparison": {"member": "comparison.json", **COMPARISON}, "pairs": records,
+        "counts": {"differences": 9, "roles_per_difference": 2, "whole_PNG_files": 18,
+                   "whole_raw_frames": 54, "complete_reports": 8, "retained_payload_files": 81},
+        "selected_payload_bytes": total, "files": dict(sorted(READ_MEMBERS.items())),
+        "image_transformations": 0, "cropping": False, "image_reencoding": False,
+        "product_executions": 0, "gate_replays": 0, "original_failure_reclassified": False,
+        "selection_rule": "Every actual comparison difference, both roles, original PNG and all three actual report-referenced raw files; complete eight reports."}
+    save("selected-evidence/evidence-manifest.json", manifest)
+    return manifest
+
+
+def source_after(sources):
     after = {}
     for name, expected in sources.items():
         path = ROOT / name
@@ -399,16 +509,96 @@ def inspect():
         after[name] = digest(path.read_bytes())
         require(after[name] == expected, "producer source mutated: " + name)
     save("producer-source-after.json", after)
-    result = {"status": "READ_ONLY_X64_EVIDENCE_EXTRACTED", "release_ready": False,
-        "producer_run": RUN, "producer_job": PIN["job"],
-        "producer_job_conclusion": job["conclusion"], "source": SOURCE,
-        "source_tree": SOURCE_TREE, "source_files_unchanged": len(after),
-        "archive": archive_identity,
-        "member_count": len(inventory), "complete_archive_crc_and_sha_verified": True,
-        "literal_text_files": len(selected), "unprinted_text_files": len(omitted),
-        "product_executions": 0, "gate_replays": 0, "original_failure_reclassified": False}
-    save("inspection.json", result)
-    emit("inspection", **result)
+
+
+def inspect():
+    sources = verify_source()
+    try:
+        (OUT / "x64").mkdir()
+        job = verify_api()
+        archive_identity = download("x64", PIN)
+        with zipfile.ZipFile(OUT / "x64/original-artifact.zip") as archive:
+            inventory = inspect_zip(archive)
+            require(len(inventory) == ORIGINAL_MEMBERS
+                    and sum(row["bytes"] for row in inventory.values()) == ORIGINAL_EXPANDED,
+                    "exact retained full inventory counts")
+            require(digest((OUT / "x64/full-stream-inventory.json").read_bytes()) == FULL_INVENTORY,
+                    "full streaming inventory matches the independently retained first-reader identity")
+            manifest = extract_selected(archive, inventory)
+        result = {"status": "READ_ONLY_SELECTED_X64_EVIDENCE_EXTRACTED", "release_ready": False,
+            "producer_run": RUN, "producer_job": PIN["job"], "producer_job_conclusion": job["conclusion"],
+            "source": SOURCE, "reader_parent": READER_PARENT, "source_tree": SOURCE_TREE,
+            "archive": archive_identity, "member_count": len(inventory),
+            "complete_archive_crc_and_sha_verified": True, "selected_counts": manifest["counts"],
+            "product_executions": 0, "gate_replays": 0, "original_failure_reclassified": False}
+        save("inspection.json", result)
+        emit("inspection", **result)
+    finally:
+        source_after(sources)
+
+
+def package_output():
+    selected = OUT / "selected-evidence"
+    selected.mkdir(exist_ok=True)
+    metadata_names = ("producer-source-before.json", "producer-source-after.json",
+        "x64/api-binding.json", "x64/central-inventory.json", "x64/full-stream-inventory.json",
+        "inspection.json", "inspection-failure.json", "selected-members-read.json")
+    absent = []
+    for name in metadata_names:
+        source = OUT / name
+        if not source.is_file():
+            absent.append(name)
+            continue
+        target = selected / "metadata" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(source.read_bytes())
+    save("selected-evidence/metadata-presence.json", {
+        "absent": absent, "original_large_ZIP_excluded": True,
+        "original_large_ZIP_retained_by": {"producer_artifact": PIN["artifact"],
+                                         "first_reader_source": READER_PARENT}})
+    files = {}
+    total = 0
+    for path in sorted(selected.rglob("*")):
+        require(not path.is_symlink(), "no packaged symlink")
+        if not path.is_file():
+            continue
+        name = safe_name(path.relative_to(selected).as_posix())
+        require(path.resolve().is_relative_to(selected), "package path containment")
+        raw = path.read_bytes()
+        total += len(raw)
+        require(total <= SELECTED_LIMIT and len(files) < 128, "small handoff expanded/count bound")
+        files[name] = digest(raw)
+    handoff = OUT / "handoff"
+    handoff.mkdir(exist_ok=True)
+    temporary = OUT / "sixth-x64-selected.partial.zip"
+    with zipfile.ZipFile(temporary, "x", compression=zipfile.ZIP_DEFLATED,
+                         compresslevel=9, allowZip64=False) as archive:
+        for name in files:
+            archive.write(selected / name, arcname=name)
+    require(temporary.stat().st_size <= PACKAGE_LIMIT, "small complete handoff ZIP cap")
+    with zipfile.ZipFile(temporary) as archive:
+        require(archive.namelist() == list(files), "exact packaged member list")
+        for name, expected in files.items():
+            checksum, count = hashlib.sha256(), 0
+            with archive.open(name) as stream:
+                for chunk in iter(lambda: stream.read(1024**2), b""):
+                    count += len(chunk); checksum.update(chunk)
+            require({"bytes": count, "sha256": checksum.hexdigest()} == expected,
+                    "packaged complete member bytes/CRC/SHA differ")
+    package = handoff / "sixth-x64-selected.zip"
+    temporary.replace(package)
+    receipt = {"schema": 1, "status": "SMALL_RETAINED_EVIDENCE_PACKAGE",
+        "package": {"file": package.name, **digest(package.read_bytes())},
+        "member_count": len(files), "expanded_bytes": total, "members": files,
+        "original_large_ZIP_excluded": True, "producer_artifact": PIN["artifact"],
+        "original_failure_reclassified": False, "release_ready": False,
+        "reader_inspection_succeeded": (OUT / "inspection.json").is_file()
+                                      and not (OUT / "inspection-failure.json").exists()}
+    save("handoff/package-manifest.json", receipt)
+    emit("small_package", package=receipt["package"], member_count=len(files),
+         expanded_bytes=total, original_large_ZIP_excluded=True,
+         reader_inspection_succeeded=receipt["reader_inspection_succeeded"], release_ready=False)
 
 
 def timeout(signum, frame):
@@ -427,14 +617,24 @@ if __name__ == "__main__":
     signal.signal(signal.SIGALRM, timeout)
     signal.alarm(900)
     OUT.mkdir(parents=True)
+    result_code = 0
     try:
         inspect()
     except BaseException:
-        failure = {"status": "FAIL_READ_ONLY_X64_EVIDENCE", "release_ready": False,
+        result_code = 1
+        failure = {"status": "FAIL_READ_ONLY_SELECTED_X64_EVIDENCE", "release_ready": False,
                    "original_failure_not_reclassified": True, "error": traceback.format_exc()}
         save("inspection-failure.json", failure)
         print(json.dumps(failure, ensure_ascii=True), flush=True)
-        raise
     finally:
         save("selected-members-read.json", READ_MEMBERS)
+        try:
+            package_output()
+        except BaseException:
+            result_code = 1
+            failure = {"status": "FAIL_SMALL_EVIDENCE_PACKAGE", "release_ready": False,
+                       "original_failure_not_reclassified": True, "error": traceback.format_exc()}
+            save("handoff/package-failure.json", failure)
+            print(json.dumps(failure, ensure_ascii=True), flush=True)
         signal.alarm(0)
+    raise SystemExit(result_code)

@@ -1,4 +1,4 @@
-name: Read sixth retained x64 comparison failure
+name: Extract complete sixth x64 difference frames
 on:
   push:
     branches: ['P7_Sixth_X64_Evidence']
@@ -26,20 +26,23 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Read exact completed x64 comparison evidence without running any product
+      - name: Install the fixed read-only PNG decoder
+        run: python -m pip install Pillow==11.3.0
+      - name: Extract all nine retained x64 differences without product execution
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           python -B tests/P7SixthX64Evidence.py --out _sixth_x64_evidence 2>&1 | tee _sixth_x64_evidence.log
-      - name: Retain original archive and all inspection outputs including failures
+      - name: Retain the small exact-frame package and failure receipts
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sixth-x64-retained-evidence
+          name: sixth-x64-selected-evidence
           path: |
-            _sixth_x64_evidence/
+            _sixth_x64_evidence/handoff/
             _sixth_x64_evidence.log
+          compression-level: 0
           include-hidden-files: true
           if-no-files-found: error
