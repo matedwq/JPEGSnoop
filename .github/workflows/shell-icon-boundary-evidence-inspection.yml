@@ -1,0 +1,41 @@
+name: Inspect retained Shell icon diagnostic JSON
+on:
+  push:
+    branches: ['P7_Shell_Icon_Boundary_Evidence_Inspection']
+    paths:
+      - '.github/workflows/shell-icon-boundary-evidence-inspection.yml'
+      - 'tests/ShellIconBoundaryEvidenceInspection.py'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  inspect_retained_shell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Read pinned JSON evidence without product execution or replay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python -B tests/ShellIconBoundaryEvidenceInspection.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shell-icon-inspection-49935928065
+          compression-level: 6
+          if-no-files-found: error
+          path: |
+            _shell_icon_evidence_inspection/**
+            !_shell_icon_evidence_inspection/native/original-artifact.zip
+            !_shell_icon_evidence_inspection/linux/original-artifact.zip
