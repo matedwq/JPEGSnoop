@@ -1,0 +1,47 @@
+name: Read retained borrowed DIB evidence
+on:
+  push:
+    branches: ['P7_Borrowed_Dib_Retained_Analysis']
+    paths:
+      - 'tests/P7BorrowedDibRetainedAnalysis.py'
+      - '.github/workflows/borrowed-dib-retained-analysis.yml'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  inspect_retained:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d26d6bb8d16bb2ec6d5cb09a343c682278b90324
+          path: _producer
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Inspect the pinned retained artifacts without running a product or replay
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B tests/P7BorrowedDibRetainedAnalysis.py --source-root _producer --out _dib_analysis
+      - name: Preserve all original archives and retained analysis including failures
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: borrowed-dib-retained-analysis
+          path: _dib_analysis/
+          include-hidden-files: true
+          if-no-files-found: error
