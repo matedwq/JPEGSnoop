@@ -142,14 +142,15 @@ def reanalyze_case(case, repeats, outputs):
 def jpeg_qualification(report):
     assert set(report['cases']) == {name for name, *_ in timing.CASES}
     assert set(report['longer_confirmations']) == set(timing.CONFIRMATIONS)
+    assert report['confirmation_plan']['revision'] == timing.CONFIRMATION_REVISION
     assert report['confirmation_plan']['cases'] == list(timing.CONFIRMATIONS)
     assert report['confirmation_plan']['complete_processes_per_observation'] == timing.CONFIRMATION_REPEATS
     original, longer = {}, {}
     for name, repair, workers, size in timing.CASES:
-        for collection, destination, repeats in (
-            ('cases', original, 1), ('longer_confirmations', longer, timing.CONFIRMATION_REPEATS)):
+        for collection, destination in (('cases', original), ('longer_confirmations', longer)):
             if collection == 'longer_confirmations' and name not in timing.CONFIRMATIONS:
                 continue
+            repeats = 1 if collection == 'cases' else timing.CONFIRMATION_REPEATS[name]
             case = report[collection][name]
             assert case['repair'] is repair and case['workers'] == workers and len(case['inputs']) == size
             assert len(case['files']) == size * 4
@@ -161,6 +162,92 @@ def jpeg_qualification(report):
     assert report['status'] == expected_status
     assert expected_status == 'PASS', ('JPEG native timing did not qualify', actual)
     return actual
+
+
+def preflight_jpeg():
+    """Exercise the real collector with bounded synthetic raw timing records."""
+    from copy import deepcopy
+    expected = {'repair0-w1-24-input': 4, 'repair0-w4-24-input': 16,
+        'repair0-w4-96-input': 4, 'repair0-w16-24-input': 16, 'repair0-w16-96-input': 4}
+    assert timing.CONFIRMATION_REVISION == 'JPEG_CONFIRMATION_V3'
+    assert timing.CONFIRMATIONS == tuple(expected) and timing.CONFIRMATION_REPEATS == expected
+    assert len(timing.CASES) == 8 and timing.BLOCKS == 8
+    assert 4 * (len(timing.CASES) + sum(expected.values())) == 208
+    assert 32 * (len(timing.CASES) + sum(expected.values())) == 1664
+    specs = {name: (repair, workers, size) for name, repair, workers, size in timing.CASES}
+    def case(name, repeats, *, slow=False, noisy=False):
+        repair, workers, size = specs[name]
+        result = {'repair': repair, 'workers': workers,
+            'inputs': {str(i): None for i in range(size)},
+            'files': {str(i): None for i in range(size * 4)},
+            'complete_processes_per_observation': repeats, 'blocks': []}
+        for block in range(-1, timing.BLOCKS):
+            rows, seen = [], dict.fromkeys(timing.ROLES, 0)
+            for position, role in enumerate(timing.plan(block)):
+                seconds = 1.1 if slow and role == 'candidate' else 1.0
+                if noisy and seen[role]: seconds *= 1.2
+                seen[role] += 1
+                calls = [{'seconds': seconds, 'process_seconds': seconds * 0.9,
+                    'outputs': size * 4, 'exact_outputs_checked': True} for _ in range(repeats)]
+                rows.append({'role': role, 'position': position, 'invocations': calls,
+                    'seconds': sum(one['seconds'] for one in calls),
+                    'process_seconds': sum(one['process_seconds'] for one in calls)})
+            if block < 0: result['warmup'] = rows
+            else: result['blocks'].append(rows)
+        result.update(timing.analyze(result['blocks']))
+        return result
+    def finish(report):
+        report['qualification'] = timing.qualify(report['cases'], report['longer_confirmations'])
+        report['status'] = 'PASS' if all(value.startswith('PASS')
+            for value in report['qualification'].values()) else 'REVIEW'
+        return report
+    good = finish({'confirmation_plan': {'revision': timing.CONFIRMATION_REVISION,
+        'cases': list(timing.CONFIRMATIONS), 'complete_processes_per_observation': dict(expected)},
+        'cases': {name: case(name, 1) for name in specs},
+        'longer_confirmations': {name: case(name, repeats) for name, repeats in expected.items()}})
+    assert jpeg_qualification(good) == {name: 'PASS' for name in specs}
+    added, fast = 'repair0-w4-96-input', 'repair0-w4-24-input'
+    allowed = deepcopy(good)
+    allowed['cases'][added] = case(added, 1, noisy=True)
+    assert jpeg_qualification(finish(allowed))[added] == 'PASS_LONGER_CONFIRMATION'
+    rejected = []
+    def reject(label, report):
+        try:
+            jpeg_qualification(report)
+        except AssertionError:
+            rejected.append(label)
+        else:
+            raise AssertionError(('JPEG preflight accepted invalid evidence', label))
+    for noisy in (False, True):
+        bad = deepcopy(good); bad['cases'][added] = case(added, 1, slow=True, noisy=noisy)
+        reject('primary slowdown veto noisy=' + str(noisy), finish(bad))
+    bad = deepcopy(good); del bad['longer_confirmations'][added]
+    reject('missing mandatory confirmation with primary PASS', bad)
+    for label, options in (('control', {'noisy': True}), ('slowdown', {'slow': True})):
+        bad = deepcopy(good); bad['longer_confirmations'][added] = case(added, expected[added], **options)
+        reject('long ' + label + ' failure', finish(bad))
+    bad = deepcopy(good); bad['confirmation_plan']['complete_processes_per_observation'][fast] = 4
+    reject('wrong per-case plan count', bad)
+    bad = deepcopy(good); del bad['confirmation_plan']['complete_processes_per_observation'][added]
+    reject('missing plan case', bad)
+    bad = deepcopy(good); bad['confirmation_plan']['complete_processes_per_observation']['unexpected'] = 4
+    reject('extra plan case', bad)
+    bad = deepcopy(good); bad['confirmation_plan']['complete_processes_per_observation'] = 4
+    reject('historical scalar-four plan', bad)
+    bad = deepcopy(good); bad['confirmation_plan']['complete_processes_per_observation'] = dict.fromkeys(expected, 4)
+    bad['longer_confirmations'] = {name: case(name, 4) for name in expected}
+    reject('deferred uniform-five-by-four data relabelled V3', finish(bad))
+    bad = deepcopy(good); bad['longer_confirmations'][fast] = case(fast, 4)
+    bad['longer_confirmations'][fast]['complete_processes_per_observation'] = 16
+    reject('forged sixteen count with four actual calls', finish(bad))
+    bad = deepcopy(good); bad['longer_confirmations'][fast]['warmup'] = case(fast, 4)['warmup']
+    reject('short warmup hidden by complete scored blocks', bad)
+    bad = deepcopy(good); bad['longer_confirmations'][fast]['complete_processes_per_observation'] = 4
+    reject('case count contradicts correct plan', bad)
+    bad = deepcopy(good); bad['confirmation_plan']['revision'] = 'JPEG_CONFIRMATION_V2'
+    reject('stale policy revision', bad)
+    assert len(rejected) == 14
+    print('JPEG V3 collector preflight PASS (2 positive, 14 rejection controls; synthetic raw only)')
 
 
 def mixed_analysis(report):

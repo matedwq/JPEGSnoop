@@ -23,11 +23,17 @@ LIMIT=768*1024*1024
 MODES=((False,1),(False,4),(False,16),(True,4))
 CASES=tuple((f'repair{int(repair)}-w{workers}-{size}-input',repair,workers,size)
             for repair,workers in MODES for size in (24,96))
-# Fixed prospectively after run 49716550543 exposed short-case control noise.
-# Keep the original measurements. Four fresh complete processes per observation
-# provide the planned larger workload; no retry selection or threshold change.
-CONFIRMATIONS=('repair0-w1-24-input','repair0-w4-24-input','repair0-w16-24-input','repair0-w16-96-input')
-CONFIRMATION_REPEATS=4
+# Prospective V3 after runs 49716550543 and 49914406714: preserve all eight
+# primary series and use this fixed per-case plan on both architectures.
+# Extend both fast 24-input multiworker cases, not only the failed case.
+# Every repeat is a fresh complete process. No retry selection or new threshold.
+CONFIRMATION_REVISION='JPEG_CONFIRMATION_V3'
+CONFIRMATIONS=('repair0-w1-24-input','repair0-w4-24-input','repair0-w4-96-input',
+               'repair0-w16-24-input','repair0-w16-96-input')
+CONFIRMATION_REPEATS={
+    'repair0-w1-24-input':4, 'repair0-w4-24-input':16, 'repair0-w4-96-input':4,
+    'repair0-w16-24-input':16, 'repair0-w16-96-input':4,
+}
 
 
 def plan(index):
@@ -93,6 +99,8 @@ def preflight():
     original[CONFIRMATIONS[0]]['slowdown_gate_pass']=True
     longer[CONFIRMATIONS[0]]['status']='REVIEW_CONTROL_BIAS'
     assert qualify(original,longer)[CONFIRMATIONS[0]]=='REVIEW'
+    from NativeApplicationQualification import preflight_jpeg
+    preflight_jpeg()
     print('Balanced timing control oracle PASS (all modes, slowdown and noisy-control negatives)')
 
 
@@ -146,8 +154,9 @@ def main():
             'methodology_sha256':sha((Path(__file__).with_name('P12HistoricalTimingControl.py')).read_bytes()),
             'scope':'Actual full Batch process including ordinary candidate CRT shutdown; eight balanced blocks per original mode; no gate exemptions',
             'cases':{},'longer_confirmations':{},
-            'confirmation_plan':{'cases':CONFIRMATIONS,'complete_processes_per_observation':CONFIRMATION_REPEATS,
-                'basis':'Observed short-case noise in run 49716550543; fixed plan before collecting new measurements; all original raw verdicts retained'}}
+            'confirmation_plan':{'revision':CONFIRMATION_REVISION,'cases':CONFIRMATIONS,
+                'complete_processes_per_observation':CONFIRMATION_REPEATS,
+                'basis':'Prospective V3 after runs 49716550543 and 49914406714; fixed per-case 4/16/4/16/4 complete-process counts before fresh collection; both architectures; all original raw verdicts retained; deferred uniform-five-by-four draft not adopted'}}
     def save():a.report.write_text(json.dumps(result,indent=2),encoding='utf-8')
     def measure(label,repair,workers,size,repeats,collection):
         source,expected=(short,se) if size==24 else (long,le)
@@ -189,7 +198,7 @@ def main():
         print('Native application timing summary '+json.dumps({'collection':collection,'case':label,**{k:v for k,v in case.items() if k not in ('inputs','files','blocks','warmup')}},ensure_ascii=True),flush=True)
     for case in CASES:measure(*case,1,'cases')
     for case in CASES:
-        if case[0] in CONFIRMATIONS:measure(*case,CONFIRMATION_REPEATS,'longer_confirmations')
+        if case[0] in CONFIRMATIONS:measure(*case,CONFIRMATION_REPEATS[case[0]],'longer_confirmations')
     assert set(result['cases'])=={label for label,_,_,_ in CASES}
     result['qualification']=qualify(result['cases'],result['longer_confirmations'])
     result['status']='PASS' if all(x.startswith('PASS') for x in result['qualification'].values()) else 'REVIEW'

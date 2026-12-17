@@ -110,13 +110,40 @@ are retained, and all recovered bytes/counts/paths are checked on every run.
 The native candidate's normal CRT shutdown is included in the measurement.
 Cross-architecture comparison checks corpus/output identity; it does not combine
 machine timings into a synthetic performance verdict.
-Four observed noisy repair-off modes (24 inputs at one/four/16 workers, and 96
-inputs at 16 workers) also have a fixed larger-workload confirmation: four
-complete processes per observation with every
-output checked, retaining all original raw measurements and verdicts. This
-prospective control addresses noise observed in run 49716550543 without changing
-the 5% thresholds, selecting outliers, retrying until success, or excusing an
-observed slowdown.
+The historical confirmation policy used four complete processes for each of
+four repair-off cases, following run 49716550543. Fifth full run 49914406714
+remains failed: x64 primary four-worker/96-input controls and ARM64 existing
+four-worker/24-input confirmation controls exceeded 5%. The later uniform
+five-case/four-process draft is deferred, not adopted or executed.
+
+Prospective JPEG confirmation V3 is prepared with this fixed plan on both
+architectures:
+
+| Repair-off case | Complete processes per observation |
+| --- | ---: |
+| 1 worker, 24 inputs | 4 |
+| 4 workers, 24 inputs | 16 |
+| 4 workers, 96 inputs | 4 |
+| 16 workers, 24 inputs | 16 |
+| 16 workers, 96 inputs | 4 |
+
+All five confirmations are mandatory even if their primary measurements pass.
+Each retains one warmup and eight scored ABBA/BAAB blocks, every complete process
+and every output check. Together with the eight unchanged primary series this
+is 1,872 processes per architecture: 208 warmup and 1,664 scored. Both fast
+24-input multiworker cases receive the larger count; the counts are fixed before
+the next collection and are not selected from candidate performance. No new
+duration floor or statistical independence is assumed. A primary slowdown
+cannot be overridden, and a missing or non-PASS confirmation still blocks
+qualification. The collector requires the V3 revision, exact per-case count
+map, and corresponding invocation counts in warmup and scored records; an old
+uniform-four report cannot be relabelled as V3.
+
+The 5% thresholds, process boundaries, raw verdicts, and exact input/output
+checks are unchanged. V3 has not yet run; future evidence must bind the new
+source, policy and both native architectures. See
+[JPEG confirmation V3](../../docs/P7_JPEG_CONFIRMATION_V3.md) for the retained
+failures, reference-only sizing and complete job-budget limitations.
 The separate mixed-family repair-on control exercises actual newly adopted native
 pixel decoding and fallback, including complete/partial PSD and TIFF documents;
 it keeps all original/candidate logs and exact outputs and cannot be substituted

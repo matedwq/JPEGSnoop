@@ -58,8 +58,12 @@ def verify_caret_observations(report):
     if report['mode'] == 'process-shell-preparation':
         assert report['kind'] == 'FIXED_PROCESS_SHELL_PREPARATION' and initial == []
         return
-    assert report['mode'] in ui.MODES
-    expected = [('frame-at-test-viewport', True)]
+    prefix = report['mode'] == shell_environment.PREFIX_MODE
+    if prefix:
+        assert report['kind'] == shell_environment.PREFIX_KIND and report['role'] == 'original'
+        assert report['preparation_only'] is True
+    assert report['mode'] in ui.MODES or prefix
+    expected = [('frame-before' if prefix else 'frame-at-test-viewport', True)]
     if report['mode'] == 'first-run-decline':
         expected = [('license-initial', False)]
     elif report['mode'] == 'first-run-accept':
@@ -320,8 +324,10 @@ class ExternalProbe(ui.Probe):
             'ordinary_pane_cycle': bool(self.g.menu(window)),
             'focus_preserved': self.focus(window) == focus_before})
         assert self.focus(window) == focus_before
-        if self.report['mode'] in shell_environment.MODES and self.g.menu(window):
+        if shell_environment.prepares_shell_mode(self.report['mode']) and self.g.menu(window):
             shell_environment.prepare_process(sys.modules[__name__], self, window)
+            if self.report['mode'] in shell_environment.STARTUP_HOT_MODES:
+                shell_environment.finish_startup_preparation(sys.modules[__name__], self)
 
     def desktop_name(self, handle):
         buffer = self.C.create_unicode_buffer(512)
@@ -666,6 +672,10 @@ def configure():
     batch_drop.verify_capture_surface = verify_surface
     if not getattr(ui.observe, '_p7_shell_wrapper', False):
         ui.observe = shell_environment.wrap_observe(sys.modules[__name__], ui.observe)
+    if not getattr(ui.observe, '_p7_prefix_wrapper', False):
+        ui.observe = shell_environment.wrap_original_prefix(sys.modules[__name__], ui.observe)
+    if not getattr(ui.observe, '_p7_startup_wrapper', False):
+        ui.observe = shell_environment.wrap_startup(sys.modules[__name__], ui.observe)
 
 
 def run_phases(out, arch, original, native, runner):

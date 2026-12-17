@@ -10,6 +10,7 @@ import ctypes as C
 from ctypes import wintypes as W
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PureWindowsPath
 import subprocess
@@ -200,6 +201,7 @@ class ShellEnvironmentOwner:
         self.api, self.out, self.phases = api, Path(out), dict(phases)
         assert next(iter(phases)) == 'startup-shell'
         assert all(sum(mode in modes for modes in phases.values()) == 1 for mode in MODES)
+        verify_startup_schedule(phases)
         self.directory = self.out / 'shell-environment'
         self.directory.mkdir(exist_ok=False)
         self.registry, self.safe = Registry(), True
@@ -261,6 +263,7 @@ class ShellEnvironmentOwner:
             save(self.directory / 'owner.json', self.report)
         if phase == 'startup-shell':
             self.report['startup_controls'] = verify_startup(self.api, self.out)
+            self.report['startup_fixture'] = verify_startup_fixture(self.api, self.out, self.phases)
             canonical = self.registry.packet()
             validate_packet(canonical)
             # Ensure later entry cleanup cannot require recreating an
@@ -373,7 +376,12 @@ class Role:
 
 
 def bind_process(process):
-    if _active_role is not None: _active_role.bind(process)
+    if _active_startup is not None:
+        _active_startup.bind(process)
+        return
+    if _active_role is not None:
+        _active_role.bind(process)
+        bind_prefix_to_role(_active_role)
 
 
 def wrap_observe(api, original):
@@ -384,6 +392,1162 @@ def wrap_observe(api, original):
             return original(executable, mode, folder, work, fixture, expected_dpi)
     observed._p7_shell_wrapper = True
     return observed
+
+
+# Startup is a separate fixed route. The six later Role modes and four original
+# prefixes remain unchanged; these eight applications already belong to P44.
+STARTUP_SCHEMA = 'jpeg-snoop-p7-startup-shell-seed-v1'
+STARTUP_POLICY = 'fixed-cold-prefix-then-four-seed-bound-hot-roles-v1'
+STARTUP_COLD_MODES = ('shell-cold', 'shell-preparation')
+STARTUP_HOT_MODES = ('shell-control-a', 'shell-control-b')
+STARTUP_ORDER = tuple((mode, role) for mode in (*STARTUP_COLD_MODES, *STARTUP_HOT_MODES)
+                      for role in ('original', 'native'))
+_active_startup = None
+_startup_admission = None
+_startup_early_failure = None
+
+
+def prepares_shell_mode(mode):
+    return mode in MODES or mode in STARTUP_HOT_MODES
+
+
+def verify_startup_schedule(phases):
+    expected = ('first-run-decline', 'first-run-accept', *STARTUP_COLD_MODES, *STARTUP_HOT_MODES)
+    assert next(iter(phases)) == 'startup-shell' and tuple(phases['startup-shell']) == expected
+    assert all(sum(mode in modes for modes in phases.values()) == 1 for mode in expected)
+    return STARTUP_ORDER
+
+
+def verify_startup_normal_record(record, mode, role, sid):
+    """Pure held-handle admission; replay also binds the literal report files."""
+    assert (mode, role) in STARTUP_ORDER
+    assert record['schema'] == STARTUP_SCHEMA and record['policy'] == STARTUP_POLICY
+    assert record['status'] == 'PASS' and record['phase'] == 'startup-shell'
+    assert (record['mode'], record['role'], record['sid']) == (mode, role, sid)
+    assert record['kind'] == ('STARTUP_HOT_ROLE' if mode in STARTUP_HOT_MODES else 'STARTUP_COLD_TRACE')
+    assert record['normal_observe_return'] is True and record['primary_status'] == 'OBSERVED'
+    assert record['profile_entry'] is None and record['profile_restored_snapshot'] is None
+    assert record['profile_restored'] is True and record['default_directory_restored'] is True
+    assert not any(key in record for key in ('error', 'cleanup_error', 'unproved_launch',
+                                            'forced_owned_exit', 'forced_exit', 'operation_error'))
+    process = record['process']
+    assert set(process) == {'pid', 'creation_filetime'}
+    assert all(type(value) is int and value > 0 for value in process.values())
+    assert record['cleanup'] == {'identity': process, 'wait': 'WAIT_OBJECT_0', 'exit_code': 0}
+    times = record['joined_process_times']
+    assert set(times) == {'creation_filetime', 'exit_filetime', 'kernel_filetime', 'user_filetime'}
+    assert all(type(value) is int and value >= 0 for value in times.values())
+    assert times['creation_filetime'] == process['creation_filetime'] < times['exit_filetime']
+    for key in ('primary_report', 'exe'):
+        value = record[key]
+        assert set(value) == {'bytes', 'sha256'} and type(value['bytes']) is int and value['bytes'] > 0
+        assert type(value['sha256']) is str and len(value['sha256']) == 64
+        assert all(char in '0123456789abcdef' for char in value['sha256'])
+    if mode in STARTUP_HOT_MODES:
+        assert record['seed_restored'] is True and record['preparation_checked'] is True
+        assert record['preparation']['process'] == process
+    return process
+
+
+def verify_startup_seed(seed, completed, sid):
+    assert set(seed) == {'schema', 'policy', 'sid', 'cold_completed', 'packet'}
+    assert seed['schema'] == STARTUP_SCHEMA and seed['policy'] == STARTUP_POLICY and seed['sid'] == sid
+    assert [(row['mode'], row['role']) for row in completed] == list(STARTUP_ORDER[:4])
+    assert seed['cold_completed'] == completed
+    validate_packet(seed['packet'])
+    assert seed['packet']['sid'] == sid
+    return identity(raw_json(seed))
+
+
+def verify_startup_packet(seed, packet, stage):
+    assert stage in ('before', 'start', 'post-preparation', 'after-app', 'restored')
+    validate_packet(seed['packet']); validate_packet(packet)
+    assert seed['sid'] == seed['packet']['sid'] == packet['sid']
+    assert all(packet['trees'][root] == seed['packet']['trees'][root] for root in VIEWS), (
+        'startup read-only folder-view state differs from the declared seed', stage)
+    if stage in ('start', 'restored'):
+        assert packet['trees'][COMMON] == seed['packet']['trees'][COMMON], (
+            'startup CommonDialog seed readback differs', stage)
+    return {'stage': stage, 'packet': identity(raw_json(packet)), 'readonly_views_equal': True,
+            'common_seed_required': stage in ('start', 'restored')}
+
+
+class StartupAdmission:
+    """One-way admission used by production orchestration and portable controls.
+
+    P44 deliberately continues after a role error. This latch prevents the next
+    call from replacing a failed seed or launching another startup application.
+    """
+    def __init__(self, sid, state=None):
+        assert type(sid) is str and sid.startswith('S-1-')
+        self.state = state if state is not None else {
+            'schema': STARTUP_SCHEMA, 'policy': STARTUP_POLICY, 'sid': sid,
+            'status': 'RUNNING', 'completed': [], 'active': None, 'seed': None, 'failure': None}
+        self.check(sid)
+
+    def check(self, sid=None):
+        state = self.state
+        assert set(state) == {'schema', 'policy', 'sid', 'status', 'completed', 'active', 'seed', 'failure'}
+        assert state['schema'] == STARTUP_SCHEMA and state['policy'] == STARTUP_POLICY
+        if sid is not None: assert state['sid'] == sid
+        assert state['status'] in ('RUNNING', 'COMPLETE', 'FAILED')
+        rows = state['completed']
+        assert type(rows) is list and len(rows) <= len(STARTUP_ORDER)
+        assert [(row['mode'], row['role']) for row in rows] == list(STARTUP_ORDER[:len(rows)])
+        tokens = set(); prior_exit = 0
+        for row in rows:
+            assert set(row) == {'mode', 'role', 'receipt', 'process', 'joined_process_times'}
+            process, times = row['process'], row['joined_process_times']
+            assert set(process) == {'pid', 'creation_filetime'}
+            assert all(type(value) is int and value > 0 for value in process.values())
+            assert set(times) == {'creation_filetime', 'exit_filetime', 'kernel_filetime', 'user_filetime'}
+            assert all(type(value) is int and value >= 0 for value in times.values())
+            assert prior_exit < process['creation_filetime'] == times['creation_filetime'] < times['exit_filetime']
+            prior_exit = times['exit_filetime']
+            token = (process['pid'], process['creation_filetime'])
+            assert token not in tokens; tokens.add(token)
+            receipt = row['receipt']
+            assert set(receipt) == {'bytes', 'sha256'} and type(receipt['bytes']) is int and receipt['bytes'] > 0
+            assert type(receipt['sha256']) is str and len(receipt['sha256']) == 64
+            assert all(char in '0123456789abcdef' for char in receipt['sha256'])
+        if state['active'] is not None:
+            assert len(rows) < len(STARTUP_ORDER)
+            assert state['active'] == dict(zip(('mode', 'role'), STARTUP_ORDER[len(rows)]))
+        if state['seed'] is not None:
+            assert len(rows) >= 4
+            assert set(state['seed']) == {'bytes', 'sha256'} and type(state['seed']['bytes']) is int and state['seed']['bytes'] > 0
+            assert type(state['seed']['sha256']) is str and len(state['seed']['sha256']) == 64
+            assert all(char in '0123456789abcdef' for char in state['seed']['sha256'])
+        if len(rows) > 4: assert state['seed'] is not None
+        if state['status'] == 'FAILED':
+            assert type(state['failure']) is str and state['failure']
+        else: assert state['failure'] is None
+        if state['status'] == 'COMPLETE':
+            assert len(rows) == 8 and state['active'] is None and state['seed'] is not None
+        return state
+
+    def begin(self, mode, role):
+        state = self.check()
+        assert state['status'] == 'RUNNING' and state['active'] is None, 'startup prerequisite failure is sticky'
+        index = len(state['completed'])
+        assert index < 8 and (mode, role) == STARTUP_ORDER[index], 'fixed startup role order'
+        if index >= 4: assert state['seed'] is not None, 'hot role requires the immutable cold seed'
+        else: assert state['seed'] is None
+        state['active'] = {'mode': mode, 'role': role}
+
+    def establish_seed(self, packet):
+        state = self.check()
+        assert state['status'] == 'RUNNING' and state['active'] is None
+        assert len(state['completed']) == 4 and state['seed'] is None, 'startup seed is created exactly once'
+        seed = {'schema': STARTUP_SCHEMA, 'policy': STARTUP_POLICY, 'sid': state['sid'],
+                'cold_completed': json.loads(raw_json(state['completed'])), 'packet': packet}
+        state['seed'] = verify_startup_seed(seed, state['completed'], state['sid'])
+        return seed
+
+    def complete(self, record, receipt):
+        state = self.check()
+        assert state['status'] == 'RUNNING' and state['active'] is not None
+        mode, role = state['active']['mode'], state['active']['role']
+        verify_startup_normal_record(record, mode, role, state['sid'])
+        if mode in STARTUP_HOT_MODES: assert record['seed'] == state['seed']
+        row = {'mode': mode, 'role': role, 'receipt': receipt,
+               'process': record['process'], 'joined_process_times': record['joined_process_times']}
+        # Validate the proposed transition before changing the live ledger.
+        proposed = json.loads(raw_json(state))
+        proposed['completed'].append(row); proposed['active'] = None
+        if len(proposed['completed']) == 8: proposed['status'] = 'COMPLETE'
+        StartupAdmission(state['sid'], proposed)
+        state.update(proposed)
+
+    def fail(self, reason):
+        assert type(reason) is str and reason
+        if self.state['status'] != 'FAILED':
+            self.state['status'] = 'FAILED'; self.state['failure'] = reason
+        return self.state
+
+
+class StartupSequence:
+    """The child owns one immutable startup seed; no outcome-selected restart."""
+    def __init__(self, api, out):
+        self.api, self.out = api, Path(out)
+        verify_startup_schedule(api.FINAL_PHASES)
+        self.directory = self.out / 'shell-environment/startup'
+        self.directory.mkdir(exist_ok=False)
+        self.registry = Registry()
+        owner = load(self.out / 'shell-environment/owner.json')
+        assert owner['status'] == 'RUNNING' and owner['current_phase'] == 'startup-shell'
+        assert owner['sid'] == self.registry.sid
+        self.admission = StartupAdmission(self.registry.sid)
+        self.save()
+
+    def save(self):
+        save(self.directory / 'admission.json', self.admission.state)
+
+    def fail(self, reason):
+        # Set the in-memory latch first: a failed write must not enable a later
+        # invocation in P44's catch-and-continue observation loop.
+        self.admission.fail(reason)
+        self.save()
+
+    def seed(self):
+        path = self.directory / 'seed.json'
+        state = self.admission.check()
+        assert state['status'] == 'RUNNING'
+        if state['seed'] is None:
+            packet = self.registry.packet()
+            seed = self.admission.establish_seed(packet)
+            # The method has already changed the in-memory state; neither a
+            # partial write nor an exception may replace this seed later.
+            with path.open('xb') as stream: stream.write(raw_json(seed))
+            assert file_identity(path) == state['seed']
+            self.save()
+        seed = load(path)
+        assert verify_startup_seed(seed, state['completed'][:4], self.registry.sid) == state['seed'] == file_identity(path)
+        return seed
+
+
+class StartupRole:
+    """A cold trace or hot fixture context around one unchanged P44 observation."""
+    def __init__(self, sequence, executable, mode, folder, work, fixture):
+        self.sequence, self.api = sequence, sequence.api
+        self.registry = sequence.registry
+        self.executable, self.mode, self.folder, self.work = Path(executable), mode, Path(folder), Path(work)
+        self.out = self.work.parent
+        relative = self.folder.relative_to(self.out)
+        assert len(relative.parts) == 2 and relative.parts[1] == mode
+        self.role = relative.parts[0]
+        assert (mode, self.role) in STARTUP_ORDER
+        self.hot = mode in STARTUP_HOT_MODES
+        self.process_handle = None
+        self.directory = sequence.directory / 'roles' / self.role / mode
+        self.report = {'schema': STARTUP_SCHEMA, 'policy': STARTUP_POLICY, 'phase': 'startup-shell',
+            'kind': 'STARTUP_HOT_ROLE' if self.hot else 'STARTUP_COLD_TRACE',
+            'mode': mode, 'role': self.role, 'status': 'FAIL', 'sid': self.registry.sid,
+            'exe': file_identity(executable), 'process': None, 'cleanup': None,
+            'normal_observe_return': False, 'expected_input_folder': str(self.work / 'inputs'),
+            'inputs': {key: fixture[key] for key in ('jpeg', 'concatenated')},
+            'profile_entry': self.api.ui.registry_snapshot()}
+
+    def __enter__(self):
+        global _active_startup, _active_role
+        assert _active_startup is None and _active_role is None and not _unsafe_role
+        assert self.report['profile_entry'] is None
+        owner = load(self.out / 'shell-environment/owner.json')
+        assert owner['status'] == 'RUNNING' and owner['current_phase'] == 'startup-shell'
+        assert owner['sid'] == self.registry.sid
+        build = load(self.out / 'build.json')
+        assert self.report['exe'] == build[self.role]['exe']
+        assert build[self.role]['ordinary_executable'] is True and build[self.role]['observer_additions'] is False
+        if self.hot:
+            self.seed = self.sequence.seed()
+            self.report['seed'] = self.sequence.admission.state['seed']
+        self.sequence.admission.begin(self.mode, self.role)
+        self.sequence.save()
+        self.directory.mkdir(parents=True, exist_ok=False)
+        before = self.registry.packet(); validate_packet(before)
+        save(self.directory / 'before.json', before)
+        if self.hot:
+            verify_startup_packet(self.seed, before, 'before')
+            self.registry.restore(self.seed['packet']['trees'][COMMON], self.directory / 'restore-before.json',
+                                  before['trees'][COMMON])
+            start = self.registry.packet()
+            save(self.directory / 'start.json', start)
+            verify_startup_packet(self.seed, start, 'start')
+        save(self.directory / 'role.json', self.report)
+        _active_startup = self
+        if self.hot: _active_role = self
+        return self
+
+    def bind(self, process):
+        actual = self.registry.process(process)
+        if self.process_handle is not None:
+            assert actual == self.report['process'] and process is self.process_handle
+            return
+        assert process.args == [str(self.executable)]
+        self.process_handle = process
+        self.report['process'] = actual
+        completed = self.sequence.admission.state['completed']
+        if completed:
+            assert actual['creation_filetime'] > completed[-1]['joined_process_times']['exit_filetime']
+        save(self.directory / 'role.json', self.report)
+
+    def returned(self, observed):
+        assert observed == load(self.folder / 'report.json')
+        assert observed['status'] == 'OBSERVED' and type(observed['exit_code']) is int and observed['exit_code'] == 0
+        assert observed['exe'] == self.report['exe'] and observed['mode'] == self.mode
+        assert {key: observed['inputs'][key] for key in ('jpeg', 'concatenated')} == self.report['inputs']
+        assert observed['database_after'] == observed['database_before']
+        assert observed['profile_restored'] is True and observed['default_directory_restored'] is True
+        assert 'error' not in observed
+        self.report.update({'normal_observe_return': True, 'primary_status': observed['status'],
+            'primary_report': file_identity(self.folder / 'report.json'),
+            'profile_restored': observed['profile_restored'],
+            'default_directory_restored': observed['default_directory_restored'],
+            'profile_restored_snapshot': self.api.ui.registry_snapshot(),
+            'application_profile_before': observed['profile_before'], 'database': observed['database_before']})
+
+    def __exit__(self, kind, value, tb):
+        global _active_startup, _active_role, _unsafe_role
+        dead_proven = False
+        try:
+            assert self.process_handle is not None, 'startup application creation/drain is unproved'
+            self.report['cleanup'] = self.registry.dead(self.process_handle)
+            assert self.report['cleanup']['identity'] == self.report['process']
+            self.report['joined_process_times'] = _prefix_joined_times(self.registry, self.process_handle)
+            dead_proven = True
+            after_app = self.registry.packet(); validate_packet(after_app)
+            save(self.directory / 'after-app.json', after_app)
+            if self.hot:
+                # Restore COMMON after actual held-handle death even when the
+                # observation failed. VIEWS are only read and validated.
+                self.registry.restore(self.seed['packet']['trees'][COMMON], self.directory / 'restore-after.json',
+                                      after_app['trees'][COMMON])
+                restored = self.registry.packet()
+                save(self.directory / 'restored.json', restored)
+                verify_startup_packet(self.seed, after_app, 'after-app')
+                verify_startup_packet(self.seed, restored, 'restored')
+                self.report['seed_restored'] = True
+            if kind is not None:
+                self.report['error'] = ''.join(traceback.format_exception(kind, value, tb))
+            else:
+                self.report['status'] = 'PASS'
+                verify_startup_normal_record(self.report, self.mode, self.role, self.registry.sid)
+        except Exception:
+            self.report['status'] = 'FAIL'
+            self.report['cleanup_error'] = traceback.format_exc()
+            if not dead_proven: _unsafe_role = True
+            raise
+        finally:
+            _active_startup = None
+            if self.hot: _active_role = None
+            save(self.directory / 'role.json', self.report)
+        if kind is None:
+            self.sequence.admission.complete(self.report, file_identity(self.directory / 'role.json'))
+            self.sequence.save()
+        return False
+
+
+def finish_startup_preparation(api, probe):
+    """Extra admission for the same two Opens, with no additional input/capture."""
+    role = _active_startup
+    assert role is not None and role.hot and _active_role is role
+    assert role.process_handle is probe.process and 'preparation_checked' not in role.report
+    folder = probe.folder / 'shell-preparation'
+    link = role.report['preparation']
+    assert link == probe.report['shell_process_preparation'] and file_identity(folder / 'report.json') == link['report']
+    preparation = load(folder / 'report.json')
+    assert preparation['status'] == 'PREPARED' and preparation['process'] == role.report['process']
+    deadline = preparation['started_monotonic'] + PREPARATION_SECONDS
+    assert time.monotonic() < deadline
+    first, second = (preparation['states'][name] for name in ('open-1-initial', 'open-2-initial'))
+    role.report['within_process_Open_repeatability'] = verify_open_repeatability(
+        first['state'], second['state'], (folder / first['samples'][0]['file']).read_bytes(),
+        (folder / second['samples'][0]['file']).read_bytes())
+    packet = role.registry.packet()
+    save(role.directory / 'post-preparation.json', packet)
+    role.report['post_preparation_registry'] = verify_startup_packet(role.seed, packet, 'post-preparation')
+    role.report['preparation_checked_monotonic'] = time.monotonic()
+    assert preparation['finished_monotonic'] <= role.report['preparation_checked_monotonic'] < deadline
+    role.report['preparation_checked'] = True
+    save(role.directory / 'role.json', role.report)
+
+
+def wrap_startup(api, original):
+    """Separate eight-role startup fixture; the old Role wrapper remains intact."""
+    assert getattr(original, '_p7_prefix_wrapper', False) and not getattr(original, '_p7_startup_wrapper', False)
+    verify_startup_schedule(api.FINAL_PHASES)
+    def observed(executable, mode, folder, work, fixture, expected_dpi):
+        global _startup_admission, _startup_early_failure
+        if mode not in api.FINAL_PHASES['startup-shell']:
+            return original(executable, mode, folder, work, fixture, expected_dpi)
+        assert _startup_early_failure is None, 'earlier startup failure is sticky'
+        if mode not in (*STARTUP_COLD_MODES, *STARTUP_HOT_MODES):
+            try: return original(executable, mode, folder, work, fixture, expected_dpi)
+            except Exception:
+                _startup_early_failure = traceback.format_exc()
+                raise
+        try:
+            out = Path(work).parent
+            if _startup_admission is None:
+                assert mode == STARTUP_COLD_MODES[0] and Path(folder).relative_to(out).parts == ('original', mode)
+                _startup_admission = StartupSequence(api, out)
+            assert _startup_admission.out == out
+            with StartupRole(_startup_admission, executable, mode, folder, work, fixture) as role:
+                result = original(executable, mode, folder, work, fixture, expected_dpi)
+                role.returned(result)
+            return result
+        except Exception:
+            error = traceback.format_exc()
+            # Even construction/persistence failures before the coordinator
+            # returned are sticky for all subsequent startup calls.
+            _startup_early_failure = error
+            if _startup_admission is not None: _startup_admission.fail(error)
+            raise
+    observed._p7_shell_wrapper = True
+    observed._p7_prefix_wrapper = True
+    observed._p7_startup_wrapper = True
+    return observed
+
+
+def _verify_startup_preparation(api, out, mode, role, record, observed, inputs):
+    """Read the same preparation report/captures; never rerun an application."""
+    folder = out / role / mode / 'shell-preparation'
+    link = record['preparation']
+    assert link == observed['shell_process_preparation']
+    assert link['directory'] == 'shell-preparation' and link['process'] == record['process']
+    assert file_identity(folder / 'report.json') == link['report']
+    preparation = load(folder / 'report.json')
+    assert preparation['schema'] == api.SCHEMA and preparation['scope'] == api.SCOPE
+    assert preparation['kind'] == 'FIXED_PROCESS_SHELL_PREPARATION' and preparation['status'] == 'PREPARED'
+    assert preparation['mode'] == 'process-shell-preparation' and preparation['role'] == role
+    assert preparation['editing_mode'] == mode and preparation['process'] == record['process']
+    assert preparation['exe'] == record['exe'] == observed['exe']
+    assert preparation['bound_seconds'] == PREPARATION_SECONDS and preparation['fixed_open_cancel_cycles'] == 2
+    start, end, checked = preparation['started_monotonic'], preparation['finished_monotonic'], record['preparation_checked_monotonic']
+    assert all(type(value) is float and math.isfinite(value) for value in (start, end, checked))
+    assert 0 < start < end <= checked < start + PREPARATION_SECONDS
+    assert preparation['expected_input_folder'] == inputs and preparation['before'] == preparation['after']
+    assert preparation['before']['inputs'] == record['inputs']
+    assert preparation['before']['database'] == record['database'] and not preparation['before']['outputs']
+    assert set(preparation['states']) == set(PREFIX_STATES)
+    assert set(preparation['common_dialog_readiness']) == {'open-1-initial', 'open-2-initial'}
+    assert len(preparation['actions']) == 2
+    prior = start
+    for index, action in enumerate(preparation['actions'], 1):
+        assert set(action) == {'index', 'command', 'cancel', 'hwnd', 'is_window_after',
+                              'started_monotonic', 'finished_monotonic'}
+        assert all(type(action[key]) is float and math.isfinite(action[key]) for key in
+                   ('started_monotonic', 'finished_monotonic'))
+        assert prior < action['started_monotonic'] < action['finished_monotonic'] < end
+        prior = action['finished_monotonic']
+        assert action['index'] == index and action['command'] == 0xe101 and action['cancel'] == 2
+        assert type(action['hwnd']) is int and action['hwnd'] > 0 and action['is_window_after'] is False
+        state = preparation['states'][f'open-{index}-initial']
+        assert_input_folder(state['state'], inputs)
+        for sample in state['samples']:
+            number = str(int(Path(sample['file']).stem.rsplit('-', 1)[1]))
+            scene = preparation['desktop_capture_scenes'][number]
+            assert scene['before']['target_hwnd'] == scene['after']['target_hwnd'] == action['hwnd']
+    assert all(scene[side]['process_pid'] == record['process']['pid']
+               for scene in preparation['desktop_capture_scenes'].values() for side in ('before', 'after'))
+    verify_mouse_caption(preparation)
+    images = verify_captures(api, folder, preparation)
+    assert preparation['states']['frame-before']['state'] == preparation['states']['frame-after']['state']
+    assert images['frame-before'] == images['frame-after']
+    repeat = verify_open_repeatability(preparation['states']['open-1-initial']['state'],
+        preparation['states']['open-2-initial']['state'], images['open-1-initial'], images['open-2-initial'])
+    assert record['within_process_Open_repeatability'] == repeat
+    return preparation, images, repeat
+
+
+def verify_startup_fixture(api, out, phases):
+    """Independent full receipt/capture replay for the fixed startup seed route."""
+    out = Path(out); verify_startup_schedule(phases)
+    directory = out / 'shell-environment/startup'
+    owner = load(out / 'shell-environment/owner.json')
+    assert owner['status'] in ('RUNNING', 'PASS')
+    if owner['status'] == 'RUNNING': assert owner['current_phase'] == 'startup-shell'
+    state = load(directory / 'admission.json')
+    actual = StartupAdmission(owner['sid'], state)
+    assert actual.state['status'] == 'COMPLETE' and actual.state['failure'] is None
+    assert {path.name for path in directory.iterdir()} == {'admission.json', 'seed.json', 'roles'}
+    assert {path.name for path in (directory / 'roles').iterdir()} == {'original', 'native'}
+    for role in ('original', 'native'):
+        assert {path.name for path in (directory / 'roles' / role).iterdir()} == set((*STARTUP_COLD_MODES, *STARTUP_HOT_MODES))
+    seed = load(directory / 'seed.json')
+    assert verify_startup_seed(seed, state['completed'][:4], owner['sid']) == state['seed'] == file_identity(directory / 'seed.json')
+    build = load(out / 'build.json')
+    inputs = str(PureWindowsPath(owner['workspace']) / 'inputs')
+    assert PureWindowsPath(owner['workspace']).name == 'workspace'
+    desktop = api.ui.verify_desktop(out / 'desktop-startup-shell.jsonl')
+    replay = StartupAdmission(owner['sid'])
+    prepared, results = [], []
+    common_profile = common_inputs = common_database = None
+    for index, (mode, role) in enumerate(STARTUP_ORDER):
+        folder = directory / 'roles' / role / mode
+        record = load(folder / 'role.json')
+        observed_folder = out / role / mode
+        observed = load(observed_folder / 'report.json')
+        assert file_identity(folder / 'role.json') == state['completed'][index]['receipt']
+        verify_startup_normal_record(record, mode, role, owner['sid'])
+        assert file_identity(observed_folder / 'report.json') == record['primary_report']
+        assert observed['schema'] == api.SCHEMA and observed['scope'] == api.SCOPE
+        assert observed['status'] == 'OBSERVED' and observed['mode'] == mode
+        assert type(observed['exit_code']) is int and observed['exit_code'] == 0 and 'error' not in observed
+        assert observed['profile_restored'] is True and observed['default_directory_restored'] is True
+        assert record['profile_restored'] == observed['profile_restored']
+        assert record['default_directory_restored'] == observed['default_directory_restored']
+        assert record['exe'] == observed['exe'] == build[role]['exe']
+        assert build[role]['ordinary_executable'] is True and build[role]['observer_additions'] is False
+        assert record['expected_input_folder'] == inputs
+        assert record['inputs'] == {key: observed['inputs'][key] for key in ('jpeg', 'concatenated')}
+        assert record['database'] == observed['database_before'] == observed['database_after']
+        assert record['application_profile_before'] == observed['profile_before']
+        assert observed['actual_dpi_required'] == 96 and not observed['outputs']
+        assert not (observed_folder / 'stdout.log').read_bytes() and not (observed_folder / 'stderr.log').read_bytes()
+        if index == 0:
+            common_profile, common_inputs, common_database = observed['profile_before'], record['inputs'], record['database']
+        assert observed['profile_before'] == common_profile and record['inputs'] == common_inputs and record['database'] == common_database
+        backend = observed['external_capture']
+        assert backend['desktop'] == desktop['created'] and backend['backend'] == api.SCOPE
+        assert backend['no_product_observer'] is True and backend['no_PrintWindow'] is True and backend['raw_flags'] == api.FLAGS
+        assert all(scene[side]['process_pid'] == record['process']['pid']
+                   for scene in observed['desktop_capture_scenes'].values() for side in ('before', 'after'))
+        verify_captures(api, observed_folder, observed)
+        before, after_app = load(folder / 'before.json'), load(folder / 'after-app.json')
+        for packet in (before, after_app):
+            validate_packet(packet); assert packet['sid'] == owner['sid']
+        if index == 4:
+            assert replay.establish_seed(seed['packet']) == seed
+        replay.begin(mode, role)
+        if mode in STARTUP_HOT_MODES:
+            assert record['seed'] == state['seed']
+            packets = {'before': before, 'after-app': after_app, **{
+                name: load(folder / (name + '.json')) for name in ('start', 'post-preparation', 'restored')}}
+            for stage, packet in packets.items():
+                proof = verify_startup_packet(seed, packet, stage)
+                if stage == 'post-preparation': assert proof == record['post_preparation_registry']
+            verify_restore(folder / 'restore-before.json', seed['packet']['trees'][COMMON], before['trees'][COMMON])
+            verify_restore(folder / 'restore-after.json', seed['packet']['trees'][COMMON], after_app['trees'][COMMON])
+            preparation, images, repeat = _verify_startup_preparation(api, out, mode, role, record, observed, inputs)
+            assert preparation['external_capture']['desktop'] == desktop['created']
+            prepared.append((mode, role, preparation, images))
+            results.append({'mode': mode, 'role': role, 'within_process_Open_repeatability': repeat,
+                            'preparation': record['preparation']['report']})
+        else:
+            assert set(path.name for path in folder.iterdir()) == {'role.json', 'before.json', 'after-app.json'}
+            assert 'preparation' not in record and 'shell_process_preparation' not in observed
+        replay.complete(record, file_identity(folder / 'role.json'))
+    assert replay.state == state
+    pairs = []
+    for index, (first_mode, first_role, first, first_images) in enumerate(prepared):
+        for second_mode, second_role, second, second_images in prepared[index + 1:]:
+            name = 'open-2-initial'
+            first_state, second_state = first['states'][name]['state'], second['states'][name]['state']
+            assert api.ui.contract(first_state, first_role == 'original') == api.ui.contract(second_state, second_role == 'original'), (
+                'startup fixed second Open complete controls differ', first_mode, first_role, second_mode, second_role)
+            assert first_images[name] == second_images[name], (
+                'startup fixed second Open full RGB differs', first_mode, first_role, second_mode, second_role)
+            pairs.append({'left': [first_mode, first_role], 'right': [second_mode, second_role],
+                          'complete_RGB': identity(first_images[name]), 'complete_control_contract_equal': True})
+    assert len(results) == 4 and len(pairs) == 6
+    return {'policy': STARTUP_POLICY, 'seed': state['seed'], 'admission': file_identity(directory / 'admission.json'),
+            'cold_normal_held_joins': 4, 'hot_normal_held_joins': 4,
+            'new_application_starts': 0, 'fixed_Open_Cancel_cycles': 8,
+            'strict_intra_process_Open_pairs': 4, 'strict_second_Open_pairs': pairs,
+            'hot_preparations': results, 'declared_registry_inputs_equal': True,
+            'complete_internal_Shell_state_claim': False, 'cold_observations_retained': True}
+
+
+MOUSE_CAPTION_POLICY = 'one-already-foreground-caption-click-before-fixed-Shell-captures-v1'
+
+
+
+PREFIX_POLICY = 'one-ordinary-original-prefix-per-Shell-bearing-desktop-phase-v1'
+PREFIX_MODE = 'original-shell-prefix'
+PREFIX_KIND = 'FIXED_ORIGINAL_SHELL_PREFIX'
+PREFIX_PHASES = {
+    'dirty-new-open': ('edit-new', 'edit-open'),
+    'dirty-close-save': ('edit-close', 'edit-save-as'),
+    'active-drop-complete': ('batch-drop-complete',),
+    'active-drop-stop': ('batch-drop-stop',),
+}
+PREFIX_STATES = ('frame-before', 'open-1-initial', 'open-2-initial', 'frame-after')
+
+
+def prefix_schedule(phases):
+    actual = {phase: tuple(mode for mode in modes if mode in MODES)
+              for phase, modes in phases.items() if any(mode in MODES for mode in modes)}
+    assert actual == PREFIX_PHASES and list(actual) == list(PREFIX_PHASES)
+    assert [mode for modes in actual.values() for mode in modes] == list(MODES)
+    return actual
+
+
+def verify_original_prefix_record(record, expected):
+    """Pure admission; raw trees, scenes and report bytes are checked separately."""
+    assert set(expected) == {'phase', 'first_mode', 'exe', 'canonical', 'sid',
+                             'inputs', 'input_folder', 'database', 'profile_before'}
+    assert expected['phase'] in PREFIX_PHASES and expected['first_mode'] == PREFIX_PHASES[expected['phase']][0]
+    assert record['policy'] == PREFIX_POLICY and record['kind'] == PREFIX_KIND
+    assert record['status'] == 'PREPARED_ORIGINAL_PREFIX' and record['mode'] == PREFIX_MODE
+    assert record['role'] == 'original' and record['preparation_only'] is True
+    assert record['ordinary_executable'] is True and record['observer_additions'] is False
+    for key in ('phase', 'exe', 'canonical', 'sid', 'inputs', 'profile_before'):
+        assert record[key] == expected[key], ('prefix binding', key)
+    assert record['editing_mode'] == expected['first_mode']
+    assert record['expected_input_folder'] == expected['input_folder']
+    assert record['database_before'] == record['database_after'] == expected['database']
+    assert record['profile_restored'] is True and record['default_directory_restored'] is True
+    assert record['canonical_restored'] is True and record['launch_attempted'] is True
+    assert not any(key in record for key in ('error', 'cleanup_error', 'forced_owned_exit', 'unproved_launch'))
+    assert type(record['exit_code']) is int and record['exit_code'] == 0
+    process = record['process']
+    assert set(process) == {'pid', 'creation_filetime'}
+    assert all(type(value) is int and value > 0 for value in process.values())
+    assert record['dead'] == {'identity': process, 'wait': 'WAIT_OBJECT_0', 'exit_code': 0}
+    times = record['joined_process_times']
+    assert set(times) == {'creation_filetime', 'exit_filetime', 'kernel_filetime', 'user_filetime'}
+    assert all(type(value) is int and value >= 0 for value in times.values())
+    assert times['creation_filetime'] == process['creation_filetime'] < times['exit_filetime']
+    start, finish, deadline = (record[key] for key in
+                              ('started_monotonic', 'finished_monotonic', 'deadline_monotonic'))
+    assert all(type(value) is float and math.isfinite(value) for value in (start, finish, deadline))
+    assert 0 < start < finish < deadline and start < deadline == start + PREPARATION_SECONDS
+    assert record['bound_seconds'] == PREPARATION_SECONDS and record['fixed_open_cancel_cycles'] == 2
+    assert record['before'] == record['after'] == {
+        'inputs': expected['inputs'], 'database': expected['database'], 'outputs': {}}
+    assert set(record['states']) == set(PREFIX_STATES) and all(
+        len(record['states'][name]['samples']) == 3 for name in PREFIX_STATES)
+    assert len(record['actions']) == 2
+    prior = start
+    for index, action in enumerate(record['actions'], 1):
+        assert action['index'] == index and action['command'] == 0xe101 and action['cancel'] == 2
+        assert type(action['hwnd']) is int and action['hwnd'] > 0 and action['is_window_after'] is False
+        assert all(type(action[key]) is float and math.isfinite(action[key]) for key in
+                   ('started_monotonic', 'finished_monotonic'))
+        assert prior < action['started_monotonic'] < action['finished_monotonic'] < finish
+        prior = action['finished_monotonic']
+    return {'policy': PREFIX_POLICY, 'phase': record['phase'], 'launches': 1,
+            'ordinary_Open_Cancel': 2, 'states': 4, 'complete_RGB_samples': 12,
+            'normal_held_handle_join': True, 'cold_prefix_is_not_AA_control': True}
+
+
+def verify_prefix_role_link(prefix, link, primary, report_identity, phase, mode, role):
+    assert phase in PREFIX_PHASES and mode in PREFIX_PHASES[phase]
+    assert role in ('original', 'native')
+    assert link['policy'] == PREFIX_POLICY and link['phase'] == phase == prefix['phase']
+    assert link['mode'] == mode and link['role'] == role and link['report'] == report_identity
+    assert link['directory'] == 'shell-environment/prefixes/' + phase
+    assert link['process'] == prefix['process'] and link['joined_process_times'] == prefix['joined_process_times']
+    admitted = link['admitted_monotonic']
+    assert type(admitted) is float and math.isfinite(admitted) and admitted >= prefix['finished_monotonic']
+    assert set(primary) == {'pid', 'creation_filetime'}
+    assert all(type(value) is int and value > 0 for value in primary.values())
+    assert primary != prefix['process'] and primary['creation_filetime'] > prefix['joined_process_times']['exit_filetime']
+    assert prefix['dead'] == {'identity': prefix['process'], 'wait': 'WAIT_OBJECT_0', 'exit_code': 0}
+    return {'phase': phase, 'mode': mode, 'role': role, 'prefix_joined_before_primary_creation': True}
+
+
+def verify_open_repeatability(first_controls, second_controls, first_raw, second_raw):
+    """Strict repeated Opens in one actual process, not a cross-process A/A claim."""
+    assert type(first_raw) is bytes and type(second_raw) is bytes and first_raw and second_raw
+    assert first_controls == second_controls, 'within-process preparation Open controls differ'
+    assert first_raw == second_raw, 'within-process preparation Open full RGB differs'
+    return {'scope': 'INTRA_PROCESS_OPEN_REPEATABILITY', 'complete_RGB': identity(first_raw),
+            'complete_controls_equal': True, 'complete_RGB_equal': True,
+            'cross_process_AA_claim': False}
+
+def _prefix_joined_times(registry, process):
+    """Read exit time only after the original held process handle is signaled."""
+    assert registry.wait(W.HANDLE(int(process._handle)), 0) == 0
+    rows = [W.FILETIME() for _ in range(4)]
+    assert registry.process_times(W.HANDLE(int(process._handle)), *(C.byref(row) for row in rows))
+    values = [(row.dwHighDateTime << 32) | row.dwLowDateTime for row in rows]
+    result = dict(zip(('creation_filetime', 'exit_filetime', 'kernel_filetime', 'user_filetime'), values))
+    assert result['creation_filetime'] == registry.process(process)['creation_filetime']
+    assert 0 < result['creation_filetime'] < result['exit_filetime']
+    return result
+
+
+def _run_original_prefix(api, executable, first_mode, out, work, fixture, expected_dpi, owner):
+    """One separately retained ordinary original process before a phase's old roles."""
+    global _unsafe_role
+    import winreg
+    import P122RuntimeBaseline as g
+    phase = owner['current_phase']
+    assert prefix_schedule(api.FINAL_PHASES)[phase][0] == first_mode
+    assert _active_role is None and not _unsafe_role
+    directory = out / 'shell-environment/prefixes' / phase
+    directory.mkdir(parents=True, exist_ok=False); (directory / 'records').mkdir()
+    registry = Registry()
+    assert registry.sid == owner['sid']
+    canonical_path = out / 'shell-environment/canonical.json'
+    assert file_identity(canonical_path) == owner['canonical']
+    canonical = load(canonical_path); validate_packet(canonical)
+    assert canonical['sid'] == registry.sid and api.ui.registry_snapshot() is None
+    db = work / 'database'; database = db / 'JPEGsnoop_db.dat'
+    assert database.is_file()
+    default = Path(os.environ['APPDATA']) / 'JPEGsnoop'
+    def default_state():
+        if not default.exists(): return {'exists': False, 'files': None}
+        assert default.is_dir()
+        return {'exists': True, 'files': {path.relative_to(default).as_posix(): file_identity(path)
+                for path in default.rglob('*') if path.is_file()}}
+    def data_state():
+        return {'inputs': {'jpeg': file_identity(work / 'inputs/p44-fixture.jpg'),
+                           'concatenated': file_identity(work / 'inputs/p44-concatenated.jpg')},
+                'database': file_identity(database),
+                'outputs': {path.name: file_identity(path) for path in (work / 'outputs').iterdir()}}
+    started = time.monotonic(); deadline = started + PREPARATION_SECONDS
+    report = {'schema': api.SCHEMA, 'scope': api.SCOPE, 'kind': PREFIX_KIND, 'policy': PREFIX_POLICY,
+        'status': 'FAIL', 'mode': PREFIX_MODE, 'phase': phase, 'editing_mode': first_mode,
+        'role': 'original', 'preparation_only': True, 'ordinary_executable': True, 'observer_additions': False,
+        'exe': file_identity(executable), 'canonical': owner['canonical'], 'sid': registry.sid,
+        'actual_dpi_required': expected_dpi,
+        'states': {}, 'actions': [], 'inputs': {key: fixture[key] for key in ('jpeg', 'concatenated')},
+        'expected_input_folder': str(work / 'inputs'), 'database_before': file_identity(database),
+        'started_monotonic': started, 'deadline_monotonic': deadline, 'bound_seconds': PREPARATION_SECONDS,
+        'fixed_open_cancel_cycles': 2, 'process': None, 'launch_attempted': False,
+        'default_directory_before': default_state(), 'profile_entry': api.ui.registry_snapshot()}
+    save(directory / 'report.json', report)
+    process, profile_created, joined = None, False, False
+    class PrefixProbe(api.ExternalProbe):
+        def alive(self):
+            assert time.monotonic() < deadline, 'bounded original Shell prefix'
+            return super().alive()
+        def own(self, window):
+            assert time.monotonic() < deadline, 'bounded original Shell prefix'
+            self.alive()
+            return super().own(window)
+    try:
+        before = registry.packet(); validate_packet(before)
+        save(directory / 'before.json', before)
+        registry.restore(canonical['trees'][COMMON], directory / 'restore-before.json', before['trees'][COMMON])
+        entry = registry.packet(); validate_packet(entry)
+        save(directory / 'start.json', entry)
+        assert entry['trees'][COMMON] == canonical['trees'][COMMON]
+        assert all(entry['trees'][root] == before['trees'][root] for root in VIEWS)
+        assert time.monotonic() < deadline
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG): profile_created = True
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG + r'\General') as key:
+            for name, value in [('EulaAccepted', 1), ('UpdateAuto', 0), ('DbSubmitNet', 0)]:
+                winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, value)
+            winreg.SetValueEx(key, 'UserDbPath', 0, winreg.REG_SZ, str(db) + os.sep)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, g.REG + r'\Coach') as key:
+            for name in ('DecodeIdct', 'ReprocessAuto'): winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, 0)
+        report['profile_before'] = api.ui.registry_snapshot()
+        report['before'] = data_state()
+        assert report['before'] == {'inputs': report['inputs'], 'database': report['database_before'], 'outputs': {}}
+        # Journal known no-launch state before the actual Popen uncertainty boundary.
+        save(directory / 'report.json', report)
+        with (directory / 'stdout.log').open('xb') as stdout, (directory / 'stderr.log').open('xb') as stderr:
+            assert time.monotonic() < deadline
+            report['launch_attempted'] = True
+            environment = dict(os.environ, P44_CAPTURE_DIRECTORY=str(directory / 'records'))
+            process = subprocess.Popen([str(executable)], cwd=work / 'inputs', env=environment, stdout=stdout, stderr=stderr)
+            report['process'] = registry.process(process)
+            save(directory / 'report.json', report)
+            p = PrefixProbe(process, directory, report, expected_dpi)
+            frame = g.wait(p.frame, 'ordinary original prefix frame', max(.01, min(40, deadline - time.monotonic())))
+            report['observed_startup'] = p.state(frame)
+            g.activate(frame, report)
+            assert g.move(frame, None, 40, 40, 900, 700, 0x14)
+            p.prepare_environment(frame)
+            prepare_mouse_caption(p, frame, deadline)
+            p.capture(frame, 'frame-before')
+            for index in (1, 2):
+                name = f'open-{index}-initial'
+                action_start = time.monotonic()
+                p.command(frame, 0xe101)
+                window = p.opened('Open Image / Video file')
+                assert not p.g.enabled(frame) and p.get_window(window, 4) == frame
+                p.settle_common_dialog(window, name)
+                assert_input_folder(p.state(window), work / 'inputs')
+                p.capture(window, name)
+                p.press(window, 2)
+                p.closed('Open Image / Video file', frame)
+                p.g.wait(lambda: not p.g.iswindow(window), 'cancelled prefix Open HWND destroyed',
+                         max(.01, min(30, deadline - time.monotonic())))
+                assert not p.g.iswindow(window)
+                report['actions'].append({'index': index, 'command': 0xe101, 'cancel': 2,
+                    'hwnd': window, 'is_window_after': False,
+                    'started_monotonic': action_start, 'finished_monotonic': time.monotonic()})
+                save(directory / 'report.json', report)
+            p.capture(frame, 'frame-after')
+            assert report['states']['frame-before']['state'] == report['states']['frame-after']['state']
+            first = directory / report['states']['frame-before']['samples'][0]['file']
+            last = directory / report['states']['frame-after']['samples'][0]['file']
+            assert first.read_bytes() == last.read_bytes(), 'prefix Cancel changed the complete frame'
+            assert g.post(frame, 0x10, 0, 0)
+            assert time.monotonic() < deadline
+            report['exit_code'] = process.wait(timeout=max(.01, min(30, deadline - time.monotonic())))
+            assert report['exit_code'] == 0
+            report['dead'] = registry.dead(process)
+            assert report['dead']['identity'] == report['process']
+            report['joined_process_times'] = _prefix_joined_times(registry, process)
+            joined = True
+            report['caret_end'] = p.get_blink()
+            assert report['caret_end'] == api.caret_environment.INFINITE
+        assert not (directory / 'stdout.log').read_bytes() and not (directory / 'stderr.log').read_bytes()
+        assert file_identity(executable) == report['exe']
+        report['after'] = data_state()
+        assert report['after'] == report['before']
+        report['readiness_samples'] = sum(len(rows) for rows in report['common_dialog_readiness'].values())
+        report['sequence_count'] = p.sequence
+        assert sum(len(state['samples']) for state in report['states'].values()) == 12
+        assert p.sequence == 12 + report['readiness_samples']
+    except Exception:
+        report['error'] = traceback.format_exc()
+        raise
+    finally:
+        try:
+            if process is not None and not joined:
+                if process.poll() is None:
+                    process.kill(); process.wait(timeout=15)
+                    report['forced_owned_exit'] = True
+                report['dead'] = registry.dead(process)
+                assert report['dead']['identity'] == report['process']
+                report['joined_process_times'] = _prefix_joined_times(registry, process)
+                joined = True
+            elif process is None and report['launch_attempted']:
+                report['unproved_launch'] = True
+            assert joined or not report['launch_attempted'], 'prefix process drain unproved; cleanup blocked'
+            report['profile_after'] = api.ui.registry_snapshot()
+            if profile_created: g.erase(g.REG)
+            report['profile_restored_snapshot'] = api.ui.registry_snapshot()
+            report['profile_restored'] = report['profile_restored_snapshot'] is None
+            assert report['profile_restored']
+            before_default = report['default_directory_before']
+            if not before_default['exists'] and default.exists():
+                assert default.is_dir() and not any(default.iterdir()), 'unexpected prefix default directory contents'
+                default.rmdir()
+            report['default_directory_after'] = default_state()
+            report['default_directory_restored'] = report['default_directory_after'] == before_default
+            assert report['default_directory_restored']
+            report['database_after'] = file_identity(database)
+            assert report['database_after'] == report['database_before']
+            after_app = registry.packet(); validate_packet(after_app)
+            save(directory / 'after-app.json', after_app)
+            registry.restore(canonical['trees'][COMMON], directory / 'restore-after.json', after_app['trees'][COMMON])
+            restored = registry.packet(); validate_packet(restored)
+            save(directory / 'restored.json', restored)
+            assert restored['trees'][COMMON] == canonical['trees'][COMMON]
+            assert all(restored['trees'][root] == after_app['trees'][root] for root in VIEWS)
+            report['canonical_restored'] = True
+        except Exception:
+            if not joined and report['launch_attempted']: _unsafe_role = True
+            report['cleanup_error'] = traceback.format_exc()
+            raise
+        finally:
+            report['finished_monotonic'] = time.monotonic()
+            try:
+                if 'error' not in report and 'cleanup_error' not in report:
+                    assert joined and report['exit_code'] == 0 and report['finished_monotonic'] < deadline
+                    report['status'] = 'PREPARED_ORIGINAL_PREFIX'
+            except Exception:
+                report['error'] = traceback.format_exc()
+                raise
+            finally: save(directory / 'report.json', report)
+    return report
+
+
+def ensure_original_prefix(api, executable, mode, folder, work, fixture, expected_dpi):
+    """Only the first original mode in each declared desktop phase may create a prefix."""
+    assert _active_role is None and not _unsafe_role
+    work, folder = Path(work), Path(folder); out = work.parent
+    relative = folder.relative_to(out)
+    assert len(relative.parts) == 2 and relative.parts[0] in ('original', 'native') and relative.parts[1] == mode
+    role = relative.parts[0]
+    owner = load(out / 'shell-environment/owner.json')
+    assert owner['status'] == 'RUNNING'
+    phase = owner['current_phase']; schedule = prefix_schedule(api.FINAL_PHASES)
+    assert phase in schedule and mode in schedule[phase]
+    build = load(out / 'build.json')
+    original = out / 'build/original/product/JPEGsnoop.exe'
+    assert build['original']['ordinary_executable'] is True and build['original']['observer_additions'] is False
+    assert file_identity(original) == build['original']['exe']
+    assert file_identity(executable) == build[role]['exe']
+    directory = out / 'shell-environment/prefixes' / phase
+    if not directory.exists():
+        assert role == 'original' and mode == schedule[phase][0], 'missing prefix cannot be repaired later in a phase'
+        assert Path(executable).resolve() == original.resolve()
+        assert not (out / 'shell-environment/roles/original' / mode).exists()
+        _run_original_prefix(api, original, mode, out, work, fixture, expected_dpi, owner)
+    report = load(directory / 'report.json')
+    expected = {'phase': phase, 'first_mode': schedule[phase][0], 'exe': build['original']['exe'],
+        'canonical': owner['canonical'], 'sid': owner['sid'], 'inputs': {key: fixture[key] for key in ('jpeg', 'concatenated')},
+        'input_folder': str(work / 'inputs'), 'database': file_identity(work / 'database/JPEGsnoop_db.dat'),
+        'profile_before': report['profile_before']}
+    verify_original_prefix_record(report, expected)
+    assert api.ui.registry_snapshot() is None, 'prefix must leave no application profile before an old role'
+    assert not any((work / 'outputs').iterdir())
+    return {'policy': PREFIX_POLICY, 'phase': phase, 'mode': mode, 'role': role,
+        'directory': 'shell-environment/prefixes/' + phase, 'report': file_identity(directory / 'report.json'),
+        'process': report['process'], 'joined_process_times': report['joined_process_times'],
+        'admitted_monotonic': time.monotonic()}
+
+
+_prefix_admission = None
+
+
+def wrap_original_prefix(api, original):
+    """Add a phase prefix outside the unchanged primary Role wrapper."""
+    assert getattr(original, '_p7_shell_wrapper', False) and not getattr(original, '_p7_prefix_wrapper', False)
+    def observed(executable, mode, folder, work, fixture, expected_dpi):
+        global _prefix_admission
+        if mode not in MODES: return original(executable, mode, folder, work, fixture, expected_dpi)
+        assert _prefix_admission is None
+        link = ensure_original_prefix(api, executable, mode, folder, work, fixture, expected_dpi)
+        try:
+            _prefix_admission = link
+            return original(executable, mode, folder, work, fixture, expected_dpi)
+        finally: _prefix_admission = None
+    observed._p7_shell_wrapper = True
+    observed._p7_prefix_wrapper = True
+    return observed
+
+
+def bind_prefix_to_role(role):
+    assert _prefix_admission is not None, 'qualified Shell role requires its actual phase prefix'
+    link = _prefix_admission
+    path = role.out / link['directory'] / 'report.json'
+    assert file_identity(path) == link['report']
+    prefix = load(path)
+    verify_prefix_role_link(prefix, link, role.report['process'], file_identity(path),
+                            role.report['phase'], role.mode, role.role)
+    if 'original_prefix' in role.report:
+        assert role.report['original_prefix'] == link
+    else:
+        role.report['original_prefix'] = dict(link)
+        save(role.directory / 'role.json', role.report)
+
+
+def verify_original_prefixes(api, out, phases):
+    """Replay four separate ordinary prefixes and every old role's admission link."""
+    out = Path(out); directory = out / 'shell-environment'
+    owner = load(directory / 'owner.json'); build = load(out / 'build.json')
+    schedule = prefix_schedule(phases)
+    root = directory / 'prefixes'
+    assert {path.name for path in root.iterdir()} == set(schedule) and all(path.is_dir() for path in root.iterdir())
+    assert owner['status'] == 'PASS' and owner['host_restored'] is True
+    canonical = load(directory / 'canonical.json'); validate_packet(canonical)
+    assert file_identity(directory / 'canonical.json') == owner['canonical']
+    assert build['original']['ordinary_executable'] is True and build['original']['observer_additions'] is False
+    inputs = str(PureWindowsPath(owner['workspace']) / 'inputs')
+    output = {'policy': PREFIX_POLICY, 'fixed_phases': list(schedule), 'prefixes': [],
+              'role_links': [], 'within_process_Open_repeatability': [],
+              'cold_to_qualified_descriptive_only': [], 'cold_prefix_is_not_AA_control': True}
+    tokens = set()
+    for phase, modes in schedule.items():
+        folder = root / phase; record = load(folder / 'report.json')
+        first = load(out / 'original' / modes[0] / 'report.json')
+        expected = {'phase': phase, 'first_mode': modes[0], 'exe': build['original']['exe'],
+            'canonical': owner['canonical'], 'sid': owner['sid'], 'input_folder': inputs,
+            'inputs': {key: first['inputs'][key] for key in ('jpeg', 'concatenated')},
+            'database': first['database_before'], 'profile_before': first['profile_before']}
+        facts = verify_original_prefix_record(record, expected)
+        assert record['schema'] == api.SCHEMA and record['scope'] == api.SCOPE
+        assert record['actual_dpi_required'] == first['actual_dpi_required'] == 96
+        assert record['profile_entry'] is None and record['profile_restored_snapshot'] is None
+        assert record['default_directory_before'] == record['default_directory_after']
+        assert type(record['caret_end']) is int and record['caret_end'] == api.caret_environment.INFINITE
+        assert not (folder / 'stdout.log').read_bytes() and not (folder / 'stderr.log').read_bytes()
+        process = record['process']; token = (process['pid'], process['creation_filetime'])
+        assert token not in tokens; tokens.add(token)
+        packets = {name: load(folder / (name + '.json')) for name in ('before', 'start', 'after-app', 'restored')}
+        for packet in packets.values():
+            validate_packet(packet); assert packet['sid'] == owner['sid']
+        assert packets['start']['trees'][COMMON] == packets['restored']['trees'][COMMON] == canonical['trees'][COMMON]
+        for one, two in (('before', 'start'), ('after-app', 'restored')):
+            assert all(packets[one]['trees'][root_name] == packets[two]['trees'][root_name] for root_name in VIEWS)
+        verify_restore(folder / 'restore-before.json', canonical['trees'][COMMON], packets['before']['trees'][COMMON])
+        verify_restore(folder / 'restore-after.json', canonical['trees'][COMMON], packets['after-app']['trees'][COMMON])
+        assert set(record['common_dialog_readiness']) == {'open-1-initial', 'open-2-initial'}
+        verify_mouse_caption(record)
+        images = verify_captures(api, folder, record)
+        assert set(images) == set(PREFIX_STATES)
+        assert record['states']['frame-before']['state'] == record['states']['frame-after']['state']
+        assert images['frame-before'] == images['frame-after']
+        assert record['readiness_samples'] == sum(len(rows) for rows in record['common_dialog_readiness'].values())
+        assert record['sequence_count'] == 12 + record['readiness_samples'] == len(record['desktop_capture_scenes'])
+        desktop = api.ui.verify_desktop(out / ('desktop-' + phase + '.jsonl'))
+        assert record['external_capture']['desktop'] == desktop['created']
+        assert record['external_capture']['backend'] == api.SCOPE and record['external_capture']['no_product_observer'] is True
+        assert record['external_capture']['no_PrintWindow'] is True and record['external_capture']['raw_flags'] == api.FLAGS
+        for scene in record['desktop_capture_scenes'].values():
+            for side in ('before', 'after'):
+                assert scene[side]['process_pid'] == process['pid']
+        for index, action in enumerate(record['actions'], 1):
+            state = record['states'][f'open-{index}-initial']
+            assert_input_folder(state['state'], inputs)
+            for sample in state['samples']:
+                number = str(int(Path(sample['file']).stem.rsplit('-', 1)[1]))
+                scene = record['desktop_capture_scenes'][number]
+                assert scene['before']['target_hwnd'] == scene['after']['target_hwnd'] == action['hwnd']
+        output['prefixes'].append({**facts, 'report': file_identity(folder / 'report.json'),
+                                   'process': process, 'readiness_samples': record['readiness_samples']})
+        for mode in modes:
+            for role in ('original', 'native'):
+                primary = load(directory / 'roles' / role / mode / 'role.json')
+                observed = load(out / role / mode / 'report.json')
+                assert primary['status'] == 'PASS' and primary['phase'] == phase
+                assert primary['mode'] == mode and primary['role'] == role
+                assert primary['exe'] == build[role]['exe'] == observed['exe']
+                assert observed['profile_before'] == record['profile_before']
+                assert observed['database_before'] == record['database_before']
+                assert {key: observed['inputs'][key] for key in ('jpeg', 'concatenated')} == record['inputs']
+                link = primary['original_prefix']
+                linked = verify_prefix_role_link(record, link, primary['process'],
+                                                 file_identity(folder / 'report.json'), phase, mode, role)
+                primary_token = (primary['process']['pid'], primary['process']['creation_filetime'])
+                assert primary_token not in tokens; tokens.add(primary_token)
+                assert observed['external_capture']['desktop'] == record['external_capture']['desktop']
+                output['role_links'].append(linked)
+                preparation_path = out / role / mode / 'shell-preparation'
+                preparation = load(preparation_path / 'report.json')
+                assert preparation['process'] == primary['process']
+                assert preparation['exe'] == primary['exe'] and preparation['role'] == role
+                assert preparation['editing_mode'] == mode and preparation['status'] == 'PREPARED'
+                warm_images = verify_captures(api, preparation_path, preparation)
+                first_controls = preparation['states']['open-1-initial']['state']
+                second_controls = preparation['states']['open-2-initial']['state']
+                repeat = verify_open_repeatability(first_controls, second_controls,
+                    warm_images['open-1-initial'], warm_images['open-2-initial'])
+                output['within_process_Open_repeatability'].append({'mode': mode, 'role': role, **repeat})
+                comparisons = {}
+                for name in PREFIX_STATES:
+                    comparisons[name] = {
+                        'complete_controls_equal': api.ui.contract(record['states'][name]['state'], True) ==
+                            api.ui.contract(preparation['states'][name]['state'], role == 'original'),
+                        'complete_RGB_equal': images[name] == warm_images[name],
+                        'cold_full_RGB': identity(images[name]), 'qualified_full_RGB': identity(warm_images[name])}
+                output['cold_to_qualified_descriptive_only'].append({
+                    'phase': phase, 'mode': mode, 'role': role, 'states': comparisons,
+                    'AA_control_claim': False, 'qualification_comparison': False})
+    assert len(output['prefixes']) == 4 and len(output['role_links']) == 12
+    assert len(output['within_process_Open_repeatability']) == 12
+    output['counts'] = {'ordinary_original_prefix_processes': 4, 'ordinary_Open_Cancel': 8,
+                        'states': 16, 'mandatory_complete_RGB_samples': 48,
+                        'readiness_samples': sum(row['readiness_samples'] for row in output['prefixes']),
+                        'primary_role_links': 12, 'strict_intra_process_Open_pairs': 12}
+    return output
+
+
+def _caption_context(probe, frame):
+    g = probe.g
+    probe.alive(); probe.own(frame)
+    assert g.iswindow(frame) and g.visible(frame) and g.enabled(frame) and not g.isiconic(frame)
+    assert g.getancestor(frame, 2) == frame and g.foreground() == frame
+    process = probe.W.DWORD()
+    thread = g.pidof(frame, probe.C.byref(process))
+    assert thread and process.value == probe.process.pid
+    focus = probe.focus(frame)
+    probe.own(focus)
+    assert g.getancestor(focus, 2) == frame
+    foreground = g.foreground_info()
+    assert foreground['hwnd'] == frame and foreground['pid'] == probe.process.pid
+    return {'hwnd': frame, 'pid': process.value, 'thread': thread,
+            'class': g.txt(g.klass, frame), 'title': g.txt(g.title, frame),
+            'rect': g.coords(g.rect, frame), 'dpi': g.dpi(frame),
+            'focus': {'hwnd': focus, 'id': g.controlid(focus), 'class': g.txt(g.klass, focus)},
+            'foreground': foreground}
+
+
+def prepare_mouse_caption(probe, frame, deadline):
+    """One physical mouse precondition; no UI-state message or focus setter."""
+    report, g = probe.report, probe.g
+    assert 'mouse_caption_precondition' not in report
+    row = {'policy': MOUSE_CAPTION_POLICY, 'status': 'FAIL',
+           'process': report['process'], 'role': report['role'], 'mode': report['editing_mode'],
+           'frame_hwnd': frame, 'deadline_monotonic': deadline, 'started_monotonic': time.monotonic(),
+           'helper': 'P122RuntimeBaseline.caption_click', 'caption_calls': 0,
+           'helper_returned': False, 'cursor_restore_fallback': False, 'cleanup_errors': []}
+    report['mouse_caption_precondition'] = row
+    cursor = None
+    def read_cursor():
+        point = probe.W.POINT()
+        assert g.getcursor(probe.C.byref(point)), 'caption cursor readback failed'
+        return [point.x, point.y]
+    try:
+        assert report['role'] in ('original', 'native') and prepares_shell_mode(report['editing_mode'])
+        assert report['process']['pid'] == probe.process.pid
+        assert type(deadline) in (int, float) and math.isfinite(deadline)
+        assert deadline == report['started_monotonic'] + PREPARATION_SECONDS
+        assert report['started_monotonic'] <= row['started_monotonic'] < deadline
+        row['before'] = _caption_context(probe, frame)
+        cursor = read_cursor(); row['cursor_before'] = cursor
+        assert time.monotonic() < deadline
+        row['caption_calls'] = 1
+        row['click_point'] = g.caption_click(frame)
+        row['helper_returned'] = True
+        row['helper_finished_monotonic'] = time.monotonic()
+        assert row['helper_finished_monotonic'] < deadline, 'caption exceeded existing preparation deadline'
+        row['after'] = _caption_context(probe, frame)
+        assert row['after'] == row['before'], 'caption changed frame/foreground/focus'
+        point = row['click_point']
+        assert type(point) is list and len(point) == 2 and all(type(v) is int for v in point)
+        x, y, right, bottom = row['before']['rect']
+        assert x < point[0] < right and y < point[1] < bottom
+        hit = g.window_at(probe.W.POINT(*point))
+        row['hit_after'] = {'hwnd': hit, 'root': g.getancestor(hit, 2) if hit else None}
+        assert hit and row['hit_after']['root'] == frame, 'caption point became foreign/covered'
+        row['hit_test_after'] = g.message(frame, 0x0084, 0, (point[0] & 0xffff) | ((point[1] & 0xffff) << 16))
+        assert row['hit_test_after'] == 2, 'caption point no longer HTCAPTION'
+        assert time.monotonic() < deadline, 'caption exceeded existing preparation deadline'
+    except Exception:
+        row['operation_error'] = traceback.format_exc()
+        raise
+    finally:
+        if cursor is not None:
+            try: row['cursor_after_helper'] = read_cursor()
+            except Exception: row['cleanup_errors'].append({'step': 'cursor-readback', 'error': traceback.format_exc()})
+            if row.get('cursor_after_helper') != cursor:
+                row['cursor_restore_fallback'] = True
+                try:
+                    row['fallback_set_succeeded'] = bool(g.setcursor(*cursor))
+                    assert row['fallback_set_succeeded'], 'caption fallback cursor restore failed'
+                except Exception: row['cleanup_errors'].append({'step': 'cursor-restore', 'error': traceback.format_exc()})
+            try: row['cursor_after'] = read_cursor()
+            except Exception: row['cleanup_errors'].append({'step': 'final-cursor-readback', 'error': traceback.format_exc()})
+        row['finished_monotonic'] = time.monotonic()
+    try:
+        assert not row['cleanup_errors'] and row['cursor_after'] == cursor, 'caption cursor restoration unproved'
+        assert row['cursor_restore_fallback'] is False, 'unchecked inherited caption restoration failed'
+        assert row['started_monotonic'] <= row['helper_finished_monotonic'] <= row['finished_monotonic'] < deadline
+        row['status'] = 'PREPARED'
+        return row
+    except Exception:
+        row['operation_error'] = traceback.format_exc()
+        raise
+
+
+def verify_mouse_caption(preparation):
+    """Bind the one completed gesture to its role, deadline and existing frames."""
+    row = preparation['mouse_caption_precondition']
+    assert row['policy'] == MOUSE_CAPTION_POLICY and row['status'] == 'PREPARED'
+    assert row['process'] == preparation['process'] and row['role'] == preparation['role']
+    assert row['mode'] == preparation['editing_mode'] and prepares_shell_mode(row['mode'])
+    assert row['helper'] == 'P122RuntimeBaseline.caption_click' and type(row['caption_calls']) is int and row['caption_calls'] == 1
+    assert row['helper_returned'] is True and row['cursor_restore_fallback'] is False
+    assert row['cleanup_errors'] == [] and 'operation_error' not in row
+    assert row['cursor_before'] == row['cursor_after_helper'] == row['cursor_after']
+    assert type(row['cursor_before']) is list and len(row['cursor_before']) == 2
+    assert all(type(value) is int for value in row['cursor_before'])
+    start = preparation['started_monotonic']
+    times = [start, row['started_monotonic'], row['helper_finished_monotonic'], row['finished_monotonic'],
+             preparation['actions'][0]['started_monotonic'], preparation['finished_monotonic'],
+             row['deadline_monotonic']]
+    assert all(type(value) in (int, float) and math.isfinite(value) for value in times)
+    assert 0 < start <= times[1] <= times[2] <= times[3] < times[4] < times[5] < times[6] == start + PREPARATION_SECONDS
+    assert row['before'] == row['after'] and row['frame_hwnd'] == row['before']['hwnd']
+    frame = row['frame_hwnd']; before = row['before']
+    assert type(frame) is int and frame > 0 and before['pid'] == row['process']['pid']
+    assert type(before['thread']) is int and before['thread'] > 0
+    assert before['foreground']['hwnd'] == frame and before['foreground']['pid'] == before['pid']
+    assert type(before['focus']['hwnd']) is int and before['focus']['hwnd'] > 0
+    assert type(row['click_point']) is list and len(row['click_point']) == 2 and all(type(v) is int for v in row['click_point'])
+    assert row['hit_after']['root'] == frame and type(row['hit_after']['hwnd']) is int and row['hit_after']['hwnd'] > 0
+    assert type(row['hit_test_after']) is int and row['hit_test_after'] == 2
+    x, y, right, bottom = before['rect']; scale = before['dpi'] or 96
+    points = [[x + dx, y + round(dy * scale / 96)] for dy in (12, 18, 24, 30)
+              for dx in ((right - x) // 3, (right - x) // 2, (right - x) // 4)]
+    assert row['click_point'] in points and x < row['click_point'][0] < right and y < row['click_point'][1] < bottom
+    for name in ('frame-before', 'frame-after'):
+        state = preparation['states'][name]['state']
+        assert state['window']['class'] == before['class'] and state['window']['rect'] == before['rect']
+        assert state['window']['dpi'] == before['dpi']
+        index = state['focus_index']
+        assert type(index) is int and 0 <= index < len(state['children'])
+        assert {key: state['children'][index][key] for key in ('id', 'class')} == {
+            key: before['focus'][key] for key in ('id', 'class')}
+        assert len(preparation['states'][name]['samples']) == 3
+        for sample in preparation['states'][name]['samples']:
+            sequence = str(int(Path(sample['file']).stem.rsplit('-', 1)[1]))
+            scene = preparation['desktop_capture_scenes'][sequence]
+            for side in ('before', 'after'):
+                assert scene[side]['target_hwnd'] == frame and scene[side]['process_pid'] == before['pid']
+                assert scene[side]['foreground']['hwnd'] == frame and scene[side]['foreground']['pid'] == before['pid']
+    return row
 
 
 def prepare_process(api, probe, frame):
@@ -420,6 +1584,7 @@ def prepare_process(api, probe, frame):
     try:
         report['before'] = data_state()
         assert report['before']['database'] == probe.report['database_before'] and not report['before']['outputs']
+        prepare_mouse_caption(p, frame, deadline)
         p.capture(frame, 'frame-before')
         for index in (1, 2):
             name = f'open-{index}-initial'
@@ -564,6 +1729,7 @@ def _verify(api, out, phases):
             for report in (preparation, observed):
                 assert all(scene[side]['process_pid'] == process['pid'] for scene in report['desktop_capture_scenes'].values()
                            for side in ('before', 'after'))
+            verify_mouse_caption(preparation)
             images = verify_captures(api, preparation_folder, preparation)
             assert preparation['states']['frame-before']['state'] == preparation['states']['frame-after']['state']
             assert images['frame-before'] == images['frame-after']
@@ -587,6 +1753,9 @@ def verify(api, out, phases):
               'existing_editing_comparisons_unchanged': True}
     try:
         result['counts'] = _verify(api, Path(out), phases)
+        result['original_prefixes'] = verify_original_prefixes(api, Path(out), phases)
+        result['startup_fixture'] = verify_startup_fixture(api, Path(out), phases)
+        assert result['startup_fixture'] == load(Path(out) / 'shell-environment/owner.json')['startup_fixture']
         result['status'] = 'PASS'
     except Exception:
         result['error'] = traceback.format_exc()

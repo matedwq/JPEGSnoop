@@ -113,7 +113,7 @@ jobs:
             python: arm64
             developer: arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
