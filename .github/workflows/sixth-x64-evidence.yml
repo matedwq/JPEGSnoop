@@ -1,0 +1,45 @@
+name: Read sixth retained x64 comparison failure
+on:
+  push:
+    branches: ['P7_Sixth_X64_Evidence']
+    paths:
+      - 'tests/P7SixthX64Evidence.py'
+      - '.github/workflows/sixth-x64-evidence.yml'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  inspect_retained:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Read exact completed x64 comparison evidence without running any product
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python -B tests/P7SixthX64Evidence.py --out _sixth_x64_evidence 2>&1 | tee _sixth_x64_evidence.log
+      - name: Retain original archive and all inspection outputs including failures
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sixth-x64-retained-evidence
+          path: |
+            _sixth_x64_evidence/
+            _sixth_x64_evidence.log
+          include-hidden-files: true
+          if-no-files-found: error
