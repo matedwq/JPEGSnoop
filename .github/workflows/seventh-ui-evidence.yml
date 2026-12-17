@@ -1,0 +1,72 @@
+name: Inspect retained seventh ordinary UI evidence
+on:
+  push:
+    branches: ['P7_Seventh_Ui_Evidence']
+    paths:
+      - 'tests/P7SeventhUiEvidence.py'
+      - '.github/workflows/seventh-ui-evidence.yml'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  inspect_retained:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install the fixed read-only PNG decoder
+        run: python -m pip install Pillow==11.3.0
+      - name: Read the fixed first complete preparation pair
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python -B tests/P7SeventhUiEvidence.py --arch '${{ matrix.arch }}' --stage initial --out _seventh_ui_evidence 2>&1 | tee _seventh_ui_initial.log
+      - name: Publish the first small immutable frame package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seventh-ui-first-pair-${{ matrix.arch }}
+          path: |
+            _seventh_ui_evidence/handoff-initial/
+            _seventh_ui_evidence/initial/*failure.json
+            _seventh_ui_initial.log
+          compression-level: 0
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Stream all member integrity and retained comparison matrices
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python -B tests/P7SeventhUiEvidence.py --arch '${{ matrix.arch }}' --stage complete --out _seventh_ui_evidence 2>&1 | tee _seventh_ui_complete.log
+      - name: Retain the complete small data analysis package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seventh-ui-data-analysis-${{ matrix.arch }}
+          path: |
+            _seventh_ui_evidence/handoff-complete/
+            _seventh_ui_evidence/complete/*failure.json
+            _seventh_ui_complete.log
+          compression-level: 0
+          include-hidden-files: true
+          if-no-files-found: warn
