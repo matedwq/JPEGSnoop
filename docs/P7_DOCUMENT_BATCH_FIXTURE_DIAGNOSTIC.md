@@ -166,9 +166,9 @@ are excluded from the full upload; their declared byte/metadata receipts,
 existing payload copies, source evidence and exact executables are retained.
 The completed logs are archived and literally read back before analysis.
 
-## Actual local portable controls
+## Completed local portable controls for the v3 fixture layer
 
-One source-reviewed local execution passes **10 controls: two accepts and
+The v3 layer (Shell SHA256 `84d4cf0a1c570ad13656c1d6159ae11271bf0eab1130e2d75587720cd3dacd98`) has one source-reviewed local execution passing **10 controls: two accepts and
 eight expected rejects**, exit code zero, in 13.199593106000975 seconds.
 It uses Python 3.12.16 and Pillow 11.3.0 on Linux. The files, hard links and
 timestamps are real local objects; the clock and minimal product/role
@@ -199,6 +199,159 @@ Its exact source is archived as Git blob
 `11af20074e10769d57737d185781490cf21d8271`; the original unexecuted plan is
 `ecd500b506452c9ac0ffca79b15ae7d323c8a3b5`. Both literal readbacks are verified.
 
+## Completed v3 two-phase diagnostic
+
+[Run 50012708266](https://github.com/matedwq/JPEGSnoop/actions/runs/50012708266),
+attempt one, completed with **FAILURE** at source
+`9ed3c5718bf1c09f59d930677cec911d42505389`, tree
+`44e0f654407b75ac02039a3dd85694613ca1200c`. Native job
+`154166068369` and Linux replay `154170970648` both failed.
+
+Fourteen startup application starts completed. The first document/batch
+snapshot failed before the original prefix, so none of that phase's seven
+planned product processes started. The failed expression was:
+
+```python
+_document_batch_stat(os.fstat(stream.fileno())) == before
+```
+
+The old log did not retain the differing numeric field or path. Its partial
+evidence has 59 available strict pairs, all equal in full RGB and controls,
+plus sixteen cold descriptive pairs with eight preserved RGB differences.
+The independent compact audit checks 260 members and binds 106 full state
+PNGs plus eight PRE PNGs to their recorded raw identities. Both held
+runners were joined; host state and the original 530 ms caret setting were
+restored. These facts do not qualify the failed diagnostic or establish the
+filesystem policy's visual effect.
+
+| Completed receipt | Immutable Git blob |
+| --- | --- |
+| Native full job log | `6606c6589cbc65fcf4c19db2ec967baa41211e1d` |
+| Linux full job log | `aeb38c7fa68f89513b3b06ce3a627033a1fced26` |
+| Independent compact audit | `0226cf5da4ab6ba39aba9598f88c0c549c7e3291` |
+| Final evidence index | `74a5940fea49854123cd15a33bbe4417dc498443` |
+
+Both completed job logs were archived and literally read back before analysis.
+The original seventh qualification and this diagnostic retain their failures.
+
+## Completed zero-product metadata probe
+
+[Run 50048524918](https://github.com/matedwq/JPEGSnoop/actions/runs/50048524918)
+completed successfully at source
+`90983fbce05931aeed12122f585f52faee27934e`, tree
+`9ada407d845b02a2f54bfd012023d0551d302ed4`, direct parent `9ed3c571`.
+The one Windows job uses CPython **3.13.17 x64** and Pillow **11.3.0**.
+Its single numeric worker completed in **13.02 seconds** within its fixed
+180-second bound. It launched no products, desktops or UI scenarios.
+
+The exact old snapshot ran once and failed at the same expression, on the
+third ordered name `batch-complete/input/root.jpg`, after two completed
+objects. Its available path metadata and traceback are retained; the
+original inline fstat return remains explicitly unavailable. A subsequent
+fixed sweep separately observed every one of the 519 paths, including the
+same opened descriptor's native FileBasicInfo and FileIdInfo before/after
+a complete content read. These later values are not assigned retroactively
+to the old expression or to the earlier failed diagnostic.
+
+Independent reconstruction and BigInt analysis confirm:
+
+- All 519 full content hashes match; the sweep read 1,511,004,832 logical bytes.
+- Seven physical objects were observed: six single-name objects and one
+  513-name hard-link object. Complete volume and file identities match.
+- The old six-field path/fd projection differs **only in ctime_ns**, on
+  **515 of 519 paths**. Across all retained scalar fields, only ctime and
+  ctime_ns differ in those cross-API pairs.
+- All same-path before/while-open/after records and all same-fd before/after
+  records are exactly stable. No other scalar drift was found.
+- Explicit birthtime, size, mtime, link count and full-width identity agree
+  between path and descriptor for all 519 paths.
+- Actual native queries succeed. Integer FILETIME conversions and complete
+  FileIdInfo values agree with the Python records; no identity truncation,
+  float-time explanation or tolerance is used.
+
+For the new probe's root.jpg, path ctime and explicit birthtime are both
+`1797509087791999100` ns; fd ctime is `1797509087794027900` ns.
+The native record independently identifies those values as CreationTime
+and ChangeTime respectively. Their difference is 2,028,800 ns.
+
+This matches exact [CPython 3.13.17 path-stat code](https://github.com/python/cpython/blob/v3.13.17/Modules/posixmodule.c#L2218-L2228),
+which replaces path ctime with birthtime. The
+[handle conversion](https://github.com/python/cpython/blob/v3.13.17/Python/fileutils.c#L1129-L1160)
+maps CreationTime and ChangeTime separately; its
+[fstat caller](https://github.com/python/cpython/blob/v3.13.17/Modules/posixmodule.c#L12068-L12088)
+does not apply the path replacement. Exact source review is immutable
+receipt `5226017a4940705ae8108905974bcdeffc62f95d`.
+
+The completed log carries a lossless report envelope. Nineteen ordered
+chunks reconstruct 233,374 compressed bytes, SHA256
+`354ca54f0e2b68e24b7b5f461e894775b0a2b307195a7f4aa59622148cdd94b0`.
+The 6,962,888-byte decoded envelope has SHA256
+`d5597d4310303d892f08e20f6087ec9a72b4c8e8f6ae3b26238bceb2a175469f`.
+All ten literal report-file byte identities were checked before parsing.
+Large integer values were preserved exactly. The records JSONL alone is
+5,635,441 bytes, SHA256
+`e6c99a93fec750c7325b5807e15679c604bb84ab690fe64739c034b190b6176e`.
+
+| Completed receipt | Immutable Git blob |
+| --- | --- |
+| Full log, archived before parsing | `422871dcb4d4441078568b447fd604fbdaeba4fd` |
+| Canonical run/job/artifact index | `acfe9870528c317257a9c35799123fb5efa6b76c` |
+| Independent all-record/transport audit | `4c7224c7dbb54ea18d2028117b5199db9033b7da` |
+
+This successful observer establishes the metadata contract defect in the
+unchanged snapshot. It does not measure document/batch UI efficacy.
+
+## Reviewed semantic correction and next diagnostic
+
+The correction retains separate raw path and held-descriptor metadata.
+Cross-API identity uses only fields of the same meaning, including explicit
+Windows birthtime. Raw path ctime and raw fd ctime remain in evidence, with
+exact same-API before/after checks. The current Python 3.13.17 fd value is
+independently established as native ChangeTime; this is not an assertion
+about every future Python implementation.
+
+Existing immutable path records remain equal at the seven entry checkpoints.
+Held-descriptor ctime is checked for stability within each checkpoint; it is
+not silently added as a new cross-checkpoint timestamp requirement.
+Every digest is read through the descriptor whose identity is checked.
+There remain seven fresh physical hashes per checkpoint, all 519 alias
+checks, exact payloads, directory membership, empty output admission and
+sticky rejection. There is no cross-checkpoint digest cache.
+
+The caller supplies the fixed snapshot receipt path before collection.
+Partial observations and the exact mismatch are retained on failure before
+the original exception is re-raised. Missing observations stay missing.
+Only a complete, validated and saved success may publish an admission.
+The independent replay must recompute these relations and reject partial
+or failure packets.
+
+The next diagnostic is a changed source on
+`P7_Document_Batch_Metadata_Correction`, direct parent `9ed3c571`.
+It retains the same exact seventh EXEs, two phases, 21 planned application
+starts, eleven preparations, complete matrix and existing limits. Both jobs
+use Python 3.13.17. The new metadata probe's two support files are not
+inherited into this diagnostic. Its runtime outcome is not yet available.
+
+Before any product process or retained-PE download, the Windows job runs
+three bounded controls through the actual new metadata validator: the
+literal later-probe root.jpg timestamps must be accepted; a 100 ns change
+only in the held descriptor's after record must be rejected; and a
+same-before/after file ID with bit 96 changed must be rejected. The latter
+counterexample preserves the low 64 bits. These two negative inputs are
+explicitly synthetic. This source-reviewed preflight has not yet executed;
+it is separate from the historical ten v3 fixture controls.
+
+The revised controller also retains a lossless scalar envelope in each
+completed job log, enabling review when the local executor is unavailable.
+It includes complete pair metrics, fixture admissions, source/PE identities,
+cleanup and all referenced fixed F5 sidecars. Whole images and bulk capture
+reports remain in the existing compact/full artifacts. Raw file strings,
+byte counts and SHA256 values are preserved; no numeric values are parsed
+or rewritten for transport. Its declared limits are 16 MiB per file,
+32 MiB selected file bytes, 64 MiB raw envelope and 2 MiB compressed bytes.
+Exceeding a limit or failing delivery gives a separate FAIL_DELIVERY and a
+nonzero job result, without rewriting the sealed native observation.
+
 ## Verdict boundary
 
 A complete exact result supports this filesystem preparation policy in this
@@ -207,9 +360,9 @@ insufficient. Early failure is retained as incomplete evidence and is not
 turned into a comparison PASS. All collected mismatch metrics and complete
 pair images remain available; no failed sample is discarded.
 
-This document describes the prospective scope and the completed local controls.
-Hosted source/run identifiers and diagnostic results must be recorded after
-they exist. A diagnostic result alone does not qualify 1.8.6.9 Stable. A new
+The hosted v3 failure and completed zero-product metadata observations are
+recorded above. The corrected two-phase diagnostic still requires an actual
+result. A diagnostic result alone does not qualify 1.8.6.9 Stable. A new
 complete run of the final source and exact selected EXEs, the independent
 replays and the owner's agreed 125%, 150% and 200% reports/visual confirmations
 are still required.

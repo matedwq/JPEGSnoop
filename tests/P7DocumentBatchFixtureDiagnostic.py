@@ -9,6 +9,7 @@ an 18-scenario qualification or a retrospective change to the seventh FAIL.
 from __future__ import annotations
 import argparse
 import ast
+import base64
 import binascii
 import hashlib
 import itertools
@@ -28,19 +29,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 REPO = 'matedwq/JPEGSnoop'
 SOURCE = '70bb93326670fbe639f9b3d5cf75fdd2317e4775'
 SOURCE_TREE = '531b4f7b56eaf4256d8e01c23d29be6a1c46df10'
-BRANCH = 'P7_Document_Batch_Fixture_Diagnostic'
+PUBLICATION_PARENT = '9ed3c5718bf1c09f59d930677cec911d42505389'
+PUBLICATION_PARENT_TREE = '44e0f654407b75ac02039a3dd85694613ca1200c'
+BRANCH = 'P7_Document_Batch_Metadata_Correction'
 ADDED = ('tests/P7DocumentBatchFixtureDiagnostic.py',
          '.github/workflows/document-batch-fixture-diagnostic.yml',
          'docs/P7_DOCUMENT_BATCH_FIXTURE_DIAGNOSTIC.md')
 MODIFIED = {
  'tests/P44ProductBatch.py': {'bytes': 22953, 'sha256': 'd21cb8e6323d2215e498b67885e23234ee1d646e390acd81d311a9c34b32fdb1'},
- 'tests/P7ShellEnvironment.py': {'bytes': 170909, 'sha256': '84d4cf0a1c570ad13656c1d6159ae11271bf0eab1130e2d75587720cd3dacd98'},
+ 'tests/P7ShellEnvironment.py': {'bytes': 179700, 'sha256': '2fdcee7888b35bec20bf7fa0b650599b7209e91a957c1e801718df2570ad199b'},
 }
 SCHEMA = 'p7-document-batch-fixture-diagnostic-v1'
 KIND = 'DIAGNOSTIC_ONLY_TWO_REAL_PHASES_RETAINED_SEVENTH_PE'
@@ -206,6 +210,8 @@ def retained_inputs(out):
 def source_snapshot(hosted=False):
     """Bind the retained producer separately from the actual diagnostic head."""
     require(git('rev-parse', SOURCE + '^{tree}') == SOURCE_TREE, 'exact seventh producer tree')
+    require(git('rev-parse', PUBLICATION_PARENT + '^{tree}') == PUBLICATION_PARENT_TREE,
+            'exact preserved failed diagnostic parent tree')
     rows = subprocess.check_output(['git', '-C', str(ROOT), 'ls-tree', '-rz', SOURCE]).split(b'\0')
     producer, current = {}, {}
     for raw in rows:
@@ -229,13 +235,15 @@ def source_snapshot(hosted=False):
         require(os.environ.get('GITHUB_REPOSITORY') == REPO and os.environ.get('GITHUB_SHA') == head
                 and os.environ.get('GITHUB_RUN_ATTEMPT') == '1' and os.environ.get('GITHUB_EVENT_NAME') == 'push'
                 and os.environ.get('GITHUB_REF_NAME') == BRANCH, 'real diagnostic controller identity')
-        require(git('rev-list', '--parents', '-n', '1', head).split() == [head, SOURCE], 'direct seventh diagnostic child')
+        require(git('rev-list', '--parents', '-n', '1', head).split() == [head, PUBLICATION_PARENT],
+                'direct changed-source child of the preserved failed diagnostic')
         changes = [line.split('\t') for line in git('diff', '--name-status', SOURCE, head).splitlines()]
         require(sorted(changes) == sorted([['A', name] for name in ADDED] + [['M', name] for name in MODIFIED]),
                 'exact three additions and two fixture-only modifications')
         require(set(git('ls-files').splitlines()) == set(current), 'exact 892 tracked diagnostic files')
         require(git('diff', '--name-only', 'HEAD') == '', 'tracked source is clean')
     return {'retained_PE_source': SOURCE, 'retained_PE_source_tree': SOURCE_TREE,
+            'publication_parent': PUBLICATION_PARENT, 'publication_parent_tree': PUBLICATION_PARENT_TREE,
             'controller_head': head, 'producer_files': producer, 'files': current,
             'producer_count': 889, 'unchanged_count': 887, 'modified_support_count': 2, 'added_support_count': 3,
             'qualification_status': 'NOT_EVALUATED', 'product_source_changes': 0}
@@ -1239,6 +1247,130 @@ def compact_handoff(out, result, analysis, sealed):
             'files': len(selected), 'bytes': total, 'status': manifest['status'], 'errors': errors, 'missing': missing}
 
 
+
+SCALAR_SCHEMA = 'p7-document-batch-scalar-handoff-v1'
+SCALAR_FILE_LIMIT = 16 * 1024**2
+SCALAR_FILES_LIMIT = 32 * 1024**2
+SCALAR_ENVELOPE_LIMIT = 64 * 1024**2
+SCALAR_COMPRESSED_LIMIT = 2 * 1024**2
+SCALAR_CHUNK_CHARACTERS = 16384
+SCALAR_FIXED_FILES = (
+    'build.json', 'candidate-selection.json',
+    'build/original/source-manifest.json', 'build/original/version-only-patch.json',
+    'provenance/api.json', 'provenance/zip-inventory.json',
+    'provenance/source-before.json', 'provenance/source-after.json',
+    'diagnostic-result.json', 'diagnostic-analysis-native.json',
+    'diagnostic-primary-verification.json', SEAL_FILE, 'shell-control.json',
+    'diagnostic-phase-startup-shell.json', 'diagnostic-phase-document-batch.json',
+    'environment-startup-shell.json', 'environment-document-batch.json',
+    'observe-startup-shell.log', 'observe-document-batch.log',
+    'desktop-startup-shell.jsonl', 'desktop-document-batch.jsonl',
+)
+SCALAR_PREFIXES = ('provenance/', 'caret-environment/', 'shell-environment/')
+SCALAR_TEXT_SUFFIXES = ('.json', '.jsonl', '.log', '.json.tmp', '.jsonl.tmp', '.log.tmp')
+
+
+def emit_scalar_handoff(out, result, analysis, *, stage):
+    """Lossless scalar delivery; full raw images remain in the original artifacts.
+
+    No report body is parsed or reserialized here. Large numeric identities
+    remain literal UTF-8 strings inside the bounded transport envelope.
+    Selection never depends on PASS, pixel differences, or comparison results.
+    """
+    require(stage in ('native', 'linux'), 'fixed scalar delivery stage')
+    out = Path(out)
+    selected = set(SCALAR_FIXED_FILES)
+    if stage == 'linux':
+        selected.add(REPLAY_RESULT)
+    for path in out.rglob('*'):
+        name = path.relative_to(out).as_posix()
+        if excluded_evidence(name) or not path.is_file():
+            continue
+        if name.endswith(SCALAR_TEXT_SUFFIXES) and (
+                '/' not in name or name.startswith(SCALAR_PREFIXES)):
+            selected.add(safe_name(name))
+    # All fixed F5 sidecars are already source-bound by collect_matrices. They
+    # are included literally in addition to the complete 200-pair analysis.
+    if analysis is not None:
+        for context in analysis['matrix']['contexts']:
+            for operation in context['fixed_F5_operations']:
+                selected.add(safe_name(operation['path']))
+    files, missing, total = {}, [], 0
+
+    def retain(label, path):
+        nonlocal total
+        safe_name(label)
+        if not path.is_file():
+            missing.append(label)
+            return
+        require(not path.is_symlink() and path.resolve().is_relative_to(ROOT),
+                'owned scalar handoff path: ' + label)
+        size = path.stat().st_size
+        require(size <= SCALAR_FILE_LIMIT and total + size <= SCALAR_FILES_LIMIT,
+                'complete scalar file byte caps, no truncation: ' + label)
+        raw = path.read_bytes()
+        require(len(raw) == size and len(raw) <= SCALAR_FILE_LIMIT,
+                'scalar file size unchanged: ' + label)
+        require(label not in files, 'unique scalar handoff member')
+        files[label] = {**identity(raw), 'utf8': raw.decode('utf-8', errors='strict')}
+        total += len(raw)
+
+    for name in sorted(selected):
+        retain('retained/' + safe_name(name), out / name)
+    compact = out.with_name(out.name + '_handoff')
+    for name in ('handoff-manifest.json', 'delivery-failure.json'):
+        path = compact / name
+        if path.is_file():
+            retain('compact/' + name, path)
+    preflight = out.with_name(out.name + '_preflight') / 'preflight.json'
+    retain('preflight/preflight.json', preflight)
+    envelope = {
+        'schema': SCALAR_SCHEMA, 'kind': KIND, 'stage': stage,
+        'controller_commit': result.get('controller_commit'), 'retained_PE_source': SOURCE,
+        'publication_parent': PUBLICATION_PARENT, 'invocation_status': result.get('status'),
+        'qualification_status': 'NOT_EVALUATED', 'release_ready': False,
+        'selection': {
+            'fixed_files': list(SCALAR_FIXED_FILES), 'metadata_prefixes': list(SCALAR_PREFIXES),
+            'all_output_root_JSON_JSONL_logs': True, 'all_referenced_fixed_F5_sidecars': True,
+            'native_and_available_Linux_full_analysis': True,
+            'missing_declared_files': missing, 'selected_raw_file_bytes': total,
+            'image_and_full_capture_tree_bytes_in_stdout': False,
+            'full_images_and_bulk_primary_reports': 'unchanged compact/full diagnostic artifacts',
+            'raw_file_contents': 'literal UTF-8 strings; numeric fields are never parsed or reserialized',
+        },
+        'files': files,
+    }
+    raw = (json.dumps(envelope, sort_keys=True, ensure_ascii=True,
+                      separators=(',', ':'), allow_nan=False) + '\n').encode('utf-8')
+    require(len(raw) <= SCALAR_ENVELOPE_LIMIT, 'complete scalar UTF-8 envelope cap, no truncation')
+    compressed = zlib.compress(raw, level=9)
+    require(len(compressed) <= SCALAR_COMPRESSED_LIMIT, 'complete scalar compressed cap, no truncation')
+    payload = base64.b64encode(compressed).decode('ascii')
+    chunks = [payload[i:i + SCALAR_CHUNK_CHARACTERS] for i in range(0, len(payload), SCALAR_CHUNK_CHARACTERS)]
+    metadata = {
+        'schema': SCALAR_SCHEMA, 'stage': stage,
+        'controller_commit': result.get('controller_commit'), 'retained_PE_source': SOURCE,
+        'encoding': 'utf8-json-containing-literal-report-strings/zlib/base64',
+        'raw': identity(raw), 'compressed': identity(compressed),
+        'file_count': len(files), 'selected_raw_file_bytes': total, 'missing_files': len(missing),
+        'chunks': len(chunks), 'chunk_index_base': 0, 'base64_characters': len(payload),
+        'file_cap_bytes': SCALAR_FILE_LIMIT, 'files_cap_bytes': SCALAR_FILES_LIMIT,
+        'raw_cap_bytes': SCALAR_ENVELOPE_LIMIT, 'compressed_cap_bytes': SCALAR_COMPRESSED_LIMIT,
+        'chunk_characters': SCALAR_CHUNK_CHARACTERS,
+    }
+    # Both caps and all raw-file identities are established before begin.
+    print(json.dumps({'type': 'document_batch_scalar_bundle', 'event': 'begin', **metadata},
+                     sort_keys=True, ensure_ascii=True), flush=True)
+    for index, chunk in enumerate(chunks):
+        print(json.dumps({'type': 'document_batch_scalar_bundle_chunk', 'index': index,
+                          'chunks': len(chunks), 'base64': chunk},
+                         sort_keys=True, ensure_ascii=True), flush=True)
+    print(json.dumps({'type': 'document_batch_scalar_bundle', 'event': 'complete', **metadata},
+                     sort_keys=True, ensure_ascii=True), flush=True)
+    return {'status': 'COMPLETE_SCALAR_LOG_HANDOFF', **metadata}
+
+
+
 def summary_result(result, analysis=None, handoff=None):
     value = {key: result.get(key) for key in ('schema', 'kind', 'status', 'controller_commit',
              'retained_PE_source', 'qualification_status', 'release_ready', 'errors')}
@@ -1327,7 +1459,22 @@ def native(out):
             directory = out.with_name(out.name + '_handoff'); directory.mkdir(exist_ok=True)
             save(directory / 'delivery-failure.json', delivery)
             result = dict(result, errors=result['errors'] + [delivery], status='FAIL_DELIVERY')
-        print(json.dumps(summary_result(result, analysis, handoff), ensure_ascii=True), flush=True)
+        scalar_path = out.with_name(out.name + '_scalar_delivery_native.json')
+        try:
+            scalar = emit_scalar_handoff(out, result, analysis, stage='native')
+            save(scalar_path, scalar)
+        except BaseException:
+            scalar = {'schema': SCALAR_SCHEMA, 'kind': KIND, 'stage': 'native',
+                      'status': 'FAIL_DELIVERY',
+                      'native_result': info(out / 'diagnostic-result.json'),
+                      **error_entry('scalar-log-handoff')}
+            save(scalar_path, scalar)
+            # The sealed native observation remains byte-for-byte unchanged.
+            result = dict(result, errors=result['errors'] + [scalar], status='FAIL_DELIVERY')
+        summary = summary_result(result, analysis, handoff)
+        summary['scalar_log_handoff'] = {'path': scalar_path.name, **info(scalar_path),
+                                        'status': scalar['status']}
+        print(json.dumps(summary, ensure_ascii=True), flush=True)
     require(not result['errors'] and handoff is not None and handoff['status'] == 'COMPLETE_SELECTED_HANDOFF',
             'diagnostic FAIL retained; no qualification or seventh verdict is promoted')
     return result
@@ -1376,19 +1523,141 @@ def replay(out):
     except BaseException: result['errors'].append(error_entry('retained-diagnostic-replay'))
     finally:
         save(out / REPLAY_RESULT, result)
-        print(json.dumps(summary_result(result, analysis), ensure_ascii=True), flush=True)
+        scalar_path = out.with_name(out.name + '_scalar_delivery_linux.json')
+        try:
+            scalar = emit_scalar_handoff(out, result, analysis, stage='linux')
+            save(scalar_path, scalar)
+        except BaseException:
+            scalar = {'schema': SCALAR_SCHEMA, 'kind': KIND, 'stage': 'linux',
+                      'status': 'FAIL_DELIVERY',
+                      'independent_result': info(out / REPLAY_RESULT),
+                      **error_entry('scalar-log-handoff')}
+            save(scalar_path, scalar)
+            # Preserve the independent result already written above. Delivery
+            # has a separate durable receipt and still makes this job fail.
+            result = dict(result, errors=result['errors'] + [scalar], status='FAIL_DELIVERY')
+        summary = summary_result(result, analysis)
+        summary['scalar_log_handoff'] = {'path': scalar_path.name, **info(scalar_path),
+                                        'status': scalar['status']}
+        print(json.dumps(summary, ensure_ascii=True), flush=True)
     require(not result['errors'], 'scoped retained replay failed; native FAIL remains unchanged')
     return result
+
+
+def metadata_preflight(out):
+    """Three pure-validator controls using literal later-probe metadata."""
+    out = Path(out).resolve()
+    require(out != ROOT and out.is_relative_to(ROOT), 'owned preflight output')
+    out.mkdir(parents=True, exist_ok=False)
+    report = {'schema': 'p7-document-batch-metadata-preflight-v1',
+              'status': 'FAIL', 'started_monotonic': time.monotonic(),
+              'scope': 'PURE_METADATA_VALIDATOR_ONLY_NO_WIN32_METADATA_CALLS_OR_PRODUCTS',
+              'planned_cases': 3, 'cases': [], 'errors': [],
+              'product_starts': 0, 'win32_metadata_calls': 0,
+              'input_kind': 'literal observed metadata plus two declared synthetic counterexamples',
+              'provenance': {
+                  'probe_run': 50048524918,
+                  'probe_head': '90983fbce05931aeed12122f585f52faee27934e',
+                  'path': 'batch-complete/input/root.jpg',
+                  'root_audit_blob': '4c7224c7dbb54ea18d2028117b5199db9033b7da',
+                  'records_jsonl_bytes': 5635441,
+                  'records_jsonl_sha256': 'e6c99a93fec750c7325b5807e15679c604bb84ab690fe64739c034b190b6176e',
+                  'subsequent_observations_not_original_inline_fstat': True}}
+    source_before = None
+    try:
+        source_before = source_snapshot(hosted=True)
+        save(out / 'source-before.json', source_before)
+        report['source_before'] = info(out / 'source-before.json')
+        report['controller_head'] = source_before['controller_head']
+        import P7ShellEnvironment as shell
+        report['validator_source'] = info(Path(shell.__file__))
+        require(report['validator_source'] == source_before['files']['tests/P7ShellEnvironment.py'],
+                'actual metadata validator source binding')
+        common = {'bytes': 23552, 'mtime_ns': 1797509087794027900,
+                  'device': 16584740395684287841, 'file_id': 281474976712609,
+                  'hard_links': 1, 'birthtime_ns': 1797509087791999100}
+        path_before = {**common, 'ctime_ns': 1797509087791999100}
+        fd_before = {**common, 'fd_ctime_ns': 1797509087794027900}
+        require(path_before['ctime_ns'] != fd_before['fd_ctime_ns'],
+                'recorded creation and metadata-change times really differ')
+        changed_time = {**fd_before, 'fd_ctime_ns': fd_before['fd_ctime_ns'] + 100}
+        changed_identity = {**fd_before, 'file_id': fd_before['file_id'] ^ (1 << 96)}
+        require(changed_identity['file_id'] != fd_before['file_id']
+                and (changed_identity['file_id'] & ((1 << 64) - 1)) == fd_before['file_id'],
+                'identity counterexample changes only an upper file-ID bit')
+        cases = (
+            ('recorded_distinct_creation_and_change', 'ACCEPT',
+             fd_before.copy(), fd_before.copy(), None),
+            ('held_fd_change_time_drift', 'REJECT',
+             fd_before.copy(), changed_time,
+             'same fd-stat metadata changed, including raw fd ctime'),
+            ('full_width_file_identity_mismatch', 'REJECT',
+             changed_identity.copy(), changed_identity.copy(),
+             'path/fd common metadata differs'),
+        )
+        for name, expected, fd_first, fd_last, expected_error in cases:
+            row = {'name': name, 'expected': expected, 'status': 'FAIL',
+                   'platform_name': 'nt', 'path_before': path_before.copy(),
+                   'fd_before': fd_first, 'fd_after': fd_last,
+                   'path_after': path_before.copy(),
+                   'synthetic_counterexample': expected == 'REJECT'}
+            report['cases'].append(row)
+            try:
+                value = shell.verify_document_batch_metadata_pair(
+                    row['path_before'], row['fd_before'], row['fd_after'],
+                    row['path_after'], row['platform_name'])
+            except AssertionError as exc:
+                row['observed'] = 'REJECT'
+                row['assertion_args'] = list(exc.args)
+                require(expected == 'REJECT' and exc.args == (expected_error,),
+                        'exact intended metadata rejection')
+            else:
+                row['observed'] = 'ACCEPT'
+                row['returned_common_fields'] = value
+                require(expected == 'ACCEPT' and value == common,
+                        'actual metadata bridge accepts and returns all six exact fields')
+            row['status'] = 'PASS'
+        require(len(report['cases']) == 3 and all(row['status'] == 'PASS' for row in report['cases']),
+                'all three fixed metadata controls completed')
+        report['status'] = 'PASS_PORTABLE_DOCUMENT_BATCH_METADATA_ONLY'
+    except BaseException:
+        report['errors'].append(error_entry('metadata_preflight'))
+    finally:
+        if source_before is not None:
+            try:
+                source_after = source_snapshot(hosted=True)
+                save(out / 'source-after.json', source_after)
+                report['source_after'] = info(out / 'source-after.json')
+                require(source_after == source_before, 'preflight source changed')
+                report['source_before_after_equal'] = True
+            except BaseException:
+                report['errors'].append(error_entry('metadata_preflight_source_after'))
+                report['status'] = 'FAIL'
+        report['finished_monotonic'] = time.monotonic()
+        report['counts'] = {
+            'planned': 3, 'attempted': len(report['cases']),
+            'completed': sum('observed' in row for row in report['cases']),
+            'passed': sum(row['status'] == 'PASS' for row in report['cases']),
+            'accepts': sum(row['status'] == 'PASS' and row['expected'] == 'ACCEPT' for row in report['cases']),
+            'rejects': sum(row['status'] == 'PASS' and row['expected'] == 'REJECT' for row in report['cases'])}
+        save(out / 'preflight.json', report)
+        print(json.dumps({'report': report, 'report_identity': info(out / 'preflight.json')},
+                         sort_keys=True, ensure_ascii=True, allow_nan=False), flush=True)
+    return 0 if report['status'] == 'PASS_PORTABLE_DOCUMENT_BATCH_METADATA_ONLY' else 1
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--preflight', action='store_true')
     mode.add_argument('--native', action='store_true')
     mode.add_argument('--observe-phase', choices=PHASE_NAMES)
     mode.add_argument('--verify', type=Path)
     parser.add_argument('--out', type=Path)
     args = parser.parse_args()
+    if args.preflight:
+        require(args.out is not None, 'explicit preflight output directory')
+        raise SystemExit(metadata_preflight(args.out))
     if args.verify:
         require(args.out is None, 'replay consumes the supplied retained directory')
         replay(args.verify)

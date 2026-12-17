@@ -1,7 +1,7 @@
-name: Document-batch fixture closure diagnostic
+name: Document-batch metadata correction diagnostic
 on:
   push:
-    branches: ['P7_Document_Batch_Fixture_Diagnostic']
+    branches: ['P7_Document_Batch_Metadata_Correction']
     paths:
       - 'tests/P44ProductBatch.py'
       - 'tests/P7ShellEnvironment.py'
@@ -28,9 +28,16 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.13'
+          python-version: '3.13.17'
           architecture: x64
       - run: python -m pip install Pillow==11.3.0
+      - name: Check the three fixed metadata-validator cases
+        shell: pwsh
+        run: |
+          python -B tests/P7DocumentBatchFixtureDiagnostic.py --preflight --out _document_batch_fixture_preflight *> _document_batch_fixture_preflight.log
+          $code = $LASTEXITCODE
+          Get-Content _document_batch_fixture_preflight.log
+          exit $code
       - name: Observe the fixed startup and document-batch phases with retained executables
         shell: pwsh
         env:
@@ -54,6 +61,9 @@ jobs:
           path: |
             _document_batch_fixture/
             _document_batch_fixture_native.log
+            _document_batch_fixture_scalar_delivery_native.json
+            _document_batch_fixture_preflight/
+            _document_batch_fixture_preflight.log
             !_document_batch_fixture/workspace/**
             !_document_batch_fixture/provenance/retained-producer.zip
           include-hidden-files: true
@@ -71,7 +81,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.13'
+          python-version: '3.13.17'
       - run: python -m pip install Pillow==11.3.0
       - uses: actions/download-artifact@v4
         with:
@@ -90,4 +100,5 @@ jobs:
           path: |
             _document_batch_fixture/diagnostic-replay-linux.json
             _document_batch_fixture_replay.log
+            _document_batch_fixture_scalar_delivery_linux.json
           if-no-files-found: error
