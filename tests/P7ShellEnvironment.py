@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Bounded CommonDialog fixture state for exact ordinary-product observations.
 
-Only ComDlg32 values/subkeys may be reconciled. Folder-view branches are read
-only. The real applications, their initial-folder logic and every existing
-ordinary capture remain unchanged. Registry key write times are not restored.
+ComDlg32 values/subkeys may be reconciled. The four startup hot roles also own
+exactly the BagMRU root MRUListEx value between an immutable cold seed and a
+proved joined boundary. Its raw outputs are compared across the fixed cohort;
+all other folder-view fields remain read only. Ordinary capture gates remain
+strict. Registry key write times and internal Shell caches are not restored.
 """
 from __future__ import annotations
 import ctypes as C
@@ -16,13 +18,16 @@ from pathlib import Path, PureWindowsPath
 import subprocess
 import time
 import traceback
+import P7ShellFixedRefresh as fixed_refresh
 
 SCHEMA = 'jpeg-snoop-p7-shell-environment-v1'
 COMMON = r'Software\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32'
 VIEWS = (r'Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags',
          r'Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\BagMRU')
 ROOTS = (COMMON, *VIEWS)
-MODES = ('edit-new', 'edit-open', 'edit-close', 'edit-save-as',
+MODES = ('document', 'batch-complete', 'batch-stop',
+         'edit-new', 'edit-open', 'edit-close', 'edit-save-as',
+         'file-drop', 'failed-open', 'edit-modeless-owner',
          'batch-drop-complete', 'batch-drop-stop')
 LIMITS = {'keys': 512, 'values': 8192, 'depth': 16, 'bytes': 8 * 1024 * 1024,
           'value_bytes': 1024 * 1024, 'snapshot_seconds': 5, 'restore_seconds': 10}
@@ -200,14 +205,16 @@ class ShellEnvironmentOwner:
     def __init__(self, api, out, phases):
         self.api, self.out, self.phases = api, Path(out), dict(phases)
         assert next(iter(phases)) == 'startup-shell'
-        assert all(sum(mode in modes for modes in phases.values()) == 1 for mode in MODES)
+        assert all(sum(tuple(modes).count(mode) for modes in phases.values()) == 1 for mode in MODES)
         verify_startup_schedule(phases)
         self.directory = self.out / 'shell-environment'
         self.directory.mkdir(exist_ok=False)
         self.registry, self.safe = Registry(), True
         self.report = {'schema': SCHEMA, 'status': 'FAIL', 'phases': list(phases), 'modes': list(MODES),
                        'scope': 'SHELL_FIXTURE_ORCHESTRATION',
-                       'write_root': COMMON, 'readonly_roots': list(VIEWS), 'limits': LIMITS,
+                       'write_root': COMMON, 'readonly_roots': [VIEWS[0]], 'limits': LIMITS,
+                       'readonly_bagmru_remainder': {'root': VIEWS[1], 'except_root_value': STARTUP_MRU_NAME},
+                       'startup_owned_value': startup_mru_scope(),
                        'sid': self.registry.sid, 'owner_pid': os.getpid(), 'phase_results': [],
                        'workspace': str(self.out / 'workspace'),
                        'current_phase': None, 'host_restored': False, 'values_types_presence_only': True}
@@ -260,6 +267,16 @@ class ShellEnvironmentOwner:
                     row['joined'] = self.safe = True
                     row['desktop'] = file_identity(desktop)
                 except Exception: row['cleanup_proof_error'] = traceback.format_exc()
+            if phase == 'startup-shell':
+                try:
+                    self.report['startup_mru_cleanup'] = finish_startup_mru_scope(
+                        self.registry, self.directory, row, process, desktop)
+                    assert self.report['startup_mru_cleanup']['status'] in ('NOT_STARTED', 'RESTORED_NO_DRIFT'), (
+                        'startup MRU scope cleanup failed or observed drift', self.report['startup_mru_cleanup'])
+                except Exception:
+                    row['startup_mru_cleanup_error'] = traceback.format_exc()
+                    save(self.directory / 'owner.json', self.report)
+                    raise
             save(self.directory / 'owner.json', self.report)
         if phase == 'startup-shell':
             self.report['startup_controls'] = verify_startup(self.api, self.out)
@@ -394,10 +411,13 @@ def wrap_observe(api, original):
     return observed
 
 
-# Startup is a separate fixed route. The six later Role modes and four original
-# prefixes remain unchanged; these eight applications already belong to P44.
-STARTUP_SCHEMA = 'jpeg-snoop-p7-startup-shell-seed-v1'
-STARTUP_POLICY = 'fixed-cold-prefix-then-four-seed-bound-hot-roles-v1'
+# Startup is a separate fixed route. Later Role preparation and original
+# prefixes use the fixed scope below; these eight applications already belong to P44.
+STARTUP_SCHEMA = 'jpeg-snoop-p7-startup-shell-seed-v2'
+STARTUP_POLICY = 'fixed-cold-seed-four-hot-MRU-output-matrices-v2'
+STARTUP_MRU_ROOT = VIEWS[1]
+STARTUP_MRU_NAME = 'MRUListEx'
+STARTUP_MRU_JOURNAL = 'jpeg-snoop-p7-startup-root-MRU-restore-v1'
 STARTUP_COLD_MODES = ('shell-cold', 'shell-preparation')
 STARTUP_HOT_MODES = ('shell-control-a', 'shell-control-b')
 STARTUP_ORDER = tuple((mode, role) for mode in (*STARTUP_COLD_MODES, *STARTUP_HOT_MODES)
@@ -405,6 +425,97 @@ STARTUP_ORDER = tuple((mode, role) for mode in (*STARTUP_COLD_MODES, *STARTUP_HO
 _active_startup = None
 _startup_admission = None
 _startup_early_failure = None
+
+
+def startup_mru_scope():
+    return {'root': STARTUP_MRU_ROOT, 'path': '', 'name': STARTUP_MRU_NAME, 'type': 3,
+            'begins': 'immutable-cold-seed', 'ends': 'same-cold-seed-value-restored-after-drain',
+            'key_creation_deletion': False, 'type_changes': False,
+            'restores_product_cold_history': False, 'complete_internal_Shell_state_claim': False}
+
+
+def startup_mru_value(tree):
+    """Validate the declared raw fixture representation, without reordering it."""
+    validate_tree(tree, STARTUP_MRU_ROOT)
+    assert tree['exists'] and tree['keys'][0]['path'] == '', 'startup MRU root must already exist'
+    values = tree['keys'][0]['values']
+    matches = [value for value in values if value['name'] == STARTUP_MRU_NAME]
+    assert len(matches) == 1 and matches[0]['type'] == 3, 'startup MRU must exist with REG_BINARY type'
+    value = matches[0]
+    raw = bytes.fromhex(value['hex'])
+    assert len(raw) >= 8 and len(raw) % 4 == 0, 'nonempty DWORD MRU IDs plus terminal sentinel required'
+    words = [int.from_bytes(raw[index:index + 4], 'little') for index in range(0, len(raw), 4)]
+    assert words[-1] == 0xffffffff and 0xffffffff not in words[:-1], 'one final MRU sentinel'
+    ids = words[:-1]
+    assert len(ids) == len(set(ids)), 'MRU IDs must be unique'
+    numeric = [value for value in values if value['name'].isascii() and value['name'].isdecimal()]
+    assert all(value['name'] == str(int(value['name'])) and value['type'] == 3 for value in numeric)
+    assert set(ids) == {int(value['name']) for value in numeric}, 'MRU IDs must match the existing root entries exactly'
+    paths = {row['path'] for row in tree['keys']}
+    assert all(str(number) in paths for number in ids), 'every declared root item must retain its child key'
+    return value, ids
+
+
+def startup_mru_after(current, target):
+    """Full expected tree after the one allowed value write; no other edit."""
+    current_value, current_ids = startup_mru_value(current)
+    target_value, target_ids = startup_mru_value(target)
+    assert set(current_ids) == set(target_ids) and len(current_ids) == len(target_ids)
+    assert current_value['name'] == target_value['name'] and current_value['type'] == target_value['type']
+    after = json.loads(raw_json(current))
+    rows = after['keys'][0]['values']
+    index = next(index for index, value in enumerate(rows) if value['name'] == STARTUP_MRU_NAME)
+    rows[index] = json.loads(raw_json(target_value))
+    return after
+
+
+def verify_startup_mru_restore(path, target, expected_before):
+    record = load(path)
+    assert set(record) == {'schema', 'scope', 'before', 'target', 'expected_after', 'operation',
+                           'completed_operations', 'after', 'restored'}
+    assert record['schema'] == STARTUP_MRU_JOURNAL and record['scope'] == startup_mru_scope()
+    expected_after = startup_mru_after(expected_before, target)
+    before_value, _ = startup_mru_value(expected_before)
+    target_value, _ = startup_mru_value(target)
+    operation = None if before_value == target_value else {
+        'operation': 'set', 'root': STARTUP_MRU_ROOT, 'path': '', 'value': target_value}
+    assert record['before'] == expected_before and record['target'] == identity(raw_json(target))
+    assert record['expected_after'] == expected_after and record['after'] == expected_after
+    assert record['operation'] == operation
+    assert type(record['completed_operations']) is int and record['completed_operations'] == int(operation is not None)
+    assert record['restored'] is True
+    events = [json.loads(line) for line in Path(path).with_suffix('.operations.jsonl').read_bytes().splitlines()]
+    assert events == ([{'completed': 1}] if operation is not None else [])
+    return {'journal': file_identity(path), 'writes': int(operation is not None),
+            'raw_value': identity(bytes.fromhex(target_value['hex']))}
+
+
+def verify_startup_view_outputs(seed, rows):
+    """Predeclared two full-VIEWS matrices. Raw MRU bytes are never sorted."""
+    assert [(row['mode'], row['role']) for row in rows] == list(STARTUP_ORDER[4:])
+    assert all(set(row) == {'mode', 'role', 'post-preparation', 'after-app'} for row in rows)
+    stages = {}
+    for stage in ('post-preparation', 'after-app'):
+        packets = []
+        for row in rows:
+            packet = row[stage]
+            verify_startup_packet(seed, packet, stage)
+            views = {root: packet['trees'][root] for root in VIEWS}
+            packets.append((row['mode'], row['role'], packet, views))
+        pairs = []
+        for index, (left_mode, left_role, left_packet, left) in enumerate(packets):
+            for right_mode, right_role, right_packet, right in packets[index + 1:]:
+                assert left == right, ('startup full VIEWS outputs differ', stage,
+                                       left_mode, left_role, right_mode, right_role)
+                pairs.append({'left': [left_mode, left_role], 'right': [right_mode, right_role],
+                              'left_packet': identity(raw_json(left_packet)),
+                              'right_packet': identity(raw_json(right_packet)),
+                              'full_views': identity(raw_json(left))})
+        assert len(pairs) == 6
+        stages[stage] = pairs
+    return {'policy': STARTUP_POLICY, 'seed': identity(raw_json(seed)), 'stages': stages,
+            'exact_full_views_pairs': 12, 'includes_raw_MRU_bytes': True,
+            'COMMON_compared_as_output': False, 'output_replaces_next_input': False}
 
 
 def prepares_shell_mode(mode):
@@ -429,7 +540,8 @@ def verify_startup_normal_record(record, mode, role, sid):
     assert record['profile_entry'] is None and record['profile_restored_snapshot'] is None
     assert record['profile_restored'] is True and record['default_directory_restored'] is True
     assert not any(key in record for key in ('error', 'cleanup_error', 'unproved_launch',
-                                            'forced_owned_exit', 'forced_exit', 'operation_error'))
+                                            'forced_owned_exit', 'forced_exit', 'operation_error',
+                                            'cleanup_attempt_errors'))
     process = record['process']
     assert set(process) == {'pid', 'creation_filetime'}
     assert all(type(value) is int and value > 0 for value in process.values())
@@ -446,6 +558,11 @@ def verify_startup_normal_record(record, mode, role, sid):
     if mode in STARTUP_HOT_MODES:
         assert record['seed_restored'] is True and record['preparation_checked'] is True
         assert record['preparation']['process'] == process
+        assert record['mru_restored'] is True
+        assert set(record['mru_restore']) == {'bytes', 'sha256'}
+        assert type(record['mru_restore']['bytes']) is int and record['mru_restore']['bytes'] > 0
+        assert type(record['mru_restore']['sha256']) is str and len(record['mru_restore']['sha256']) == 64
+        assert all(char in '0123456789abcdef' for char in record['mru_restore']['sha256'])
     return process
 
 
@@ -456,6 +573,7 @@ def verify_startup_seed(seed, completed, sid):
     assert seed['cold_completed'] == completed
     validate_packet(seed['packet'])
     assert seed['packet']['sid'] == sid
+    startup_mru_value(seed['packet']['trees'][STARTUP_MRU_ROOT])
     return identity(raw_json(seed))
 
 
@@ -463,12 +581,23 @@ def verify_startup_packet(seed, packet, stage):
     assert stage in ('before', 'start', 'post-preparation', 'after-app', 'restored')
     validate_packet(seed['packet']); validate_packet(packet)
     assert seed['sid'] == seed['packet']['sid'] == packet['sid']
-    assert all(packet['trees'][root] == seed['packet']['trees'][root] for root in VIEWS), (
-        'startup read-only folder-view state differs from the declared seed', stage)
+    expected_mru_tree = seed['packet']['trees'][STARTUP_MRU_ROOT]
+    current_mru_tree = packet['trees'][STARTUP_MRU_ROOT]
+    restored_mru_tree = startup_mru_after(current_mru_tree, expected_mru_tree)
+    assert packet['trees'][VIEWS[0]] == seed['packet']['trees'][VIEWS[0]], (
+        'startup read-only Bags tree differs from the declared seed', stage)
+    assert restored_mru_tree == expected_mru_tree, (
+        'startup read-only BagMRU remainder differs from the declared seed', stage)
+    full_views_equal = all(packet['trees'][root] == seed['packet']['trees'][root] for root in VIEWS)
+    if stage in ('before', 'start', 'restored'):
+        assert full_views_equal, ('startup MRU input/restoration differs from the immutable seed', stage)
     if stage in ('start', 'restored'):
         assert packet['trees'][COMMON] == seed['packet']['trees'][COMMON], (
             'startup CommonDialog seed readback differs', stage)
-    return {'stage': stage, 'packet': identity(raw_json(packet)), 'readonly_views_equal': True,
+    value, ids = startup_mru_value(current_mru_tree)
+    return {'stage': stage, 'packet': identity(raw_json(packet)), 'readonly_views_equal': full_views_equal,
+            'readonly_remainder_equal': True, 'raw_MRU_value': identity(raw_json(value)),
+            'MRU_ids_in_observed_order': ids, 'MRU_output_requires_cohort_matrix': stage in ('post-preparation', 'after-app'),
             'common_seed_required': stage in ('start', 'restored')}
 
 
@@ -564,6 +693,123 @@ class StartupAdmission:
         if self.state['status'] != 'FAILED':
             self.state['status'] = 'FAILED'; self.state['failure'] = reason
         return self.state
+
+
+def load_startup_mru_seed(directory, sid):
+    """A fallback target must retain the actual four normal cold receipt pins."""
+    directory = Path(directory)
+    state = StartupAdmission(sid, load(directory / 'admission.json')).state
+    assert state['seed'] is not None and len(state['completed']) >= 4
+    seed = load(directory / 'seed.json')
+    assert verify_startup_seed(seed, state['completed'][:4], sid) == state['seed'] == file_identity(directory / 'seed.json')
+    for entry, (mode, role) in zip(state['completed'][:4], STARTUP_ORDER[:4]):
+        path = directory / 'roles' / role / mode / 'role.json'
+        assert file_identity(path) == entry['receipt']
+        record = load(path)
+        verify_startup_normal_record(record, mode, role, sid)
+        assert record['process'] == entry['process'] and record['joined_process_times'] == entry['joined_process_times']
+    return seed, state
+
+
+def finish_startup_mru_scope(registry, parent_directory, phase, process, desktop):
+    """Parent fallback after the actual runner and all owned children drained.
+
+    A recovery never upgrades a failed phase. Unexpected parent-side drift is
+    itself FAIL even when the one value can be restored successfully.
+    """
+    directory = Path(parent_directory) / 'startup'
+    directory.mkdir(exist_ok=True)
+    path = directory / 'scope-cleanup.json'
+    assert not path.exists()
+    report = {'schema': STARTUP_SCHEMA, 'policy': STARTUP_POLICY, 'scope': startup_mru_scope(),
+              'status': 'FAIL', 'scope_started': (directory / 'seed.json').exists(),
+              'phase_status': phase['status'], 'drain': None, 'seed': None,
+              'admission': None, 'before': None, 'after': None, 'restore': None,
+              'unexpected_parent_drift': None}
+    save(path, report)
+    try:
+        if not report['scope_started']:
+            if (directory / 'admission.json').exists():
+                state = StartupAdmission(registry.sid, load(directory / 'admission.json')).state
+                assert state['seed'] is None, 'bound seed file disappeared'
+            report['status'] = 'NOT_STARTED'
+        else:
+            assert phase['phase'] == 'startup-shell' and phase['joined'] is True
+            assert process is not None, 'no original held runner handle; MRU fallback is blocked'
+            actual = registry.dead(process)
+            assert actual == phase['runner_dead'] and actual['identity'] == phase['runner_identity']
+            assert actual['wait'] == 'WAIT_OBJECT_0' and type(actual['exit_code']) is int
+            desktop_cleanup(desktop, actual['identity'])
+            assert file_identity(desktop) == phase['desktop']
+            report['drain'] = {'runner_dead': actual, 'desktop': file_identity(desktop)}
+            seed, state = load_startup_mru_seed(directory, registry.sid)
+            report['seed'] = file_identity(directory / 'seed.json')
+            report['admission'] = file_identity(directory / 'admission.json')
+            before = registry.packet(); validate_packet(before)
+            assert before['sid'] == seed['sid']
+            save(directory / 'scope-before.json', before)
+            report['before'] = file_identity(directory / 'scope-before.json')
+            report['unexpected_parent_drift'] = any(
+                before['trees'][root] != seed['packet']['trees'][root] for root in VIEWS)
+            restore_error = None
+            try:
+                registry.restore_startup_mru(seed['packet']['trees'][STARTUP_MRU_ROOT],
+                    directory / 'restore-mru-scope.json', before['trees'][STARTUP_MRU_ROOT])
+                report['restore'] = verify_startup_mru_restore(directory / 'restore-mru-scope.json',
+                    seed['packet']['trees'][STARTUP_MRU_ROOT], before['trees'][STARTUP_MRU_ROOT])
+            except Exception:
+                restore_error = traceback.format_exc()
+                report['restore_error'] = restore_error
+            after = registry.packet(); validate_packet(after)
+            save(directory / 'scope-after.json', after)
+            report['after'] = file_identity(directory / 'scope-after.json')
+            expected = json.loads(raw_json(before))
+            expected['trees'][STARTUP_MRU_ROOT] = startup_mru_after(
+                before['trees'][STARTUP_MRU_ROOT], seed['packet']['trees'][STARTUP_MRU_ROOT])
+            assert after == expected, 'MRU fallback changed or raced with another packet field'
+            assert all(after['trees'][root] == seed['packet']['trees'][root] for root in VIEWS)
+            assert restore_error is None, 'a failed MRU restore is not promoted by its later readback'
+            report['status'] = 'FAIL_DRIFT_RESTORED' if report['unexpected_parent_drift'] else 'RESTORED_NO_DRIFT'
+    except Exception:
+        report['error'] = traceback.format_exc()
+    finally:
+        save(path, report)
+    return {'status': report['status'], 'report': file_identity(path)}
+
+
+def verify_startup_mru_scope(out, owner, seed):
+    directory = Path(out) / 'shell-environment/startup'
+    path = directory / 'scope-cleanup.json'
+    report = load(path)
+    assert owner['startup_mru_cleanup'] == {'status': 'RESTORED_NO_DRIFT', 'report': file_identity(path)}
+    assert set(report) == {'schema', 'policy', 'scope', 'status', 'scope_started', 'phase_status',
+                           'drain', 'seed', 'admission', 'before', 'after', 'restore', 'unexpected_parent_drift'}
+    assert report['schema'] == STARTUP_SCHEMA and report['policy'] == STARTUP_POLICY
+    assert report['scope'] == startup_mru_scope() and report['status'] == 'RESTORED_NO_DRIFT'
+    assert report['scope_started'] is True and report['unexpected_parent_drift'] is False
+    assert report['phase_status'] == 'PASS'
+    bound_seed, state = load_startup_mru_seed(directory, owner['sid'])
+    assert bound_seed == seed and state['status'] == 'COMPLETE'
+    assert report['seed'] == file_identity(directory / 'seed.json')
+    assert report['admission'] == file_identity(directory / 'admission.json')
+    phase = owner['phase_results'][0]
+    assert phase['phase'] == 'startup-shell' and phase['status'] == 'PASS' and phase['joined'] is True
+    assert phase['runner_dead'] == {'identity': phase['runner_identity'], 'wait': 'WAIT_OBJECT_0', 'exit_code': 0}
+    desktop = Path(out) / 'desktop-startup-shell.jsonl'
+    desktop_cleanup(desktop, phase['runner_identity'], successful=True)
+    assert report['drain'] == {'runner_dead': phase['runner_dead'], 'desktop': file_identity(desktop)}
+    assert phase['desktop'] == file_identity(desktop)
+    before, after = load(directory / 'scope-before.json'), load(directory / 'scope-after.json')
+    assert report['before'] == file_identity(directory / 'scope-before.json')
+    assert report['after'] == file_identity(directory / 'scope-after.json')
+    for packet in (before, after):
+        validate_packet(packet); assert packet['sid'] == owner['sid']
+        assert all(packet['trees'][root] == seed['packet']['trees'][root] for root in VIEWS)
+    assert before == after
+    restore = verify_startup_mru_restore(directory / 'restore-mru-scope.json',
+        seed['packet']['trees'][STARTUP_MRU_ROOT], before['trees'][STARTUP_MRU_ROOT])
+    assert report['restore'] == restore and restore['writes'] == 0
+    return owner['startup_mru_cleanup']
 
 
 class StartupSequence:
@@ -689,6 +935,8 @@ class StartupRole:
     def __exit__(self, kind, value, tb):
         global _active_startup, _active_role, _unsafe_role
         dead_proven = False
+        if kind is not None:
+            self.report['error'] = ''.join(traceback.format_exception(kind, value, tb))
         try:
             assert self.process_handle is not None, 'startup application creation/drain is unproved'
             self.report['cleanup'] = self.registry.dead(self.process_handle)
@@ -696,20 +944,47 @@ class StartupRole:
             self.report['joined_process_times'] = _prefix_joined_times(self.registry, self.process_handle)
             dead_proven = True
             after_app = self.registry.packet(); validate_packet(after_app)
-            save(self.directory / 'after-app.json', after_app)
+            errors = []
+            try:
+                save(self.directory / 'after-app.json', after_app)
+            except Exception:
+                errors.append({'stage': 'after-app-retention', 'error': traceback.format_exc()})
             if self.hot:
-                # Restore COMMON after actual held-handle death even when the
-                # observation failed. VIEWS are only read and validated.
-                self.registry.restore(self.seed['packet']['trees'][COMMON], self.directory / 'restore-after.json',
-                                      after_app['trees'][COMMON])
+                # The two independent cleanup attempts follow held-handle
+                # death. A failed COMMON restore cannot skip our one MRU value.
+                self.report['mru_restored'] = False
+                try:
+                    self.registry.restore(self.seed['packet']['trees'][COMMON], self.directory / 'restore-after.json',
+                                          after_app['trees'][COMMON])
+                except Exception:
+                    errors.append({'stage': 'COMMON-restore', 'error': traceback.format_exc()})
+                mru_journal = self.directory / 'restore-mru-after.json'
+                try:
+                    self.registry.restore_startup_mru(self.seed['packet']['trees'][STARTUP_MRU_ROOT],
+                                                     mru_journal, after_app['trees'][STARTUP_MRU_ROOT])
+                    verify_startup_mru_restore(mru_journal, self.seed['packet']['trees'][STARTUP_MRU_ROOT],
+                                              after_app['trees'][STARTUP_MRU_ROOT])
+                    self.report['mru_restored'] = True
+                except Exception:
+                    errors.append({'stage': 'MRU-restore', 'error': traceback.format_exc()})
+                finally:
+                    if mru_journal.exists(): self.report['mru_restore'] = file_identity(mru_journal)
+                if errors: self.report['cleanup_attempt_errors'] = errors
                 restored = self.registry.packet()
                 save(self.directory / 'restored.json', restored)
-                verify_startup_packet(self.seed, after_app, 'after-app')
-                verify_startup_packet(self.seed, restored, 'restored')
+                try:
+                    self.report['after_app_registry'] = verify_startup_packet(self.seed, after_app, 'after-app')
+                    verify_startup_packet(self.seed, restored, 'restored')
+                except Exception:
+                    errors.append({'stage': 'full-packet-contract', 'error': traceback.format_exc()})
+                if errors:
+                    self.report['cleanup_attempt_errors'] = errors
+                    raise AssertionError(('startup cleanup or output contract failed', errors))
                 self.report['seed_restored'] = True
-            if kind is not None:
-                self.report['error'] = ''.join(traceback.format_exception(kind, value, tb))
-            else:
+            elif errors:
+                self.report['cleanup_attempt_errors'] = errors
+                raise AssertionError(('startup cold evidence retention failed', errors))
+            if kind is None:
                 self.report['status'] = 'PASS'
                 verify_startup_normal_record(self.report, self.mode, self.role, self.registry.sid)
         except Exception:
@@ -739,13 +1014,16 @@ def finish_startup_preparation(api, probe):
     assert preparation['status'] == 'PREPARED' and preparation['process'] == role.report['process']
     deadline = preparation['started_monotonic'] + PREPARATION_SECONDS
     assert time.monotonic() < deadline
+    # Retain this fixed checkpoint before the strict RGB assertion can fail.
+    # It remains a post-two-Open output, not a replacement for the cold seed.
+    packet = role.registry.packet()
+    save(role.directory / 'post-preparation.json', packet)
+    role.report['post_preparation_registry'] = verify_startup_packet(role.seed, packet, 'post-preparation')
+    save(role.directory / 'role.json', role.report)
     first, second = (preparation['states'][name] for name in ('open-1-initial', 'open-2-initial'))
     role.report['within_process_Open_repeatability'] = verify_open_repeatability(
         first['state'], second['state'], (folder / first['samples'][0]['file']).read_bytes(),
         (folder / second['samples'][0]['file']).read_bytes())
-    packet = role.registry.packet()
-    save(role.directory / 'post-preparation.json', packet)
-    role.report['post_preparation_registry'] = verify_startup_packet(role.seed, packet, 'post-preparation')
     role.report['preparation_checked_monotonic'] = time.monotonic()
     assert preparation['finished_monotonic'] <= role.report['preparation_checked_monotonic'] < deadline
     role.report['preparation_checked'] = True
@@ -810,7 +1088,7 @@ def _verify_startup_preparation(api, out, mode, role, record, observed, inputs):
     assert preparation['before']['inputs'] == record['inputs']
     assert preparation['before']['database'] == record['database'] and not preparation['before']['outputs']
     assert set(preparation['states']) == set(PREFIX_STATES)
-    assert set(preparation['common_dialog_readiness']) == {'open-1-initial', 'open-2-initial'}
+    assert set(preparation['common_dialog_readiness']) == set(fixed_refresh.READINESS_NAMES)
     assert len(preparation['actions']) == 2
     prior = start
     for index, action in enumerate(preparation['actions'], 1):
@@ -831,6 +1109,8 @@ def _verify_startup_preparation(api, out, mode, role, record, observed, inputs):
     assert all(scene[side]['process_pid'] == record['process']['pid']
                for scene in preparation['desktop_capture_scenes'].values() for side in ('before', 'after'))
     verify_mouse_caption(preparation)
+    fixed_refresh.verify_preparation(folder, preparation, api.decode,
+        {'phase': record['phase'], 'process': record['process'], 'exe': record['exe']}, assert_input_folder)
     images = verify_captures(api, folder, preparation)
     assert preparation['states']['frame-before']['state'] == preparation['states']['frame-after']['state']
     assert images['frame-before'] == images['frame-after']
@@ -850,18 +1130,21 @@ def verify_startup_fixture(api, out, phases):
     state = load(directory / 'admission.json')
     actual = StartupAdmission(owner['sid'], state)
     assert actual.state['status'] == 'COMPLETE' and actual.state['failure'] is None
-    assert {path.name for path in directory.iterdir()} == {'admission.json', 'seed.json', 'roles'}
+    assert {path.name for path in directory.iterdir()} == {
+        'admission.json', 'seed.json', 'roles', 'scope-cleanup.json', 'scope-before.json',
+        'scope-after.json', 'restore-mru-scope.json', 'restore-mru-scope.operations.jsonl'}
     assert {path.name for path in (directory / 'roles').iterdir()} == {'original', 'native'}
     for role in ('original', 'native'):
         assert {path.name for path in (directory / 'roles' / role).iterdir()} == set((*STARTUP_COLD_MODES, *STARTUP_HOT_MODES))
     seed = load(directory / 'seed.json')
     assert verify_startup_seed(seed, state['completed'][:4], owner['sid']) == state['seed'] == file_identity(directory / 'seed.json')
+    scope_cleanup = verify_startup_mru_scope(out, owner, seed)
     build = load(out / 'build.json')
     inputs = str(PureWindowsPath(owner['workspace']) / 'inputs')
     assert PureWindowsPath(owner['workspace']).name == 'workspace'
     desktop = api.ui.verify_desktop(out / 'desktop-startup-shell.jsonl')
     replay = StartupAdmission(owner['sid'])
-    prepared, results = [], []
+    prepared, results, view_outputs = [], [], []
     common_profile = common_inputs = common_database = None
     for index, (mode, role) in enumerate(STARTUP_ORDER):
         folder = directory / 'roles' / role / mode
@@ -907,8 +1190,14 @@ def verify_startup_fixture(api, out, phases):
             for stage, packet in packets.items():
                 proof = verify_startup_packet(seed, packet, stage)
                 if stage == 'post-preparation': assert proof == record['post_preparation_registry']
+                if stage == 'after-app': assert proof == record['after_app_registry']
             verify_restore(folder / 'restore-before.json', seed['packet']['trees'][COMMON], before['trees'][COMMON])
             verify_restore(folder / 'restore-after.json', seed['packet']['trees'][COMMON], after_app['trees'][COMMON])
+            assert record['mru_restore'] == file_identity(folder / 'restore-mru-after.json')
+            verify_startup_mru_restore(folder / 'restore-mru-after.json',
+                seed['packet']['trees'][STARTUP_MRU_ROOT], after_app['trees'][STARTUP_MRU_ROOT])
+            view_outputs.append({'mode': mode, 'role': role,
+                                 'post-preparation': packets['post-preparation'], 'after-app': after_app})
             preparation, images, repeat = _verify_startup_preparation(api, out, mode, role, record, observed, inputs)
             assert preparation['external_capture']['desktop'] == desktop['created']
             prepared.append((mode, role, preparation, images))
@@ -931,11 +1220,14 @@ def verify_startup_fixture(api, out, phases):
             pairs.append({'left': [first_mode, first_role], 'right': [second_mode, second_role],
                           'complete_RGB': identity(first_images[name]), 'complete_control_contract_equal': True})
     assert len(results) == 4 and len(pairs) == 6
+    output_matrices = verify_startup_view_outputs(seed, view_outputs)
     return {'policy': STARTUP_POLICY, 'seed': state['seed'], 'admission': file_identity(directory / 'admission.json'),
             'cold_normal_held_joins': 4, 'hot_normal_held_joins': 4,
             'new_application_starts': 0, 'fixed_Open_Cancel_cycles': 8,
             'strict_intra_process_Open_pairs': 4, 'strict_second_Open_pairs': pairs,
             'hot_preparations': results, 'declared_registry_inputs_equal': True,
+            'owned_startup_value': startup_mru_scope(), 'MRU_output_matrices': output_matrices,
+            'MRU_scope_cleanup': scope_cleanup,
             'complete_internal_Shell_state_claim': False, 'cold_observations_retained': True}
 
 
@@ -947,8 +1239,11 @@ PREFIX_POLICY = 'one-ordinary-original-prefix-per-Shell-bearing-desktop-phase-v1
 PREFIX_MODE = 'original-shell-prefix'
 PREFIX_KIND = 'FIXED_ORIGINAL_SHELL_PREFIX'
 PREFIX_PHASES = {
+    'document-batch': ('document', 'batch-complete', 'batch-stop'),
     'dirty-new-open': ('edit-new', 'edit-open'),
     'dirty-close-save': ('edit-close', 'edit-save-as'),
+    'direct-drop-admission': ('file-drop', 'failed-open'),
+    'dirty-modeless-owner': ('edit-modeless-owner',),
     'active-drop-complete': ('batch-drop-complete',),
     'active-drop-stop': ('batch-drop-stop',),
 }
@@ -1099,6 +1394,13 @@ def _run_original_prefix(api, executable, first_mode, out, work, fixture, expect
             assert time.monotonic() < deadline, 'bounded original Shell prefix'
             self.alive()
             return super().own(window)
+        def settle_common_dialog(self, window, name):
+            return self.fixed_refresh.settle(window, name, super().settle_common_dialog)
+        def capture(self, window, name):
+            result = super().capture(window, name)
+            if name in fixed_refresh.OPEN_NAMES:
+                self.fixed_refresh.capture_finished(window, name)
+            return result
     try:
         before = registry.packet(); validate_packet(before)
         save(directory / 'before.json', before)
@@ -1133,6 +1435,8 @@ def _run_original_prefix(api, executable, first_mode, out, work, fixture, expect
             g.activate(frame, report)
             assert g.move(frame, None, 40, 40, 900, 700, 0x14)
             p.prepare_environment(frame)
+            p.fixed_refresh = fixed_refresh.FixedPreparation(p, registry, process, report['process'],
+                                                             frame, assert_input_folder)
             prepare_mouse_caption(p, frame, deadline)
             p.capture(frame, 'frame-before')
             for index in (1, 2):
@@ -1152,8 +1456,10 @@ def _run_original_prefix(api, executable, first_mode, out, work, fixture, expect
                 report['actions'].append({'index': index, 'command': 0xe101, 'cancel': 2,
                     'hwnd': window, 'is_window_after': False,
                     'started_monotonic': action_start, 'finished_monotonic': time.monotonic()})
+                p.fixed_refresh.complete_action(index, report['actions'][-1])
                 save(directory / 'report.json', report)
             p.capture(frame, 'frame-after')
+            p.fixed_refresh.complete()
             assert report['states']['frame-before']['state'] == report['states']['frame-after']['state']
             first = directory / report['states']['frame-before']['samples'][0]['file']
             last = directory / report['states']['frame-after']['samples'][0]['file']
@@ -1302,8 +1608,49 @@ def bind_prefix_to_role(role):
         save(role.directory / 'role.json', role.report)
 
 
+def verify_prefix_application_profile(mode, prefix_profile, observed, folder, workspace):
+    """Admit the unchanged producer's one declared failed-open profile addition."""
+    assert mode in MODES and observed['mode'] == mode
+    expected = prefix_profile
+    if mode == 'failed-open':
+        assert set(prefix_profile) == {'values', 'keys'}
+        assert isinstance(prefix_profile['keys'], dict) and 'Recent File List' not in prefix_profile['keys']
+        fixture = observed['application_results']['shortcut_fixture']
+        assert set(fixture) == {'method', 'hresults', 'target', 'shortcut'}
+        assert fixture['method'] == 'IShellLinkW SetPath/GetPath and IPersistFile Save'
+        results = fixture['hresults']
+        assert set(results) == {'initialize', 'create', 'set_path', 'get_path', 'persist', 'save'}
+        assert all(type(value) is int for value in results.values())
+        assert results['initialize'] in (0, 1)
+        assert all(results[name] == 0 for name in ('create', 'set_path', 'get_path', 'persist', 'save'))
+        directory = Path(folder) / 'shortcut-fixture'
+        assert {path.name for path in directory.iterdir()} == {
+            'creation.json', 'shortcut-target.jpg', 'owned-image-shortcut.lnk'}
+        assert raw_json(load(directory / 'creation.json')) == raw_json(fixture)
+        shared = PureWindowsPath(workspace) / 'shortcut-fixture'
+        assert shared.is_absolute() and PureWindowsPath(workspace).name == 'workspace'
+        for key, name in (('target', 'shortcut-target.jpg'), ('shortcut', 'owned-image-shortcut.lnk')):
+            item = fixture[key]
+            assert set(item) == {'path', 'raw', 'mtime_ns'}
+            assert type(item['mtime_ns']) is int and item['mtime_ns'] > 0
+            assert item['path'] == str(shared / name)
+            assert file_identity(directory / name) == item['raw']
+        assert fixture['target']['raw'] == observed['inputs']['jpeg']
+        link = (directory / 'owned-image-shortcut.lnk').read_bytes()
+        assert len(link) > 76 and link[:20] == bytes.fromhex('4c0000000114020000000000c000000000000046')
+        # Keep the prefix's complete plain profile. Add only the literal
+        # REG_SZ/File1 subtree written by P44NativeProductGui.observe.
+        expected = {**prefix_profile, 'keys': {**prefix_profile['keys'],
+            'Recent File List': {'keys': {}, 'values': [
+                {'name': 'File1', 'type': 1, 'value': fixture['shortcut']['path']}]}}}
+    # Canonical serialization preserves every value and its JSON type; no
+    # profile field is deleted, normalized or ignored for comparison.
+    assert raw_json(observed['profile_before']) == raw_json(expected), (
+        'source-declared application profile differs from complete prefix baseline', mode)
+
+
 def verify_original_prefixes(api, out, phases):
-    """Replay four separate ordinary prefixes and every old role's admission link."""
+    """Replay seven separate ordinary prefixes and every role's admission link."""
     out = Path(out); directory = out / 'shell-environment'
     owner = load(directory / 'owner.json'); build = load(out / 'build.json')
     schedule = prefix_schedule(phases)
@@ -1342,8 +1689,10 @@ def verify_original_prefixes(api, out, phases):
             assert all(packets[one]['trees'][root_name] == packets[two]['trees'][root_name] for root_name in VIEWS)
         verify_restore(folder / 'restore-before.json', canonical['trees'][COMMON], packets['before']['trees'][COMMON])
         verify_restore(folder / 'restore-after.json', canonical['trees'][COMMON], packets['after-app']['trees'][COMMON])
-        assert set(record['common_dialog_readiness']) == {'open-1-initial', 'open-2-initial'}
+        assert set(record['common_dialog_readiness']) == set(fixed_refresh.READINESS_NAMES)
         verify_mouse_caption(record)
+        fixed_refresh.verify_preparation(folder, record, api.decode,
+            {'phase': phase, 'process': process, 'exe': build['original']['exe']}, assert_input_folder)
         images = verify_captures(api, folder, record)
         assert set(images) == set(PREFIX_STATES)
         assert record['states']['frame-before']['state'] == record['states']['frame-after']['state']
@@ -1367,13 +1716,20 @@ def verify_original_prefixes(api, out, phases):
         output['prefixes'].append({**facts, 'report': file_identity(folder / 'report.json'),
                                    'process': process, 'readiness_samples': record['readiness_samples']})
         for mode in modes:
+            mode_profile = None
             for role in ('original', 'native'):
                 primary = load(directory / 'roles' / role / mode / 'role.json')
                 observed = load(out / role / mode / 'report.json')
                 assert primary['status'] == 'PASS' and primary['phase'] == phase
                 assert primary['mode'] == mode and primary['role'] == role
                 assert primary['exe'] == build[role]['exe'] == observed['exe']
-                assert observed['profile_before'] == record['profile_before']
+                verify_prefix_application_profile(mode, record['profile_before'], observed,
+                                                  out / role / mode, owner['workspace'])
+                if role == 'original':
+                    mode_profile = observed['profile_before']
+                else:
+                    assert raw_json(observed['profile_before']) == raw_json(mode_profile), (
+                        'original/native complete declared profile inputs differ', mode)
                 assert observed['database_before'] == record['database_before']
                 assert {key: observed['inputs'][key] for key in ('jpeg', 'concatenated')} == record['inputs']
                 link = primary['original_prefix']
@@ -1404,12 +1760,12 @@ def verify_original_prefixes(api, out, phases):
                 output['cold_to_qualified_descriptive_only'].append({
                     'phase': phase, 'mode': mode, 'role': role, 'states': comparisons,
                     'AA_control_claim': False, 'qualification_comparison': False})
-    assert len(output['prefixes']) == 4 and len(output['role_links']) == 12
-    assert len(output['within_process_Open_repeatability']) == 12
-    output['counts'] = {'ordinary_original_prefix_processes': 4, 'ordinary_Open_Cancel': 8,
-                        'states': 16, 'mandatory_complete_RGB_samples': 48,
+    assert len(output['prefixes']) == 7 and len(output['role_links']) == 24
+    assert len(output['within_process_Open_repeatability']) == 24
+    output['counts'] = {'ordinary_original_prefix_processes': 7, 'ordinary_Open_Cancel': 14,
+                        'states': 28, 'mandatory_complete_RGB_samples': 84,
                         'readiness_samples': sum(row['readiness_samples'] for row in output['prefixes']),
-                        'primary_role_links': 12, 'strict_intra_process_Open_pairs': 12}
+                        'primary_role_links': 24, 'strict_intra_process_Open_pairs': 24}
     return output
 
 
@@ -1567,12 +1923,19 @@ def prepare_process(api, probe, frame):
         def alive(self):
             assert time.monotonic() < deadline, 'bounded per-process Shell preparation'
             super().alive()
+        def settle_common_dialog(self, window, name):
+            return self.fixed_refresh.settle(window, name, super().settle_common_dialog)
+        def capture(self, window, name):
+            result = super().capture(window, name)
+            if name in fixed_refresh.OPEN_NAMES:
+                self.fixed_refresh.capture_finished(window, name)
+            return result
     report = {'schema': api.SCHEMA, 'scope': api.SCOPE, 'kind': 'FIXED_PROCESS_SHELL_PREPARATION',
               'status': 'FAIL', 'mode': 'process-shell-preparation', 'role': role.role,
               'editing_mode': role.mode, 'process': role.report['process'], 'exe': role.report['exe'],
               'expected_input_folder': str(role.work / 'inputs'), 'states': {}, 'actions': [],
               'bound_seconds': PREPARATION_SECONDS, 'fixed_open_cancel_cycles': 2,
-              'started_monotonic': started}
+              'started_monotonic': started, 'deadline_monotonic': deadline, 'phase': role.report['phase']}
     p = PreparationProbe(probe.process, directory, report, probe.expected_dpi)
     def data_state():
         files = {'jpeg': file_identity(role.work / 'inputs/p44-fixture.jpg'),
@@ -1584,6 +1947,8 @@ def prepare_process(api, probe, frame):
     try:
         report['before'] = data_state()
         assert report['before']['database'] == probe.report['database_before'] and not report['before']['outputs']
+        p.fixed_refresh = fixed_refresh.FixedPreparation(p, role.registry, role.process_handle, role.report['process'],
+                                                         frame, assert_input_folder)
         prepare_mouse_caption(p, frame, deadline)
         p.capture(frame, 'frame-before')
         for index in (1, 2):
@@ -1603,8 +1968,10 @@ def prepare_process(api, probe, frame):
             report['actions'].append({'index': index, 'command': 0xe101, 'cancel': 2,
                                       'hwnd': window, 'is_window_after': False,
                                       'started_monotonic': action_start, 'finished_monotonic': time.monotonic()})
+            p.fixed_refresh.complete_action(index, report['actions'][-1])
             save(directory / 'report.json', report)
         p.capture(frame, 'frame-after')
+        p.fixed_refresh.complete()
         report['after'] = data_state()
         assert report['after'] == report['before']
         assert report['states']['frame-before']['state'] == report['states']['frame-after']['state']
@@ -1643,7 +2010,9 @@ def _verify(api, out, phases):
     assert owner['schema'] == SCHEMA and owner['status'] == 'PASS' and owner['host_restored']
     assert owner['scope'] == 'SHELL_FIXTURE_ORCHESTRATION'
     assert owner['phases'] == list(phases) and owner['modes'] == list(MODES)
-    assert owner['write_root'] == COMMON and owner['readonly_roots'] == list(VIEWS) and owner['limits'] == LIMITS
+    assert owner['write_root'] == COMMON and owner['readonly_roots'] == [VIEWS[0]] and owner['limits'] == LIMITS
+    assert owner['readonly_bagmru_remainder'] == {'root': VIEWS[1], 'except_root_value': STARTUP_MRU_NAME}
+    assert owner['startup_owned_value'] == startup_mru_scope()
     assert owner['values_types_presence_only'] is True and owner['current_phase'] is None
     assert type(owner['owner_pid']) is int and owner['owner_pid'] > 0
     for key, name in (('host_before', 'host-before.json'), ('host_after', 'host-after.json'), ('canonical', 'canonical.json')):
@@ -1658,7 +2027,8 @@ def _verify(api, out, phases):
     assert [row['phase'] for row in owner['phase_results']] == list(phases)
     for row in owner['phase_results']:
         assert row['status'] == 'PASS' and row['joined'] and row['launch_attempted'] and row['runner_return_code'] == 0
-        assert not any(key in row for key in ('error', 'cleanup_proof_error', 'outer_forced_runner_exit', 'unproved_launch'))
+        assert not any(key in row for key in ('error', 'cleanup_proof_error', 'outer_forced_runner_exit',
+                                             'unproved_launch', 'startup_mru_cleanup_error'))
         assert row['runner_dead'] == {'identity': row['runner_identity'], 'wait': 'WAIT_OBJECT_0', 'exit_code': 0}
         path = out / ('desktop-' + row['phase'] + '.jsonl')
         assert file_identity(path) == row['desktop']
@@ -1710,7 +2080,7 @@ def _verify(api, out, phases):
             assert preparation['before']['inputs'] == {key: observed['inputs'][key] for key in ('jpeg', 'concatenated')}
             assert preparation['before']['database'] == observed['database_before'] and not preparation['before']['outputs']
             assert set(preparation['states']) == {'frame-before', 'open-1-initial', 'open-2-initial', 'frame-after'}
-            assert set(preparation['common_dialog_readiness']) == {'open-1-initial', 'open-2-initial'}
+            assert set(preparation['common_dialog_readiness']) == set(fixed_refresh.READINESS_NAMES)
             assert len(preparation['actions']) == 2
             prior = start
             for index, action in enumerate(preparation['actions'], 1):
@@ -1730,6 +2100,8 @@ def _verify(api, out, phases):
                 assert all(scene[side]['process_pid'] == process['pid'] for scene in report['desktop_capture_scenes'].values()
                            for side in ('before', 'after'))
             verify_mouse_caption(preparation)
+            fixed_refresh.verify_preparation(preparation_folder, preparation, api.decode,
+                {'phase': record['phase'], 'process': process, 'exe': record['exe']}, assert_input_folder)
             images = verify_captures(api, preparation_folder, preparation)
             assert preparation['states']['frame-before']['state'] == preparation['states']['frame-after']['state']
             assert images['frame-before'] == images['frame-after']
@@ -1744,7 +2116,7 @@ def _verify(api, out, phases):
                 'fixed preparation A/B complete controls differ', mode, name)
             assert first[1][name] == second[1][name], ('fixed preparation A/B full RGB differs', mode, name)
         counts['second_open_exact_pairs'] += 1
-    assert counts == {'roles': 12, 'fixed_open_cancel_cycles': 24, 'second_open_exact_pairs': 6}
+    assert counts == {'roles': 24, 'fixed_open_cancel_cycles': 48, 'second_open_exact_pairs': 12}
     return counts
 
 
@@ -1919,6 +2291,49 @@ class Registry:
             raise
         finally: save(journal, row)
         return row
+
+    def restore_startup_mru(self, target, journal, expected_current):
+        """One existing REG_BINARY value only; callers first prove owned death."""
+        journal = Path(journal)
+        assert not journal.exists() and not journal.with_suffix('.operations.jsonl').exists()
+        expected_after = startup_mru_after(expected_current, target)
+        before_value, _ = startup_mru_value(expected_current)
+        target_value, _ = startup_mru_value(target)
+        current = self.tree(STARTUP_MRU_ROOT)
+        assert current == expected_current == self.tree(STARTUP_MRU_ROOT), 'MRU changed before the bounded restore'
+        operation = None if before_value == target_value else {
+            'operation': 'set', 'root': STARTUP_MRU_ROOT, 'path': '', 'value': target_value}
+        record = {'schema': STARTUP_MRU_JOURNAL, 'scope': startup_mru_scope(),
+                  'before': current, 'target': identity(raw_json(target)), 'expected_after': expected_after,
+                  'operation': operation, 'completed_operations': 0, 'after': None, 'restored': False}
+        save(journal, record)
+        deadline = time.monotonic() + LIMITS['restore_seconds']
+        try:
+            with journal.with_suffix('.operations.jsonl').open('x', encoding='utf-8') as stream:
+                assert time.monotonic() < deadline
+                if operation is not None:
+                    handle = self.handle(STARTUP_MRU_ROOT, '', 2)
+                    assert handle is not None, 'existing MRU root disappeared; no key creation permitted'
+                    try:
+                        # Re-query the complete tree immediately before the sole
+                        # value write; this is not an atomic registry CAS claim.
+                        assert self.tree(STARTUP_MRU_ROOT) == expected_current
+                        raw = bytes.fromhex(target_value['hex'])
+                        data = (C.c_ubyte * len(raw)).from_buffer_copy(raw)
+                        assert self.set_value(handle, STARTUP_MRU_NAME, 0, 3, data, len(raw)) == 0
+                    finally:
+                        assert self.close_key(handle) == 0
+                    record['completed_operations'] = 1
+                    stream.write('{"completed":1}\n'); stream.flush()
+            assert time.monotonic() < deadline
+            record['after'] = self.tree(STARTUP_MRU_ROOT)
+            assert record['after'] == expected_after == self.tree(STARTUP_MRU_ROOT)
+            record['restored'] = True
+        except Exception:
+            record['error'] = traceback.format_exc()
+            raise
+        finally:
+            save(journal, record)
 
     def process(self, process):
         handle = W.HANDLE(int(process._handle))

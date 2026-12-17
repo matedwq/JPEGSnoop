@@ -47,6 +47,16 @@ jobs:
         run: |
           set -euo pipefail
           python -B tests/P7ShellEnvironmentPreflight.py --out _final_shell_preflight 2>&1 | tee _final_shell_preflight.log
+      - name: Portable fixed Shell refresh input and evidence guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7ShellFixedRefreshPreflight.py --out _final_shell_refresh_preflight 2>&1 | tee _final_shell_refresh_preflight.log
+      - name: Portable static and dynamic desktop contract guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7BatchCompositePreflight.py --out _final_batch_composite_preflight 2>&1 | tee _final_batch_composite_preflight.log
       - name: Retain portable UI prerequisite evidence
         uses: actions/upload-artifact@v4
         if: always()
@@ -60,6 +70,10 @@ jobs:
             _final_ordinary_caret_preflight.log
             _final_shell_preflight/
             _final_shell_preflight.log
+            _final_shell_refresh_preflight/
+            _final_shell_refresh_preflight.log
+            _final_batch_composite_preflight/
+            _final_batch_composite_preflight.log
           if-no-files-found: error
       - uses: actions/download-artifact@v4
         with:

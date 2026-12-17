@@ -24,15 +24,17 @@ import P44ProductBatch as batch
 import P44ProductBatchDrop as batch_drop
 import P7ShellEnvironment as shell_environment
 import P7CaretEnvironment as caret_environment
+import P7BatchComposite as batch_composite
 
 ROOT = Path(__file__).resolve().parents[1]
 MAGIC = b'P7DSK001'
 FLAGS = 0x10000003  # External whole-desktop BitBlt plus controller-thread GdiFlush.
 STATIC_POSTPAINT_SETTLE_SECONDS = .35
-SCHEMA = 'jpeg-snoop-p7-ordinary-desktop-ui-v1'
+SCHEMA = 'jpeg-snoop-p7-ordinary-desktop-ui-v2'
 SCOPE = 'EXACT_ORDINARY_PRODUCT_WITH_EXTERNAL_FULL_DESKTOP_CAPTURE'
 SUPPORT = tuple(sorted(set(ui.SUPPORT) | {'tests/P7OrdinaryProductUi.py', 'tests/P7ShellEnvironment.py',
-                                         'tests/P7CaretEnvironment.py'}))
+                                         'tests/P7CaretEnvironment.py', 'tests/P7BatchComposite.py',
+                                         'tests/P7ShellFixedRefresh.py'}))
 FINAL_PHASES = {
     'startup-shell': ('first-run-decline', 'first-run-accept', 'shell-cold', 'shell-preparation',
                       'shell-control-a', 'shell-control-b'),
@@ -428,6 +430,9 @@ class ExternalProbe(ui.Probe):
     def capture_dimensions(self, state):
         return state['desktop_surface']['extent']
 
+    def capture(self, window, name):
+        return batch_composite.capture(self, window, name, super().capture)
+
     def decode_capture(self, raw):
         return decode(raw)
 
@@ -652,6 +657,7 @@ def verify_build(out, arch):
                 assert preparations and all(row['phase'] == 'ordinary_initial_focus_only' and row['focus_preserved']
                                             for row in preparations)
                 verify_scenes(out / role / mode, observed)
+                batch_composite.verify_report(out / role / mode, observed, ui=ui)
                 for record in observed['states'].values():
                     assert record['state']['desktop_surface'] == backend['surface']
                     for sample in record['samples']:
@@ -668,6 +674,7 @@ def configure():
     assert tuple(ui.MODES) == tuple(mode for modes in FINAL_PHASES.values() for mode in modes)
     ui.Probe, ui.read_capture, ui.verify_build = ExternalProbe, decode, verify_build
     ui.SCHEMA, ui.SCOPE = SCHEMA, SCOPE
+    ui.dynamic_composite_pair = batch_composite.compare_pair
     batch.verify_capture_surface = verify_surface
     batch_drop.verify_capture_surface = verify_surface
     if not getattr(ui.observe, '_p7_shell_wrapper', False):

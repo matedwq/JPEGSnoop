@@ -18,6 +18,16 @@ def tree(values=(), children=(), exists=True, root=shell.COMMON):
 def value(name, kind, raw): return {'name': name, 'type': kind, 'hex': raw.hex()}
 
 
+def synthetic_startup_packet():
+    packet = MemoryRegistry(tree([value('SyntheticSeed', 3, b'seed')])).packet()
+    packet['trees'][shell.STARTUP_MRU_ROOT] = tree([
+        value('0', 3, b'SYNTHETIC opaque root item 0'),
+        value('1', 3, b'SYNTHETIC opaque root item 1'),
+        value(shell.STARTUP_MRU_NAME, 3, bytes.fromhex('0000000001000000ffffffff')),
+    ], children=[{'path': '0', 'values': []}, {'path': '1', 'values': []}], root=shell.STARTUP_MRU_ROOT)
+    return packet
+
+
 class MemoryRegistry(shell.Registry):
     """Exercise the real reconciliation/restore body with observable writes."""
     def __init__(self, initial, fail_at=None, discard_sets=False):
@@ -183,8 +193,8 @@ def mouse_caption_controls(out, results):
             preparation = captured(probe)
             assert shell.verify_mouse_caption(preparation) == preparation['mouse_caption_precondition']
             completed.append({'role': role, 'mode': mode, 'caption_calls': len(probe.g.caption_calls)})
-    assert len(completed) == 12
-    results.append({'case': 'caption-one-fixed-call-both-roles-all-six-modes', 'result': 'PASS_SYNTHETIC', 'calls': completed})
+    assert len(completed) == 24
+    results.append({'case': 'caption-one-fixed-call-both-roles-all-twelve-modes', 'result': 'PASS_SYNTHETIC', 'calls': completed})
 
     for scenario in ('foreign-owner', 'wrong-foreground', 'expired-before', 'focus-changed',
                      'caption-exception', 'missed-cursor-restore', 'failed-cursor-restore',
@@ -226,8 +236,11 @@ def original_prefix_controls(out, results, phases):
     """Exercise actual pure prefix admissions with synthetic metadata; no launch."""
     first_result = len(results)
     expected_schedule = {
+        'document-batch': ('document', 'batch-complete', 'batch-stop'),
         'dirty-new-open': ('edit-new', 'edit-open'),
         'dirty-close-save': ('edit-close', 'edit-save-as'),
+        'direct-drop-admission': ('file-drop', 'failed-open'),
+        'dirty-modeless-owner': ('edit-modeless-owner',),
         'active-drop-complete': ('batch-drop-complete',),
         'active-drop-stop': ('batch-drop-stop',),
     }
@@ -310,13 +323,13 @@ def original_prefix_controls(out, results, phases):
                 assert admitted_link == {'phase': phase, 'mode': mode, 'role': role,
                                          'prefix_joined_before_primary_creation': True}
                 links.append({'prefix_index': number, 'link': link, 'primary': primary})
-    assert len(records) == 4 and len(links) == 12
+    assert len(records) == 7 and len(links) == 24
     shell.save(out / 'original-prefix-synthetic-metadata.json', {
         'scope': 'SYNTHETIC_PURE_ADMISSION_ONLY', 'product_launches': 0,
         'Win32_calls': 0, 'raw_capture_parser_exercised': False,
         'records': records, 'links': links})
-    results.append({'case': 'four-phase-prefixes-twelve-qualified-role-links',
-                    'result': 'PASS_SYNTHETIC_METADATA', 'prefix_records': 4, 'qualified_role_links': 12})
+    results.append({'case': 'seven-phase-prefixes-twenty-four-qualified-role-links',
+                    'result': 'PASS_SYNTHETIC_METADATA', 'prefix_records': 7, 'qualified_role_links': 24})
 
     missing = dict(phases); missing.pop('active-drop-stop')
     reject('prefix-schedule-missing-required-phase', lambda: shell.prefix_schedule(missing))
@@ -324,9 +337,9 @@ def original_prefix_controls(out, results, phases):
                for phase, modes in phases.items()}
     reject('prefix-schedule-unknown-Shell-phase', lambda: shell.prefix_schedule(unknown))
     reject('prefix-schedule-reordered-phases', lambda: shell.prefix_schedule(dict(reversed(list(phases.items())))))
-    six = {phase + '/' + mode: (mode,) for phase, modes in expected_schedule.items() for mode in modes}
-    assert len(six) == 6 and tuple(mode for modes in six.values() for mode in modes) == shell.MODES
-    reject('prefix-schedule-six-per-mode-is-not-four-per-phase', lambda: shell.prefix_schedule(six))
+    per_mode = {phase + '/' + mode: (mode,) for phase, modes in expected_schedule.items() for mode in modes}
+    assert len(per_mode) == 12 and tuple(mode for modes in per_mode.values() for mode in modes) == shell.MODES
+    reject('prefix-schedule-twelve-per-mode-is-not-seven-per-phase', lambda: shell.prefix_schedule(per_mode))
 
     good, expected = records[0]['record'], records[0]['expected']
     def record_change(name, mutation):
@@ -405,7 +418,7 @@ def startup_seed_controls(out, results, phases):
     )
     assert shell.verify_startup_schedule(phases) == order
     assert shell.STARTUP_ORDER == order
-    packet = MemoryRegistry(tree([value('SyntheticSeed', 3, b'seed')])).packet()
+    packet = synthetic_startup_packet()
     directory = out / 'startup-seed-synthetic'
     directory.mkdir()
 
@@ -438,7 +451,8 @@ def startup_seed_controls(out, results, phases):
         }
         if index >= 4:
             row.update(seed=copy.deepcopy(seed_identity), seed_restored=True, preparation_checked=True,
-                       preparation={'process': copy.deepcopy(process)})
+                       preparation={'process': copy.deepcopy(process)}, mru_restored=True,
+                       mru_restore=shell.identity(b'SYNTHETIC MRU restore journal identity; no registry'))
         return row
 
     def completed_cold(count=4):
@@ -592,6 +606,7 @@ def startup_seed_controls(out, results, phases):
     class HeldRegistry(MemoryRegistry):
         def __init__(self):
             super().__init__(copy.deepcopy(packet['trees'][shell.COMMON]))
+            self.trees.update({root: copy.deepcopy(packet['trees'][root]) for root in shell.VIEWS})
             self.handles = {}
 
         def process(self, process):
@@ -802,6 +817,593 @@ def startup_seed_controls(out, results, phases):
     assert len(results) - first_result == 39, 'all focused startup seed/cleanup controls'
 
 
+def startup_mru_output_controls(out, results, phases):
+    """Actual MRU validators/cleanup with an explicit synthetic Win32 boundary."""
+    from types import SimpleNamespace
+    from unittest import mock
+    import time
+
+    first_result = len(results)
+    directory = out / 'startup-mru-output-synthetic'; directory.mkdir()
+    packet = synthetic_startup_packet()
+    sid = packet['sid']
+    seed_tree = packet['trees'][shell.STARTUP_MRU_ROOT]
+    swapped = '0100000000000000ffffffff'
+    writes_allowed = {'product_launches': 0, 'Win32_calls': 0, 'real_registry_writes': 0}
+
+    def changed_mru(source, encoded=swapped):
+        altered = copy.deepcopy(source)
+        root = altered['trees'][shell.STARTUP_MRU_ROOT]
+        next(row for row in root['keys'][0]['values'] if row['name'] == shell.STARTUP_MRU_NAME)['hex'] = encoded
+        return altered
+
+    def reject(name, action):
+        try: action()
+        except AssertionError: pass
+        else: raise AssertionError(('invalid startup MRU contract accepted', name))
+        results.append({'case': 'startup-MRU-' + name, 'result': 'REJECTED_SYNTHETIC_CONTRACT'})
+
+    def metadata(index, seed_identity=None, executable=None):
+        mode, role = shell.STARTUP_ORDER[index]
+        process = {'pid': 6100 + index, 'creation_filetime': 100000 + index * 1000}
+        row = {'schema': shell.STARTUP_SCHEMA, 'policy': shell.STARTUP_POLICY,
+            'status': 'PASS', 'phase': 'startup-shell', 'mode': mode, 'role': role, 'sid': sid,
+            'kind': 'STARTUP_HOT_ROLE' if index >= 4 else 'STARTUP_COLD_TRACE',
+            'normal_observe_return': True, 'primary_status': 'OBSERVED',
+            'profile_entry': None, 'profile_restored_snapshot': None,
+            'profile_restored': True, 'default_directory_restored': True,
+            'process': process,
+            'cleanup': {'identity': copy.deepcopy(process), 'wait': 'WAIT_OBJECT_0', 'exit_code': 0},
+            'joined_process_times': {'creation_filetime': process['creation_filetime'],
+                'exit_filetime': process['creation_filetime'] + 400, 'kernel_filetime': 10, 'user_filetime': 20},
+            'primary_report': shell.identity(('SYNTHETIC primary metadata ' + str(index)).encode()),
+            'exe': executable or shell.identity(('SYNTHETIC ' + role + ' non-PE bytes').encode())}
+        if index >= 4:
+            row.update(seed=copy.deepcopy(seed_identity), seed_restored=True, preparation_checked=True,
+                preparation={'process': copy.deepcopy(process)}, mru_restored=True,
+                mru_restore=shell.identity(b'SYNTHETIC metadata-only MRU journal'))
+        return row
+
+    def cold_admission():
+        admission = shell.StartupAdmission(sid)
+        for index in range(4):
+            row = metadata(index)
+            admission.begin(*shell.STARTUP_ORDER[index])
+            admission.complete(row, shell.identity(shell.raw_json(row)))
+        seed = admission.establish_seed(copy.deepcopy(packet))
+        return admission, seed
+
+    admission, seed = cold_admission()
+    rows = [{'mode': mode, 'role': role, 'post-preparation': changed_mru(packet),
+             'after-app': copy.deepcopy(packet)} for mode, role in shell.STARTUP_ORDER[4:]]
+    for index, row in enumerate(rows):
+        for stage in ('post-preparation', 'after-app'):
+            row[stage]['trees'][shell.COMMON] = tree([value('SyntheticOutput', 3, bytes([index]))])
+    before_seed = shell.raw_json(seed)
+    matrix = shell.verify_startup_view_outputs(seed, rows)
+    assert matrix['exact_full_views_pairs'] == 12
+    assert all(len(matrix['stages'][stage]) == 6 for stage in ('post-preparation', 'after-app'))
+    assert matrix['includes_raw_MRU_bytes'] is True and matrix['output_replaces_next_input'] is False
+    assert shell.raw_json(seed) == before_seed
+    results.append({'case': 'startup-MRU-two-full-output-matrices-without-promoting-output',
+                    'result': 'PASS_SYNTHETIC_CONTRACT', 'pairs': 12})
+
+    for stage in ('before', 'start', 'restored'):
+        reject('changed-input-' + stage,
+               lambda stage=stage: shell.verify_startup_packet(seed, changed_mru(packet), stage))
+
+    malformed = []
+    missing = copy.deepcopy(packet)
+    root_values = missing['trees'][shell.STARTUP_MRU_ROOT]['keys'][0]['values']
+    root_values[:] = [row for row in root_values if row['name'] != shell.STARTUP_MRU_NAME]
+    malformed.append(('missing-owned-value', missing))
+    wrong_type = copy.deepcopy(packet)
+    next(row for row in wrong_type['trees'][shell.STARTUP_MRU_ROOT]['keys'][0]['values']
+         if row['name'] == shell.STARTUP_MRU_NAME)['type'] = 0
+    malformed.append(('wrong-owned-value-type', wrong_type))
+    malformed.extend([
+        ('missing-terminal-sentinel', changed_mru(packet, '000000000100000000000000')),
+        ('duplicate-ID', changed_mru(packet, '0000000000000000ffffffff')),
+        ('new-ID', changed_mru(packet, '0000000002000000ffffffff')),
+    ])
+    for name, bad in malformed:
+        reject(name, lambda bad=bad: shell.verify_startup_packet(seed, bad, 'after-app'))
+    other_mru = changed_mru(packet)
+    other_mru['trees'][shell.STARTUP_MRU_ROOT]['keys'][0]['values'][0]['hex'] = b'changed item bytes'.hex()
+    reject('nonowned-BagMRU-field', lambda: shell.verify_startup_packet(seed, other_mru, 'after-app'))
+    bags = changed_mru(packet)
+    bags['trees'][shell.VIEWS[0]] = tree([value('SyntheticView', 4, b'\x01\0\0\0')], root=shell.VIEWS[0])
+    reject('Bags-field', lambda: shell.verify_startup_packet(seed, bags, 'post-preparation'))
+    for stage in ('post-preparation', 'after-app'):
+        mismatch = copy.deepcopy(rows)
+        replacement = packet if stage == 'post-preparation' else changed_mru(packet)
+        mismatch[1][stage]['trees'][shell.STARTUP_MRU_ROOT] = copy.deepcopy(replacement['trees'][shell.STARTUP_MRU_ROOT])
+        reject('valid-permutation-differs-in-' + stage,
+               lambda mismatch=mismatch: shell.verify_startup_view_outputs(seed, mismatch))
+    reject('missing-fourth-output', lambda: shell.verify_startup_view_outputs(seed, rows[:-1]))
+    reordered = copy.deepcopy(rows); reordered[0], reordered[1] = reordered[1], reordered[0]
+    reject('reordered-output-roles', lambda: shell.verify_startup_view_outputs(seed, reordered))
+    retained_error = metadata(4, admission.state['seed']); retained_error['cleanup_attempt_errors'] = []
+    reject('recorded-cleanup-error-even-empty',
+           lambda: shell.verify_startup_normal_record(retained_error, *shell.STARTUP_ORDER[4], sid))
+
+    class MruRegistry(MemoryRegistry):
+        """Only Win32 storage/process primitives are fake; cleanup bodies are real."""
+        def __init__(self, initial=None):
+            super().__init__((initial or packet)['trees'][shell.COMMON])
+            self.trees.update({root: copy.deepcopy((initial or packet)['trees'][root]) for root in shell.VIEWS})
+            self.handles, self.tree_reads = {}, []
+            self.mru_behavior, self.fail_common = 'normal', False
+
+        def tree(self, root):
+            self.tree_reads.append(root)
+            return super().tree(root)
+
+        def handle(self, root, relative='', access=0x20019):
+            if root == shell.COMMON: return super().handle(root, relative, access)
+            assert root == shell.STARTUP_MRU_ROOT and relative == '' and access == 2
+            assert self.trees[root]['exists']
+            return ('SYNTHETIC_MRU_HANDLE', '')
+
+        def set_value(self, handle, name, reserved, kind, buffer, size):
+            if not isinstance(handle, tuple):
+                if self.fail_common:
+                    self.write(('common-failed', handle, name)); return 5
+                return super().set_value(handle, name, reserved, kind, buffer, size)
+            assert handle == ('SYNTHETIC_MRU_HANDLE', '') and name == shell.STARTUP_MRU_NAME
+            assert reserved == 0 and kind == 3
+            self.write(('mru-set', name, kind, size))
+            if self.mru_behavior == 'error-before': return 5
+            if self.mru_behavior == 'discard': return 0
+            next(row for row in self.trees[shell.STARTUP_MRU_ROOT]['keys'][0]['values']
+                 if row['name'] == name)['hex'] = ctypes.string_at(buffer, size).hex()
+            if self.mru_behavior == 'foreign-Bags':
+                self.trees[shell.VIEWS[0]] = tree([value('Unexpected', 3, b'changed')], root=shell.VIEWS[0])
+            return 5 if self.mru_behavior == 'error-after' else 0
+
+        def process(self, process):
+            assert self.handles[process._handle] is process
+            return copy.deepcopy(process.identity)
+
+        def wait(self, handle, milliseconds):
+            assert milliseconds == 0
+            return 0 if self.handles[int(handle.value)].signaled else 258
+
+        def process_times(self, handle, *pointers):
+            process = self.handles[int(handle.value)]
+            numbers = (process.identity['creation_filetime'], process.exit_filetime, 10, 20)
+            for pointer, number in zip(pointers, numbers):
+                target = ctypes.cast(pointer, ctypes.POINTER(shell.W.FILETIME)).contents
+                target.dwLowDateTime, target.dwHighDateTime = number & 0xffffffff, number >> 32
+            return True
+
+        def dead(self, process):
+            assert self.wait(shell.W.HANDLE(int(process._handle)), 0) == 0
+            return {'identity': self.process(process), 'wait': 'WAIT_OBJECT_0', 'exit_code': process.exit_code}
+
+    writer_folder = directory / 'actual-single-value-writer'; writer_folder.mkdir()
+    writer = MruRegistry(changed_mru(packet))
+    initial = writer.tree(shell.STARTUP_MRU_ROOT)
+    journal = writer_folder / 'restore.json'
+    writer.restore_startup_mru(seed_tree, journal, initial)
+    proof = shell.verify_startup_mru_restore(journal, seed_tree, initial)
+    assert proof['writes'] == 1 and writer.tree(shell.STARTUP_MRU_ROOT) == seed_tree
+    assert writer.writes == [('mru-set', shell.STARTUP_MRU_NAME, 3, 12)]
+    noop = writer_folder / 'noop.json'
+    writer.restore_startup_mru(seed_tree, noop, seed_tree)
+    assert shell.verify_startup_mru_restore(noop, seed_tree, seed_tree)['writes'] == 0
+    assert len(writer.writes) == 1
+    results.append({'case': 'startup-MRU-real-writer-one-existing-value-and-noop-journal',
+                    'result': 'PASS_SYNTHETIC_WIN32_BOUNDARY', **writes_allowed})
+    stale = MruRegistry(packet)
+    reject('writer-stale-expected-current',
+           lambda: stale.restore_startup_mru(seed_tree, writer_folder / 'stale.json', initial))
+    assert stale.writes == []
+    discarded = MruRegistry(changed_mru(packet)); discarded.mru_behavior = 'discard'
+    reject('writer-success-without-readback',
+           lambda: discarded.restore_startup_mru(seed_tree, writer_folder / 'discard.json', initial))
+    assert len(discarded.writes) == 1 and shell.load(writer_folder / 'discard.json')['restored'] is False
+    errored = MruRegistry(changed_mru(packet)); errored.mru_behavior = 'error-after'
+    reject('writer-error-not-promoted-by-applied-bytes',
+           lambda: errored.restore_startup_mru(seed_tree, writer_folder / 'error-after.json', initial))
+    assert errored.tree(shell.STARTUP_MRU_ROOT) == seed_tree
+    assert shell.load(writer_folder / 'error-after.json')['restored'] is False
+    for name in ('forged-target', 'missing-event', 'boolean-operation-count'):
+        path = writer_folder / (name + '.json')
+        altered = shell.load(journal)
+        event_bytes = journal.with_suffix('.operations.jsonl').read_bytes()
+        if name == 'forged-target': altered['target'] = shell.identity(b'SYNTHETIC foreign target')
+        elif name == 'missing-event': event_bytes = b''
+        else: altered['completed_operations'] = True
+        shell.save(path, altered); path.with_suffix('.operations.jsonl').write_bytes(event_bytes)
+        reject('replay-' + name, lambda path=path: shell.verify_startup_mru_restore(path, seed_tree, initial))
+
+    original_globals = {name: getattr(shell, name) for name in (
+        '_active_startup', '_active_role', '_unsafe_role', '_startup_admission', '_startup_early_failure')}
+    runtime_results = []
+    contexts = ('normal-permutation', 'primary-plus-COMMON-restore-failure',
+                'MRU-error-after-applied-bytes', 'unproved-held-death', 'after-app-retention-failure')
+    real_save = shell.save
+    with mock.patch.object(shell.subprocess, 'Popen', side_effect=AssertionError('MRU guards cannot launch products')) as blocked:
+        try:
+            for scenario in contexts:
+                case = directory / ('context-' + scenario); case.mkdir()
+                work = case / 'workspace'; work.mkdir()
+                executable = case / 'not-an-executable.bin'; executable.write_bytes(b'SYNTHETIC NEVER EXECUTED')
+                exe_id = shell.file_identity(executable)
+                registry = MruRegistry()
+                process = SimpleNamespace(args=[str(executable)], _handle=8614,
+                    identity={'pid': 6104, 'creation_filetime': 104000}, exit_filetime=104400,
+                    signaled=scenario != 'unproved-held-death', exit_code=0)
+                registry.handles[process._handle] = process
+                api = SimpleNamespace(FINAL_PHASES=phases, ui=SimpleNamespace(registry_snapshot=lambda: None))
+                shell.save(case / 'shell-environment/owner.json',
+                    {'status': 'RUNNING', 'current_phase': 'startup-shell', 'sid': sid, 'workspace': str(work)})
+                shell.save(case / 'build.json', {role: {'exe': exe_id, 'ordinary_executable': True,
+                    'observer_additions': False} for role in ('original', 'native')})
+                fixture = {'jpeg': shell.identity(b'SYNTHETIC JPEG'), 'concatenated': shell.identity(b'SYNTHETIC joined')}
+                database = shell.identity(b'SYNTHETIC database')
+                mode, role_name = shell.STARTUP_ORDER[4]
+                observed_folder = case / role_name / mode
+                calls = []
+
+                def synthetic_observe(exe, mode_arg, folder_arg, work_arg, fixture_arg, dpi):
+                    assert (exe, mode_arg, folder_arg, work_arg, fixture_arg, dpi) == (
+                        executable, mode, observed_folder, work, fixture, 96)
+                    calls.append('SYNTHETIC_OBSERVATION')
+                    active = shell._active_startup
+                    active.bind(process)
+                    active.report['preparation'] = {'process': copy.deepcopy(process.identity)}
+                    active.report['preparation_checked'] = True
+                    registry.trees[shell.COMMON] = tree([value('SyntheticSeed', 3, b'product output')])
+                    registry.trees[shell.STARTUP_MRU_ROOT] = changed_mru(packet)['trees'][shell.STARTUP_MRU_ROOT]
+                    if scenario == 'primary-plus-COMMON-restore-failure':
+                        registry.fail_common = True
+                        raise ValueError('SYNTHETIC primary RGB failure preserved independently')
+                    if scenario == 'MRU-error-after-applied-bytes': registry.mru_behavior = 'error-after'
+                    observed = {'status': 'OBSERVED', 'exit_code': 0, 'exe': exe_id, 'mode': mode,
+                        'inputs': fixture, 'database_before': database, 'database_after': database,
+                        'profile_before': {'synthetic': True},
+                        'profile_restored': True, 'default_directory_restored': True}
+                    shell.save(observed_folder / 'report.json', observed)
+                    return observed
+
+                synthetic_observe._p7_prefix_wrapper = True
+                def save_with_one_failure(path, data):
+                    if scenario == 'after-app-retention-failure' and Path(path).name == 'after-app.json':
+                        raise OSError('SYNTHETIC retained after-app file write failed')
+                    return real_save(path, data)
+
+                shell._active_startup = shell._active_role = None
+                shell._unsafe_role = False
+                shell._startup_admission = None
+                shell._startup_early_failure = None
+                with mock.patch.object(shell, 'Registry', return_value=registry):
+                    sequence = shell.StartupSequence(api, case)
+                    for index in range(4):
+                        row = metadata(index, executable=exe_id)
+                        sequence.admission.begin(*shell.STARTUP_ORDER[index])
+                        sequence.admission.complete(row, shell.identity(shell.raw_json(row)))
+                    sequence.save(); sequence.seed()
+                    shell._startup_admission = sequence
+                    wrapped = shell.wrap_startup(api, synthetic_observe)
+                    error = None
+                    with mock.patch.object(shell, 'save', side_effect=save_with_one_failure):
+                        try: wrapped(executable, mode, observed_folder, work, fixture, 96)
+                        except (AssertionError, ValueError, OSError) as caught: error = caught
+                    record_path = sequence.directory / 'roles' / role_name / mode / 'role.json'
+                    record = shell.load(record_path)
+                    if scenario == 'normal-permutation':
+                        assert error is None and record['status'] == 'PASS'
+                        assert record['after_app_registry']['readonly_views_equal'] is False
+                        assert record['after_app_registry']['readonly_remainder_equal'] is True
+                        assert sequence.admission.state['completed'][-1]['receipt'] == shell.file_identity(record_path)
+                        result = 'PASS_SYNTHETIC_RUNTIME_BOUNDARY'
+                    else:
+                        assert error is not None and record['status'] == 'FAIL'
+                        assert sequence.admission.state['status'] == 'FAILED'
+                        before_calls, before_writes = list(calls), list(registry.writes)
+                        try: wrapped(executable, mode, case / 'native' / mode, work, fixture, 96)
+                        except AssertionError: pass
+                        else: raise AssertionError('a failed MRU context allowed the next role')
+                        assert calls == before_calls and registry.writes == before_writes
+                        result = 'REJECTED_SYNTHETIC_RUNTIME_BOUNDARY'
+                    if scenario != 'unproved-held-death':
+                        assert registry.tree(shell.STARTUP_MRU_ROOT) == seed_tree
+                        assert len([row for row in registry.writes if row[0] == 'mru-set']) == 1
+                    else:
+                        assert registry.tree(shell.STARTUP_MRU_ROOT) != seed_tree and registry.writes == []
+                        assert shell._unsafe_role is True
+                    if scenario == 'primary-plus-COMMON-restore-failure':
+                        assert 'SYNTHETIC primary RGB failure' in record['error'] and record['cleanup_error']
+                        assert record['mru_restored'] is True and record.get('seed_restored') is not True
+                        assert any(row['stage'] == 'COMMON-restore' for row in record['cleanup_attempt_errors'])
+                    elif scenario == 'MRU-error-after-applied-bytes':
+                        assert record['mru_restored'] is False and record.get('seed_restored') is not True
+                        assert registry.tree(shell.COMMON) == packet['trees'][shell.COMMON]
+                    elif scenario == 'after-app-retention-failure':
+                        assert any(row['stage'] == 'after-app-retention' for row in record['cleanup_attempt_errors'])
+                        assert registry.tree(shell.COMMON) == packet['trees'][shell.COMMON]
+                    runtime_results.append({'case': scenario, 'status': record['status'],
+                        'admission': sequence.admission.state['status'], 'writes': registry.writes, **writes_allowed})
+                    results.append({'case': 'startup-MRU-context-' + scenario, 'result': result})
+
+            # The actual fixed preparation method writes its output packet
+            # before the real strict repeated-Open comparator throws.
+            case = directory / 'post-preparation-before-RGB-failure'; case.mkdir()
+            preparation_folder = case / 'shell-preparation'; preparation_folder.mkdir()
+            (preparation_folder / 'first.raw').write_bytes(b'SYNTHETIC complete raw A')
+            (preparation_folder / 'second.raw').write_bytes(b'SYNTHETIC complete raw B')
+            process = SimpleNamespace()
+            process_id = {'pid': 7100, 'creation_filetime': 500000}
+            preparation = {'status': 'PREPARED', 'process': process_id,
+                'started_monotonic': time.monotonic() - 1.0, 'finished_monotonic': time.monotonic(),
+                'states': {name: {'state': {'synthetic_controls': True}, 'samples': [{'file': filename}]}
+                           for name, filename in (('open-1-initial', 'first.raw'), ('open-2-initial', 'second.raw'))}}
+            shell.save(preparation_folder / 'report.json', preparation)
+            link = {'directory': 'shell-preparation', 'process': process_id,
+                    'report': shell.file_identity(preparation_folder / 'report.json')}
+            registry = MruRegistry(changed_mru(packet))
+            role = SimpleNamespace(hot=True, process_handle=process, directory=case / 'role', registry=registry,
+                seed=seed, report={'process': process_id, 'preparation': link})
+            role.directory.mkdir()
+            probe = SimpleNamespace(folder=case, process=process, report={'shell_process_preparation': link})
+            shell._active_startup = shell._active_role = role
+            reject('post-preparation-retained-before-strict-RGB-failure',
+                   lambda: shell.finish_startup_preparation(SimpleNamespace(), probe))
+            observed_packet = shell.load(role.directory / 'post-preparation.json')
+            assert observed_packet == changed_mru(packet) and registry.writes == []
+            assert shell.load(role.directory / 'role.json')['post_preparation_registry']['packet'] == shell.identity(shell.raw_json(observed_packet))
+            assert 'preparation_checked' not in role.report
+            shell._active_startup = shell._active_role = None
+
+            def scope_fixture(name, phase_status='FAIL', initial=None):
+                case = directory / ('scope-' + name); case.mkdir()
+                parent = case / 'shell-environment'; parent.mkdir()
+                startup = parent / 'startup'; startup.mkdir()
+                state = shell.StartupAdmission(sid)
+                local_seed = None
+                for index, (mode, role_name) in enumerate(shell.STARTUP_ORDER):
+                    if index == 4:
+                        local_seed = state.establish_seed(copy.deepcopy(packet))
+                        shell.save(startup / 'seed.json', local_seed)
+                        if phase_status == 'FAIL':
+                            state.begin(mode, role_name)
+                            state.fail('SYNTHETIC failed first hot observation; parent cleanup only')
+                            break
+                    row = metadata(index, state.state['seed'])
+                    path = startup / 'roles' / role_name / mode / 'role.json'
+                    shell.save(path, row)
+                    state.begin(mode, role_name); state.complete(row, shell.file_identity(path))
+                shell.save(startup / 'admission.json', state.state)
+                registry = MruRegistry(initial)
+                runner = SimpleNamespace(_handle=9010, identity={'pid': 9010, 'creation_filetime': 90000},
+                    signaled=True, exit_filetime=220000, exit_code=0 if phase_status == 'PASS' else 1)
+                registry.handles[runner._handle] = runner
+                created = 'JPEGsnoopNativeUi_9010_17'
+                desktop = case / 'desktop-startup-shell.jsonl'
+                items = {'created': created, 'input_active': created, 'input_before': 'Default',
+                    'input_restored': 'Default', 'owned_cleanup_processes_remaining': '0',
+                    'owned_cleanup_error': '0', 'owned_cleanup_terminated': '0', 'cleanup_error': '0',
+                    'observer_exit': '0', 'owned_processes_remaining': '0'}
+                desktop.write_bytes(b''.join(shell.raw_json({key: item}) for key, item in items.items()))
+                phase = {'phase': 'startup-shell', 'status': phase_status, 'joined': True,
+                    'runner_identity': runner.identity, 'runner_dead': registry.dead(runner),
+                    'desktop': shell.file_identity(desktop)}
+                return case, parent, startup, registry, runner, desktop, phase, local_seed
+
+            scope_cases = ('normal-noop', 'failed-phase-drift-restored', 'unproved-drain',
+                'mutated-seed', 'incomplete-seed-admission', 'mutated-cold-receipt',
+                'foreign-field-during-restore', 'normal-phase-late-drift', 'error-after-applied-bytes')
+            for name in scope_cases:
+                phase_status = 'PASS' if name in ('normal-noop', 'normal-phase-late-drift') else 'FAIL'
+                use_drift = name in ('failed-phase-drift-restored', 'foreign-field-during-restore',
+                                    'normal-phase-late-drift', 'error-after-applied-bytes')
+                case, parent, startup, registry, runner, desktop, phase, local_seed = scope_fixture(
+                    name, phase_status, changed_mru(packet) if use_drift else packet)
+                if name == 'unproved-drain': phase['joined'] = False; runner.signaled = False
+                elif name == 'mutated-seed':
+                    changed = shell.load(startup / 'seed.json')
+                    changed['packet'] = changed_mru(changed['packet'])
+                    shell.save(startup / 'seed.json', changed)
+                elif name == 'incomplete-seed-admission':
+                    changed = shell.load(startup / 'admission.json')
+                    changed.update(status='RUNNING', completed=changed['completed'][:4],
+                                   active=None, seed=None, failure=None)
+                    shell.save(startup / 'admission.json', changed)
+                elif name == 'mutated-cold-receipt':
+                    path = startup / 'roles/original/shell-cold/role.json'
+                    changed = shell.load(path); changed['exe'] = shell.identity(b'SYNTHETIC foreign bytes')
+                    shell.save(path, changed)
+                elif name == 'foreign-field-during-restore': registry.mru_behavior = 'foreign-Bags'
+                elif name == 'error-after-applied-bytes': registry.mru_behavior = 'error-after'
+                registry.tree_reads.clear()
+                original_phase = copy.deepcopy(phase)
+                summary = shell.finish_startup_mru_scope(registry, parent, phase, runner, desktop)
+                retained = shell.load(startup / 'scope-cleanup.json')
+                assert phase == original_phase and summary['report'] == shell.file_identity(startup / 'scope-cleanup.json')
+                if name == 'normal-noop':
+                    assert summary['status'] == 'RESTORED_NO_DRIFT' and registry.writes == []
+                    owner = {'sid': sid, 'startup_mru_cleanup': summary, 'phase_results': [phase]}
+                    assert shell.verify_startup_mru_scope(case, owner, local_seed) == summary
+                    result = 'PASS_SYNTHETIC_RUNTIME_BOUNDARY'
+                else:
+                    assert summary['status'].startswith('FAIL')
+                    result = 'REJECTED_SYNTHETIC_RUNTIME_BOUNDARY'
+                if name in ('unproved-drain', 'mutated-seed', 'incomplete-seed-admission', 'mutated-cold-receipt'):
+                    assert registry.tree_reads == [] and registry.writes == []
+                    assert retained['restore'] is None and retained['error']
+                if name in ('failed-phase-drift-restored', 'normal-phase-late-drift'):
+                    assert summary['status'] == 'FAIL_DRIFT_RESTORED'
+                    assert retained['unexpected_parent_drift'] is True
+                    assert registry.tree(shell.STARTUP_MRU_ROOT) == seed_tree and retained['restore']['writes'] == 1
+                if name == 'foreign-field-during-restore':
+                    assert registry.tree(shell.STARTUP_MRU_ROOT) == seed_tree
+                    assert registry.tree(shell.VIEWS[0]) != packet['trees'][shell.VIEWS[0]] and retained['error']
+                if name == 'error-after-applied-bytes':
+                    assert registry.tree(shell.STARTUP_MRU_ROOT) == seed_tree
+                    assert retained['restore_error'] and retained['after'] and retained['status'] == 'FAIL'
+                results.append({'case': 'startup-MRU-parent-scope-' + name, 'result': result})
+            assert blocked.call_count == 0
+        finally:
+            for name, previous in original_globals.items(): setattr(shell, name, previous)
+    shell.save(directory / 'synthetic-runtime-results.json', {
+        'scope': 'PORTABLE_MRU_CONTRACT_WITH_SYNTHETIC_WIN32_BOUNDARY', **writes_allowed,
+        'actual_capture_parser_exercised': False, 'cases': runtime_results})
+    assert len(results) - first_result == 38, 'all new startup MRU output/cleanup controls'
+
+
+def failed_open_prefix_profile_controls(out, results):
+    """Use actual admission on synthetic retained files; no product/registry."""
+    first_result = len(results)
+    workspace = r'C:\SYNTHETIC\workspace'
+    shared = shell.PureWindowsPath(workspace) / 'shortcut-fixture'
+    target_bytes = b'SYNTHETIC JPEG FIXTURE BYTES; NOT AN IMAGE-DECODE TEST'
+    link_bytes = bytes.fromhex('4c0000000114020000000000c000000000000046') + b'\0' * 57
+    fixture_root = out / 'failed-open-prefix-profile-synthetic'
+    fixture_root.mkdir()
+
+    def plain_profile():
+        return {'values': [], 'keys': {
+            'Coach': {'keys': {}, 'values': [
+                {'name': 'DecodeIdct', 'type': 4, 'value': 0},
+                {'name': 'ReprocessAuto', 'type': 4, 'value': 0}]},
+            'General': {'keys': {}, 'values': [
+                {'name': 'DbSubmitNet', 'type': 4, 'value': 0},
+                {'name': 'EulaAccepted', 'type': 4, 'value': 1},
+                {'name': 'UpdateAuto', 'type': 4, 'value': 0},
+                {'name': 'UserDbPath', 'type': 1, 'value': workspace + '\\database\\'}]}}}
+
+    def make_case(name):
+        folder = fixture_root / name
+        directory = folder / 'shortcut-fixture'
+        directory.mkdir(parents=True)
+        (directory / 'shortcut-target.jpg').write_bytes(target_bytes)
+        (directory / 'owned-image-shortcut.lnk').write_bytes(link_bytes)
+        fixture = {
+            'method': 'IShellLinkW SetPath/GetPath and IPersistFile Save',
+            'hresults': dict.fromkeys(('initialize', 'create', 'set_path', 'get_path', 'persist', 'save'), 0),
+            'target': {'path': str(shared / 'shortcut-target.jpg'),
+                       'raw': shell.identity(target_bytes), 'mtime_ns': 1000000001},
+            'shortcut': {'path': str(shared / 'owned-image-shortcut.lnk'),
+                         'raw': shell.identity(link_bytes), 'mtime_ns': 1000000002}}
+        prefix = plain_profile()
+        profile = copy.deepcopy(prefix)
+        profile['keys']['Recent File List'] = {'keys': {}, 'values': [
+            {'name': 'File1', 'type': 1, 'value': fixture['shortcut']['path']}]}
+        observed = {'mode': 'failed-open', 'profile_before': profile,
+                    'application_results': {'shortcut_fixture': fixture},
+                    'inputs': {'jpeg': shell.identity(target_bytes)}}
+        shell.save(directory / 'creation.json', fixture)
+        return {'folder': folder, 'directory': directory, 'prefix': prefix,
+                'observed': observed, 'mode': 'failed-open'}
+
+    def call(case):
+        return shell.verify_prefix_application_profile(case['mode'], case['prefix'],
+            case['observed'], case['folder'], workspace)
+
+    def fixture(case):
+        return case['observed']['application_results']['shortcut_fixture']
+
+    def repin_creation(case):
+        shell.save(case['directory'] / 'creation.json', fixture(case))
+
+    def reject(name, mutate, exception=AssertionError):
+        case = make_case(name)
+        mutate(case)
+        try:
+            call(case)
+        except exception:
+            pass
+        else:
+            raise AssertionError(('malformed failed-open/profile evidence accepted', name))
+        results.append({'case': name, 'result': 'REJECTED_SYNTHETIC_RETAINED_FIXTURE'})
+
+    pair = [make_case('accepted-' + role) for role in ('original', 'native')]
+    for case in pair:
+        before = shell.raw_json({'prefix': case['prefix'], 'observed': case['observed']})
+        assert call(case) is None
+        assert before == shell.raw_json({'prefix': case['prefix'], 'observed': case['observed']})
+    assert shell.raw_json(pair[0]['observed']['profile_before']) == shell.raw_json(pair[1]['observed']['profile_before'])
+    results.append({'case': 'declared-failed-open-shortcut-full-profile-both-roles',
+                    'result': 'PASS_SYNTHETIC_RETAINED_FIXTURE', 'actual_helper_calls': 2,
+                    'product_launches': 0, 'Win32_calls': 0, 'JPEG_or_LNK_execution': False})
+
+    others = [mode for mode in shell.MODES if mode != 'failed-open']
+    assert len(others) == 11
+    for mode in others:
+        profile = plain_profile()
+        assert shell.verify_prefix_application_profile(mode, profile,
+            {'mode': mode, 'profile_before': copy.deepcopy(profile)},
+            fixture_root / 'unused-no-fixture-required', workspace) is None
+    assert not (fixture_root / 'unused-no-fixture-required').exists()
+    results.append({'case': 'eleven-other-modes-retain-complete-plain-prefix-profile',
+                    'result': 'PASS_SYNTHETIC_METADATA', 'actual_helper_calls': 11, 'modes': others})
+
+    reject('failed-open-missing-declared-MRU-subtree',
+           lambda case: case['observed']['profile_before']['keys'].pop('Recent File List'))
+    reject('failed-open-extra-MRU-File2',
+           lambda case: case['observed']['profile_before']['keys']['Recent File List']['values'].append(
+               {'name': 'File2', 'type': 1, 'value': str(shared / 'shortcut-target.jpg')}))
+    reject('failed-open-MRU-type-bool-is-not-REG_SZ-integer',
+           lambda case: case['observed']['profile_before']['keys']['Recent File List']['values'][0].update(type=True))
+    reject('failed-open-MRU-File1-wrong-literal-path',
+           lambda case: case['observed']['profile_before']['keys']['Recent File List']['values'][0].update(
+               value=str(shared / 'shortcut-target.jpg')))
+    reject('failed-open-unrelated-General-value-drift',
+           lambda case: case['observed']['profile_before']['keys']['General']['values'][0].update(value=1))
+    reject('failed-open-extra-profile-root-value',
+           lambda case: case['observed']['profile_before']['values'].append(
+               {'name': 'Unexpected', 'type': 4, 'value': 0}))
+    reject('failed-open-prefix-must-remain-plain-without-MRU',
+           lambda case: case['prefix']['keys'].update({'Recent File List': copy.deepcopy(
+               case['observed']['profile_before']['keys']['Recent File List'])}))
+    reject('failed-open-missing-shortcut-fixture-metadata',
+           lambda case: case['observed']['application_results'].pop('shortcut_fixture'), KeyError)
+
+    def mismatched_creation(case):
+        changed = copy.deepcopy(fixture(case))
+        changed['shortcut']['mtime_ns'] += 1
+        shell.save(case['directory'] / 'creation.json', changed)
+    reject('failed-open-creation-manifest-differs-from-report', mismatched_creation)
+
+    def changed_link_bytes(case):
+        (case['directory'] / 'owned-image-shortcut.lnk').write_bytes(link_bytes + b'unbound')
+    reject('failed-open-shortcut-file-SHA-not-retained-identity', changed_link_bytes)
+
+    def foreign_shared_path(case):
+        path = str(shell.PureWindowsPath(r'C:\OTHER\workspace') / 'shortcut-fixture/owned-image-shortcut.lnk')
+        fixture(case)['shortcut']['path'] = path
+        case['observed']['profile_before']['keys']['Recent File List']['values'][0]['value'] = path
+        repin_creation(case)
+    reject('failed-open-coordinated-foreign-workspace-path', foreign_shared_path)
+
+    def invalid_link_header(case):
+        raw = b'X' + link_bytes[1:]
+        (case['directory'] / 'owned-image-shortcut.lnk').write_bytes(raw)
+        fixture(case)['shortcut']['raw'] = shell.identity(raw)
+        repin_creation(case)
+    reject('failed-open-repinned-invalid-Shell-link-header', invalid_link_header)
+
+    def different_target(case):
+        raw = target_bytes + b'different-target'
+        (case['directory'] / 'shortcut-target.jpg').write_bytes(raw)
+        fixture(case)['target']['raw'] = shell.identity(raw)
+        repin_creation(case)
+    reject('failed-open-repinned-target-is-not-the-declared-input-JPEG', different_target)
+
+    def failed_creation_call(case):
+        fixture(case)['hresults']['save'] = -2147467259
+        repin_creation(case)
+    reject('failed-open-retained-Shell-link-creation-failure', failed_creation_call)
+
+    def other_mode_with_MRU(case):
+        case['mode'] = case['observed']['mode'] = 'document'
+    reject('other-mode-cannot-adopt-failed-open-profile-exception', other_mode_with_MRU)
+    reject('failed-open-observed-mode-must-match-route', lambda case: case['observed'].update(mode='file-drop'))
+    assert len(results) - first_result == 18, 'all focused failed-open/profile source-admission controls'
+
+
 def run(out):
     out.mkdir(parents=True, exist_ok=False)
     results = []
@@ -937,10 +1539,12 @@ def run(out):
     ordinary.configure(); wrapped = ordinary.ui.observe; ordinary.configure()
     assert ordinary.ui.observe is wrapped
     assert len(ordinary.ui.MODES) == 18 and len(ordinary.ui.PHASES) == 8
-    expected_modes = ('edit-new', 'edit-open', 'edit-close', 'edit-save-as',
+    expected_modes = ('document', 'batch-complete', 'batch-stop',
+                      'edit-new', 'edit-open', 'edit-close', 'edit-save-as',
+                      'file-drop', 'failed-open', 'edit-modeless-owner',
                       'batch-drop-complete', 'batch-drop-stop')
     assert shell.MODES == expected_modes
-    assert all(sum(mode in modes for modes in ordinary.FINAL_PHASES.values()) == 1 for mode in expected_modes)
+    assert all(sum(tuple(modes).count(mode) for modes in ordinary.FINAL_PHASES.values()) == 1 for mode in expected_modes)
     results.append({'case': 'full-configuration-and-single-wrapper', 'result': 'PASS'})
 
     # Exercise the actual wrapper for all 18 modes without a process or registry.
@@ -968,14 +1572,14 @@ def run(out):
             assert routed(*invocation) is marker
             assert events == (['enter', 'observe', 'exit'] if mode in expected_modes else ['observe']), mode
     finally: shell.Role = original_role
-    results.append({'case': 'six-mode-role-routing-all-eighteen-modes', 'result': 'PASS'})
+    results.append({'case': 'twelve-mode-role-routing-all-eighteen-modes', 'result': 'PASS'})
 
-    # Missing or duplicated Batch phases must fail before registry access.
+    # Every later mode must occur exactly once, before any registry access.
     original_registry = shell.Registry
     def unexpected_registry(): raise RuntimeError('invalid phase plan reached the registry')
     shell.Registry = unexpected_registry
     try:
-        for mode in expected_modes[-2:]:
+        for mode in expected_modes:
             for action in ('missing', 'duplicate'):
                 phases = dict(ordinary.FINAL_PHASES)
                 phase = next(name for name, modes in phases.items() if mode in modes)
@@ -987,13 +1591,15 @@ def run(out):
                 folder = out / name
                 try: shell.ShellEnvironmentOwner(ordinary, folder, phases)
                 except AssertionError: pass
-                else: raise AssertionError(('invalid Batch phase plan accepted', name))
+                else: raise AssertionError(('invalid later phase plan accepted', name))
                 assert not folder.exists()
                 results.append({'case': name, 'result': 'REJECTED_BEFORE_REGISTRY'})
     finally: shell.Registry = original_registry
     mouse_caption_controls(out, results)
     original_prefix_controls(out, results, ordinary.FINAL_PHASES)
     startup_seed_controls(out, results, ordinary.FINAL_PHASES)
+    startup_mru_output_controls(out, results, ordinary.FINAL_PHASES)
+    failed_open_prefix_profile_controls(out, results)
     report = {'status': 'PASS_PORTABLE_PROTOCOL_ONLY', 'windows_registry_runtime': 'NOT_RUN',
               'windows_timeout_runtime': 'NOT_RUN', 'cases': results}
     shell.save(out / 'preflight.json', report)

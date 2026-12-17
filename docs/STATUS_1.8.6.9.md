@@ -1,6 +1,6 @@
 # 1.8.6.9 qualification status
 
-Updated 2026-12-17 (Asia/Yekaterinburg). This file is the current development checkpoint. The long
+Updated for the sixth complete run. This file is the current development checkpoint. The long
 modernization roadmap retains earlier experiments, failures and decisions as
 history. A passed component test is not a Stable release qualification.
 
@@ -13,95 +13,98 @@ only the explicitly audited version declarations updated to match.
 
 ## Current checkpoint
 
-| Work | Status | Evidence and remaining scope |
+| Stage | Status | Current evidence and remaining scope |
 | --- | --- | --- |
-| P1 build/toolset/resource and optimization foundations | Previously qualified | Historical stage evidence remains in the modernization roadmap. The new complete EXE requires its own final profile and qualification. |
-| P2 native registry, MD5, shell helpers and bitmap | Previously qualified | Preserve their tested contracts in the integrated application. |
-| P3 independent application/forensic/recovery core | Fifth-run behavior/recovery PASS; JPEG repeat controls BLOCKED | [Fifth final run 49914406714](https://github.com/matedwq/JPEGSnoop/actions/runs/49914406714) passes behavior/CLI, both recovery routes and active Stop on both architectures. All 24 existing JPEG slowdown checks pass, but AMD64 primary w4/96 and ARM64 longer w4/24 fail repeat control. Mixed primary w1/w4 passes on both architectures; the mandatory fixed-96 confirmation is skipped. |
-| P4.1 first four dialogs | PASS on AMD64 and ARM64 | [Run 49717546089](https://github.com/matedwq/JPEGSnoop/actions/runs/49717546089): About, JPEG export, TIFF export and video range. |
-| P4.1 additional five dialogs | PASS on AMD64 and ARM64 | [Run 49717546015](https://github.com/matedwq/JPEGSnoop/actions/runs/49717546015): settings, offsets, decode detail, MCU lookup and database management. |
-| P4.1 remaining six dialogs | PASS on AMD64 and ARM64 | [Run 49719955306](https://github.com/matedwq/JPEGSnoop/actions/runs/49719955306): 73 cases, 247 complete original/native capture pairs per architecture, exact control/model and accessibility evidence. |
-| P4.2 native image view | PASS on AMD64 and ARM64 | [Run 49713980292](https://github.com/matedwq/JPEGSnoop/actions/runs/49713980292): nine fixtures, 118 exact records per architecture, physical scrolling and independent replay. |
-| P4.3 complete frame, clipboard, Find/Replace and physical docking | Current terminal-paragraph source PASS on AMD64 and ARM64 | [Run 49782747792](https://github.com/matedwq/JPEGSnoop/actions/runs/49782747792) passed original A/A, original/native and Linux replay: 49 states, 52 primary plus six held-preparation and twelve pre-button-down complete desktop pairs, 512 window and 81 dialog contracts. All 1,044 raw records passed independent replay. The [frozen evidence](P43_FINAL_FRAME_EVIDENCE.json) binds all 16 current production files. Previous failed run 49778248416 remains FAIL; its exact XOR-outline differences and the fixed pointer/presentation protocol are retained in the RTF ledger. Ordinary saved RTF and all final-product UI actions remain separate gates. |
-| P4.4 complete native EXE build admission | PASS on AMD64 and ARM64 | [Run 49727135755](https://github.com/matedwq/JPEGSnoop/actions/runs/49727135755): original resource payloads and native dependencies checked. Admission alone does not qualify full runtime behavior. |
-| P4.4 complete GUI actions | Historical nine-scenario scope PASS; current expanded ordinary gate FAIL | [Run 49729247024](https://github.com/matedwq/JPEGSnoop/actions/runs/49729247024) passed its nine scenarios, 108 exact full RGB/control pairs per architecture and independent replay. The current ordinary gate contains 18 modes in eight phases. The fifth run fails strict second-Open preparation equality on both architectures; the later full caret-cohort and main A/B comparisons are not reached. |
-| P5 native pixel-validation service | Fifth-run portable, AMD64, ARM64 and independent cross replay PASS | The corrected PSD source binding is exercised in the complete current R5 paths. P51/P52/P53, actual runtime, signature/DICOM tables, bounds and collection all pass in [run 49914406714](https://github.com/matedwq/JPEGSnoop/actions/runs/49914406714). Qualified static WebP/WIC fallbacks remain. This component result does not supply a missing ownership or ordinary-product UI gate. |
-| P6 fresh product PGO and link census | Fifth-run fresh profiles and exact selection replay PASS on both architectures | Both architectures select their fresh LTCG/reference products because PGO misses the performance adoption criterion. AMD64: 2,448,896 bytes, SHA256 a26c42cae6258791c604065c7f9dcf2db0e26f609ae14a7c278edb33e487eaaf. ARM64: 2,534,912 bytes, SHA256 0693363ae098b44f40fdac02e50d3e5c99ae3b46625e93249f757fb96953c170. These exact selections were used by the ordinary jobs; the previous ARM64 PGO selection is historical. |
-| P7 final full qualification | Fifth complete attempt FAIL: 13 successful, five failed and three skipped jobs | Both current Windows 49-case matrices and their independent cross replay pass. JPEG repeat-control failures block ownership completion. Strict ordinary UI finds 32 one-level AMD64 icon pixels and 16 ARM64 mnemonic-underline pixels. UI replay and the owner package are skipped. See [the fifth-run ledger](P7_FIFTH_FINAL_RUN.md). |
-| P8 clean source and Stable publication | Fifth-run clean package prepared; publication pending | CI prepares 222 exact clean files at 0f83ffd4680fe9a2d3a77abad282a4c228295698, including the original DEFLATE snapshot and patch. The inner ZIP remains 1,497,613 bytes, SHA256 ab2ff4db4035c17b518d146ec080830b641fb7d393166445831aaba40bd8ea19. It is not runtime qualified. No automatically qualified owner package was emitted; main and Latest Stable remain 1.8.6.8. |
+| P1 build, resource and optimization foundations | Previously qualified; new final build/profile executed | The sixth complete run rebuilt its current candidate and clean source. Earlier component results remain historical evidence. |
+| P2 native registry, MD5, Shell helpers and bitmap | Previously qualified; integrated behavior checked | Preserve settings, database, resource and offline contracts in the complete application. |
+| P3 application, forensic and recovery core | Sixth-run behavior, recovery, Stop and performance PASS on both architectures | All ownership lanes and independent collection pass. Mandatory fixed mixed confirmation passes on both architectures. The prior failed fifth-run repeat controls remain in their ledger. |
+| P4 native UI | Qualified component evidence retained; ordinary complete UI FAIL | Exact current-source frame evidence remains bound. Sixth-run ordinary x64 reaches all 18 scenarios and 272 pairs, with nine pixel differences. ARM64 stops at the original application's first hot repeated-Open check. |
+| P5 pixel validation and native modules | Sixth-run portable, x64, ARM64 and cross replay PASS | P51/P52/P53, runtime/codec guards and final collection pass. Qualified static WebP/WIC fallbacks remain. |
+| P6 fresh profiles and selection replay | Sixth-run PASS on both architectures | The prescribed policy retains x64 LTCG and selects fresh ARM64 PGO. Their exact EXEs also pass all three-role 49-case ordinary functional matrices and cross replay. |
+| P7 final full qualification | Sixth complete run FAIL: 18 success, two failure, two skipped | Both ordinary UI jobs fail. Independent UI replay and the owner-kit job are skipped. Corrections below require a new full same-source run. |
+| P8 clean package and Stable publication | Clean package prepared; publication pending | 222 exact files and unchanged 1,497,613-byte source ZIP. No automatically qualified owner kit or 1.8.6.9 Stable release exists. Main and Latest Stable remain 1.8.6.8. |
+
+The latest complete qualification is [run 49965373458](https://github.com/matedwq/JPEGSnoop/actions/runs/49965373458),
+attempt 1, source `0ea8d4f1aacf4ede9d0d76a0b44e71b88156ffda`, tree
+`6fea73e6283cb9074a65166f165d3b9d4ae674a7`. The detailed source, output,
+timing and failed UI identities are in [the sixth-run ledger](P7_SIXTH_FINAL_RUN.md).
+Independent successful groups do not supply the missing final UI gate.
 
 ## Current correction sequence
 
-The latest complete attempt is [run 49914406714](P7_FIFTH_FINAL_RUN.md):
-**FAILURE** at source `0f83ffd4680fe9a2d3a77abad282a4c228295698`,
-attempt 1. It finished at 03:53:49 on 17 December 2026 in Asia/Yekaterinburg
-(22:53:49 UTC on 16 December). Its 21 jobs ended with 13 success, five failure
-and three skipped. No 1.8.6.9 Stable tag or release exists, and the owner
-package job was skipped. The owner-check script and instructions already
-exist as source files.
+The sixth run resolves the prior performance qualification blockers under
+the declared V3 fixed schedule and unchanged thresholds. All x64 JPEG series
+pass. One ARM64 primary repeat-control review is retained and its mandatory
+longer confirmation passes. Both primary mixed w4 reviews are retained;
+both fixed-96 confirmations pass. No sample or original failure is removed.
 
-The previous PSD derivation-source assertion and deterministic negative-PNG
-fixture correction now pass their complete current R5/functional paths.
-The retained-output hard-link reconstruction no longer stops the ordinary
-UI job. The current CursorBlinkRate owner retains actual INFINITE readings
-throughout all inspected fifth-run initial, preparation, scene and phase
-records and restores the original raw value and runtime interval.
+The remaining work is the ordinary UI fixture and its final rerun:
 
-Two investigations remain open:
+1. **ARM64 repeated Open layout.** The two complete original-application
+   captures contain 14,009 differing pixels: thumbnails and labels are 42
+   pixels higher in the second Open. Both individual triples stabilize and
+   all 50 Win32 child-control records match. The separate fixed modal-height
+   roundtrip diagnostic completed in
+   [run 49981616778](https://github.com/matedwq/JPEGSnoop/actions/runs/49981616778):
+   28 portable guards passed, but the same complete RGB displacement survived
+   both actual roundtrips. All eleven product processes joined normally and
+   the owned host state was restored. The diagnostic remains FAIL and supplies
+   no product qualification. A separate fixed-F5 diagnostic in
+   [run 49986469132](https://github.com/matedwq/JPEGSnoop/actions/runs/49986469132)
+   then retained the complete observations before and after one F5 per Open.
+   Both final Open captures and complete controls matched exactly, and the
+   unchanged full capture/scene verifier passed. Its overall diagnostic
+   result remains FAIL because it deliberately retained the old MRU-read-only
+   predicate. The integrated fixed-input preparation passes 52 new portable
+   controls and all 201 existing Shell controls with the prospective
+   MRU-output policy. Both architectures still require a fresh complete
+   qualification. The exact input and evidence protocol is described in
+   [the fixed F5 preparation document](P7_FIXED_SHELL_REFRESH.md).
 
-1. **JPEG repeat-control stability.** AMD64 primary repair0-w4-96-input has
-   candidate repeat spread 1.0660796348; ARM64 mandatory longer
-   repair0-w4-24-input has reference spread 1.0544190754. Both exceed the
-   unchanged 1.05 limit. A bounded read-only inspector
-   [49925838904](https://github.com/matedwq/JPEGSnoop/actions/runs/49925838904)
-   reconstructs all 1,728 retained calls and confirms the same failures
-   inside process wall timing. Both are multi-pair failures; removing a
-   sample or changing the timing boundary is unsupported. Product logs
-   contain rounded worker thread-CPU fields, but separate whole-process CPU
-   and system timelines are absent. No scheduling or I/O cause is asserted.
-   The source-reviewed V3 proposal fixes five mandatory case counts at
-   4/16/4/16/4, using reference-only durations. It preserves primary slowdown
-   vetoes, all samples and both 5% thresholds. At this checkpoint V3 is
-   **PREPARED_NOT_ADOPTED_NOT_RUN**; the earlier uniform five-by-four draft
-   also remains unadopted and unrun. Actual portable guards and new timing
-   evidence are still required. The fixed-96 mixed confirmation remains
-   unmeasured because its dependent fifth-run job was skipped.
+2. **Startup history output.** The old fixture treated every Shell view
+   value as invariant even though one existing root BagMRU/MRUListEx value
+   changed order. The prospective contract owns only that existing binary
+   value at proved process-death boundaries. Every hot role starts from the
+   same immutable cold seed. Two full four-role output matrices include
+   every raw MRU byte; all other view fields stay invariant. The old strict
+   RGB comparison remains. The isolated 163-control portable check passed;
+   Windows efficacy remains unmeasured.
 
-2. **Strict ordinary UI.** The fifth-run read-only inspector
-   [49928180087](https://github.com/matedwq/JPEGSnoop/actions/runs/49928180087)
-   binds the actual complete failing images. AMD64 edit-open has 32 icon
-   pixels differing by at most one level; ARM64 batch-drop-complete has
-   16 mnemonic-underline pixels. Each retained triple is stable and the
-   control contracts are equal. Subsequent bounded diagnostics now localize
-   the folder variation to the borrowed color DIB before owned-icon
-   extraction, and directly record the ARM64 dialog cue-state difference.
-   Both are findings, not ordinary-product PASS results.
-   The AMD64 retained data has B1=B2=A2 and a differing first original A1.
-   The borrowed 16-by-16 image reproduces every one of the fifth run's 256
-   folder pixels at both endpoints using the unchanged source-over
-   expression. The other 14 JPEG-icon pixels remain unassociated.
-   The ARM64 complete eight-phase route reproduces exactly the original
-   16-pixel failure: original dialog/label/Open-button UI state is 0,
-   native state is 3, while both frames are 0 and the system cue preference
-   is false. Prior physical keyboard and mouse histories differ.
-   The controlled original-only prefix observation now shows the transition
-   before native execution, followed by exact equality of all four main roles.
-   A fixed original prefix and a shared real-mouse input precondition are being
-   integrated into the final fixture. Neither supplies release qualification.
-   No mask, relaxed RGB threshold, removed sample or unchanged rerun is
-   introduced.
+3. **Uniform Shell/input preparation.** Sixth-run x64 retains two 32-pixel
+   icon differences in document-batch and three mnemonic-underline states
+   in file-drop, outside the earlier six-mode preparation scope. The next
+   fixture prepares every one of the twelve later Shell-bearing modes in
+   seven phases using the same fixed caption input and two Open/Cancel
+   cycles. It adds three declared phase prefixes, for 45 actual product
+   starts instead of 42. All scenario bodies and capture comparisons stay.
+   The revised portable fixture has 183 passing controls. Its initial
+   duplicate-mode admission failure is retained and the actual occurrence
+   counting predicate is corrected before the changed-source successful run.
+   A separate source-reviewed admission now accounts for the unchanged
+   failed-open shortcut fixture: exactly its one retained File1 REG_SZ is
+   added to the complete expected profile; all other fields and both roles
+   remain exact. The combined portable check passes 201 cases, including
+   eighteen focused checks of that profile boundary.
 
-The strict Shell preparation comparison fails before the ordinary verifier's
-full caret-cohort and main A/B comparisons. The successful getter observations
-therefore are not a retrospective full UI PASS. The source-boundary observer
-remains a diagnostic with private never-release EXEs; it cannot qualify
-the selected ordinary product or automatically reproduce ARM64 input history.
+4. **Dynamic batch report behind a static dialog.** Four remaining x64
+   differences are real timing/progress text behind equal dialog controls.
+   The external whole-desktop adapter had incorrectly inherited a static
+   per-window equality rule. The prospective policy retains all 272 whole
+   desktop pairs and all strict three-sample sequences. It requires 268
+   exact cross-process RGB pairs and separately checks four declared dynamic
+   composites with exact foreground/static owner controls, fresh complete
+   owner snapshots and literal final-log/output binding. It makes no
+   cross-process foreground-pixel claim for those four states. No pixel mask,
+   crop, tolerance, altered product output or deleted capture is introduced.
+   Twenty focused portable controls passed; the complete Windows scenarios
+   still require execution.
 
-A changed test or source file does not inherit a historical full PASS. The
-next complete run must build/profile its own selected EXEs from its exact
-clean tree, execute both architectures and independently replay all gate
-evidence. Only completed automatic qualification may produce the owner
-DPI package.
+These source preparations are separately reviewed changes. The sixth failure
+remains FAIL. Old diagnostic PEs or successful component groups cannot be
+promoted into a new final product qualification. The next complete run must
+build/profile its exact selected EXEs from its source, execute both native
+architectures, and independently replay all evidence. Only then may it emit
+the owner package for the already agreed 125%, 150% and 200% checks.
 
 ## Earlier scoped evidence
 

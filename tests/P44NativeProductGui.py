@@ -862,6 +862,12 @@ def is_shell_dialog(state):
     return state['window']['class'] == '#32770' and any(row['class'] == 'SHELLDLL_DefView' for row in state['children'])
 
 
+def dynamic_composite_pair(out, mode, name, reports, captures):
+    # The historical same-window observer has no dynamic owner backdrop.
+    # An external desktop adapter must explicitly declare its separate policy.
+    return None
+
+
 def shell_controls(out):
     evidence = {'preparatory_pairs': list(SHELL_PREPARATIONS), 'hot_pairs': list(SHELL_CONTROLS),
                 'original': {'same_input_pairs': 0, 'complete_hwnd_order_exact': True},
@@ -944,7 +950,9 @@ def verify_desktop(path):
 def compare(out, arch):
     from PIL import Image
     build_evidence = verify_build(out, arch)
-    differences, counts = [], {'scenarios': 0, 'states': 0, 'complete_pixel_pairs': 0}
+    differences, counts = [], {'scenarios': 0, 'states': 0, 'complete_pixel_pairs': 0,
+                               'dynamic_composite_pairs': 0}
+    dynamic_composites = []
     environments = [json.loads((out / ('environment-' + phase + '.json')).read_text()) for phase in PHASES]
     assert all(value['arch'] == arch and value['caret_restored'] and not value['failures'] for value in environments)
     assert all(value['caret_set_succeeded'] and value['caret_requested'] == value['caret_during'] == CARET_INTERVAL
@@ -1001,12 +1009,16 @@ def compare(out, arch):
                 with Image.open(folder / (name + '.png')) as image:
                     assert image.mode == 'RGB' and image.size == (width, height) and image.tobytes() == raw_images[0][20:]
                 captures.append(raw_images[0])
-            if captures[0] != captures[1]:
+            composite = dynamic_composite_pair(out, mode, name, reports, captures)
+            if composite is not None:
+                assert not is_cold_shell
+                dynamic_composites.append(composite)
+            elif captures[0] != captures[1]:
                 state_differences.append({'mode': mode, 'state': name, 'property': 'complete-RGB',
                                     'original': digest(captures[0]), 'native': digest(captures[1])})
             if not is_cold_shell:
                 counts['states'] += 1
-                counts['complete_pixel_pairs'] += 1
+                counts['dynamic_composite_pairs' if composite is not None else 'complete_pixel_pairs'] += 1
         for name, expected in left['outputs'].items():
             a = out / 'original' / mode / 'outputs' / name
             b = out / 'native' / mode / 'outputs' / name
@@ -1056,10 +1068,17 @@ def compare(out, arch):
                                 differences.append({'mode': mode, 'property': 'exact-completed-batch-file', 'file': str(relative)})
         counts['scenarios'] += 1
     report = {'schema': SCHEMA, 'scope': SCOPE, 'arch': arch, 'actual_dpi': environments[0]['expected_dpi'],
-              'status': 'FAIL' if differences else 'PASS', 'comparison': 'EXACT_FULL_RGB_AND_APPLICATION_OBSERVATIONS',
-              'counts': counts, 'differences': differences,
+              'status': 'FAIL' if differences else 'PASS',
+              'comparison': ('EXACT_STATIC_DESKTOP_RGB_AND_DYNAMIC_BATCH_COMPOSITES' if dynamic_composites
+                             else 'EXACT_FULL_RGB_AND_APPLICATION_OBSERVATIONS'),
+              'counts': counts, 'differences': differences, 'dynamic_composites': dynamic_composites,
               'shell_fixed_controls': shell_evidence, 'shell_preparatory_diagnostic_differences': cold_differences,
-              'batch_dynamic_scope': 'Whole live frames and logs retained; actual scheduling, timings and Stop subset independently validated against real outputs. Static dialogs and completed deterministic output bytes compare exactly.'}
+              'batch_dynamic_scope': (
+                  'All whole-desktop samples and literal logs retained. Deterministic desktops compare exactly; '
+                  'the four declared dynamic composites require stable triples, exact foreground/static owner '
+                  'controls and complete batch/output validation. No cross-process foreground-pixel parity is '
+                  'claimed for those four composites.' if dynamic_composites else
+                  'Whole live frames and logs retained; actual scheduling, timings and Stop subset independently validated against real outputs. Static dialogs and completed deterministic output bytes compare exactly.')}
     save(out / 'comparison.json', report)
     assert not differences, ('actual application parity', len(differences), str(out / 'comparison.json'))
     return report
