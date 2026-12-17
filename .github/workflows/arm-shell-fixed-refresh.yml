@@ -1,0 +1,74 @@
+name: ARM ordinary Shell fixed refresh diagnostic
+on:
+  push:
+    branches: ['P7_ARM_Shell_Fixed_Refresh']
+    paths:
+      - 'tests/P7ArmShellFixedRefresh.py'
+      - '.github/workflows/arm-shell-fixed-refresh.yml'
+      - 'docs/P7_ARM_SHELL_FIXED_REFRESH.md'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Check only synthetic refresh and cleanup failure paths
+        shell: bash
+        run: |
+          set -o pipefail
+          python -B tests/P7ArmShellFixedRefresh.py --preflight --out _arm_refresh_preflight 2>&1 | tee _arm_refresh_preflight.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm-refresh-portable-guards
+          path: |
+            _arm_refresh_preflight/
+            _arm_refresh_preflight.log
+          if-no-files-found: error
+  native:
+    needs: portable
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Observe one retained ordinary prefix and first original hot preparation
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -B tests/P7ArmShellFixedRefresh.py --native --out _arm_shell_fixed_refresh *> _arm_refresh_native.log
+          $code = $LASTEXITCODE
+          Get-Content _arm_refresh_native.log
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm-shell-fixed-refresh-diagnostic
+          path: |
+            _arm_shell_fixed_refresh/
+            _arm_refresh_native.log
+          include-hidden-files: true
+          if-no-files-found: error
