@@ -10,6 +10,7 @@ import ctypes as C
 from ctypes import wintypes as W
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PureWindowsPath
 import subprocess
@@ -386,6 +387,146 @@ def wrap_observe(api, original):
     return observed
 
 
+MOUSE_CAPTION_POLICY = 'one-already-foreground-caption-click-before-fixed-Shell-captures-v1'
+
+
+def _caption_context(probe, frame):
+    g = probe.g
+    probe.alive(); probe.own(frame)
+    assert g.iswindow(frame) and g.visible(frame) and g.enabled(frame) and not g.isiconic(frame)
+    assert g.getancestor(frame, 2) == frame and g.foreground() == frame
+    process = probe.W.DWORD()
+    thread = g.pidof(frame, probe.C.byref(process))
+    assert thread and process.value == probe.process.pid
+    focus = probe.focus(frame)
+    probe.own(focus)
+    assert g.getancestor(focus, 2) == frame
+    foreground = g.foreground_info()
+    assert foreground['hwnd'] == frame and foreground['pid'] == probe.process.pid
+    return {'hwnd': frame, 'pid': process.value, 'thread': thread,
+            'class': g.txt(g.klass, frame), 'title': g.txt(g.title, frame),
+            'rect': g.coords(g.rect, frame), 'dpi': g.dpi(frame),
+            'focus': {'hwnd': focus, 'id': g.controlid(focus), 'class': g.txt(g.klass, focus)},
+            'foreground': foreground}
+
+
+def prepare_mouse_caption(probe, frame, deadline):
+    """One physical mouse precondition; no UI-state message or focus setter."""
+    report, g = probe.report, probe.g
+    assert 'mouse_caption_precondition' not in report
+    row = {'policy': MOUSE_CAPTION_POLICY, 'status': 'FAIL',
+           'process': report['process'], 'role': report['role'], 'mode': report['editing_mode'],
+           'frame_hwnd': frame, 'deadline_monotonic': deadline, 'started_monotonic': time.monotonic(),
+           'helper': 'P122RuntimeBaseline.caption_click', 'caption_calls': 0,
+           'helper_returned': False, 'cursor_restore_fallback': False, 'cleanup_errors': []}
+    report['mouse_caption_precondition'] = row
+    cursor = None
+    def read_cursor():
+        point = probe.W.POINT()
+        assert g.getcursor(probe.C.byref(point)), 'caption cursor readback failed'
+        return [point.x, point.y]
+    try:
+        assert report['role'] in ('original', 'native') and report['editing_mode'] in MODES
+        assert report['process']['pid'] == probe.process.pid
+        assert type(deadline) in (int, float) and math.isfinite(deadline)
+        assert deadline == report['started_monotonic'] + PREPARATION_SECONDS
+        assert report['started_monotonic'] <= row['started_monotonic'] < deadline
+        row['before'] = _caption_context(probe, frame)
+        cursor = read_cursor(); row['cursor_before'] = cursor
+        assert time.monotonic() < deadline
+        row['caption_calls'] = 1
+        row['click_point'] = g.caption_click(frame)
+        row['helper_returned'] = True
+        row['helper_finished_monotonic'] = time.monotonic()
+        assert row['helper_finished_monotonic'] < deadline, 'caption exceeded existing preparation deadline'
+        row['after'] = _caption_context(probe, frame)
+        assert row['after'] == row['before'], 'caption changed frame/foreground/focus'
+        point = row['click_point']
+        assert type(point) is list and len(point) == 2 and all(type(v) is int for v in point)
+        x, y, right, bottom = row['before']['rect']
+        assert x < point[0] < right and y < point[1] < bottom
+        hit = g.window_at(probe.W.POINT(*point))
+        row['hit_after'] = {'hwnd': hit, 'root': g.getancestor(hit, 2) if hit else None}
+        assert hit and row['hit_after']['root'] == frame, 'caption point became foreign/covered'
+        row['hit_test_after'] = g.message(frame, 0x0084, 0, (point[0] & 0xffff) | ((point[1] & 0xffff) << 16))
+        assert row['hit_test_after'] == 2, 'caption point no longer HTCAPTION'
+        assert time.monotonic() < deadline, 'caption exceeded existing preparation deadline'
+    except Exception:
+        row['operation_error'] = traceback.format_exc()
+        raise
+    finally:
+        if cursor is not None:
+            try: row['cursor_after_helper'] = read_cursor()
+            except Exception: row['cleanup_errors'].append({'step': 'cursor-readback', 'error': traceback.format_exc()})
+            if row.get('cursor_after_helper') != cursor:
+                row['cursor_restore_fallback'] = True
+                try:
+                    row['fallback_set_succeeded'] = bool(g.setcursor(*cursor))
+                    assert row['fallback_set_succeeded'], 'caption fallback cursor restore failed'
+                except Exception: row['cleanup_errors'].append({'step': 'cursor-restore', 'error': traceback.format_exc()})
+            try: row['cursor_after'] = read_cursor()
+            except Exception: row['cleanup_errors'].append({'step': 'final-cursor-readback', 'error': traceback.format_exc()})
+        row['finished_monotonic'] = time.monotonic()
+    try:
+        assert not row['cleanup_errors'] and row['cursor_after'] == cursor, 'caption cursor restoration unproved'
+        assert row['cursor_restore_fallback'] is False, 'unchecked inherited caption restoration failed'
+        assert row['started_monotonic'] <= row['helper_finished_monotonic'] <= row['finished_monotonic'] < deadline
+        row['status'] = 'PREPARED'
+        return row
+    except Exception:
+        row['operation_error'] = traceback.format_exc()
+        raise
+
+
+def verify_mouse_caption(preparation):
+    """Bind the one completed gesture to its role, deadline and existing frames."""
+    row = preparation['mouse_caption_precondition']
+    assert row['policy'] == MOUSE_CAPTION_POLICY and row['status'] == 'PREPARED'
+    assert row['process'] == preparation['process'] and row['role'] == preparation['role']
+    assert row['mode'] == preparation['editing_mode'] and row['mode'] in MODES
+    assert row['helper'] == 'P122RuntimeBaseline.caption_click' and type(row['caption_calls']) is int and row['caption_calls'] == 1
+    assert row['helper_returned'] is True and row['cursor_restore_fallback'] is False
+    assert row['cleanup_errors'] == [] and 'operation_error' not in row
+    assert row['cursor_before'] == row['cursor_after_helper'] == row['cursor_after']
+    assert type(row['cursor_before']) is list and len(row['cursor_before']) == 2
+    assert all(type(value) is int for value in row['cursor_before'])
+    start = preparation['started_monotonic']
+    times = [start, row['started_monotonic'], row['helper_finished_monotonic'], row['finished_monotonic'],
+             preparation['actions'][0]['started_monotonic'], preparation['finished_monotonic'],
+             row['deadline_monotonic']]
+    assert all(type(value) in (int, float) and math.isfinite(value) for value in times)
+    assert 0 < start <= times[1] <= times[2] <= times[3] < times[4] < times[5] < times[6] == start + PREPARATION_SECONDS
+    assert row['before'] == row['after'] and row['frame_hwnd'] == row['before']['hwnd']
+    frame = row['frame_hwnd']; before = row['before']
+    assert type(frame) is int and frame > 0 and before['pid'] == row['process']['pid']
+    assert type(before['thread']) is int and before['thread'] > 0
+    assert before['foreground']['hwnd'] == frame and before['foreground']['pid'] == before['pid']
+    assert type(before['focus']['hwnd']) is int and before['focus']['hwnd'] > 0
+    assert type(row['click_point']) is list and len(row['click_point']) == 2 and all(type(v) is int for v in row['click_point'])
+    assert row['hit_after']['root'] == frame and type(row['hit_after']['hwnd']) is int and row['hit_after']['hwnd'] > 0
+    assert type(row['hit_test_after']) is int and row['hit_test_after'] == 2
+    x, y, right, bottom = before['rect']; scale = before['dpi'] or 96
+    points = [[x + dx, y + round(dy * scale / 96)] for dy in (12, 18, 24, 30)
+              for dx in ((right - x) // 3, (right - x) // 2, (right - x) // 4)]
+    assert row['click_point'] in points and x < row['click_point'][0] < right and y < row['click_point'][1] < bottom
+    for name in ('frame-before', 'frame-after'):
+        state = preparation['states'][name]['state']
+        assert state['window']['class'] == before['class'] and state['window']['rect'] == before['rect']
+        assert state['window']['dpi'] == before['dpi']
+        index = state['focus_index']
+        assert type(index) is int and 0 <= index < len(state['children'])
+        assert {key: state['children'][index][key] for key in ('id', 'class')} == {
+            key: before['focus'][key] for key in ('id', 'class')}
+        assert len(preparation['states'][name]['samples']) == 3
+        for sample in preparation['states'][name]['samples']:
+            sequence = str(int(Path(sample['file']).stem.rsplit('-', 1)[1]))
+            scene = preparation['desktop_capture_scenes'][sequence]
+            for side in ('before', 'after'):
+                assert scene[side]['target_hwnd'] == frame and scene[side]['process_pid'] == before['pid']
+                assert scene[side]['foreground']['hwnd'] == frame and scene[side]['foreground']['pid'] == before['pid']
+    return row
+
+
 def prepare_process(api, probe, frame):
     """Two ordinary cancelled Opens in this exact process; never navigate."""
     role = _active_role
@@ -420,6 +561,7 @@ def prepare_process(api, probe, frame):
     try:
         report['before'] = data_state()
         assert report['before']['database'] == probe.report['database_before'] and not report['before']['outputs']
+        prepare_mouse_caption(p, frame, deadline)
         p.capture(frame, 'frame-before')
         for index in (1, 2):
             name = f'open-{index}-initial'
@@ -564,6 +706,7 @@ def _verify(api, out, phases):
             for report in (preparation, observed):
                 assert all(scene[side]['process_pid'] == process['pid'] for scene in report['desktop_capture_scenes'].values()
                            for side in ('before', 'after'))
+            verify_mouse_caption(preparation)
             images = verify_captures(api, preparation_folder, preparation)
             assert preparation['states']['frame-before']['state'] == preparation['states']['frame-after']['state']
             assert images['frame-before'] == images['frame-after']

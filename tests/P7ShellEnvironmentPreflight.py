@@ -71,6 +71,157 @@ class MemoryRegistry(shell.Registry):
         return 0
 
 
+
+def mouse_caption_controls(out, results):
+    """Synthetic Win32 adapter only; exercise the actual new wrapper/replay body."""
+    from unittest.mock import patch
+
+    class Number:
+        def __init__(self, value=0): self.value = value
+    class Point:
+        def __init__(self, x=0, y=0): self.x, self.y = x, y
+    class FFI:
+        @staticmethod
+        def byref(value): return value
+    class Types:
+        DWORD, POINT = Number, Point
+    class Clock:
+        def __init__(self): self.value = 100.0
+        def monotonic(self): return self.value
+
+    class FakeGui:
+        rect, klass, title = object(), object(), object()
+        def __init__(self, probe, scenario):
+            self.probe, self.scenario = probe, scenario
+            self.cursor, self.caption_calls, self.restore_calls = [0, 0], [], []
+        def iswindow(self, window): return window in (42, 43, 44)
+        def visible(self, window): return True
+        def enabled(self, window): return True
+        def isiconic(self, window): return False
+        def getancestor(self, window, flag):
+            assert flag == 2
+            return 42 if window in (42, 43, 44) else window
+        def foreground(self): return 99 if self.scenario == 'wrong-foreground' else 42
+        def foreground_info(self):
+            return {'hwnd': self.foreground(), 'pid': 101, 'class': 'Frame', 'title': 'Untitled - JPEGsnoop'}
+        def pidof(self, window, output): output.value = 101; return 202
+        def txt(self, function, window):
+            if function is self.klass: return 'Frame' if window == 42 else 'Log'
+            assert function is self.title
+            return 'Untitled - JPEGsnoop'
+        def coords(self, function, window):
+            assert function is self.rect
+            return [40, 40, 940, 740]
+        def dpi(self, window): return 96
+        def controlid(self, window): return 0xe900
+        def getcursor(self, point): point.x, point.y = self.cursor; return True
+        def setcursor(self, x, y):
+            self.restore_calls.append([x, y])
+            if self.scenario == 'failed-cursor-restore': return False
+            self.cursor = [x, y]; return True
+        def caption_click(self, window):
+            assert window == 42
+            self.caption_calls.append(window)
+            self.cursor = [340, 52]
+            self.probe.clock.value += .1
+            if self.scenario == 'caption-exception':
+                raise AssertionError('synthetic inherited caption failure')
+            if self.scenario not in ('missed-cursor-restore', 'failed-cursor-restore'):
+                self.cursor = [0, 0]
+            if self.scenario == 'focus-changed': self.probe.focus_handle = 44
+            if self.scenario == 'expired-after': self.probe.clock.value = 159.01
+            return [340, 52]
+        def window_at(self, point): return 99 if self.scenario == 'covered-caption-after' else 42
+        def message(self, window, message, first, second):
+            assert (window, message, first, second) == (42, 0x0084, 0, 340 | (52 << 16))
+            return 2
+
+    class FakeProbe:
+        C, W = FFI, Types
+        def __init__(self, scenario, role='original', mode='edit-new'):
+            self.clock, self.focus_handle = Clock(), 43
+            self.process = Number(); self.process.pid = 101
+            self.report = {'process': {'pid': 101, 'creation_filetime': 12345}, 'role': role,
+                           'editing_mode': mode, 'started_monotonic': 99.0}
+            self.g = FakeGui(self, scenario)
+            if scenario == 'expired-before': self.clock.value = 159.0
+        def alive(self): return None
+        def own(self, window):
+            assert self.g.scenario != 'foreign-owner' and window in (42, 43, 44), 'synthetic foreign owner'
+            return window
+        def focus(self, window): return self.focus_handle
+
+    def attempt(scenario, role='original', mode='edit-new'):
+        probe = FakeProbe(scenario, role, mode); caught = None
+        with patch.object(shell, 'time', probe.clock):
+            try: shell.prepare_mouse_caption(probe, 42, 159.0)
+            except AssertionError as error: caught = str(error)
+        return probe, probe.report['mouse_caption_precondition'], caught
+
+    def captured(probe):
+        preparation = copy.deepcopy(probe.report)
+        preparation['actions'] = [{'started_monotonic': 102.0}]
+        preparation['finished_monotonic'] = 110.0
+        state = {'window': {'class': 'Frame', 'rect': [40, 40, 940, 740], 'dpi': 96},
+                 'children': [{'id': 0xe900, 'class': 'Log'}], 'focus_index': 0}
+        preparation['states'], preparation['desktop_capture_scenes'] = {}, {}
+        for offset, name in ((0, 'frame-before'), (3, 'frame-after')):
+            samples = []
+            for number in range(offset, offset + 3):
+                samples.append({'file': f'records/p7-desktop-{number:06d}.bin'})
+                scene = {'target_hwnd': 42, 'process_pid': 101, 'foreground': {'hwnd': 42, 'pid': 101}}
+                preparation['desktop_capture_scenes'][str(number)] = {'before': copy.deepcopy(scene), 'after': copy.deepcopy(scene)}
+            preparation['states'][name] = {'state': copy.deepcopy(state), 'samples': samples}
+        return preparation
+
+    completed = []
+    for role in ('original', 'native'):
+        for mode in shell.MODES:
+            probe, row, error = attempt('success', role, mode)
+            assert error is None and row['status'] == 'PREPARED'
+            assert probe.g.caption_calls == [42] and probe.g.restore_calls == [] and probe.g.cursor == [0, 0]
+            preparation = captured(probe)
+            assert shell.verify_mouse_caption(preparation) == preparation['mouse_caption_precondition']
+            completed.append({'role': role, 'mode': mode, 'caption_calls': len(probe.g.caption_calls)})
+    assert len(completed) == 12
+    results.append({'case': 'caption-one-fixed-call-both-roles-all-six-modes', 'result': 'PASS_SYNTHETIC', 'calls': completed})
+
+    for scenario in ('foreign-owner', 'wrong-foreground', 'expired-before', 'focus-changed',
+                     'caption-exception', 'missed-cursor-restore', 'failed-cursor-restore',
+                     'expired-after', 'covered-caption-after'):
+        probe, row, error = attempt(scenario)
+        assert error and row['status'] == 'FAIL' and row['operation_error']
+        if scenario in ('foreign-owner', 'wrong-foreground', 'expired-before'):
+            assert probe.g.caption_calls == probe.g.restore_calls == []
+        else: assert probe.g.caption_calls == [42]
+        if scenario in ('caption-exception', 'missed-cursor-restore', 'failed-cursor-restore'):
+            assert row['cursor_restore_fallback'] is True and probe.g.restore_calls == [[0, 0]]
+            if scenario == 'failed-cursor-restore':
+                assert row['cleanup_errors'] and row['fallback_set_succeeded'] is False and probe.g.cursor != [0, 0]
+            else: assert row['cursor_after'] == probe.g.cursor == [0, 0]
+        else: assert probe.g.restore_calls == []
+        if scenario == 'focus-changed': assert probe.focus_handle == 44, 'no focus forcing in wrapper or cleanup'
+        shell.save(out / ('caption-' + scenario + '.json'), {'synthetic_only': True, 'record': row,
+                                                          'caption_calls': probe.g.caption_calls,
+                                                          'cursor_restore_calls': probe.g.restore_calls})
+        results.append({'case': 'caption-' + scenario, 'result': 'REJECTED_WITH_RETAINED_FAILURE'})
+
+    probe, _, _ = attempt('success')
+    good = captured(probe)
+    for name in ('missing', 'duplicate-call', 'extended-deadline', 'cursor-fallback', 'wrong-scene', 'changed-focus'):
+        bad = copy.deepcopy(good)
+        if name == 'missing': bad.pop('mouse_caption_precondition')
+        elif name == 'duplicate-call': bad['mouse_caption_precondition']['caption_calls'] = 2
+        elif name == 'extended-deadline': bad['mouse_caption_precondition']['deadline_monotonic'] += 1
+        elif name == 'cursor-fallback': bad['mouse_caption_precondition']['cursor_restore_fallback'] = True
+        elif name == 'wrong-scene': bad['desktop_capture_scenes']['1']['after']['target_hwnd'] = 99
+        else: bad['states']['frame-before']['state']['children'][0]['id'] = 0xe910
+        try: shell.verify_mouse_caption(bad)
+        except (AssertionError, KeyError): pass
+        else: raise AssertionError(('forged caption preparation accepted', name))
+        results.append({'case': 'caption-replay-' + name, 'result': 'REJECTED'})
+
+
 def run(out):
     out.mkdir(parents=True, exist_ok=False)
     results = []
@@ -260,6 +411,7 @@ def run(out):
                 assert not folder.exists()
                 results.append({'case': name, 'result': 'REJECTED_BEFORE_REGISTRY'})
     finally: shell.Registry = original_registry
+    mouse_caption_controls(out, results)
     report = {'status': 'PASS_PORTABLE_PROTOCOL_ONLY', 'windows_registry_runtime': 'NOT_RUN',
               'windows_timeout_runtime': 'NOT_RUN', 'cases': results}
     shell.save(out / 'preflight.json', report)
