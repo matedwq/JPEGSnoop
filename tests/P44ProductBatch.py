@@ -88,7 +88,10 @@ def create_fixture(root, stop, count=None):
             else: target.write_bytes(raw)
             expected[relative] = {'input': fingerprint(raw), 'jpeg': fingerprint(raw), 'images': 1,
                                   'width': size[0], 'height': size[1]}
-    if not stop: (inputs / 'empty.jpg').write_bytes(b'')
+    if not stop:
+        empty = inputs / 'empty.jpg'
+        if empty.exists(): assert empty.read_bytes() == b''
+        else: empty.write_bytes(b'')
     wanted = {name: row['input'] for name, row in expected.items()}
     if not stop: wanted['empty.jpg'] = fingerprint(b'')
     assert manifest(inputs) == wanted

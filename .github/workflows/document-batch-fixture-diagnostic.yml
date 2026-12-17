@@ -1,0 +1,93 @@
+name: Document-batch fixture closure diagnostic
+on:
+  push:
+    branches: ['P7_Document_Batch_Fixture_Diagnostic']
+    paths:
+      - 'tests/P44ProductBatch.py'
+      - 'tests/P7ShellEnvironment.py'
+      - 'tests/P7DocumentBatchFixtureDiagnostic.py'
+      - '.github/workflows/document-batch-fixture-diagnostic.yml'
+      - 'docs/P7_DOCUMENT_BATCH_FIXTURE_DIAGNOSTIC.md'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  native:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - run: python -m pip install Pillow==11.3.0
+      - name: Observe the fixed startup and document-batch phases with retained executables
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -B tests/P7DocumentBatchFixtureDiagnostic.py --native --out _document_batch_fixture *> _document_batch_fixture_native.log
+          $code = $LASTEXITCODE
+          Get-Content _document_batch_fixture_native.log
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: document-batch-fixture-handoff-x64
+          path: _document_batch_fixture_handoff/
+          include-hidden-files: true
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: document-batch-fixture-native-x64
+          path: |
+            _document_batch_fixture/
+            _document_batch_fixture_native.log
+            !_document_batch_fixture/workspace/**
+            !_document_batch_fixture/provenance/retained-producer.zip
+          include-hidden-files: true
+          if-no-files-found: error
+  replay:
+    needs: native
+    if: ${{ always() && needs.native.result != 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: document-batch-fixture-native-x64
+          # The full artifact preserves the output directory and its sibling log.
+          path: .
+      - name: Verify the retained two-phase diagnostic data
+        shell: bash
+        run: |
+          set -o pipefail
+          python -B tests/P7DocumentBatchFixtureDiagnostic.py --verify _document_batch_fixture 2>&1 | tee _document_batch_fixture_replay.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: document-batch-fixture-replay
+          path: |
+            _document_batch_fixture/diagnostic-replay-linux.json
+            _document_batch_fixture_replay.log
+          if-no-files-found: error

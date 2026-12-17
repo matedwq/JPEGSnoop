@@ -1249,6 +1249,366 @@ PREFIX_PHASES = {
 }
 PREFIX_STATES = ('frame-before', 'open-1-initial', 'open-2-initial', 'frame-after')
 
+# This policy owns immutable test inputs, not Shell caches or product outputs.
+# The ordinary scenario calls remain in their original order and validate the
+# same fixtures again. Only their initial creation moves before this prefix.
+DOCUMENT_BATCH_INPUT_POLICY = 'document-batch-immutable-inputs-before-prefix-v1'
+DOCUMENT_BATCH_INPUT_PHASE = 'document-batch'
+DOCUMENT_BATCH_INPUT_ORDER = tuple((mode, role) for mode in
+    ('document', 'batch-complete', 'batch-stop') for role in ('original', 'native'))
+DOCUMENT_BATCH_DIRECTORIES = ('batch-complete', 'batch-complete/input', 'batch-complete/input/nested',
+    'batch-complete/logs', 'batch-complete/recovered', 'batch-stop', 'batch-stop/input',
+    'batch-stop/input/nested_Тест', 'batch-stop/input/nested_数据', 'batch-stop/logs', 'batch-stop/recovered')
+DOCUMENT_BATCH_OUTPUT_DIRECTORIES = ('batch-complete/logs', 'batch-complete/recovered',
+                                     'batch-stop/logs', 'batch-stop/recovered')
+_document_batch_input_failure = None
+
+
+def _document_batch_input_directory(out):
+    return Path(out) / 'shell-environment/phase-inputs/document-batch'
+
+
+def document_batch_expected_files(complete_payloads, stop_payload):
+    """Source-declared byte recipe from actual payloads, never a fake workspace."""
+    from P44ProductBatch import COMPLETE_JPEGS, STOP_JPEG
+    assert type(complete_payloads) is tuple and len(complete_payloads) == 2
+    assert all(type(raw) is bytes for raw in complete_payloads) and type(stop_payload) is bytes
+    expected = {}
+    for index, relative in enumerate(('root.jpg', 'nested/child.jpg')):
+        assert identity(complete_payloads[index]) == COMPLETE_JPEGS[index]
+        expected[f'batch-complete/payload-{index}.jpg'] = COMPLETE_JPEGS[index]
+        expected['batch-complete/input/' + relative] = COMPLETE_JPEGS[index]
+    expected['batch-complete/input/empty.jpg'] = identity(b'')
+    assert identity(stop_payload) == STOP_JPEG
+    joined = stop_payload + b'GAP' + stop_payload
+    joined_identity = identity(joined)
+    expected['batch-stop/payload-0.jpg'] = STOP_JPEG
+    expected['batch-stop/two-jpeg-streams.bin'] = joined_identity
+    for number in range(512):
+        relative = ('nested_Тест' if number % 2 else 'nested_数据') + f'/stop{number:04d}.bin'
+        expected['batch-stop/input/' + relative] = joined_identity
+    assert len(expected) == 519 and sum(row['bytes'] for row in expected.values()) == 1511004832
+    return dict(sorted(expected.items()))
+
+
+def _document_batch_expected_files(work):
+    """Live derivation is additional I/O, separate from manifest-object hashes."""
+    work = Path(work)
+    complete = tuple((work / 'batch-complete' / f'payload-{index}.jpg').read_bytes() for index in range(2))
+    stop = (work / 'batch-stop/payload-0.jpg').read_bytes()
+    assert (work / 'batch-stop/two-jpeg-streams.bin').read_bytes() == stop + b'GAP' + stop
+    return document_batch_expected_files(complete, stop)
+
+
+def _document_batch_retained_files(out):
+    """Bind both roles' existing payload copies and complete input manifests."""
+    out = Path(out)
+    expected = None
+    for role in ('original', 'native'):
+        complete = tuple((out / role / 'batch-complete/batch' / f'payload-{index}.jpg').read_bytes() for index in range(2))
+        stop = (out / role / 'batch-stop/batch/payload-0.jpg').read_bytes()
+        stop_identity = identity(stop)
+        actual = document_batch_expected_files(complete, stop)
+        if expected is None: expected = actual
+        else: assert actual == expected
+        for mode, total in (('batch-complete', 2), ('batch-stop', 512)):
+            report = load(out / role / mode / 'report.json')
+            assert report['status'] == 'OBSERVED' and report['mode'] == mode
+            batch = report['batch']; fixture = batch['fixture']
+            assert batch['status'] == 'OBSERVED' and batch['cleanup_quiescent'] is True
+            assert fixture['total'] == total
+            inputs = {name.removeprefix(mode + '/input/'): row for name, row in actual.items()
+                      if name.startswith(mode + '/input/')}
+            assert fixture['input_manifest'] == batch['input_manifest_after'] == inputs
+            payloads = {name.removeprefix(mode + '/'): row for name, row in actual.items()
+                        if name.startswith(mode + '/payload-')}
+            assert fixture['payloads'] == payloads
+            assert set(fixture['files']) == set(inputs) - ({'empty.jpg'} if mode == 'batch-complete' else set())
+            for name, row in fixture['files'].items():
+                assert row['input'] == inputs[name]
+                if mode == 'batch-complete':
+                    assert row['images'] == 1 and row['width'] == 128 and row['height'] == 96
+                    assert row['jpeg'] == inputs[name]
+                else:
+                    assert row['images'] == 2 and row['width'] == 1024 and row['height'] == 768
+                    assert row['jpeg'] == stop_identity
+    return expected
+
+
+def _document_batch_stat(value):
+    return {'bytes': value.st_size, 'mtime_ns': value.st_mtime_ns, 'ctime_ns': value.st_ctime_ns,
+            'device': value.st_dev, 'file_id': value.st_ino, 'hard_links': value.st_nlink}
+
+
+def snapshot_document_batch_inputs(work, stage):
+    """Read every owned path. Hash each actual NTFS object once per snapshot.
+
+    Hard-link aliases are admitted only by equal nonzero device/file identity,
+    size, timestamps and link count, with unchanged metadata after the complete
+    read. This does not reuse a digest from an earlier checkpoint. Mutable
+    output-directory timestamps are retained but are not an input invariant.
+    """
+    work = Path(work)
+    started = time.monotonic()
+    expected = _document_batch_expected_files(work)
+    directories = DOCUMENT_BATCH_DIRECTORIES
+    immutable_directories = tuple(name for name in directories if '/input' in name)
+    found_files, found_directories = set(), set()
+    for name in ('batch-complete', 'batch-stop'):
+        root = work / name
+        assert root.is_dir() and not root.is_symlink()
+        found_directories.add(name)
+        for path in root.rglob('*'):
+            assert not path.is_symlink(), 'fixture symlink is not an owned immutable input'
+            relative = path.relative_to(work).as_posix()
+            if path.is_dir(): found_directories.add(relative)
+            else:
+                assert path.is_file()
+                found_files.add(relative)
+    assert found_files == set(expected) and found_directories == set(directories), 'whole phase fixture membership'
+    observed_directories = {}
+    for name in directories:
+        path = work / name
+        observed_directories[name] = {'children': sorted(child.name for child in path.iterdir()),
+                                     **_document_batch_stat(path.stat())}
+    mutable = DOCUMENT_BATCH_OUTPUT_DIRECTORIES
+    assert all(observed_directories[name]['children'] == [] for name in mutable), 'owned outputs must be empty at admission'
+    files, objects = {}, {}
+    for name, wanted in expected.items():
+        path = work / name
+        before = _document_batch_stat(path.stat())
+        assert before['bytes'] == wanted['bytes'] and before['file_id'] > 0 and before['hard_links'] > 0
+        token = (before['device'], before['file_id'])
+        if token in objects:
+            assert objects[token]['stat'] == before, 'hard-link alias metadata differs'
+            actual = objects[token]['identity']
+        else:
+            with path.open('rb') as stream:
+                assert _document_batch_stat(os.fstat(stream.fileno())) == before
+                actual = {'bytes': before['bytes'], 'sha256': hashlib.file_digest(stream, 'sha256').hexdigest()}
+                assert _document_batch_stat(os.fstat(stream.fileno())) == before, 'input changed during hash read'
+            objects[token] = {'stat': before, 'identity': actual}
+        assert _document_batch_stat(path.stat()) == before
+        assert actual == wanted, ('phase immutable fixture bytes', name)
+        files[name] = {**actual, **{key: value for key, value in before.items() if key != 'bytes'}}
+    # Re-read all aliases after the hashing pass. A cached digest is valid only
+    # for this same unchanged physical object in this one bounded snapshot.
+    for name, row in files.items():
+        assert _document_batch_stat((work / name).stat()) == {key: row[key] for key in
+            ('bytes', 'mtime_ns', 'ctime_ns', 'device', 'file_id', 'hard_links')}
+    for name, row in observed_directories.items():
+        path = work / name
+        assert {'children': sorted(child.name for child in path.iterdir()), **_document_batch_stat(path.stat())} == row
+    backing = files['batch-stop/two-jpeg-streams.bin']
+    for name, row in files.items():
+        if name.startswith('batch-stop/input/'):
+            assert row == backing, 'all 512 stop names must remain aliases of the actual owned backing'
+    assert backing['hard_links'] == 513 and len(objects) == 7
+    finished = time.monotonic()
+    assert 0 < started <= finished
+    result = {'policy': DOCUMENT_BATCH_INPUT_POLICY, 'phase': DOCUMENT_BATCH_INPUT_PHASE, 'stage': stage,
+            'started_monotonic': started, 'finished_monotonic': finished, 'workspace': str(work),
+            'files': files, 'file_count': 519, 'logical_bytes': 1511004832,
+            'manifest_physical_hash_reads': len(objects), 'manifest_physical_bytes': sum(row['identity']['bytes'] for row in objects.values()),
+            'hash_accounting_scope': 'manifest-object-loop-only; fixture derivation performs additional reads',
+            'immutable_directories': {name: observed_directories[name] for name in immutable_directories},
+            'observed_mutable_directories': {name: observed_directories[name] for name in directories if name not in immutable_directories},
+            'output_directories_empty': list(mutable), 'atime_invariance_claim': False,
+            'through_cohort_timestamp_invariance_claim': False}
+    verify_document_batch_input_snapshot(result, expected)
+    return result
+
+
+def verify_document_batch_input_snapshot(record, expected):
+    """Actual snapshot schema, also used by the retained-data verifier."""
+    assert set(record) == {'policy', 'phase', 'stage', 'started_monotonic', 'finished_monotonic', 'workspace',
+        'files', 'file_count', 'logical_bytes', 'manifest_physical_hash_reads', 'manifest_physical_bytes', 'hash_accounting_scope',
+        'immutable_directories', 'observed_mutable_directories', 'output_directories_empty',
+        'atime_invariance_claim', 'through_cohort_timestamp_invariance_claim'}
+    assert record['policy'] == DOCUMENT_BATCH_INPUT_POLICY and record['phase'] == DOCUMENT_BATCH_INPUT_PHASE
+    assert type(record['stage']) is str and record['stage'] and type(record['workspace']) is str and record['workspace']
+    assert all(type(record[key]) is float and math.isfinite(record[key]) for key in ('started_monotonic', 'finished_monotonic'))
+    assert 0 < record['started_monotonic'] <= record['finished_monotonic']
+    assert type(record['file_count']) is int and record['file_count'] == len(expected) == 519
+    assert type(record['logical_bytes']) is int and record['logical_bytes'] == 1511004832
+    assert type(record['manifest_physical_hash_reads']) is int and record['manifest_physical_hash_reads'] == 7
+    assert type(record['manifest_physical_bytes']) is int and record['manifest_physical_bytes'] == 4507808
+    assert record['hash_accounting_scope'] == 'manifest-object-loop-only; fixture derivation performs additional reads'
+    assert record['atime_invariance_claim'] is False and record['through_cohort_timestamp_invariance_claim'] is False
+    files = record['files']; assert set(files) == set(expected)
+    metadata_keys = {'bytes', 'mtime_ns', 'ctime_ns', 'device', 'file_id', 'hard_links'}
+    objects = {}
+    for name, row in files.items():
+        assert set(row) == metadata_keys | {'sha256'}
+        assert all(type(row[key]) is int and row[key] >= 0 for key in metadata_keys)
+        assert row['file_id'] > 0 and row['hard_links'] > 0
+        assert {key: row[key] for key in ('bytes', 'sha256')} == expected[name]
+        token = (row['device'], row['file_id'])
+        if token in objects: assert objects[token] == row
+        else: objects[token] = row
+    assert len(objects) == 7 and sum(row['bytes'] for row in objects.values()) == record['manifest_physical_bytes']
+    backing = files['batch-stop/two-jpeg-streams.bin']
+    assert backing['hard_links'] == 513
+    assert all(row == backing for name, row in files.items() if name.startswith('batch-stop/input/'))
+    immutable = {name for name in DOCUMENT_BATCH_DIRECTORIES if '/input' in name}
+    assert set(record['immutable_directories']) == immutable
+    assert set(record['observed_mutable_directories']) == set(DOCUMENT_BATCH_DIRECTORIES) - immutable
+    directories = {**record['immutable_directories'], **record['observed_mutable_directories']}
+    all_paths = set(files) | set(DOCUMENT_BATCH_DIRECTORIES)
+    for name, row in directories.items():
+        assert set(row) == metadata_keys | {'children'}
+        assert all(type(row[key]) is int and row[key] >= 0 for key in metadata_keys)
+        assert row['file_id'] > 0 and row['hard_links'] > 0
+        assert row['children'] == sorted(path.rsplit('/', 1)[-1] for path in all_paths
+                                         if '/' in path and path.rsplit('/', 1)[0] == name)
+    assert record['output_directories_empty'] == list(DOCUMENT_BATCH_OUTPUT_DIRECTORIES)
+    assert all(directories[name]['children'] == [] for name in DOCUMENT_BATCH_OUTPUT_DIRECTORIES)
+    return {'immutable_files': 519, 'fresh_physical_objects': 7, 'logical_bytes': 1511004832}
+
+
+def document_batch_input_reference(out):
+    directory = _document_batch_input_directory(out)
+    preparation = load(directory / 'preparation.json')
+    assert preparation['policy'] == DOCUMENT_BATCH_INPUT_POLICY and preparation['status'] == 'PREPARED'
+    assert preparation['baseline'] == file_identity(directory / 'before-prefix.json')
+    return {'policy': DOCUMENT_BATCH_INPUT_POLICY, 'directory': 'shell-environment/phase-inputs/document-batch',
+            'preparation': file_identity(directory / 'preparation.json'), 'baseline': preparation['baseline']}
+
+
+def prepare_document_batch_inputs(out, work):
+    """One fixed creation before the existing document-batch original prefix."""
+    global _document_batch_input_failure
+    assert _document_batch_input_failure is None
+    directory = _document_batch_input_directory(out)
+    record = {'policy': DOCUMENT_BATCH_INPUT_POLICY, 'phase': DOCUMENT_BATCH_INPUT_PHASE,
+              'status': 'FAIL', 'started_monotonic': time.monotonic(),
+              'arguments': [{'mode': 'batch-complete', 'stop': False, 'count': None},
+                            {'mode': 'batch-stop', 'stop': True, 'count': None}]}
+    try:
+        from P44ProductBatch import create_fixture
+        directory.mkdir(parents=True, exist_ok=False)
+        save(directory / 'preparation.json', record)
+        assert not (Path(work) / 'batch-complete').exists() and not (Path(work) / 'batch-stop').exists(), 'fresh planned roots before prefix'
+        for arguments in record['arguments']:
+            root = Path(work) / arguments['mode']
+            create_fixture(root, arguments['stop'])
+            for name in ('logs', 'recovered'): (root / name).mkdir(exist_ok=False)
+        baseline = snapshot_document_batch_inputs(work, 'before-prefix')
+        save(directory / 'before-prefix.json', baseline)
+        record['baseline'] = file_identity(directory / 'before-prefix.json')
+        record['finished_monotonic'] = time.monotonic(); record['status'] = 'PREPARED'
+        save(directory / 'preparation.json', record)
+        save(directory / 'admissions.json', {'policy': DOCUMENT_BATCH_INPUT_POLICY, 'status': 'RUNNING',
+            'reference': document_batch_input_reference(out), 'entries': []})
+    except BaseException:
+        _document_batch_input_failure = traceback.format_exc()
+        record['status'] = 'FAIL'; record['error'] = _document_batch_input_failure
+        if directory.exists(): save(directory / 'preparation.json', record)
+        raise
+    return document_batch_input_reference(out)
+
+
+def admit_document_batch_inputs(out, work, mode, role):
+    """Seven fixed checkpoints: before prefix, then each of the six old roles."""
+    global _document_batch_input_failure
+    assert _document_batch_input_failure is None, 'a failed input admission cannot be repaired by a later role'
+    directory = _document_batch_input_directory(out)
+    ledger, path = None, None
+    try:
+        ledger = load(directory / 'admissions.json')
+        assert ledger['policy'] == DOCUMENT_BATCH_INPUT_POLICY and ledger['status'] == 'RUNNING'
+        assert ledger['reference'] == document_batch_input_reference(out)
+        index = len(ledger['entries'])
+        assert index < 6 and (mode, role) == DOCUMENT_BATCH_INPUT_ORDER[index], 'fixed phase input admission order'
+        observed = snapshot_document_batch_inputs(work, f'{index + 1}:{role}/{mode}')
+        path = directory / f'entry-{index + 1}.json'
+        assert not path.exists()
+        save(path, observed)
+        baseline = load(directory / 'before-prefix.json')
+        assert observed['workspace'] == baseline['workspace']
+        assert observed['files'] == baseline['files'], 'phase immutable input bytes/identity/timestamps changed'
+        assert observed['immutable_directories'] == baseline['immutable_directories'], 'phase immutable input directory changed'
+        entry = {'index': index + 1, 'mode': mode, 'role': role, 'snapshot': file_identity(path),
+                 'finished_monotonic': observed['finished_monotonic']}
+        ledger['entries'].append(entry)
+        if len(ledger['entries']) == 6: ledger['status'] = 'ALL_ENTRIES_ADMITTED'
+        save(directory / 'admissions.json', ledger)
+        return {**ledger['reference'], 'entry': entry}
+    except BaseException:
+        _document_batch_input_failure = traceback.format_exc()
+        if ledger is not None:
+            ledger['status'] = 'FAIL'; ledger['error'] = _document_batch_input_failure
+            if path is not None and path.is_file():
+                ledger['failed_snapshot'] = {'file': path.name, **file_identity(path)}
+            save(directory / 'admissions.json', ledger)
+        raise
+
+
+def verify_document_batch_inputs(out):
+    """Replay recorded NTFS metadata and actual retained bytes without writes."""
+    out = Path(out); directory = _document_batch_input_directory(out)
+    assert {path.name for path in directory.iterdir()} == {
+        'preparation.json', 'before-prefix.json', 'admissions.json', *(f'entry-{index}.json' for index in range(1, 7))}
+    reference = document_batch_input_reference(out)
+    preparation = load(directory / 'preparation.json')
+    baseline = load(directory / 'before-prefix.json')
+    ledger = load(directory / 'admissions.json')
+    assert ledger['policy'] == DOCUMENT_BATCH_INPUT_POLICY and ledger['status'] == 'ALL_ENTRIES_ADMITTED'
+    assert ledger['reference'] == reference and 'error' not in ledger and 'failed_snapshot' not in ledger and 'error' not in preparation
+    assert preparation['arguments'] == [{'mode': 'batch-complete', 'stop': False, 'count': None},
+                                       {'mode': 'batch-stop', 'stop': True, 'count': None}]
+    expected = _document_batch_retained_files(out)
+    verify_document_batch_input_snapshot(baseline, expected)
+    assert all(type(preparation[key]) is float and math.isfinite(preparation[key]) for key in ('started_monotonic', 'finished_monotonic'))
+    for name, row in baseline['files'].items():
+        assert {key: row[key] for key in ('bytes', 'sha256')} == expected[name]
+        assert all(type(row[key]) is int and row[key] >= 0 for key in
+                   ('bytes', 'mtime_ns', 'ctime_ns', 'device', 'file_id', 'hard_links'))
+        assert row['file_id'] > 0 and row['hard_links'] > 0
+    prefix = load(out / 'shell-environment/prefixes/document-batch/report.json')
+    assert prefix['phase_fixture_inputs'] == reference
+    assert 0 < preparation['started_monotonic'] <= baseline['started_monotonic'] <= baseline['finished_monotonic'] <= preparation['finished_monotonic'] < prefix['started_monotonic']
+    assert len(ledger['entries']) == 6
+    previous = prefix['finished_monotonic']
+    for index, ((mode, role), entry) in enumerate(zip(DOCUMENT_BATCH_INPUT_ORDER, ledger['entries']), 1):
+        path = directory / f'entry-{index}.json'; observed = load(path)
+        verify_document_batch_input_snapshot(observed, expected)
+        assert entry == {'index': index, 'mode': mode, 'role': role, 'snapshot': file_identity(path),
+                         'finished_monotonic': observed['finished_monotonic']}
+        assert observed['policy'] == baseline['policy'] == DOCUMENT_BATCH_INPUT_POLICY
+        assert observed['phase'] == baseline['phase'] == DOCUMENT_BATCH_INPUT_PHASE
+        assert observed['stage'] == f'{index}:{role}/{mode}' and baseline['stage'] == 'before-prefix'
+        assert observed['workspace'] == baseline['workspace'] == str(PureWindowsPath(prefix['expected_input_folder']).parent)
+        assert observed['files'] == baseline['files'] and observed['immutable_directories'] == baseline['immutable_directories']
+        assert observed['file_count'] == 519 and observed['logical_bytes'] == baseline['logical_bytes'] == 1511004832
+        assert observed['manifest_physical_hash_reads'] == baseline['manifest_physical_hash_reads'] == 7
+        assert observed['atime_invariance_claim'] is False and observed['through_cohort_timestamp_invariance_claim'] is False
+        assert all(type(observed[key]) is float and math.isfinite(observed[key]) for key in ('started_monotonic', 'finished_monotonic'))
+        assert previous <= observed['started_monotonic'] <= observed['finished_monotonic']
+        record = load(out / 'shell-environment/roles' / role / mode / 'role.json')
+        link = record['original_prefix']
+        assert record['status'] == 'PASS' and link['phase_fixture_inputs'] == {**reference, 'entry': entry}
+        primary = load(out / role / mode / 'report.json')
+        preparation_link = record['preparation']
+        assert preparation_link == primary['shell_process_preparation'] and preparation_link['directory'] == 'shell-preparation'
+        preparation_path = out / role / mode / 'shell-preparation/report.json'
+        assert preparation_link['report'] == file_identity(preparation_path)
+        role_preparation = load(preparation_path)
+        assert preparation_link['process'] == role_preparation['process'] == record['process']
+        assert role_preparation['status'] == 'PREPARED' and role_preparation['role'] == role and role_preparation['editing_mode'] == mode
+        assert type(link['admitted_monotonic']) is float and math.isfinite(link['admitted_monotonic'])
+        assert type(role_preparation['started_monotonic']) is float and math.isfinite(role_preparation['started_monotonic'])
+        assert observed['finished_monotonic'] <= link['admitted_monotonic'] <= role_preparation['started_monotonic']
+        previous = link['admitted_monotonic']
+        mutable = DOCUMENT_BATCH_OUTPUT_DIRECTORIES
+        assert observed['output_directories_empty'] == list(mutable)
+        assert all(observed['observed_mutable_directories'][name]['children'] == [] for name in mutable)
+    return {'policy': DOCUMENT_BATCH_INPUT_POLICY, 'fixed_input_checkpoints': 7, 'immutable_paths': 519,
+            'input_bytes_and_recorded_timestamps_equal_at_every_entry': True,
+            'replay_byte_evidence': 'both retained role payloads and literal complete input manifests; joined GAP and empty bytes derived explicitly',
+            'output_directory_timestamps_compared': False, 'through_cohort_timestamp_invariance_claim': False,
+            'preparation': reference, 'admissions': file_identity(directory / 'admissions.json')}
+
 
 def prefix_schedule(phases):
     actual = {phase: tuple(mode for mode in modes if mode in MODES)
@@ -1384,6 +1744,10 @@ def _run_original_prefix(api, executable, first_mode, out, work, fixture, expect
         'started_monotonic': started, 'deadline_monotonic': deadline, 'bound_seconds': PREPARATION_SECONDS,
         'fixed_open_cancel_cycles': 2, 'process': None, 'launch_attempted': False,
         'default_directory_before': default_state(), 'profile_entry': api.ui.registry_snapshot()}
+    if phase == DOCUMENT_BATCH_INPUT_PHASE:
+        report['phase_fixture_inputs'] = document_batch_input_reference(out)
+        prepared = load(_document_batch_input_directory(out) / 'preparation.json')
+        assert prepared['finished_monotonic'] < started, 'immutable phase inputs precede the existing prefix'
     save(directory / 'report.json', report)
     process, profile_created, joined = None, False, False
     class PrefixProbe(api.ExternalProbe):
@@ -1558,6 +1922,8 @@ def ensure_original_prefix(api, executable, mode, folder, work, fixture, expecte
         assert role == 'original' and mode == schedule[phase][0], 'missing prefix cannot be repaired later in a phase'
         assert Path(executable).resolve() == original.resolve()
         assert not (out / 'shell-environment/roles/original' / mode).exists()
+        if phase == DOCUMENT_BATCH_INPUT_PHASE:
+            prepare_document_batch_inputs(out, work)
         _run_original_prefix(api, original, mode, out, work, fixture, expected_dpi, owner)
     report = load(directory / 'report.json')
     expected = {'phase': phase, 'first_mode': schedule[phase][0], 'exe': build['original']['exe'],
@@ -1567,10 +1933,13 @@ def ensure_original_prefix(api, executable, mode, folder, work, fixture, expecte
     verify_original_prefix_record(report, expected)
     assert api.ui.registry_snapshot() is None, 'prefix must leave no application profile before an old role'
     assert not any((work / 'outputs').iterdir())
-    return {'policy': PREFIX_POLICY, 'phase': phase, 'mode': mode, 'role': role,
+    input_admission = admit_document_batch_inputs(out, work, mode, role) if phase == DOCUMENT_BATCH_INPUT_PHASE else None
+    result = {'policy': PREFIX_POLICY, 'phase': phase, 'mode': mode, 'role': role,
         'directory': 'shell-environment/prefixes/' + phase, 'report': file_identity(directory / 'report.json'),
         'process': report['process'], 'joined_process_times': report['joined_process_times'],
         'admitted_monotonic': time.monotonic()}
+    if input_admission is not None: result['phase_fixture_inputs'] = input_admission
+    return result
 
 
 _prefix_admission = None
@@ -1766,6 +2135,7 @@ def verify_original_prefixes(api, out, phases):
                         'states': 28, 'mandatory_complete_RGB_samples': 84,
                         'readiness_samples': sum(row['readiness_samples'] for row in output['prefixes']),
                         'primary_role_links': 24, 'strict_intra_process_Open_pairs': 24}
+    output['document_batch_input_admissions'] = verify_document_batch_inputs(out)
     return output
 
 
