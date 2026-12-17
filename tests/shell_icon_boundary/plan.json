@@ -1,5 +1,5 @@
 {
-  "schema": "jpeg-snoop-shell-icon-boundary-borrowed-color-v3",
+  "schema": "jpeg-snoop-shell-icon-original-prefix-v4",
   "scope": "DIAGNOSTIC_ONLY_SHELL_ICON_BOUNDARY",
   "release_ready": false,
   "never_release_product": true,
@@ -3591,7 +3591,7 @@
   "capture_order": "frame_before_triple_Open1_triple_Open2_triple_GetPixel_single_RPC_Open2_after_triple_frame_after_triple",
   "capture": "unchanged_external_static_protocol_WM_NULL_0.35s_redraw_DwmFlush_0.35s_caret_readback_full_desktop_BitBlt",
   "capture_conversion": "32_bit_BI_RGB_B_G_R_reserved_fourth_byte_retained_verbatim_RGB_projection_recorded",
-  "registry_baseline": "literal_host_entry_ComDlg32_no_navigation_or_warmup",
+  "registry_baseline": "literal_host_entry_ComDlg32_each_process_one_explicit_A0_prefix_no_navigation",
   "registry_writable_root": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\ComDlg32",
   "registry_read_only_roots": [
     "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags",
@@ -3662,7 +3662,7 @@
     "bytes": 20132,
     "sha256": "49a6dc9567da06d00ebe9b14a8a2699bcb601d4776d8e6da66f28179bd09dc9f"
   },
-  "caret_policy": "one_current_owner_whole_ABBA_phase_persisted-and-runtime",
+  "caret_policy": "one_current_owner_whole_A0_then_ABBA_phase_persisted-and-runtime",
   "passive_ui_state": {
     "schema": "shell-icon-passive-ui-state-v1",
     "wm_queryuistate": 297,
@@ -3703,13 +3703,12 @@
   "scene_adapter": "literal_current_generic_before_after_getter_loop_and_common_scene_body; one_diagnostic_initial_frame; no_shared_gate_changes",
   "arm_scope": "NOT_RUN_AND_NOT_INFERRED_FROM_X64",
   "support_revision": {
-    "parent": "b9cd2d337f6834ee56255e5386bdd645b9597b70",
-    "parent_tree": "5a88719fb85a7e8fa209bf6a17f92b4c6ae0b9fc",
+    "parent": "d26d6bb8d16bb2ec6d5cb09a343c682278b90324",
+    "parent_tree": "2989ef606e20c3127072d8d6d4844a6c51f42e49",
     "modified_existing_paths": [
       ".github/workflows/shell-icon-boundary-diagnostic.yml",
       "docs/SHELL_ICON_BOUNDARY_DIAGNOSTIC.md",
       "tests/ShellIconBoundaryDiagnostic.py",
-      "tests/ShellIconBoundaryObserver.h",
       "tests/ShellIconBoundaryPreflight.py",
       "tests/shell_icon_boundary/plan.json"
     ],
@@ -3769,5 +3768,109 @@
     "payload_identity_before_JSON_parse": true,
     "full_raw_and_replay_retained": true,
     "large_lists": "explicit_fixed_prefix_and_complete_count_digest_no_hidden_omission"
+  },
+  "unchanged_observer_header": {
+    "bytes": 47572,
+    "sha256": "66d542dbbb615ca27861ad6f59f1d92a425c3feaef4b17d627452e57c7159157"
+  },
+  "deadline_verification": "finite_exact_float_deadline_equals_started_plus_180_and_started_lt_deadline_and_started_le_finished_le_deadline",
+  "original_prefix": {
+    "label": "A0",
+    "role": "A",
+    "executable": "same_instrumented_A_as_A1_and_A2_RPC_dormant",
+    "preparation_only": true,
+    "ordinary_Open_Cancel": 2,
+    "states": [
+      "frame-before",
+      "open-1-initial",
+      "open-2-initial",
+      "frame-after"
+    ],
+    "samples_per_state": 3,
+    "full_RGB_samples": 12,
+    "full_BGRX_samples": 12,
+    "source_RPC": 0,
+    "GetPixel_points": 0,
+    "borrowed_color_snapshots": 0,
+    "source_directory_files": [
+      "attachment.json"
+    ],
+    "one_deadline_starts_before_A0": true,
+    "stop_before_A1_unless_clean_exit_and_actual_join": true,
+    "main_order_unchanged": [
+      [
+        "A1",
+        "A"
+      ],
+      [
+        "B1",
+        "B"
+      ],
+      [
+        "B2",
+        "B"
+      ],
+      [
+        "A2",
+        "A"
+      ]
+    ],
+    "all_five_common_state_pairs": 10,
+    "common_state_comparisons": 40,
+    "main_post_RPC_pairs": 6,
+    "distinct_scene_comparisons": 46,
+    "qualification_claim": false,
+    "causal_claim": false,
+    "automatic_retry": false
+  },
+  "original_prefix_stdout": {
+    "packets": 12,
+    "prefix_summaries": 1,
+    "prefix_roles": 1,
+    "common_pairs": 10,
+    "inherited_packets_unchanged": 11,
+    "packet_payload_bytes": 131072,
+    "total_encoded_bytes": 1048576,
+    "combined_encoded_bytes": 2097152,
+    "original_A0_Open2_PNG_bytes": 65536,
+    "phase_raw_bytes": 65536,
+    "full_raw_and_replay_retained": true,
+    "large_lists": "same_explicit_fixed_prefix_and_complete_count_digest"
+  },
+  "original_prefix_total_counts": {
+    "launches": 5,
+    "ordinary_Open_Cancel": 10,
+    "states": 24,
+    "full_RGB_samples": 72,
+    "full_BGRX_samples": 72,
+    "source_RPC": 4,
+    "GetPixel_points": 1040,
+    "passive_external_packets": 48,
+    "passive_RPC_packets": 8,
+    "passive_WM_QUERYUISTATE": 164,
+    "passive_SPI_GETKEYBOARDCUES": 56,
+    "caret_owner_applications": 1,
+    "caret_owner_boundaries": 2
+  },
+  "original_prefix_guards": {
+    "inherited_cases": 131,
+    "new_cases": 37,
+    "total_cases": 168,
+    "execution": "NOT_RUN_AT_SOURCE_FREEZE",
+    "no_Win32_or_product_execution": true
+  },
+  "original_prefix_prior_evidence": {
+    "producer_commit": "d26d6bb8d16bb2ec6d5cb09a343c682278b90324",
+    "producer_run": 49945961907,
+    "producer_status": "FAIL_NATIVE_AND_LINUX_DEADLINE_SUBTRACTION",
+    "retained_reader_commit": "9673a93e8a3cbc70b85955583be7b0133a80aad7",
+    "retained_reader_run": 49949491815,
+    "retained_scope": "SCOPED_RETAINED_OBSERVATION_ANALYSIS_COMPLETE",
+    "old_failure_promoted": false,
+    "all256_numeric_bridge_blob": "f9b1e06c482fbc0cea3e3d34bdf968c4bcdcdb11",
+    "full256_fifth_folder_proof_blob": "81bd6080c76b0573ca2fdf8ff472c6927df300e6",
+    "A0_pixel_source_read": false,
+    "first_use_or_cache_writer_not_proved": true,
+    "remaining_14_JPEG_icon_pixels_not_attributed": true
   }
 }

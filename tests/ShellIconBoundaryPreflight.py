@@ -371,6 +371,269 @@ def borrowed_color_controls(scratch,positive,rejected,result):
         'stdout_packets':len(packets),'old_96_cases_unchanged':True}
 
 
+def original_prefix_controls(scratch,positive,rejected,result):
+    """Small real-validator counterexamples; no process, capture or Win32 calls."""
+    import math
+    assert len(result['checks'])==131
+    before=len(result['checks'])
+    rounded={'started_monotonic':851.0317475,'deadline_monotonic':1031.0317475000002,
+             'finished_monotonic':915.6039886}
+    retained=positive('prefix-deadline-exact-retained-addition-not-rounded-subtraction',
+        lambda:diagnostic.verify_phase_deadline(rounded))
+    assert retained['original_subtraction_predicate'] is False
+    assert retained['old_verdict_promoted'] is False
+    assert retained['deadline_hex']=='0x1.01c20826aa8ecp+10'
+    boundary={'started_monotonic':100.0,'deadline_monotonic':280.0,'finished_monotonic':280.0}
+    positive('prefix-deadline-finish-at-exact-boundary',lambda:diagnostic.verify_phase_deadline(boundary))
+    phase_bad=[
+        ('one-ULP-wrong-deadline',{**rounded,'deadline_monotonic':math.nextafter(rounded['deadline_monotonic'],math.inf)}),
+        ('NaN-finish',{**boundary,'finished_monotonic':math.nan}),
+        ('infinite-equal-times',{key:math.inf for key in boundary}),
+        ('finite-addition-without-representable-budget',{key:1e300 for key in boundary}),
+        ('integer-start',{**boundary,'started_monotonic':100}),
+        ('boolean-finish',{'started_monotonic':0.0,'deadline_monotonic':180.0,'finished_monotonic':True}),
+        ('string-deadline',{**boundary,'deadline_monotonic':'280.0'}),
+        ('finish-before-start',{**boundary,'finished_monotonic':math.nextafter(100.0,-math.inf)}),
+        ('finish-after-deadline',{**boundary,'finished_monotonic':math.nextafter(280.0,math.inf)}),
+    ]
+    for name,record in phase_bad:
+        rejected('prefix-deadline-'+name,lambda record=record:diagnostic.verify_phase_deadline(record))
+
+    # Metadata fixtures exercise the admission helper actually used before A1
+    # and in replay. They do not pretend to contain twelve real desktop captures.
+    exe=diagnostic.ui.digest(b'synthetic original executable identity only')
+    profile={'synthetic_profile_before':'unchanged'}
+    data={'synthetic-input.bin':diagnostic.ui.digest(b'synthetic unchanged input')}
+    process={'pid':1000,'creation_filetime':134419149735041445}
+    attachment=diagnostic.ui.digest(b'synthetic inactive observer attachment')
+    prefix={'schema':diagnostic.SCHEMA,'scope':diagnostic.SCOPE,'label':'A0','role':'A',
+        'mode':'shell-icon-original-prefix-A0','preparation_only':True,
+        'observer_additions':True,'never_release_product':True,
+        'status':'OBSERVED_PREFIX_DIAGNOSTIC_ONLY','exe':exe,'exit_code':0,
+        'launch_attempted':True,'process':process,
+        'dead':{'identity':copy.deepcopy(process),'wait':'WAIT_OBJECT_0','exit_code':0},
+        'profile_before':profile,'data_before':copy.deepcopy(data),'data_after':copy.deepcopy(data),
+        'states':{name:{'samples':[{'file':f'{name}-{i}.bin'} for i in range(3)]}
+                  for name in diagnostic.PREFIX_STATE_NAMES},
+        'source_rpc':None,'getpixel_calls':0,'source_pixel_reads':0,'attachment':attachment,
+        'started_monotonic':101.0,'finished_monotonic':110.0,'phase_deadline_monotonic':280.0,
+        'actions':[{'index':i,'command':0xe101,'cancel':2,'source_rpc_count_before':0,
+                    'is_window_after':False,'started_monotonic':100.0+i*2,'finished_monotonic':101.0+i*2}
+                   for i in (1,2)]}
+    inventory={'attachment.json':attachment}
+    verify=lambda row,files:diagnostic.verify_prefix_contract(row,exe,profile,data,files)
+    admission=positive('prefix-original-no-RPC-two-Open-admission',lambda:verify(prefix,inventory))
+    assert admission['qualification_claim'] is False and admission['joined_exit_zero'] is True
+    mutations=[
+        ('native-instead-of-original',lambda row,files:row.update(role='B')),
+        ('explicit-extra-RPC',lambda row,files:row.update(source_rpc={'returned':1})),
+        ('GetPixel-without-RPC-declaration',lambda row,files:row.update(getpixel_calls=1)),
+        ('DIB-read-without-RPC-declaration',lambda row,files:row.update(source_pixel_reads=1)),
+        ('extra-source-payload-even-with-zero-counters',
+            lambda row,files:files.update({'source.json':diagnostic.ui.digest(b'undeclared observer payload')})),
+        ('invented-post-RPC-state',
+            lambda row,files:row['states'].update({'open-2-after-diagnostic':copy.deepcopy(row['states']['frame-after'])})),
+        ('unjoined-process',lambda row,files:row['dead'].update(wait='WAIT_TIMEOUT')),
+        ('detached-creation-low-bit',
+            lambda row,files:row['dead']['identity'].update(creation_filetime=process['creation_filetime']+1)),
+        ('forced-exit',lambda row,files:row.update(forced_owned_exit=True)),
+        ('unattempted-launch-claim',lambda row,files:row.update(launch_attempted=False)),
+        ('reversed-Open-actions',lambda row,files:row['actions'].reverse()),
+        ('changed-input-bytes',lambda row,files:row['data_after'].update({'synthetic-input.bin':diagnostic.ui.digest(b'changed')})),
+        ('hidden-prior-RPC-count',lambda row,files:row['actions'][1].update(source_rpc_count_before=1)),
+        ('extra-third-Open',lambda row,files:row['actions'].append(copy.deepcopy(row['actions'][1]))),
+    ]
+    for name,mutate in mutations:
+        changed=copy.deepcopy(prefix);files=copy.deepcopy(inventory);mutate(changed,files)
+        rejected('prefix-contract-'+name,lambda changed=changed,files=files:verify(changed,files))
+
+    phase={'started_monotonic':100.0,'deadline_monotonic':280.0,'finished_monotonic':130.0,
+        'preparation_order':[['A0','A']],'order':[list(item) for item in diagnostic.ORDER],
+        'preparation':{'label':'A0','role':'A','process':copy.deepcopy(process),'finished_monotonic':110.0}}
+    primary=[{'label':label,'role':role,'process':{'pid':2000+index,
+                  'creation_filetime':134419149735041545+index},
+              'started_monotonic':111.0+index*5,'finished_monotonic':115.0+index*5,
+              'phase_deadline_monotonic':280.0}
+             for index,(label,role) in enumerate(diagnostic.ORDER)]
+    prelaunch=positive('prefix-joined-before-any-primary-launch',
+        lambda:diagnostic.verify_prefix_completion(phase,prefix,[],complete=False))
+    completed=positive('prefix-one-deadline-complete-unchanged-primary-order',
+        lambda:diagnostic.verify_prefix_completion(phase,prefix,primary))
+    assert prelaunch['primary_reports_checked']==0 and completed['primary_reports_checked']==4
+    sequence_mutations=[
+        ('missing-original-A0',lambda record,rows:record.update(preparation_order=[])),
+        ('missing-fourth-primary',lambda record,rows:rows.pop()),
+        ('changed-primary-order',lambda record,rows:rows.__setitem__(slice(1,3),list(reversed(rows[1:3])))),
+        ('A1-before-A0-join',lambda record,rows:rows[0].update(started_monotonic=109.0)),
+        ('reset-budget-at-A1',lambda record,rows:rows[0].update(phase_deadline_monotonic=291.0)),
+        ('reused-prefix-process',lambda record,rows:rows[0].update(process=copy.deepcopy(process))),
+        ('detached-prefix-receipt',
+            lambda record,rows:record['preparation']['process'].update(creation_filetime=process['creation_filetime']+1)),
+    ]
+    for name,mutate in sequence_mutations:
+        changed=copy.deepcopy(phase);rows=copy.deepcopy(primary);mutate(changed,rows)
+        rejected('prefix-order-'+name,
+            lambda changed=changed,rows=rows:diagnostic.verify_prefix_completion(changed,prefix,rows))
+    rejected('prefix-prelaunch-admission-after-a-primary-already-started',
+        lambda:diagnostic.verify_prefix_completion(phase,prefix,primary[:1],complete=False))
+    assert len(result['checks'])-before==36
+    result['original_prefix_controls']={'synthetic_only':True,'prior_case_count':131,
+        'new_case_count':36,'accepted':5,'expected_rejection':31,'product_or_Win32_calls':0,
+        'retained_deadline_fixture':retained,'prefix_admission_fixture':admission,
+        'prelaunch_fixture':prelaunch,'completed_sequence_fixture':completed,
+        'old_failed_run_promoted':False}
+
+
+def original_prefix_output_control(scratch,positive,rejected,result):
+    """One synthetic stdout-size regression through the actual packet emitter."""
+    import base64
+    import itertools
+    import struct
+    import zlib
+    assert len(result['checks'])==167
+    def project_retained_fixture():
+        directory=scratch/'prefix-output'
+        folder=directory/'preparation/A0';folder.mkdir(parents=True)
+        process={'pid':1000,'creation_filetime':134419149735041445}
+        window={'class':'SyntheticFrame','text':'synthetic retained output fixture',
+                'rect':[40,40,940,740],'visible':True,'enabled':True,'id':0,'dpi':96}
+        children=[{'class':'Static','id':100+index,'text':('synthetic full control tree '+str(index)+' ')*20,
+                   'rect':[50,50+index,300,60+index],'visible':True,'enabled':True,'dpi':96}
+                  for index in range(50)]
+        states={}
+        for ordinal,name in enumerate(diagnostic.PREFIX_STATE_NAMES):
+            state={'window':copy.deepcopy(window),'children':copy.deepcopy(children)}
+            state['window']['text']=name
+            states[name]={'state':state,'samples':[
+                {'file':f'records/p7-desktop-{ordinal*3+index:06d}.bin',
+                 'raw':diagnostic.ui.digest(('synthetic surface '+name+' '+str(index)).encode()),
+                 'before':copy.deepcopy(state),'after':copy.deepcopy(state)} for index in range(3)]}
+        passive=[]
+        for ordinal,name in enumerate(diagnostic.PREFIX_STATE_NAMES):
+            targets=[('frame',100,'SyntheticFrame',0)]
+            if name.startswith('open-'):
+                targets.extend([('dialog',200,'#32770',0),('filename',210,'Static',1090),('accept',220,'Button',1)])
+            for side in ('before','after'):
+                queries=[]
+                for target,hwnd,kind,identifier in targets:
+                    identity={'hwnd':hwnd,'is_window_before':True,'is_window_after':True,
+                              'thread':1001,'pid':1000,'pid_error':0}
+                    queries.append({'name':target,'hwnd':hwnd,'class':kind,'id':identifier,
+                        'before':identity,'after':copy.deepcopy(identity),
+                        'started':101.0,'call_started':101.1,'call_finished':101.2,'finished':101.3,
+                        'class_read':{'result':len(kind),'last_error':0},'timeout_ms':1000,
+                        'message':0x129,'wparam':0,'lparam':0,'send_flags':2,'transport_result':1,
+                        'transport_succeeded':True,'last_error':0,'result':0,
+                        'hide_focus':False,'hide_accelerators':False,'active':False,'unknown_bits':0})
+                passive.append({'schema':diagnostic.PASSIVE_SCHEMA,'clock':'monotonic_seconds',
+                    'status':'COMPLETE_PASSIVE_READ','process':process,'no_setters':True,
+                    'zero_ui_state_is_valid':True,'state':name,'boundary':side,
+                    'sequence':ordinal*3+(3 if side=='after' else 0),'frame_hwnd':100,
+                    'target_hwnd':200 if name.startswith('open-') else 100,
+                    'started':101.0,'finished':101.6,'deadline':280.0,'queries':queries,
+                    'keyboard_cues':{'action':0x100a,'ui_param':0,'flags':0,'started':101.4,'finished':101.5,
+                        'api_result':1,'success':True,'last_error':0,'value':0,'value_valid':True,'value_is_true':False}})
+        assert len(passive)==8 and sum(len(row['queries']) for row in passive)==20
+        value={'schema':diagnostic.SCHEMA,'scope':diagnostic.SCOPE,'label':'A0','role':'A',
+            'mode':'shell-icon-original-prefix-A0','status':'SYNTHETIC_OUTPUT_FIXTURE_NOT_RUNTIME',
+            'preparation_only':True,'process':process,'source_rpc':None,'getpixel_calls':0,'source_pixel_reads':0,
+            'started_monotonic':101.0,'finished_monotonic':110.0,'phase_deadline_monotonic':280.0,
+            'exit_code':0,'dead':{'identity':process,'wait':'WAIT_OBJECT_0','exit_code':0},
+            'states':states,'passive_ui_state':passive,
+            'actions':[{'index':index,'command':0xe101,'cancel':2,'source_rpc_count_before':0,
+                'metadata_readiness_file':f'metadata-readiness-open-{index}.json',
+                'metadata_readiness':diagnostic.ui.digest(b'synthetic retained metadata')}
+                for index in (1,2)],
+            'external_environment_preparation':[{'phase':'ordinary_initial_focus_only','pid':1000,
+                'window_class':'SyntheticFrame','caret_before':0xffffffff,'caret_after':0xffffffff,
+                'ordinary_pane_cycle':True,'focus_preserved':True}],
+            'external_capture_environment':[{'sequence':index,'pid':1000,'target_hwnd':100,
+                'phase':'static_after_redraw','caret_before':0xffffffff,'caret_after':0xffffffff,
+                'set_succeeded':True,'focus_preserved':True} for index in range(12)]}
+        diagnostic.save(folder/'report.json',value)
+        original_report=(folder/'report.json').read_bytes()
+        assert len(original_report)>131072  # Whole trees cannot fit the stdout packet.
+        phase={'synthetic_only':True,'started_monotonic':100.0,
+               'deadline_monotonic':280.0,'finished_monotonic':130.0}
+        diagnostic.save(directory/'phase.json',phase)
+        phase_bytes=(directory/'phase.json').read_bytes()
+        def chunk(kind,data):
+            return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
+        # A valid 1024x768 RGB PNG with an explicit synthetic text chunk fills
+        # the declared 64-KiB readout cap. No real screenshot is claimed.
+        png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',1024,768,8,2,0,0,0))
+        png+=chunk(b'IDAT',zlib.compress((b'\0'+b'\x01\x02\x03'*1024)*768))
+        end=chunk(b'IEND',b'');keyword=b'SyntheticFixture\0'
+        padding=65536-len(png)-len(end)-12-len(keyword)
+        assert padding>0
+        png+=chunk(b'tEXt',keyword+b'x'*padding)+end
+        assert len(png)==65536
+        (folder/'open-2-initial.png').write_bytes(png)
+        pairs=[{'first':one,'second':two,'states':{name:{'controls_equal':True,
+                    'full_RGB':{'pixels':0,'changed_pixels':[]}} for name in diagnostic.PREFIX_STATE_NAMES}}
+               for one,two in itertools.combinations(['A0',*[name for name,_ in diagnostic.ORDER]],2)]
+        report={'status':'SYNTHETIC_OUTPUT_FIXTURE_NOT_RUNTIME',
+            'preparation':{'synthetic_only':True,'passive_UI_state':copy.deepcopy(passive)},
+            'common_pairs':pairs}
+        lines=diagnostic.compact_prefix_packets(directory,report,diagnostic.ui.digest(b'synthetic replay identity'))
+        assert len(lines)==12 and sum(len(line.encode())+1 for line in lines)<=1048576
+        decoded={}
+        for line in lines:
+            envelope=json.loads(line);body=envelope['packet_json'].encode()
+            assert envelope['event']=='original_prefix_facts'
+            assert len(body)<=131072 and envelope['packet_identity']==diagnostic.ui.digest(body)
+            assert envelope['kind'] not in decoded
+            decoded[envelope['kind']]=json.loads(body)
+        summary=decoded['prefix_summary'];row=decoded['prefix_A0']
+        assert base64.b64decode(summary['phase']['original_bytes'],validate=True)==phase_bytes
+        assert summary['phase']['identity']==diagnostic.ui.digest(phase_bytes)
+        assert row['raw_report_identity']==diagnostic.ui.digest(original_report)
+        assert set(row['states'])==set(diagnostic.PREFIX_STATE_NAMES)
+        expected_fields={'file','raw','before_full_state_identity','after_full_state_identity','retained_report_sample_path'}
+        canonical=lambda item:diagnostic.ui.digest(json.dumps(item,sort_keys=True,separators=(',',':')).encode())
+        samples=[]
+        for name in diagnostic.PREFIX_STATE_NAMES:
+            shown=row['states'][name];original=states[name]
+            assert shown['state']['child_count']==50 and 'children' not in shown['state']
+            assert shown['state']['full_state_identity']==canonical(original['state'])
+            assert len(shown['samples'])==3
+            for index,(sample,old) in enumerate(zip(shown['samples'],original['samples'])):
+                assert set(sample)==expected_fields and sample['file']==old['file'] and sample['raw']==old['raw']
+                assert sample['before_full_state_identity']==canonical(old['before'])
+                assert sample['after_full_state_identity']==canonical(old['after'])
+                assert sample['retained_report_sample_path']==['states',name,'samples',index]
+                samples.append(sample['file'])
+        assert len(samples)==len(set(samples))==12
+        assert row['sample_projection']['full_before_after_retained_in']=='preparation/A0/report.json'
+        assert set(row['sample_projection']['fields'])==expected_fields
+        assert row['full_control_trees_in_retained_report_not_duplicated_in_stdout'] is True
+        assert row['report_projection']['passive_ui_state']==passive
+        assert 'passive_UI_state' not in row['verified_facts']
+        declared=row['verified_facts_projection']
+        assert declared['omitted_duplicate_field']=='passive_UI_state'
+        assert declared['printed_once_at']==['report_projection','passive_ui_state']
+        assert declared['retained_replay_path']==['preparation','passive_UI_state']
+        assert declared['canonical_identity']==canonical(passive)
+        picture=row['original_Open2_PNG']
+        assert picture['identity']==diagnostic.ui.digest(png)
+        assert picture['no_reencoding_crop_or_image_change'] is True
+        assert base64.b64decode(picture['original_bytes'],validate=True)==png
+        for pair in pairs:
+            printed=decoded['common_'+pair['first']+'_'+pair['second']]
+            assert printed['comparison_available'] is True and printed['facts']==pair
+        assert all(packet['stdout_projection']['no_unreported_truncation'] is True for packet in decoded.values())
+        assert (folder/'report.json').read_bytes()==original_report
+        assert (folder/'open-2-initial.png').read_bytes()==png
+        return {'synthetic_only':True,'actual_emitter_calls':1,'packets':len(lines),'samples_bound':len(samples),
+            'PNG_bytes':len(png),'retained_report_bytes':len(original_report),
+            'packet_body_max_bytes':max(len(json.loads(line)['packet_json'].encode()) for line in lines),
+            'encoded_total_bytes':sum(len(line.encode())+1 for line in lines),
+            'passive_packets_printed_once':8,'product_or_Win32_calls':0}
+    result['original_prefix_output_control']=positive(
+        'prefix-stdout-full-tree-projection-passive-dedup-and-64KiB-PNG',project_retained_fixture)
+    assert len(result['checks'])==168
+
+
 def run(report_path):
     report_path = report_path.resolve()
     assert not report_path.exists(), 'preflight must not overwrite retained evidence'
@@ -627,6 +890,8 @@ def run(report_path):
 
             continuation_controls(scratch,positive,rejected,result)
             borrowed_color_controls(scratch,positive,rejected,result)
+            original_prefix_controls(scratch,positive,rejected,result)
+            original_prefix_output_control(scratch,positive,rejected,result)
 
         assert {name: diagnostic.info(diagnostic.ROOT / name) for name in diagnostic.NEW_FILES} == result['inputs']
         result['status'] = 'PASS_PORTABLE_PROTOCOL_ONLY'

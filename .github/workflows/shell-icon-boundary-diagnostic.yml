@@ -1,7 +1,7 @@
-name: 1.8.6.9 fixed borrowed color DIB observation
+name: 1.8.6.9 fixed original Shell prefix observation
 on:
   push:
-    branches: ['P7_Shell_Borrowed_Dib_Observation']
+    branches: ['P7_Shell_Original_Prefix_Observation']
     paths:
       - '.github/workflows/shell-icon-boundary-diagnostic.yml'
       - 'docs/SHELL_ICON_BOUNDARY_DIAGNOSTIC.md'
@@ -39,7 +39,7 @@ jobs:
         run: |
           python tests/ShellIconBoundaryPreflight.py --report _shell_icon_preflight.json
           if ($LASTEXITCODE -ne 0) { throw 'Shell diagnostic preflight failed' }
-      - name: Build the two observer products and record the fixed four-launch sequence
+      - name: Build the two observer products and record A0 followed by the fixed four-role sequence
         shell: pwsh
         run: |
           python tests/ShellIconBoundaryDiagnostic.py native --out _shell_icon_boundary

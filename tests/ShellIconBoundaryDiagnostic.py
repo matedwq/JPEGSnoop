@@ -8,6 +8,7 @@ import hashlib
 import io
 import itertools
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
@@ -28,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PLAN = ROOT / 'tests/shell_icon_boundary/plan.json'
 HEADER = ROOT / 'tests/ShellIconBoundaryObserver.h'
 SCOPE = 'DIAGNOSTIC_ONLY_SHELL_ICON_BOUNDARY'
-SCHEMA = 'jpeg-snoop-shell-icon-boundary-borrowed-color-v3'
+SCHEMA = 'jpeg-snoop-shell-icon-original-prefix-v4'
 BASE_COMMIT = '0f83ffd4680fe9a2d3a77abad282a4c228295698'
 BASE_TREE = '24ecbe4562467533f2b4671c4c00a2a0949f6533'
 OWNER_IDENTITY = {'bytes':20132,'sha256':'49a6dc9567da06d00ebe9b14a8a2699bcb601d4776d8e6da66f28179bd09dc9f'}
@@ -66,8 +67,125 @@ DIB_POLICY = {
     'metadata_endpoints_are_not_atomicity':True,'cache_origin_or_writer_proved':False,
     'no_new_Opens_RPC_input_waits_or_initialization':True}
 DIB_FILES = {'before':'borrowed-color-before.bits','after':'borrowed-color-after.bits'}
-DIB_PARENT = 'b9cd2d337f6834ee56255e5386bdd645b9597b70'
-DIB_PARENT_TREE = '5a88719fb85a7e8fa209bf6a17f92b4c6ae0b9fc'
+DIB_PARENT = 'd26d6bb8d16bb2ec6d5cb09a343c682278b90324'
+DIB_PARENT_TREE = '2989ef606e20c3127072d8d6d4844a6c51f42e49'
+
+
+PREFIX_LABEL = 'A0'
+PREFIX_STATE_NAMES = ('frame-before','open-1-initial','open-2-initial','frame-after')
+PREFIX_MODIFIED_FILES = tuple(name for name in NEW_FILES if name != 'tests/ShellIconBoundaryObserver.h')
+PREFIX_HEADER_IDENTITY = {'bytes':47572,'sha256':'66d542dbbb615ca27861ad6f59f1d92a425c3feaef4b17d627452e57c7159157'}
+PREFIX_POLICY = {
+    'label':'A0','role':'A','executable':'same_instrumented_A_as_A1_and_A2_RPC_dormant',
+    'preparation_only':True,'ordinary_Open_Cancel':2,'states':list(PREFIX_STATE_NAMES),
+    'samples_per_state':3,'full_RGB_samples':12,'full_BGRX_samples':12,
+    'source_RPC':0,'GetPixel_points':0,'borrowed_color_snapshots':0,
+    'source_directory_files':['attachment.json'],'one_deadline_starts_before_A0':True,
+    'stop_before_A1_unless_clean_exit_and_actual_join':True,
+    'main_order_unchanged':[list(row) for row in ORDER],
+    'all_five_common_state_pairs':10,'common_state_comparisons':40,
+    'main_post_RPC_pairs':6,'distinct_scene_comparisons':46,
+    'qualification_claim':False,'causal_claim':False,'automatic_retry':False}
+
+def finite_monotonic(value):
+    assert type(value) is float and math.isfinite(value), 'finite exact float monotonic value required'
+    return value
+
+
+def verify_phase_deadline(record):
+    """Admit the producer's exact addition, not a rounded subtraction."""
+    started=finite_monotonic(record['started_monotonic'])
+    deadline=finite_monotonic(record['deadline_monotonic'])
+    finished=finite_monotonic(record['finished_monotonic'])
+    assert started<deadline and deadline==started+PHASE_SECONDS, 'exact producer deadline relation'
+    assert started<=finished<=deadline, 'actual phase finished within original bound'
+    difference=deadline-started
+    return {'schema':'original-prefix-exact-deadline-v1','seconds':PHASE_SECONDS,
+        'started_repr':repr(started),'deadline_repr':repr(deadline),'finished_repr':repr(finished),
+        'started_hex':started.hex(),'deadline_hex':deadline.hex(),'finished_hex':finished.hex(),
+        'original_subtraction_repr':repr(difference),'original_subtraction_hex':difference.hex(),
+        'original_subtraction_predicate':difference==PHASE_SECONDS,
+        'exact_producer_addition':True,'finite_float_values':True,'finished_within_deadline':True,
+        'old_failed_run_preserved':49945961907,'old_verdict_promoted':False}
+
+
+def verify_prefix_contract(report,expected_exe,profile,expected_data,source_inventory):
+    """Real A0 admission: ordinary Open/Cancel only and a positively joined process."""
+    assert report['schema']==SCHEMA and report['scope']==SCOPE
+    assert report['label']=='A0' and report['role']=='A'
+    assert report['mode']=='shell-icon-original-prefix-A0' and report['preparation_only'] is True
+    assert report['observer_additions'] is True and report['never_release_product'] is True
+    assert report['status']=='OBSERVED_PREFIX_DIAGNOSTIC_ONLY'
+    assert report['exe']==expected_exe and report['exit_code']==0
+    assert not report.get('error') and not report.get('cleanup_error')
+    assert not report.get('forced_owned_exit') and not report.get('unproved_launch')
+    assert report['launch_attempted'] is True
+    process=report['process']
+    assert set(process)=={'pid','creation_filetime'} and all(type(x) is int and x>0 for x in process.values())
+    assert report['dead']=={'identity':process,'wait':'WAIT_OBJECT_0','exit_code':0}
+    assert report['profile_before']==profile
+    assert report['data_before']==report['data_after']==expected_data
+    assert list(report['states'])==list(PREFIX_STATE_NAMES)
+    assert all(len(report['states'][name]['samples'])==3 for name in PREFIX_STATE_NAMES)
+    assert report['source_rpc'] is None and report['getpixel_calls']==0
+    assert type(report['getpixel_calls']) is int and report['source_pixel_reads']==0
+    assert type(report['source_pixel_reads']) is int
+    assert source_inventory=={'attachment.json':report['attachment']}
+    started=finite_monotonic(report['started_monotonic'])
+    finished=finite_monotonic(report['finished_monotonic'])
+    deadline=finite_monotonic(report['phase_deadline_monotonic'])
+    assert started<=finished<=deadline
+    actions=report['actions'];assert len(actions)==2
+    previous=started
+    for index,action in enumerate(actions,1):
+        assert type(action['index']) is int and action['index']==index
+        assert action['command']==0xe101 and action['cancel']==2
+        assert type(action['source_rpc_count_before']) is int and action['source_rpc_count_before']==0
+        assert action['is_window_after'] is False
+        first=finite_monotonic(action['started_monotonic'])
+        last=finite_monotonic(action['finished_monotonic'])
+        assert previous<=first<=last<=finished
+        previous=last
+    return {'schema':'original-prefix-admission-v1','label':'A0','role':'A',
+        'process':process,'ordinary_Open_Cancel':2,'states':4,'full_RGB_samples':12,
+        'full_BGRX_samples':12,'source_RPC':0,'GetPixel_points':0,'borrowed_color_snapshots':0,
+        'attachment_only':True,'joined_exit_zero':True,'qualification_claim':False}
+
+
+def verify_prefix_completion(phase,prefix_report,primary_reports,complete=True):
+    """Prefix joins before any primary launch; the primary order is not replaced."""
+    assert type(complete) is bool
+    assert phase['preparation_order']==[['A0','A']] and phase['order']==[list(x) for x in ORDER]
+    receipt=phase['preparation']
+    assert receipt['label']=='A0' and receipt['role']=='A'
+    assert receipt['process']==prefix_report['process']
+    assert receipt['finished_monotonic']==prefix_report['finished_monotonic']
+    assert prefix_report['status']=='OBSERVED_PREFIX_DIAGNOSTIC_ONLY'
+    assert prefix_report['exit_code']==0 and not prefix_report.get('forced_owned_exit')
+    assert not prefix_report.get('unproved_launch') and not prefix_report.get('error') and not prefix_report.get('cleanup_error')
+    assert prefix_report['dead']=={'identity':prefix_report['process'],'wait':'WAIT_OBJECT_0','exit_code':0}
+    started=finite_monotonic(phase['started_monotonic'])
+    deadline=finite_monotonic(phase['deadline_monotonic'])
+    assert started<deadline and deadline==started+PHASE_SECONDS
+    first=finite_monotonic(prefix_report['started_monotonic'])
+    previous=finite_monotonic(prefix_report['finished_monotonic'])
+    assert started<=first<=previous<=deadline
+    assert prefix_report['phase_deadline_monotonic']==deadline
+    assert len(primary_reports)==(len(ORDER) if complete else 0)
+    identities={(prefix_report['process']['pid'],prefix_report['process']['creation_filetime'])}
+    for expected,report in zip(ORDER,primary_reports):
+        assert (report['label'],report['role'])==expected
+        first=finite_monotonic(report['started_monotonic'])
+        last=finite_monotonic(report['finished_monotonic'])
+        assert previous<=first<=last<=deadline
+        assert report['phase_deadline_monotonic']==deadline
+        identity=report['process'];token=(identity['pid'],identity['creation_filetime'])
+        assert token not in identities
+        identities.add(token);previous=last
+    return {'schema':'original-prefix-before-primary-v1','prefix_joined_before_A1':True,
+        'primary_order':[list(x) for x in ORDER],'primary_reports_checked':len(primary_reports),
+        'same_single_deadline':True,'no_retry':True,'qualification_claim':False}
+
 
 
 def dib_integer(value,lower=0,upper=2**64-1):
@@ -315,7 +433,7 @@ def check_plan(p):
     assert p['schema'] == SCHEMA
     assert p['baseline_remote_equivalent_descriptive_only'] == BASE_COMMIT and p['baseline_tree'] == BASE_TREE
     assert len(p['baseline_files']) == 877 and p['caret_owner'] == OWNER_IDENTITY
-    assert p['caret_policy'] == 'one_current_owner_whole_ABBA_phase_persisted-and-runtime'
+    assert p['caret_policy'] == 'one_current_owner_whole_A0_then_ABBA_phase_persisted-and-runtime'
     assert p['passive_ui_state'] == {'schema':PASSIVE_SCHEMA,'wm_queryuistate':0x129,'spi_getkeyboardcues':0x100a,
         'per_state':['before','after'],'rpc':['before','after'],'no_setters':True,'deadline':'remaining_existing_phase_or_RPC'}
     assert p['scope'] == SCOPE and p['release_ready'] is False and p['never_release_product'] is True
@@ -333,14 +451,22 @@ def check_plan(p):
     assert p['getpixel_basis'] == GETPIXEL_BASIS and p['metadata_readiness'] == METADATA_READINESS
     assert p['button_geometry_policy'] == 'retain_all_button_metadata_skip_TB_GETITEMRECT_only_for_TBSTATE_HIDDEN_visible_failure_remains_unavailable'
     assert p['original_pin'] == ui.PIN and p['version'] == '1.8.6.9'
-    assert p['registry_baseline'] == 'literal_host_entry_ComDlg32_no_navigation_or_warmup'
+    assert p['registry_baseline'] == 'literal_host_entry_ComDlg32_each_process_one_explicit_A0_prefix_no_navigation'
     assert p['observer_representation'] == 'API_DERIVED_NOT_CACHE_SOURCE_TRUTH'
     assert p['borrowed_color_dib'] == DIB_POLICY
     assert p['borrowed_color_stdout'] == {'packets':11,'roles':4,'pairs':6,'tuple_prefix_limit':64,
         'packet_payload_bytes':131072,'total_encoded_bytes':1048576,'payload_identity_before_JSON_parse':True,
         'full_raw_and_replay_retained':True,'large_lists':'explicit_fixed_prefix_and_complete_count_digest_no_hidden_omission'}
     assert p['support_revision'] == {'parent':DIB_PARENT,'parent_tree':DIB_PARENT_TREE,
-        'modified_existing_paths':list(NEW_FILES),'tracked_files':883}
+        'modified_existing_paths':list(PREFIX_MODIFIED_FILES),'tracked_files':883}
+    assert p['original_prefix'] == PREFIX_POLICY
+    assert p['unchanged_observer_header'] == PREFIX_HEADER_IDENTITY
+    assert info(HEADER) == PREFIX_HEADER_IDENTITY
+    assert p['deadline_verification'] == 'finite_exact_float_deadline_equals_started_plus_180_and_started_lt_deadline_and_started_le_finished_le_deadline'
+    assert p['original_prefix_stdout'] == {'packets':12,'prefix_summaries':1,'prefix_roles':1,'common_pairs':10,
+        'inherited_packets_unchanged':11,'packet_payload_bytes':131072,'total_encoded_bytes':1048576,
+        'combined_encoded_bytes':2097152,'original_A0_Open2_PNG_bytes':65536,'phase_raw_bytes':65536,
+        'full_raw_and_replay_retained':True,'large_lists':'same_explicit_fixed_prefix_and_complete_count_digest'}
     assert p['fpu_policy'] == 'passive_metadata_only_no_change_filter_or_cause'
     assert p['missing_variation'] == 'INCONCLUSIVE_NO_VARIATION_NO_RETRY'
     assert p['new_files'] == list(NEW_FILES)
@@ -365,7 +491,7 @@ def binding(require_windows=False):
         assert os.name == 'nt' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
     assert os.environ.get('GITHUB_REPOSITORY') == 'matedwq/JPEGSnoop'
     assert os.environ.get('GITHUB_RUN_ATTEMPT') == '1'
-    assert os.environ.get('GITHUB_REF_NAME') == 'P7_Shell_Borrowed_Dib_Observation'
+    assert os.environ.get('GITHUB_REF_NAME') == 'P7_Shell_Original_Prefix_Observation'
     assert git('rev-parse','HEAD^').decode().strip() == DIB_PARENT
     assert git('rev-parse',DIB_PARENT+'^{tree}').decode().strip() == DIB_PARENT_TREE
     commit = git('rev-parse', 'HEAD').decode().strip()
@@ -1161,6 +1287,111 @@ def role_observation(out,label,role,executable,baseline,deadline,profile):
     return report
 
 
+def prefix_observation(out,executable,baseline,deadline,profile):
+    import ctypes as C
+    import P122RuntimeBaseline as g
+    label,role='A0','A'
+    folder=out/'preparation'/label
+    folder.mkdir(parents=True)
+    for name in ('records','bgrx','source'): (folder/name).mkdir()
+    work=out/'workspace';registry=shell.Registry()
+    report={'schema':SCHEMA,'scope':SCOPE,'status':'FAIL','label':label,'role':role,
+        'mode':'shell-icon-original-prefix-A0','preparation_only':True,
+        'getpixel_calls':0,'source_pixel_reads':0,'observer_additions':True,'never_release_product':True,
+        'states':{},'exe':info(executable),'phase_deadline_monotonic':deadline,
+        'started_monotonic':time.monotonic(),'process':None,'actions':[],'source_rpc':None}
+    process=None
+    try:
+        report['registry_start']=restore_common(registry,baseline,folder/'registry-start')
+        assert ui.registry_snapshot()==profile
+        report['profile_before']=ui.registry_snapshot()
+        report['data_before']=data_state(work)
+        environment=dict(os.environ,JPEGSNOOP_SHELL_ICON_DIAGNOSTIC=str(folder/'source'))
+        with (folder/'stdout.bin').open('xb') as stdout,(folder/'stderr.bin').open('xb') as stderr:
+            report['launch_attempted']=True
+            save(folder/'report.json',report)
+            process=subprocess.Popen([str(executable)],cwd=work/'inputs',env=environment,stdout=stdout,stderr=stderr)
+            report['process']=registry.process(process)
+            report['cwd']=str(work/'inputs')
+            save(folder/'report.json',report)
+            p=DiagnosticProbe(process,folder,report,96,deadline=deadline)
+            frame=g.wait(p.frame,'actual diagnostic application frame',min(20,max(.01,deadline-time.monotonic())))
+            g.wait(lambda:(folder/'source/attachment.json').exists(),'compiled-in observer attached',min(5,max(.01,deadline-time.monotonic())))
+            attachment=load(folder/'source/attachment.json')
+            assert attachment['pid']==process.pid and attachment['creation_filetime']==report['process']['creation_filetime']
+            assert attachment['frame_hwnd']==frame and attachment['request_message']==MESSAGE
+            report['attachment']=info(folder/'source/attachment.json')
+            report['observed_startup']=p.state(frame)
+            g.activate(frame,report)
+            assert g.move(frame,None,40,40,900,700,0x14)
+            p.prepare_environment(frame)
+            p.capture_with_passive(frame,frame,'frame-before')
+            for index in (1,2):
+                action={'index':index,'command':0xe101,'started_monotonic':time.monotonic()}
+                report['actions'].append(action)
+                p.command(frame,0xe101)
+                window=g.wait(lambda:p.dialog('Open Image / Video file'),'actual ordinary Open',
+                              min(10,max(.01,deadline-time.monotonic())))
+                # Retain the modal owner/disablement and every readiness probe
+                # before the unchanged strict capture. Never navigate.
+                action['hwnd']=window
+                action['source_rpc_count_before']=0
+                metadata=p.ready_open_metadata(frame,window,index,action)
+                p.capture_with_passive(frame,window,f'open-{index}-initial',metadata)
+                basis=toolbar_basis(metadata,report['states'][f'open-{index}-initial']['state'])
+                try:
+                    shell.assert_input_folder(report['states'][f'open-{index}-initial']['state'],work/'inputs')
+                except AssertionError as error:
+                    report['environment_inconclusive']={'reason':'ordinary_initial_folder_differs',
+                        'open_index':index,'state':f'open-{index}-initial','expected_inputs':str(work/'inputs')}
+                    raise AssertionError('prefix initial folder differs; no navigation, relaunch or primary launch') from error
+                p.press(window,2)
+                g.wait(lambda:not g.iswindow(window) and g.enabled(frame),'ordinary Cancel completed',
+                       min(10,max(.01,deadline-time.monotonic())))
+                action.update(cancel=2,is_window_after=bool(g.iswindow(window)),finished_monotonic=time.monotonic())
+                assert action['is_window_after'] is False
+                save(folder/'report.json',report)
+            p.capture_with_passive(frame,frame,'frame-after')
+            assert report['states']['frame-before']['state']==report['states']['frame-after']['state']
+            first=folder/report['states']['frame-before']['samples'][0]['file']
+            last=folder/report['states']['frame-after']['samples'][0]['file']
+            assert first.read_bytes()==last.read_bytes(),'ordinary Cancel changed full application frame'
+            assert g.post(frame,0x10,0,0)
+            report['exit_code']=process.wait(timeout=min(15,max(.01,deadline-time.monotonic())))
+            assert report['exit_code']==0
+        report['data_after']=data_state(work)
+        report['profile_after']=ui.registry_snapshot()
+        assert report['data_before']==report['data_after']
+        assert not (folder/'stdout.bin').read_bytes() and not (folder/'stderr.bin').read_bytes()
+        assert info(executable)==report['exe']
+        assert len(report['states'])==4 and p.sequence==12
+        assert not (folder/'getpixel-before-source.json').exists()
+        assert {path.name for path in (folder/'source').iterdir()}=={'attachment.json'}
+        report['status']='OBSERVED_PREFIX_DIAGNOSTIC_ONLY'
+    except Exception:
+        report['error']=traceback.format_exc()
+        raise
+    finally:
+        try:
+            if process is not None:
+                if process.poll() is None:
+                    process.kill();process.wait(timeout=10)
+                    report['forced_owned_exit']=True
+                report['dead']=registry.dead(process)
+                assert report['dead']['identity']==report['process']
+            else:
+                report['unproved_launch']=report.get('launch_attempted',False)
+        except Exception:
+            report['status']='FAIL'
+            report['cleanup_error']=traceback.format_exc()
+            raise
+        finally:
+            report['finished_monotonic']=time.monotonic()
+            save(folder/'report.json',report)
+    return report
+
+
+
 def phase(out):
     import ctypes as C
     from ctypes import wintypes as W
@@ -1176,10 +1407,24 @@ def phase(out):
     old_blink=get_blink();old_cursor=W.POINT();assert g.getcursor(C.byref(old_cursor))
     started=time.monotonic();deadline=started+PHASE_SECONDS
     result={'scope':SCOPE,'status':'RUNNING','binding':binding(True),'order':[list(x) for x in ORDER],
-        'started_monotonic':started,'deadline_monotonic':deadline,'results':[],'failures':[]}
+        'started_monotonic':started,'deadline_monotonic':deadline,'results':[],'failures':[],
+        'preparation_order':[['A0','A']],'preparation':None}
     try:
         assert type(old_blink) is int and old_blink==caret_environment.INFINITE, 'actual prelaunch owned caret interval'
         assert g.setcursor(0,0)
+        # One fixed original-only process; any exception exits before A1.
+        prefix=prefix_observation(out,out/built['roles']['A']['exe_path'],baseline,deadline,profile)
+        prefix_folder=out/'preparation/A0'
+        source_inventory={path.name:info(path) for path in (prefix_folder/'source').iterdir() if path.is_file()}
+        result['prefix_admission']=verify_prefix_contract(prefix,built['roles']['A']['exe'],profile,
+            load(out/'environment/data-before.json'),source_inventory)
+        result['preparation']={'label':'A0','role':'A','report':info(prefix_folder/'report.json'),
+            'process':prefix['process'],'finished_monotonic':prefix['finished_monotonic']}
+        assert load(prefix_folder/'report.json')==prefix
+        result['prefix_before_primary']=verify_prefix_completion(result,prefix,[],complete=False)
+        g.erase(g.REG)
+        assert seed_profile(work)==profile
+        save(out/'phase.json',result)
         for label,role in ORDER:
             assert time.monotonic()<deadline
             try:
@@ -1200,6 +1445,8 @@ def phase(out):
             assert seed_profile(work)==profile
             save(out/'phase.json',result)
         assert not result['failures']
+        result['prefix_completed_cohort']=verify_prefix_completion(result,prefix,
+            [load(out/'observations'/label/'report.json') for label,_ in ORDER])
         result['status']='COMPLETE_FIXED_DIAGNOSTIC_PHASE'
     except Exception:
         if result['status']!='ENVIRONMENT_INCONCLUSIVE':result['status']='FAIL_FIXED_DIAGNOSTIC_PHASE'
@@ -1211,7 +1458,14 @@ def phase(out):
         result['caret_restored']=bool(set_blink(old_blink)) and get_blink()==old_blink
         result['caret_before']=old_blink
         result['cursor_restored']=bool(g.setcursor(old_cursor.x,old_cursor.y))
+        try:
+            result['deadline_validation']=verify_phase_deadline(result)
+        except Exception:
+            result['deadline_validation_error']=traceback.format_exc()
+            result.setdefault('error',result['deadline_validation_error'])
+            result['status']='FAIL_FIXED_DIAGNOSTIC_PHASE'
         save(out/'phase.json',result)
+        assert 'deadline_validation_error' not in result, 'exact phase deadline validation failed'
         assert result['caret_restored'] and result['cursor_restored']
         assert result['caret_before']==result['caret_end']==caret_environment.INFINITE, 'actual phase boundary getters'
 
@@ -1219,7 +1473,8 @@ def phase(out):
 
 def caret_context():
     return {'scope':SCOPE,'schema':SCHEMA,'binding':binding(),'base_commit':BASE_COMMIT,
-        'phase':'one_fixed_ABBA_observer_phase','order':[list(row) for row in ORDER],
+        'phase':'one_fixed_original_A0_then_ABBA_observer_phase','order':[list(row) for row in ORDER],
+        'preparation_order':[['A0','A']],'single_deadline_includes_preparation':True,
         'ordinary_full_18_mode_qualification':False,'policy':'persisted-and-runtime'}
 
 
@@ -1406,7 +1661,7 @@ def retained_paths(out):
         names.update('build/'+role+'/'+name for name in (
             'JPEGsnoop.exe','source-manifest.json','observed-source-manifest.json','observed-source.tar',
             'observer-additions.json','version-only-patch.json','restore.log','configure.log','build.log'))
-    for directory in ('environment','workspace','observations'):
+    for directory in ('environment','workspace','observations','preparation'):
         if (out/directory).exists():
             names.update(path.relative_to(out).as_posix() for path in (out/directory).rglob('*') if path.is_file())
     return [out/name for name in sorted(names) if (out/name).is_file()]
@@ -1728,6 +1983,184 @@ def verify_captures(folder,report,complete=True):
         surfaces[name]=triples[0]
     verify_external_passive(folder,report,names)
     return surfaces
+
+
+def verify_prefix_caret(report):
+    """Current generic getter contract plus the one diagnostic initial frame."""
+    preparations = report['external_capture_environment']
+    assert preparations, 'missing actual per-capture caret preparations'
+    for row in preparations:
+        assert type(row['caret_before']) is int and type(row['caret_after']) is int
+        assert row['caret_before'] == row['caret_after'] == caret_environment.INFINITE
+        assert row['set_succeeded'] is True and row['focus_preserved'] is True
+    initial = report.get('external_environment_preparation', [])
+    assert report['schema'] == SCHEMA and report['scope'] == SCOPE
+    assert report['label']=='A0' and report['role']=='A' and report['preparation_only'] is True
+    assert report['mode'] == 'shell-icon-original-prefix-A0'
+    assert len(initial) == 1
+    row = initial[0]
+    state = report['states']['frame-before']
+    assert len(state['samples']) == 3
+    pids = set()
+    for sample in state['samples']:
+        match = re.fullmatch(r'records/p7-desktop-(\d{6})\.bin', sample['file'])
+        assert match
+        scene = report['desktop_capture_scenes'][str(int(match[1]))]
+        pids.add(scene['before']['process_pid'])
+        assert scene['before']['process_pid'] == scene['after']['process_pid']
+    assert type(row['pid']) is int and row['pid'] > 0 and pids == {row['pid']} == {report['process']['pid']}
+    assert row['window_class'] == state['state']['window']['class']
+    assert row['phase'] == 'ordinary_initial_focus_only'
+    assert row['ordinary_pane_cycle'] is True and row['focus_preserved'] is True
+    assert type(row['caret_before']) is int and type(row['caret_after']) is int
+    assert row['caret_before'] == row['caret_after'] == caret_environment.INFINITE
+
+
+
+def verify_prefix_scenes(folder, report):
+    """Bind every retained RGB surface to the observed isolated desktop."""
+    verify_prefix_caret(report)
+    captures = {}
+    def visit(value):
+        if isinstance(value, dict):
+            name = value.get('file')
+            if isinstance(name, str) and name.startswith('records/p7-desktop-'):
+                match = re.fullmatch(r'records/p7-desktop-(\d{6})\.bin', name)
+                assert match and 'raw' in value
+                sequence = str(int(match[1]))
+                assert sequence not in captures or captures[sequence] == value
+                captures[sequence] = value
+            for item in value.values(): visit(item)
+        elif isinstance(value, list):
+            for item in value: visit(item)
+    visit(report)
+    stable = {sample['file'] for state in report['states'].values() for sample in state['samples']}
+    repainted = set(stable)
+    for attempts in report.get('common_dialog_readiness', {}).values():
+        stable.update(sample['file'] for sample in attempts[-3:])
+        repainted.update(sample['file'] for sample in attempts)
+    scenes = report['desktop_capture_scenes']
+    preparations = report['external_capture_environment']
+    environment = {str(row['sequence']): row for row in preparations}
+    assert len(environment) == len(preparations), 'exactly one caret preparation per actual surface'
+    assert captures and scenes.keys() == captures.keys() == environment.keys()
+    assert {path.name for path in (folder / 'records').iterdir()} == {
+        Path(sample['file']).name for sample in captures.values()}
+    for sequence, sample in captures.items():
+        raw = (folder / sample['file']).read_bytes()
+        decode(raw)
+        assert ui.digest(raw) == sample['raw']
+        scene = scenes[sequence]
+        preparation = environment[sequence]
+        assert preparation['pid'] == scene['before']['process_pid']
+        assert preparation['target_hwnd'] == scene['before']['target_hwnd']
+        expected_phase = 'static_after_redraw' if sample['file'] in repainted else 'live_without_redraw'
+        assert preparation['phase'] == expected_phase
+        assert preparation['set_succeeded'] and preparation['caret_after'] == 0xffffffff
+        assert preparation['focus_preserved']
+        if sample['file'] in stable: assert scene['before'] == scene['after']
+        for side in ('before', 'after'):
+            observed = scene[side]
+            assert observed['caret_interval'] == 0xffffffff
+            pid, target = observed['process_pid'], observed['target_hwnd']
+            assert isinstance(pid, int) and pid > 0 and isinstance(target, int) and target > 0
+            assert pid == scene['before']['process_pid'] and target == scene['before']['target_hwnd']
+            windows = observed['visible_windows']
+            assert windows and len({row['hwnd'] for row in windows}) == len(windows)
+            assert all(row['pid'] == pid and row['thread'] > 0 for row in windows)
+            targets = [row for row in windows if row['hwnd'] == target]
+            assert len(targets) == 1 and targets[0]['minimized'] == observed['observed_minimized']
+            foreground = observed['foreground']
+            assert (observed['observed_minimized'] and not foreground['hwnd']) or foreground.get('pid') == pid
+            state = sample.get(side)
+            if state is not None:
+                verify_surface(raw, state)
+                assert targets[0]['rect'] == state['window']['rect']
+                assert targets[0]['class'] == state['window']['class']
+
+
+
+def verify_prefix_captures(folder,report,complete=True):
+    from PIL import Image
+    verify_prefix_scenes(folder,report)
+    names=list(report['states'])
+    assert names==list(PREFIX_STATE_NAMES[:len(names)]) and (len(names)==4 if complete else 0<len(names)<=3)
+    assert 'common_dialog_readiness' not in report
+    count=len(names)*3
+    sequences={str(index) for index in range(count)}
+    assert set(report['desktop_capture_times'])==set(report['desktop_bgrx'])==sequences
+    assert len(report['external_environment_preparation'])==1
+    initial=report['external_environment_preparation'][0]
+    assert initial['phase']=='ordinary_initial_focus_only' and initial['ordinary_pane_cycle'] and initial['focus_preserved']
+    metadata=report['external_capture']
+    assert metadata['backend']==SCOPE and metadata['observer_additions'] is True
+    assert metadata['no_product_observer'] is False and metadata['no_PrintWindow'] is True
+    assert metadata['source_rpc_not_used_for_capture'] is True
+    assert metadata['surface']=={'method':'BitBlt whole active owned desktop','origin':[0,0],'extent':[1024,768]}
+    assert metadata['raw_flags']==ordinary.FLAGS and metadata['static_postpaint_settle_seconds']==.35
+    actual_bgrx={path.name for path in (folder/'bgrx').iterdir()}
+    assert actual_bgrx=={f'desktop-{index:06d}.bgrx' for index in range(count)}
+    previous=report['started_monotonic'];surfaces={}
+    for ordinal,name in enumerate(names):
+        record=report['states'][name];samples=record['samples'];assert len(samples)==3
+        triples=[]
+        for sample_index,sample in enumerate(samples):
+            sequence=ordinal*3+sample_index;key=str(sequence)
+            assert sample['file']==f'records/p7-desktop-{sequence:06d}.bin'
+            raw=(folder/sample['file']).read_bytes()
+            for side in ('before','after'):
+                assert report['desktop_capture_scenes'][key][side]['process_pid']==report['process']['pid']
+            assert ordinary.decode(raw)==(1024,768,ordinary.FLAGS) and ui.digest(raw)==sample['raw']
+            assert sample['before']==sample['after']==record['state']
+            assert all(row['dpi']==96 for row in [record['state']['window'],*record['state']['children']])
+            binary=report['desktop_bgrx'][key]
+            assert binary['file']==f'bgrx/desktop-{sequence:06d}.bgrx'
+            assert binary['format']=='BGRX32_BI_RGB_TOP_DOWN' and binary['rgba_not_assumed'] is True
+            data=(folder/binary['file']).read_bytes()
+            assert info(folder/binary['file'])==binary['raw'] and bgrx_rgb(data,1024,768)==raw[20:]
+            times=report['desktop_capture_times'][key]
+            assert previous<=times['started_monotonic']<=times['finished_monotonic']<=report['finished_monotonic']
+            previous=times['finished_monotonic']
+            triples.append(raw)
+        assert triples[0]==triples[1]==triples[2],('full diagnostic RGB not stable',report['label'],name)
+        with Image.open(folder/(name+'.png')) as picture:
+            assert picture.mode=='RGB' and picture.size==(1024,768) and picture.tobytes()==triples[0][20:]
+        surfaces[name]=triples[0]
+    verify_external_passive(folder,report,names)
+    return surfaces
+
+
+
+def verify_prefix(out,built,host,profile,expected_data):
+    folder=out/'preparation/A0'
+    report=load(folder/'report.json')
+    source_inventory={path.name:info(path) for path in (folder/'source').iterdir() if path.is_file()}
+    assert {path.name for path in (folder/'source').iterdir()}==set(source_inventory)
+    facts=verify_prefix_contract(report,built['roles']['A']['exe'],profile,expected_data,source_inventory)
+    assert (folder/'stdout.bin').read_bytes()==(folder/'stderr.bin').read_bytes()==b''
+    assert not (folder/'getpixel-before-source.json').exists()
+    _,restored=verify_restoration(folder/'registry-start',host,report['registry_start'])
+    attachment=load(folder/'source/attachment.json')
+    assert report['attachment']==info(folder/'source/attachment.json')
+    assert attachment['schema']=='shell-icon-boundary-attachment-v1'
+    assert attachment['pid']==report['process']['pid'] and attachment['creation_filetime']==report['process']['creation_filetime']
+    assert attachment['request_message']==MESSAGE and attachment['observer_additions'] is True
+    assert attachment['never_release_product'] is True
+    raw=verify_prefix_captures(folder,report)
+    assert attachment['frame_hwnd']==report['desktop_capture_scenes']['0']['before']['target_hwnd']
+    for index,action in enumerate(report['actions'],1):
+        name=f'open-{index}-initial'
+        shell.assert_input_folder(report['states'][name]['state'],report['cwd'])
+        for sequence in range(index*3,(index+1)*3):
+            assert report['desktop_capture_scenes'][str(sequence)]['before']['target_hwnd']==action['hwnd']
+        verify_open_metadata(folder,report,index)
+    assert report['states']['frame-before']['state']==report['states']['frame-after']['state']
+    assert raw['frame-before']==raw['frame-after']
+    facts.update(report=info(folder/'report.json'),attachment=report['attachment'],
+        passive_UI_state=report['passive_ui_state'],source_inventory=source_inventory,
+        original_source_read=False,process_history_factor_only=True)
+    return {'report':report,'raw':raw,'restored':restored,'facts':facts}
+
 
 
 def verify_open_metadata(folder,report,index):
@@ -2064,6 +2497,26 @@ def verify_environment_outcome(out,result,host,built):
         'no_navigation_or_relaunch':True,'full_diagnostic_cohort_completed':False}
 
 
+def compare_all_common_states(records):
+    """All ten pairs, four complete common scenes; no A0 source image is invented."""
+    expected=['A0',*[label for label,_ in ORDER]]
+    assert list(records)==expected
+    pairs=[]
+    for one,two in itertools.combinations(expected,2):
+        left,right=records[one],records[two]
+        pair={'first':one,'second':two,'states':{},
+            'folder_view_registry_start_equal':all(left['restored']['trees'][key]==right['restored']['trees'][key] for key in shell.VIEWS),
+            'source_RPC_in_protocol_for_first':one!='A0','source_RPC_in_protocol_for_second':two!='A0',
+            'classification':'literal_observation_only','qualification_claim':False,'causal_claim':False}
+        for name in PREFIX_STATE_NAMES:
+            a,b=left['report']['states'][name]['state'],right['report']['states'][name]['state']
+            pair['states'][name]={'controls_equal':ui.contract(a,left['report']['role']=='A')==ui.contract(b,right['report']['role']=='A'),
+                'full_RGB':pixel_difference(left['raw'][name][20:],right['raw'][name][20:],1024,768)}
+        pairs.append(pair)
+    assert len(pairs)==10 and sum(len(row['states']) for row in pairs)==40
+    return pairs
+
+
 def replay(out):
     result={'schema':SCHEMA,'scope':SCOPE,'status':'FAIL_DIAGNOSTIC_REPLAY',
         'release_ready':False,'never_release_product':True,'binding':binding(),
@@ -2077,6 +2530,27 @@ def replay(out):
         result['executables']={role:row['exe'] for role,row in built['roles'].items()}
         if native_record['status']=='ENVIRONMENT_INCONCLUSIVE':
             result['environment']=verify_environment_outcome(out,native_record,host,built)
+            if native_record['environment_inconclusive']['reason']!='prior_JPEGsnoop_CommonDialog_history':
+                profile=load(out/'environment/accepted-profile.json')
+                data=load(out/'environment/data-before.json')
+                phase_record=load(out/'phase.json')
+                result['deadline_validation']=verify_phase_deadline(phase_record)
+                assert phase_record['deadline_validation']==result['deadline_validation']
+                prefix=verify_prefix(out,built,host,profile,data)
+                prefix_report=prefix['report']
+                assert phase_record['preparation']=={'label':'A0','role':'A',
+                    'report':info(out/'preparation/A0/report.json'),'process':prefix_report['process'],
+                    'finished_monotonic':prefix_report['finished_monotonic']}
+                assert phase_record['prefix_before_primary']==verify_prefix_completion(
+                    phase_record,prefix_report,[],complete=False)
+                assert all(prefix_report['finished_monotonic']<=load(out/'observations'/label/'report.json')['started_monotonic']
+                    for label,_ in ORDER if (out/'observations'/label/'report.json').is_file())
+                result['preparation']=prefix['facts']
+                result['environment']['primary_product_launches']=result['environment']['product_launches']
+                result['environment']['product_launches']+=1
+                result['environment']['retained_surfaces_total']+=12
+            else:
+                assert not (out/'preparation').exists()
             result['status']='ENVIRONMENT_INCONCLUSIVE'
             return result
         assert native_record['runner_return_code']==0
@@ -2084,8 +2558,9 @@ def replay(out):
         phase_record=load(out/'phase.json')
         assert phase_record['binding']==binding() and phase_record['status']=='COMPLETE_FIXED_DIAGNOSTIC_PHASE'
         assert phase_record['order']==[list(row) for row in ORDER] and phase_record['failures']==[]
-        assert phase_record['deadline_monotonic']-phase_record['started_monotonic']==180
-        assert phase_record['started_monotonic']<=phase_record['finished_monotonic']<=phase_record['deadline_monotonic']
+        result['deadline_validation']=verify_phase_deadline(phase_record)
+        assert phase_record['deadline_validation']==result['deadline_validation']
+        assert 'deadline_validation_error' not in phase_record
         assert phase_record['caret_restored'] and phase_record['cursor_restored']
         assert type(phase_record['caret_before']) is int and type(phase_record['caret_end']) is int
         assert phase_record['caret_before']==phase_record['caret_end']==caret_environment.INFINITE
@@ -2100,7 +2575,19 @@ def replay(out):
             assert {k:v for k,v in data['inputs'][name].items() if k!='mtime_ns'}==fixture[key]
         assert data['database']==info(out/'workspace/database/JPEGsnoop_db.dat')
         assert not list((out/'workspace/outputs').glob('*'))
-        records={};previous=phase_record['started_monotonic'];identities=set()
+        assert {path.name for path in (out/'preparation').iterdir()}=={'A0'}
+        prefix=verify_prefix(out,built,host,profile,data)
+        prefix_report=prefix['report']
+        assert phase_record['preparation']=={'label':'A0','role':'A',
+            'report':info(out/'preparation/A0/report.json'),'process':prefix_report['process'],
+            'finished_monotonic':prefix_report['finished_monotonic']}
+        assert prefix_report['external_capture']['desktop']==desktop['created']
+        assert PureWindowsPath(prefix_report['cwd'])==PureWindowsPath(native_record['out_path'])/'workspace/inputs'
+        assert phase_record['prefix_admission']==verify_prefix_contract(prefix_report,built['roles']['A']['exe'],profile,data,
+            prefix['facts']['source_inventory'])
+        assert phase_record['prefix_before_primary']==verify_prefix_completion(phase_record,prefix_report,[],complete=False)
+        records={};previous=prefix_report['finished_monotonic']
+        identities={tuple(prefix_report['process'].values())}
         for index,(label,role) in enumerate(ORDER):
             verified=verify_role(out,label,role,built,host,profile,data)
             report=verified['report']
@@ -2113,6 +2600,20 @@ def replay(out):
             previous=report['finished_monotonic']
             token=tuple(report['process'].values());assert token not in identities;identities.add(token)
             records[label]=verified
+        result['prefix_completed_cohort']=verify_prefix_completion(phase_record,prefix_report,
+            [row['report'] for row in records.values()])
+        assert phase_record['prefix_completed_cohort']==result['prefix_completed_cohort']
+        result['preparation']=prefix['facts']
+        result['preparation_counts']={'launches':1,'ordinary_Open_Cancel':2,'states':4,
+            'full_RGB_samples':12,'full_BGRX_samples':12,'source_RPC':0,'GetPixel_points':0,
+            'passive_external_packets':8,'passive_WM_QUERYUISTATE':20,'passive_SPI_GETKEYBOARDCUES':8}
+        result['total_counts']={'launches':5,'ordinary_Open_Cancel':10,'states':24,
+            'full_RGB_samples':72,'full_BGRX_samples':72,'source_RPC':4,'GetPixel_points':1040,
+            'passive_external_packets':48,'passive_RPC_packets':8,'passive_WM_QUERYUISTATE':164,
+            'passive_SPI_GETKEYBOARDCUES':56,'caret_owner_applications':1,'caret_owner_boundaries':2}
+        result['common_pairs']=compare_all_common_states({'A0':prefix,**records})
+        result['comparison_counts']={'all_five_common_state_pairs':10,'common_state_comparisons':40,
+            'main_post_RPC_pairs':6,'distinct_scene_comparisons':46,'legacy_main_pair_records_preserved':6}
         assert len({json.dumps(row['report']['profile_after'],sort_keys=True) for row in records.values()})==1
         result['roles']={label:row['facts'] for label,row in records.items()}
         result['counts']={'launches':4,'ordinary_Open_Cancel':8,'states':20,'full_RGB_samples':60,
@@ -2266,6 +2767,97 @@ def emit_compact_dib(out,report,report_path):
     for line in compact_dib_packets(out,report,info(report_path)):print(line)
 
 
+def compact_prefix_packets(out,report,report_identity):
+    """Separate additive readout; the inherited eleven packets remain literal."""
+    common={'schema':'original-prefix-stdout-v1','scope':SCOPE,'release_ready':False,
+        'never_release_product':True,'projection_not_literal_source_json':True,
+        'full_replay_identity':report_identity,'raw_sources_and_full_comparisons_retained':True,
+        'qualification_claim':False,'causal_claim':False}
+    phase_path=out/'phase.json'
+    phase={'available':phase_path.is_file()}
+    if phase_path.is_file():
+        raw=phase_path.read_bytes();assert len(raw)<=65536,'phase stdout raw cap'
+        phase.update(identity=ui.digest(raw),encoding='base64',original_bytes=base64.b64encode(raw).decode('ascii'))
+    packets=[('prefix_summary',{**common,'status':report['status'],'error':report.get('error'),
+        'phase':phase,'deadline_validation':report.get('deadline_validation'),
+        'preparation_counts':report.get('preparation_counts'),'main_counts':report.get('counts'),
+        'total_counts':report.get('total_counts'),'comparison_counts':report.get('comparison_counts'),
+        'prefix_completed_cohort':report.get('prefix_completed_cohort'),
+        'old_native_and_linux_FAIL_preserved':49945961907})]
+    path=out/'preparation/A0/report.json'
+    row={**common,'label':'A0','role':'A','preparation_only':True,'report_available':path.is_file(),
+        'replay_status':report['status'],'role_record_validated':bool(report.get('preparation'))}
+    if path.is_file():
+        raw=path.read_bytes();row['raw_report_identity']=ui.digest(raw)
+        value=json.loads(raw)
+        selected=('schema','scope','label','role','mode','status','error','cleanup_error','environment_inconclusive',
+            'exe','cwd','preparation_only','source_rpc','getpixel_calls','source_pixel_reads','launch_attempted',
+            'process','started_monotonic','phase_deadline_monotonic','finished_monotonic','exit_code','dead',
+            'forced_owned_exit','unproved_launch','attachment','actions','external_capture',
+            'external_environment_preparation','external_capture_environment','passive_ui_state')
+        row['report_projection']={key:value[key] for key in selected if key in value}
+        row['report_projection_fields']=list(selected)
+        row['states']={name:{'state':{'window':record['state']['window'],
+                'child_count':len(record['state']['children']),'full_state_identity':ui.digest(
+                    json.dumps(record['state'],sort_keys=True,separators=(',',':')).encode())},
+                'samples':[{'file':sample['file'],'raw':sample['raw'],
+                    'before_full_state_identity':ui.digest(json.dumps(sample['before'],sort_keys=True,separators=(',',':')).encode()),
+                    'after_full_state_identity':ui.digest(json.dumps(sample['after'],sort_keys=True,separators=(',',':')).encode()),
+                    'retained_report_sample_path':['states',name,'samples',index]}
+                    for index,sample in enumerate(record['samples'])]}
+            for name,record in value.get('states',{}).items()}
+        row['sample_projection']={'fields':['file','raw','before_full_state_identity','after_full_state_identity','retained_report_sample_path'],
+            'full_before_after_retained_in':'preparation/A0/report.json',
+            'state_identity_serialization':'Python json.dumps(sort_keys=True,separators=(comma,colon)).encode(UTF-8)'}
+        row['full_control_trees_in_retained_report_not_duplicated_in_stdout']=True
+        facts=report.get('preparation')
+        row['verified_facts']=None if facts is None else {key:item for key,item in facts.items() if key!='passive_UI_state'}
+        if facts is not None:
+            assert facts['passive_UI_state']==value['passive_ui_state']
+            row['verified_facts_projection']={'omitted_duplicate_field':'passive_UI_state',
+                'printed_once_at':['report_projection','passive_ui_state'],
+                'retained_replay_path':['preparation','passive_UI_state'],
+                'canonical_identity':ui.digest(json.dumps(facts['passive_UI_state'],sort_keys=True,separators=(',',':')).encode())}
+        png=out/'preparation/A0/open-2-initial.png'
+        row['original_Open2_PNG']={'available':png.is_file()}
+        if png.is_file():
+            png_raw=png.read_bytes();assert len(png_raw)<=65536,'A0 original PNG stdout cap'
+            row['original_Open2_PNG'].update(identity=ui.digest(png_raw),encoding='base64',
+                original_bytes=base64.b64encode(png_raw).decode('ascii'),
+                no_reencoding_crop_or_image_change=True)
+    else:
+        row['reason']='prefix_report_missing_or_launch_not_reached'
+    packets.append(('prefix_A0',row))
+    expected=list(itertools.combinations(['A0',*[label for label,_ in ORDER]],2))
+    pairs=report.get('common_pairs',[])
+    if pairs:
+        assert [(item['first'],item['second']) for item in pairs]==expected
+    for first,second in expected:
+        match=[item for item in pairs if (item['first'],item['second'])==(first,second)]
+        row={**common,'first':first,'second':second,'comparison_available':len(match)==1}
+        if match:
+            assert list(match[0]['states'])==list(PREFIX_STATE_NAMES)
+            row['facts']=match[0]
+        else:
+            row['reason']='complete_common_comparison_not_reached'
+        packets.append(('common_'+first+'_'+second,row))
+    lines=[]
+    for kind,value in packets:
+        omissions=[];projected=compact_dib_projection(value,omissions=omissions)
+        projected['stdout_projection']={'changed_tuple_prefix_limit':64,'omissions':omissions,
+            'no_unreported_truncation':True}
+        body=json.dumps(projected,sort_keys=True,separators=(',',':'));raw=body.encode()
+        assert len(raw)<=131072,('original-prefix packet cap',kind,len(raw))
+        lines.append(json.dumps({'event':'original_prefix_facts','kind':kind,
+            'packet_identity':ui.digest(raw),'packet_json':body},sort_keys=True,separators=(',',':')))
+    assert len(lines)==12 and sum(len(line.encode())+1 for line in lines)<=1048576
+    return lines
+
+
+def emit_compact_prefix(out,report,report_path):
+    for line in compact_prefix_packets(out,report,info(report_path)):print(line)
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('operation',choices=('native','observe','replay'))
@@ -2289,7 +2881,9 @@ def main():
         evidence_out=out
     print(json.dumps({'scope':SCOPE,'status':report['status'],'release_ready':False,
                       'counts':report.get('counts'),'error':report.get('error')},indent=2))
-    try:emit_compact_dib(evidence_out,report,report_path)
+    try:
+        emit_compact_dib(evidence_out,report,report_path)
+        emit_compact_prefix(evidence_out,report,report_path)
     except Exception:
         error=traceback.format_exc();raw=error.encode()
         print(json.dumps({'event':'borrowed_color_dib_stdout_error','error_identity':ui.digest(raw),
