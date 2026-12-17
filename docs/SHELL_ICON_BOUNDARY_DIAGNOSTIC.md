@@ -1,8 +1,9 @@
-# Fixed Shell icon boundary continuation
+# Fixed borrowed color DIB observation
 
-Status: **CURRENT CONTINUATION DRAFT / NOT RUN / DIAGNOSTIC_ONLY**.
+Status: **BORROWED COLOR DIB SOURCE DRAFT / NOT RUN / DIAGNOSTIC_ONLY**.
 The historical 32021 attempt and the fifth ordinary UI qualification remain
-FAIL. This support revision has no Windows, portable-execution or release result.
+FAIL. The preceding b9cd continuation completed as diagnostic-only unresolved
+variation; this new support revision has no execution or release result.
 Every outcome keeps `release_ready=false` and `never_release_product=true`.
 The two observer EXEs are diagnostic products and cannot be selected, packaged
 or published as JPEGsnoop 1.8.6.9 Stable.
@@ -29,13 +30,15 @@ image-list association in this protocol and remain descriptive screen data.
 
 The checked-in plan freezes all 877 tracked files of exact candidate
 `0f83ffd4680fe9a2d3a77abad282a4c228295698`, tree
-`24ecbe4562467533f2b4671c4c00a2a0949f6533`. This continuation adds exactly
-six support files; a composed source tree therefore has 883 files. The
+`24ecbe4562467533f2b4671c4c00a2a0949f6533`. Those 877 baseline files remain
+literal. This revision is a direct child of b9cd2d337f6834ee56255e5386bdd645b9597b70,
+tree 5a88719fb85a7e8fa209bf6a17f92b4c6ae0b9fc, and modifies exactly the six
+existing support files. The composed source tree remains 883 files. The
 manifest reuses 845 literal identities whose Git blob, mode and size are
 unchanged from the historical manifest, and rehashes all 32 changed or new
 current files. Every existing source, workflow, qualifier and threshold stays
 byte-identical to 0f83. The prospective branch is
-`P7_Shell_Icon_Boundary_Continuation`. Publication is separate from this
+`P7_Shell_Borrowed_Dib_Observation`. Publication is separate from this
 unexecuted source draft.
 
 Role A is the existing frozen original UI source, with only the already audited
@@ -127,8 +130,10 @@ Only visible image buttons participate in association selection. A failed
 visible rectangle or button read preserves the partial metadata and remains
 unavailable; it cannot produce a substituted icon. Item geometry and image-list
 metadata for the selected button are then recorded.
-Handles returned by `ImageList_GetImageInfo` remain borrowed metadata; their
-bitmaps are never selected, changed or destroyed by this observer.
+Handles returned by `ImageList_GetImageInfo` remain borrowed. Their bitmaps
+are never selected, changed, passed to GetDIBits or destroyed by this observer.
+The only new factor is the optional bounded color-DIB storage read described
+below; mask storage remains unobserved.
 
 `ImageList_GetIcon` creates an owned icon. `GetIconInfo` supplies owned bitmap
 copies, and `GetDIBits` reads those copies while they are not selected into a
@@ -171,16 +176,17 @@ commit, checks the sealed inventory and hashes, replays source additions,
 ownership/cleanup, all full frames and API representations, and writes its
 result independently. Its success confirms replay integrity only.
 
-The historical 63 portable cases are retained literally apart from the reviewed
-observer-header pin. The continuation adds 33 focused synthetic controls;
-all 96 are prospective and NOT_RUN in this draft. They cover the concrete source/plan binding, one-shot RPC,
+The historical 63 cases and the continuation's 33 cases are retained literally
+apart from the reviewed observer-header pin. Those 96 passed in the preceding
+b9cd run. This draft adds 35 focused synthetic DIB/source/readout cases, giving
+131 planned controls; the new revision has not executed. They cover the concrete source/plan binding, one-shot RPC,
 caps, path containment, separate BGRX fourth-byte handling and inconclusive
 environment cases. It creates no Windows or product processes. The workflow
 and this document are part of the same six-file frozen support identity.
 
 ## Reproduction
 
-The dedicated branch is `P7_Shell_Icon_Boundary_Diagnostic`. Its workflow is
+The prospective dedicated branch is `P7_Shell_Borrowed_Dib_Observation`. Its workflow is
 `.github/workflows/shell-icon-boundary-diagnostic.yml`. The Windows commands are:
 
 ```text
@@ -462,18 +468,135 @@ normalization, tolerance, mask or cue-forcing action is added. Any separate
 ARM64 factor protocol remains outside these six files and is not authorized
 by this continuation.
 
+## Completed preceding continuation: retained, unresolved
+
+[Run 49935928065](https://github.com/matedwq/JPEGSnoop/actions/runs/49935928065),
+attempt 1, used b9cd2d337f6834ee56255e5386bdd645b9597b70. Its 96 portable
+controls and Windows/Linux diagnostic replays completed. Their result is
+OBSERVED_VARIATION_CAUSE_UNRESOLVED, not ordinary qualification.
+The metadata-only reader was
+[run 49939287388](https://github.com/matedwq/JPEGSnoop/actions/runs/49939287388);
+its complete log is blob bf4f62e43434cafc7d32b81029f9bdd74e204572,
+648,389 bytes, SHA256
+0d01b019a13a3007b28d1163275411f15b71b32bb074d8f5d54e919a7682dd4e.
+It verified whole archive identities and selected-member CRC only.
+
+B1, B2 and A2 matched in all five full RGB/control states and their owned
+icon/private-render bytes. A1 differed from those three in dialog geometry
+and 179,171 full-frame pixels; its API-derived color and black/white renders
+differed at 18 icon-local pixels by at most one channel value. A1 and A2 use
+the same original observer EXE. This cohort did not reproduce a same-layout
+32-pixel-only screen difference.
+
+All 1,040 GetPixel readings matched the corresponding BitBlt data. All
+144 WM_QUERYUISTATE and 48 SPI_GETKEYBOARDCUES calls succeeded without a
+between-role value difference. FPU endpoint values matched within and across
+roles. These endpoint observations do not prove an absent intermediate
+writer or explain ARM64 keyboard history.
+
+A separate read-only decode of the fifth run's original PNG packets verified
+every PNG CRC, zlib Adler and reconstructed whole P7 RGB hash. It retained
+all 32 fifth tuples in blob dfb8e2ed9136f12650fad163da77fc66bb5f9909.
+The bridge in blob 07163714969e06182d562e564e50a16fb5a84319 establishes
+the same 18 folder-local coordinates and RGB delta vectors in fifth screen
+data and this continuation's API-derived representations. Absolute RGB pairs
+are different. The remaining 14 JPEG-icon pixels have no source association
+in this protocol. An exact fifth-versus-older-historical tuple match remains
+unavailable and is not asserted.
+
+## New factor: optional borrowed color DIB storage
+
+The current source already identifies the actual same-process breadcrumb
+toolbar, its image list/index and IMAGEINFO rectangle. This revision adds
+two fixed snapshots to that same existing source RPC: immediately before
+the existing ImageList_GetIcon/GetIconInfo/owned-GetDIBits/render chain, and
+immediately after it. No Open, input, navigation, warm-up, RPC, capture,
+wait, retry or initialization call is added. The original phase, RPC and
+observer limits remain 180 seconds, 2,000 ms and 1,800 ms respectively.
+
+Each reached snapshot calls GdiFlush once on the existing owner UI thread
+and retains its actual return, LastError and ticks. These two new flushes
+per completed role are counted separately from the two existing render
+flushes. No DwmFlush or other process/thread barrier is introduced.
+
+[GetObject](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-getobjectw)
+can expose bmBits only for an actual
+[DIBSECTION](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-dibsection).
+The observer records the actual return size, BITMAP/DIBSECTION fields,
+handles, pointer identity, stride, orientation, masks and IMAGEINFO rcImage.
+It supports only one-plane 32-bit BI_RGB or BI_BITFIELDS with the fixed
+standard RGB masks. Unknown formats, a non-DIB bitmap, null storage,
+unproved association or invalid bounds produce UNAVAILABLE, without a
+GetDIBits fallback on the borrowed object.
+
+The complete selected icon is read row by row through
+[ReadProcessMemory](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-readprocessmemory)
+with GetCurrentProcess only. No address comes from the request or an external
+process. Each source address is derived from the verified bmBits, actual
+stride/orientation and full rcImage. The storage arithmetic is capped at
+64 MiB; this does not authorize reading that whole extent. Each snapshot
+reads at most 64 rows, 256 bytes per row and 16,384 total icon bytes.
+Every row retains its address, source row, requested/returned byte counts,
+API success, error and ticks. A fresh original-deadline check precedes
+every read. Only bytes reported as read are exported, including partial
+bytes on failure. No unread zero-filled capacity is accepted as pixels.
+The complete literal row payload and its replayed hash remain in the bundle.
+
+Metadata is read again after a completed snapshot. Exact endpoint equality
+is retained separately from raw before/after and derived-icon comparisons.
+A failed or partial read remains UNAVAILABLE. A secondary file-write error
+retains an earlier primary read error; failed evidence writing cannot pass
+replay. The mask bitmap is metadata only, and no alpha interpretation is
+assigned to the fourth color byte.
+
+[CreateDIBSection synchronization](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-createdibsection)
+and [GdiFlush](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-gdiflush)
+do not make another thread's accesses atomic:
+[GDI objects require application synchronization](https://learn.microsoft.com/en-us/windows/win32/procthread/multiple-threads-and-gdi-objects).
+The snapshot therefore explicitly reports atomic_snapshot_proved=false and
+cache_origin_or_writer_proved=false. Stable endpoints are an observation,
+not proof that no intermediate writer existed. If direct bytes already
+differ, they locate variation before this particular API-copy chain.
+Equal direct color bytes do not exclude an unobserved mask or other state.
+
+No external SHGetFileInfo/SHGetImageList initialization is added.
+[SHGetFileInfo](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shgetfileinfow)
+describes system image lists as per-process; the API contract does not
+promise to initialize the actual toolbar list of another process.
+
+## Bounded completed-log readout
+
+Native and Linux executions retain the full source packets, raw icon
+payloads and full replay JSON. They also emit 11 compact JSON packets:
+one summary, all four role outcomes and all six pair comparisons.
+The output includes actual DIB availability/reasons/metadata/read errors,
+before/after and API-derived comparisons, whole-scene observer effects and
+the previous derived/render comparisons. Missing or unreached roles and pairs
+are explicit; they do not acquire invented observations.
+
+Each packet carries the exact UTF-8 payload identity before downstream JSON
+parsing, plus identities of the original retained source/replay files.
+Projections are labelled as projections. A changed-pixel list longer than
+64 tuples prints the fixed first 64 with an explicit omission record,
+complete stored-list count/digest and the original all-coordinate/color
+digest; there is no hidden truncation or favorable tuple selection.
+The cap is 128 KiB per payload and 1 MiB total encoded stdout. Exceeding a
+cap fails the readout explicitly after the full replay is retained.
+This is intended to make another hosted reader unnecessary.
+
 ## Draft validation boundary
 
-Only source preparation and immutable blob readback have occurred for
-this continuation. The 63 inherited cases plus 33 new synthetic controls
-have not executed. The new controls target the actual adapter/receipt
-functions, zero-valued successful getters, transport failures, remaining
-deadline, foreign identity, initial/pre-set resets, uncertain Popen,
-actual raw desktop proof, single-owner/two-boundary ordering and literal
-restoration. Mocked Win32 constructors and held processes are explicitly
-synthetic. They do not establish Windows behavior or cleanup.
+Only source preparation and immutable blob readback have occurred for this
+revision. The 96 inherited controls remain unchanged apart from the reviewed
+header pin; 35 new synthetic controls exercise the actual DIB verifier,
+supported layouts, self/owner/address binding, partial and zero-byte failures,
+metadata drift, exact payload lengths, fixed caps and explicit stdout
+projections. The known wide-string formatter ADL issue is checked at source
+level. No guard performs a Win32 memory read or launches a product.
 
-A future reviewed push is a single fixed diagnostic attempt. Every result
-keeps `release_ready=false`, `never_release_product=true` and no profile or
-release adoption. A missing variation, missing source image, controller
-failure or changed observer scene does not authorize an automatic retry.
+A future reviewed push is one fixed diagnostic attempt. Every result keeps
+release_ready=false, never_release_product=true and no profile or release
+adoption. Optional DIB unavailability is recorded explicitly; it does not
+change the old full RGB/control/caret/FPU/cue/GetPixel/drain requirements.
+Missing variation, unavailable storage or failed observation never
+authorizes an automatic repeat.

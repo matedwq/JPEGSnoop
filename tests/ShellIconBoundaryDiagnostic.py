@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PLAN = ROOT / 'tests/shell_icon_boundary/plan.json'
 HEADER = ROOT / 'tests/ShellIconBoundaryObserver.h'
 SCOPE = 'DIAGNOSTIC_ONLY_SHELL_ICON_BOUNDARY'
-SCHEMA = 'jpeg-snoop-shell-icon-boundary-continuation-v2'
+SCHEMA = 'jpeg-snoop-shell-icon-boundary-borrowed-color-v3'
 BASE_COMMIT = '0f83ffd4680fe9a2d3a77abad282a4c228295698'
 BASE_TREE = '24ecbe4562467533f2b4671c4c00a2a0949f6533'
 OWNER_IDENTITY = {'bytes':20132,'sha256':'49a6dc9567da06d00ebe9b14a8a2699bcb601d4776d8e6da66f28179bd09dc9f'}
@@ -52,6 +52,239 @@ GETPIXEL_OFFSET_RECT = (2, 8, 18, 24)
 GETPIXEL_OFFSET_BACKGROUND = ((20, 8), (20, 16), (20, 24), (2, 26))
 GETPIXEL_BASIS = 'actual_unique_visible_enabled_ToolbarWindow32_id1001_parent_Breadcrumb_Parent_metadata_rectangle_no_pixel_selection'
 METADATA_READINESS = {'seconds':5,'poll_seconds':0.1,'consecutive_complete':3,'children':128,'maximum_probes':50}
+
+
+
+DIB_SCHEMA = 'borrowed-color-dib-snapshot-v1'
+DIB_POLICY = {
+    'schema':DIB_SCHEMA,'color_only':True,'snapshots':['before_API_chain','after_API_chain'],
+    'read_api':'ReadProcessMemory_GetCurrentProcess_only','raw_order':'rcImage_logical_top_down_exact_unconverted_bytes',
+    'new_GdiFlush_per_reached_snapshot':1,'flush_scope':'calling_UI_thread_only',
+    'supported_depth':32,'supported_compression':[0,3],'BI_BITFIELDS_RGB_masks':[16711680,65280,255],
+    'maximum_storage_extent_bytes':67108864,'maximum_icon_bytes':16384,'maximum_rows':64,
+    'partial_read':'retain_reported_bytes_and_error_UNAVAILABLE_no_retry',
+    'metadata_endpoints_are_not_atomicity':True,'cache_origin_or_writer_proved':False,
+    'no_new_Opens_RPC_input_waits_or_initialization':True}
+DIB_FILES = {'before':'borrowed-color-before.bits','after':'borrowed-color-after.bits'}
+DIB_PARENT = 'b9cd2d337f6834ee56255e5386bdd645b9597b70'
+DIB_PARENT_TREE = '5a88719fb85a7e8fa209bf6a17f92b4c6ae0b9fc'
+
+
+def dib_integer(value,lower=0,upper=2**64-1):
+    assert type(value) is int and lower<=value<=upper
+    return value
+
+
+def dib_metadata(record,source):
+    """Validate literal API metadata without treating every object as a DIB."""
+    assert set(record)=={'started_tick_ms','finished_tick_ms','facts'}
+    for key in ('started_tick_ms','finished_tick_ms'):dib_integer(record[key])
+    assert source['started_tick_ms']<=record['started_tick_ms']<=record['finished_tick_ms']<=source['finished_tick_ms']
+    f=record['facts']
+    assert set(f)=={'owner_pid','owner_thread','list','image_count','size_result','width','height','image_result',
+        'color_bitmap','mask_bitmap_metadata_only','rect','getobject_called','getobject_return','getobject_last_error',
+        'sizeof_BITMAP','sizeof_DIBSECTION','bitmap','dib','failure'}
+    for key in ('owner_pid','owner_thread','list','color_bitmap','mask_bitmap_metadata_only','getobject_last_error'):
+        dib_integer(f[key])
+    for key in ('image_count','size_result','width','height','image_result','getobject_return'):
+        dib_integer(f[key],-2**31,2**31-1)
+    assert f['sizeof_BITMAP']==32 and f['sizeof_DIBSECTION']==104
+    assert type(f['getobject_called']) is bool and isinstance(f['failure'],str)
+    assert len(f['rect'])==4
+    for value in f['rect']:dib_integer(value,-2**31,2**31-1)
+    if not f['getobject_called']:
+        assert f['getobject_return']==0 and f['bitmap'] is None and f['dib'] is None
+    if f['getobject_return']>=32:
+        b=f['bitmap'];assert set(b)=={'type','width','height','stride','planes','bits_per_pixel','bits_pointer'}
+        for key in ('type','width','height','stride'):dib_integer(b[key],-2**31,2**31-1)
+        for key in ('planes','bits_per_pixel'):dib_integer(b[key],0,65535)
+        dib_integer(b['bits_pointer'])
+    else:assert f['bitmap'] is None
+    if f['getobject_return']==104:
+        h=f['dib'];assert set(h)=={'header_size','width','height','planes','bits_per_pixel','compression','size_image',
+            'x_pels_per_meter','y_pels_per_meter','clr_used','clr_important','masks',
+            'section_metadata_only','section_offset_metadata_only'}
+        for key in ('width','height','x_pels_per_meter','y_pels_per_meter'):dib_integer(h[key],-2**31,2**31-1)
+        for key in ('header_size','compression','size_image','clr_used','clr_important','section_offset_metadata_only'):
+            dib_integer(h[key],0,2**32-1)
+        for key in ('planes','bits_per_pixel'):dib_integer(h[key],0,65535)
+        dib_integer(h['section_metadata_only'])
+        assert len(h['masks'])==3
+        for value in h['masks']:dib_integer(value,0,2**32-1)
+    else:assert f['dib'] is None
+    return f
+
+
+def dib_layout(f,source):
+    assert f['failure']==''
+    assert f['owner_pid']==source['pid'] and f['owner_thread']==source['thread']
+    assert f['list']==source['borrowed_list']>0
+    assert 0<=source['image_index']<f['image_count']<=4096
+    assert f['size_result']!=0 and f['image_result']!=0
+    assert f['color_bitmap']==source['borrowed_color_bitmap']>0 and f['rect']==source['borrowed_rect']
+    width,height=source['icon_width'],source['icon_height']
+    assert f['width']==width and f['height']==height and 0<width<=64 and 0<height<=64
+    assert f['getobject_called'] is True and f['getobject_return']==104
+    b,h=f['bitmap'],f['dib']
+    assert b['type']==0 and b['width']>0 and b['height']>0 and b['bits_pointer']>0
+    assert h['header_size']==40 and h['width']==b['width'] and abs(h['height'])==b['height']
+    assert b['planes']==h['planes']==1 and b['bits_per_pixel']==h['bits_per_pixel']==32
+    assert h['compression']==0 or h['compression']==3 and h['masks']==[16711680,65280,255]
+    assert b['stride']>0 and b['stride']%4==0 and b['stride']>=b['width']*4
+    storage=b['stride']*b['height']
+    assert storage<=67108864 and h['size_image'] in (0,storage)
+    left,top,right,bottom=f['rect']
+    assert 0<=left<right<=b['width'] and 0<=top<bottom<=b['height']
+    assert right-left==width and bottom-top==height
+    assert b['bits_pointer']+storage<=2**64-1
+    assert width*height*4<=16384
+    return storage
+
+
+def verify_dib_snapshot(row,source,side,read_file):
+    """Real retained-byte verifier; synthetic fixtures use this same function."""
+    assert side in DIB_FILES
+    assert set(row)=={'schema','stage','status','reason','started_tick_ms','finished_tick_ms','self_process_only',
+        'process_id','thread_id','flush','metadata_before','metadata_after','metadata_endpoints_equal',
+        'storage_extent_bytes','icon_width','icon_height','row_order','rows','bytes_retained','file',
+        'file_write_attempted','file_write_succeeded','file_write_error','fourth_byte_is_not_interpreted_as_alpha',
+        'atomic_snapshot_proved','cache_origin_or_writer_proved'}
+    assert row['schema']==DIB_SCHEMA and row['self_process_only'] is True
+    assert row['process_id']==source['pid'] and row['thread_id']==source['thread']
+    assert row['atomic_snapshot_proved'] is False and row['cache_origin_or_writer_proved'] is False
+    assert row['fourth_byte_is_not_interpreted_as_alpha'] is True
+    assert row['row_order']==DIB_POLICY['raw_order']
+    for key in ('started_tick_ms','finished_tick_ms','storage_extent_bytes','icon_width','icon_height','bytes_retained'):
+        dib_integer(row[key])
+    for key in ('metadata_endpoints_equal','file_write_attempted','file_write_succeeded'):assert type(row[key]) is bool
+    assert isinstance(row['reason'],str) and row['reason'] and isinstance(row['file_write_error'],str)
+    flush=row['flush'];assert set(flush)=={'called','api_success','last_error','started_tick_ms','finished_tick_ms','scope'}
+    assert type(flush['called']) is type(flush['api_success']) is bool
+    assert flush['scope']=='calling_UI_thread_only'
+    for key in ('last_error','started_tick_ms','finished_tick_ms'):dib_integer(flush[key])
+    assert isinstance(row['rows'],list) and len(row['rows'])<=64
+    if row['status']=='NOT_REACHED':
+        assert row['stage']=='not_reached' and row['reason']=='existing_API_chain_did_not_reach_snapshot'
+        assert row['started_tick_ms']==row['finished_tick_ms']==row['storage_extent_bytes']==0
+        assert row['icon_width']==row['icon_height']==row['bytes_retained']==0
+        assert row['metadata_before'] is row['metadata_after'] is None
+        assert not row['rows'] and row['file'] is None and row['file_write_error']==''
+        assert not any(row[key] for key in ('metadata_endpoints_equal','file_write_attempted','file_write_succeeded'))
+        assert flush=={'called':False,'api_success':False,'last_error':0,'started_tick_ms':0,'finished_tick_ms':0,
+            'scope':'calling_UI_thread_only'}
+        return {'status':row['status'],'reason':row['reason'],'available':False,'file':None},None
+    assert row['status'] in ('AVAILABLE','UNAVAILABLE')
+    assert row['stage']==side+'_API_chain'
+    assert source['started_tick_ms']<=row['started_tick_ms']<=row['finished_tick_ms']<=source['finished_tick_ms']
+    assert row['icon_width']==source['icon_width'] and row['icon_height']==source['icon_height']
+    limit=source['started_tick_ms']+1800
+    if flush['called']:
+        assert row['started_tick_ms']<=flush['started_tick_ms']<limit
+        assert flush['started_tick_ms']<=flush['finished_tick_ms']<=row['finished_tick_ms']
+    else:
+        assert not flush['api_success'] and flush['started_tick_ms']==flush['finished_tick_ms']==flush['last_error']==0
+    before=after=None
+    if row['metadata_before'] is not None:
+        assert flush['called'] and flush['api_success']
+        before=dib_metadata(row['metadata_before'],source)
+        assert flush['finished_tick_ms']<=row['metadata_before']['started_tick_ms']
+    if row['metadata_after'] is not None:
+        assert before is not None
+        after=dib_metadata(row['metadata_after'],source)
+    assert row['metadata_endpoints_equal']==(before is not None and after is not None and before==after)
+    previous=row['metadata_before']['finished_tick_ms'] if before is not None else row['started_tick_ms']
+    retained=0;storage=None
+    if row['rows'] or row['status']=='AVAILABLE':
+        assert before is not None
+        storage=dib_layout(before,source)
+        assert row['storage_extent_bytes']==storage
+    failed=False
+    for index,item in enumerate(row['rows']):
+        assert set(item)=={'logical_y','storage_y','address','requested_bytes','bytes_read','api_success','last_error',
+            'started_tick_ms','finished_tick_ms'}
+        for key in set(item)-{'api_success'}:dib_integer(item[key])
+        assert type(item['api_success']) is bool
+        assert item['logical_y']==index<row['icon_height'] and not failed
+        b,h=before['bitmap'],before['dib'];left,top,_,_=before['rect']
+        y=top+index if h['height']<0 else b['height']-1-(top+index)
+        offset=y*b['stride']+left*4
+        assert item['storage_y']==y and item['address']==b['bits_pointer']+offset
+        assert item['requested_bytes']==row['icon_width']*4<=256
+        assert 0<=offset<=storage and item['requested_bytes']<=storage-offset
+        assert item['bytes_read']<=item['requested_bytes']
+        assert previous<=item['started_tick_ms']<limit
+        assert item['started_tick_ms']<=item['finished_tick_ms']<=row['finished_tick_ms']
+        previous=item['finished_tick_ms'];retained+=item['bytes_read']
+        failed=not item['api_success'] or item['bytes_read']!=item['requested_bytes']
+        if failed:
+            assert index==len(row['rows'])-1 and row['status']=='UNAVAILABLE' and after is None
+            assert row['reason']=='borrowed_RPM_failed_or_partial'
+    if after is not None:
+        assert not failed and len(row['rows'])==row['icon_height']
+        assert previous<=row['metadata_after']['started_tick_ms']
+        assert row['metadata_after']['finished_tick_ms']<=row['finished_tick_ms']
+    assert row['bytes_retained']==retained<=16384
+    raw=None;identity=None
+    if row['rows']:
+        assert row['file_write_attempted'] is True and row['file']==DIB_FILES[side]
+        # Evidence-write failure is retained by the producer and blocks replay;
+        # it cannot turn a partial or unread zero buffer into valid pixels.
+        assert row['file_write_succeeded'] is True and row['file_write_error']=='','borrowed payload write failed'
+        raw=read_file(row['file']);assert len(raw)==retained
+        identity=ui.digest(raw)
+    else:
+        assert row['file'] is None and not row['file_write_attempted'] and not row['file_write_succeeded']
+        assert row['file_write_error']==''
+    if row['status']=='AVAILABLE':
+        assert row['reason']=='complete_observed_endpoints_only' and before is not None and after is not None
+        assert dib_layout(after,source)==storage and row['metadata_endpoints_equal'] is True
+        assert flush['api_success'] and not failed and len(row['rows'])==row['icon_height']
+        assert retained==row['icon_width']*row['icon_height']*4 and raw is not None
+        assert row['finished_tick_ms']<limit
+    else:assert row['reason']!='complete_observed_endpoints_only'
+    return {'status':row['status'],'reason':row['reason'],'available':row['status']=='AVAILABLE',
+        'file':row['file'],'file_identity':identity,'bytes_retained':retained,
+        'new_UI_thread_flush':flush,'metadata_before':row['metadata_before'],'metadata_after':row['metadata_after'],
+        'metadata_endpoints_equal':row['metadata_endpoints_equal'],'read_calls':len(row['rows']),
+        'read_failures':[item for item in row['rows'] if not item['api_success'] or item['bytes_read']!=item['requested_bytes']],
+        'fourth_byte_is_not_interpreted_as_alpha':True,'atomic_snapshot_proved':False,
+        'cache_origin_or_writer_proved':False},raw
+
+
+def verify_borrowed_color(folder,source):
+    packet=source['borrowed_color_dib']
+    assert set(packet)=={'before','after','new_UI_thread_flush_calls','API_chain_started_tick_ms',
+        'API_chain_finished_tick_ms','atomic_snapshot_proved','cache_origin_or_writer_proved'}
+    assert packet['atomic_snapshot_proved'] is False and packet['cache_origin_or_writer_proved'] is False
+    for key in ('new_UI_thread_flush_calls','API_chain_started_tick_ms','API_chain_finished_tick_ms'):dib_integer(packet[key])
+    facts={};payloads={}
+    for side in ('before','after'):
+        facts[side],payloads[side]=verify_dib_snapshot(packet[side],source,side,lambda name:(folder/name).read_bytes())
+    assert packet['new_UI_thread_flush_calls']==sum(int(packet[side]['flush']['called']) for side in ('before','after'))<=2
+    assert source['borrowed_bitmap_pixels_read'] is any(packet[side]['bytes_retained']>0 for side in ('before','after'))
+    started,finished=packet['API_chain_started_tick_ms'],packet['API_chain_finished_tick_ms']
+    if started:
+        assert source['started_tick_ms']<=packet['before']['finished_tick_ms']<=started<=source['finished_tick_ms']
+        assert packet['before']['status']!='NOT_REACHED'
+    else:assert finished==0 and packet['after']['status']=='NOT_REACHED'
+    if finished:
+        assert started<=finished<=packet['after']['started_tick_ms']<=source['finished_tick_ms']
+        assert packet['after']['status']!='NOT_REACHED'
+    if source['status']=='OBSERVED_API_DERIVED_ICON':
+        assert started>0 and finished>=started and packet['new_UI_thread_flush_calls']==2
+    facts['available_both']=all(facts[side]['available'] for side in ('before','after'))
+    facts['endpoint_metadata_equal']=packet['before']['metadata_after'] is not None and packet['after']['metadata_before'] is not None and (
+        packet['before']['metadata_after']['facts']==packet['after']['metadata_before']['facts'])
+    facts['atomic_snapshot_proved']=False;facts['cache_origin_or_writer_proved']=False
+    facts['new_UI_thread_flush_calls']=packet['new_UI_thread_flush_calls']
+    if facts['available_both']:
+        facts['before_to_after']=representation_difference(payloads['before'],payloads['after'],source['icon_width'],source['icon_height'])
+    if source['status']=='OBSERVED_API_DERIVED_ICON':
+        owned=(folder/'owned-color.bgrx').read_bytes()
+        for side in ('before','after'):
+            if facts[side]['available']:
+                facts[side+'_to_API_derived_owned']=representation_difference(payloads[side],owned,source['icon_width'],source['icon_height'])
+    return facts
 
 
 class EnvironmentInconclusive(RuntimeError):
@@ -102,6 +335,12 @@ def check_plan(p):
     assert p['original_pin'] == ui.PIN and p['version'] == '1.8.6.9'
     assert p['registry_baseline'] == 'literal_host_entry_ComDlg32_no_navigation_or_warmup'
     assert p['observer_representation'] == 'API_DERIVED_NOT_CACHE_SOURCE_TRUTH'
+    assert p['borrowed_color_dib'] == DIB_POLICY
+    assert p['borrowed_color_stdout'] == {'packets':11,'roles':4,'pairs':6,'tuple_prefix_limit':64,
+        'packet_payload_bytes':131072,'total_encoded_bytes':1048576,'payload_identity_before_JSON_parse':True,
+        'full_raw_and_replay_retained':True,'large_lists':'explicit_fixed_prefix_and_complete_count_digest_no_hidden_omission'}
+    assert p['support_revision'] == {'parent':DIB_PARENT,'parent_tree':DIB_PARENT_TREE,
+        'modified_existing_paths':list(NEW_FILES),'tracked_files':883}
     assert p['fpu_policy'] == 'passive_metadata_only_no_change_filter_or_cause'
     assert p['missing_variation'] == 'INCONCLUSIVE_NO_VARIATION_NO_RETRY'
     assert p['new_files'] == list(NEW_FILES)
@@ -126,7 +365,9 @@ def binding(require_windows=False):
         assert os.name == 'nt' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
     assert os.environ.get('GITHUB_REPOSITORY') == 'matedwq/JPEGSnoop'
     assert os.environ.get('GITHUB_RUN_ATTEMPT') == '1'
-    assert os.environ.get('GITHUB_REF_NAME') == 'P7_Shell_Icon_Boundary_Continuation'
+    assert os.environ.get('GITHUB_REF_NAME') == 'P7_Shell_Borrowed_Dib_Observation'
+    assert git('rev-parse','HEAD^').decode().strip() == DIB_PARENT
+    assert git('rev-parse',DIB_PARENT+'^{tree}').decode().strip() == DIB_PARENT_TREE
     commit = git('rev-parse', 'HEAD').decode().strip()
     assert os.environ['GITHUB_SHA'] == commit
     return {'repository':'matedwq/JPEGSnoop','controller_commit':commit,
@@ -1619,7 +1860,7 @@ def verify_source(folder,report):
     assert report['attachment']==info(folder/'source/attachment.json')
     assert report['source_packet']==info(folder/'source/source.json')
     assert attachment['schema']=='shell-icon-boundary-attachment-v1'
-    assert source['schema']=='shell-icon-boundary-source-continuation-v2'
+    assert source['schema']=='shell-icon-boundary-source-borrowed-color-v3'
     assert attachment['observer_additions'] is True and attachment['never_release_product'] is True
     assert source['diagnostic_only'] is True and source['never_release_product'] is True
     assert rpc['message']==attachment['request_message']==source['request_message']==MESSAGE
@@ -1654,7 +1895,8 @@ def verify_source(folder,report):
     basis=verify_open_metadata(folder,report,2)
     verify_pixel_points(readback,basis)
     source_files={path.name:info(path) for path in (folder/'source').iterdir() if path.is_file()}
-    allowed={'attachment.json','source.json','owned-color.bgrx','owned-mask.bits','render-black.bgrx','render-white.bgrx'}
+    required={'attachment.json','source.json','owned-color.bgrx','owned-mask.bits','render-black.bgrx','render-white.bgrx'}
+    allowed=required|set(DIB_FILES.values())
     assert {'attachment.json','source.json'}<=set(source_files)<=allowed
     assert all(row['bytes']<=65536 for row in source_files.values())
     button=verify_button_metadata(source)
@@ -1667,10 +1909,10 @@ def verify_source(folder,report):
         assert source['status']=='UNAVAILABLE' and not any(key in source for key in
             ('toolbar_parent_hwnd','toolbar_rect','toolbar_text','button_count','buttons'))
     if source['status']=='OBSERVED_API_DERIVED_ICON':
-        assert set(source_files)==allowed and source['reason']=='complete'
+        assert required<=set(source_files) and source['reason']=='complete'
         assert source['finished_tick_ms']-source['started_tick_ms']<1800
         assert source['representation']=='API_DERIVED_NOT_CACHE_SOURCE_TRUTH'
-        assert source['borrowed_bitmap_pixels_read'] is False and source['geticon_flags']==1
+        assert type(source['borrowed_bitmap_pixels_read']) is bool and source['geticon_flags']==1
         assert source['dialog_hwnd']==rpc['dialog_hwnd'] and source['toolbar_hwnd']>0
         assert button is not None
         assert 0<=source['image_index']==button['image']<source['image_count']<=4096
@@ -1690,7 +1932,11 @@ def verify_source(folder,report):
                 'initial_destination_fourth_byte':255,'width':width,'height':height,
                 'format':'BGRX32_BI_RGB_TOP_DOWN','bytes':width*height*4}
             assert source_files[file]['bytes']==width*height*4
-    return source,readback,source_files
+    dib_facts=verify_borrowed_color(folder/'source',source)
+    expected_dib={row['file'] for row in source['borrowed_color_dib'].values()
+        if isinstance(row,dict) and row.get('file_write_attempted') is True}
+    assert set(source_files)&set(DIB_FILES.values())==expected_dib
+    return source,readback,source_files,dib_facts
 
 
 def pixel_difference(first,second,width,height):
@@ -1749,7 +1995,7 @@ def verify_role(out,label,role,built,host,profile,expected_data):
         verify_open_metadata(folder,report,index)
         if index==2:assert action['hwnd']==report['source_rpc']['dialog_hwnd']
     assert report['actions'][0]['finished_monotonic']<=report['actions'][1]['started_monotonic']
-    source,readback,source_files=verify_source(folder,report)
+    source,readback,source_files,dib_facts=verify_source(folder,report)
     surface=raw['open-2-initial'][20:]
     mismatches=[]
     for row in readback['points']:
@@ -1763,7 +2009,8 @@ def verify_role(out,label,role,built,host,profile,expected_data):
         'FPU_is_metadata_only':True,'capture_samples':15,'ordinary_Open_Cancel':2,
         'passive_UI_state':report['passive_ui_state'],
         'passive_RPC_UI_state':{name:source[name] for name in ('passive_before','passive_after')},
-        'passive_values_are_not_causal_proof_or_selection_criteria':True}
+        'passive_values_are_not_causal_proof_or_selection_criteria':True,
+        'borrowed_color_dib':dib_facts}
     return {'report':report,'raw':raw,'source':source,'restored':restored,'facts':facts}
 
 
@@ -1872,6 +2119,10 @@ def replay(out):
             'full_BGRX_samples':60,'source_RPC':4,'GetPixel_points':4*260,
             'passive_external_packets':40,'passive_RPC_packets':8,'passive_WM_QUERYUISTATE':144,
             'passive_SPI_GETKEYBOARDCUES':48,'caret_owner_applications':1,'caret_owner_boundaries':2}
+        result['borrowed_color_counts']={'reached_snapshots':sum(row['source']['borrowed_color_dib'][side]['status']!='NOT_REACHED'
+            for row in records.values() for side in ('before','after')),
+            'available_snapshots':sum(row['facts']['borrowed_color_dib'][side]['available'] for row in records.values() for side in ('before','after')),
+            'new_UI_thread_flush_calls':sum(row['source']['borrowed_color_dib']['new_UI_thread_flush_calls'] for row in records.values())}
         pairs=[]
         for one,two in itertools.combinations(records,2):
             left,right=records[one],records[two];pair={'first':one,'second':two,'states':{},
@@ -1890,6 +2141,17 @@ def replay(out):
                 first=(out/'observations'/one/'source/owned-mask.bits').read_bytes()
                 second=(out/'observations'/two/'source/owned-mask.bits').read_bytes()
                 pair['owned_masks']={'literal_equal':first==second,'first':ui.digest(first),'second':ui.digest(second)}
+            pair['borrowed_color_dib']={}
+            for side in ('before','after'):
+                lf,rf=left['facts']['borrowed_color_dib'][side],right['facts']['borrowed_color_dib'][side]
+                current={'first_status':lf['status'],'second_status':rf['status'],
+                    'first_reason':lf['reason'],'second_reason':rf['reason'],
+                    'atomic_snapshot_proved':False,'cache_origin_or_writer_proved':False}
+                if lf['available'] and rf['available'] and (a['icon_width'],a['icon_height'])==(b['icon_width'],b['icon_height']):
+                    first=(out/'observations'/one/'source'/DIB_FILES[side]).read_bytes()
+                    second=(out/'observations'/two/'source'/DIB_FILES[side]).read_bytes()
+                    current['literal_whole_icon']=representation_difference(first,second,a['icon_width'],a['icon_height'])
+                pair['borrowed_color_dib'][side]=current
             pairs.append(pair)
         result['pairs']=pairs
         # No image is excluded from comparison. This diagnostic only localizes
@@ -1900,15 +2162,108 @@ def replay(out):
         if not variation:status='INCONCLUSIVE_NO_VARIATION_NO_RETRY'
         elif observer_change:status='INCONCLUSIVE_OBSERVER_CHANGED_SCENE'
         elif unavailable:status='INCONCLUSIVE_ACTUAL_IMAGE_UNAVAILABLE'
+        elif not all(row['facts']['borrowed_color_dib']['available_both'] for row in records.values()):
+            status='INCONCLUSIVE_BORROWED_COLOR_DIB_UNAVAILABLE'
         else:status='OBSERVED_VARIATION_CAUSE_UNRESOLVED'
         result.update(status=status,complete_fixed_cohort=True,source_cache_bytes_observed=False,
-            source_scope='actual breadcrumb list/index -> API-derived owned icon only',
+            source_scope='actual breadcrumb list/index -> optional bounded color DIBSECTION snapshots and unchanged API-derived owned icon',
             jpeg_icon_scope='descriptive_only_no_causal_attribution',
-            prior_strict_failures_preserved=True,independent_full_raw_replay=True)
+            prior_strict_failures_preserved=True,independent_full_raw_replay=True,
+            borrowed_color_atomic_snapshot_proved=False,borrowed_color_cache_origin_or_writer_proved=False)
         assert sum(row['facts']['capture_samples'] for row in records.values())==60
     except Exception:
         result['error']=traceback.format_exc()
     return result
+
+
+
+def compact_dib_projection(value,path='$',omissions=None):
+    """Bound printed tuples explicitly; full replay/raw files stay mandatory."""
+    if omissions is None:omissions=[]
+    if isinstance(value,dict):
+        result={}
+        for key,item in value.items():
+            here=path+'.'+key
+            if key=='changed_pixels' and isinstance(item,list) and len(item)>64:
+                canonical=json.dumps(item,sort_keys=True,separators=(',',':')).encode()
+                omissions.append({'path':here,'stored_tuple_count':len(item),'printed_prefix_count':64,
+                    'original_list_canonical_json':ui.digest(canonical),
+                    'all_changed_pixel_count':value.get('pixels'),
+                    'all_changed_coordinates_and_RGB_sha256':value.get('all_changed_coordinates_and_RGB_sha256'),
+                    'complete_retained_replay_is_required':True})
+                result[key]=item[:64]
+                result['stdout_changed_pixels_complete']=False
+            else:result[key]=compact_dib_projection(item,here,omissions)
+        return result
+    if isinstance(value,list):return [compact_dib_projection(item,path+'['+str(index)+']',omissions) for index,item in enumerate(value)]
+    return value
+
+
+def compact_dib_packets(out,report,report_identity):
+    packets=[]
+    common={'schema':'borrowed-color-dib-stdout-v1','scope':SCOPE,'release_ready':False,
+        'projection_not_literal_source_json':True,'full_replay_identity':report_identity,
+        'raw_sources_and_full_comparisons_retained':True,'atomic_snapshot_proved':False,
+        'cache_origin_or_writer_proved':False}
+    packets.append(('summary',{**common,'status':report['status'],'error':report.get('error'),
+        'counts':report.get('counts'),'borrowed_color_counts':report.get('borrowed_color_counts'),
+        'executables':report.get('executables'),'complete_fixed_cohort':report.get('complete_fixed_cohort',False)}))
+    for label,role in ORDER:
+        path=out/'observations'/label/'source/source.json'
+        row={**common,'label':label,'role':role,'replay_status':report['status']}
+        if not path.is_file():
+            row.update(source_packet_available=False,reason='source_packet_missing')
+        else:
+            raw=path.read_bytes()
+            row['source_packet_identity']=ui.digest(raw)
+            assert len(raw)<=65536,'source packet exceeds sealed source cap'
+            try:
+                source=json.loads(raw)
+                row.update(source_packet_available=True,source_status=source['status'],source_reason=source['reason'],
+                    process={'pid':source['pid'],'creation_filetime':source['creation_filetime'],'thread':source['thread']},
+                    borrowed_color_dib=source['borrowed_color_dib'],
+                    FPU_before=source['fpu_before'],FPU_after=source['fpu_after'])
+                role_fact=report.get('roles',{}).get(label,{})
+                verified=role_fact.get('borrowed_color_dib',{})
+                row['verified_comparisons']={key:verified[key] for key in (
+                    'available_both','endpoint_metadata_equal','before_to_after',
+                    'before_to_API_derived_owned','after_to_API_derived_owned') if key in verified}
+                row['whole_scene_observer_effect']={key:role_fact[key] for key in (
+                    'observer_changed_controls','observer_changed_full_RGB','GetPixel_vs_BitBlt') if key in role_fact}
+                row['role_record_validated_before_final_replay_outcome']=label in report.get('roles',{})
+            except (KeyError,ValueError,TypeError) as error:
+                row.update(source_packet_available=False,reason='source_packet_not_decodable_for_projection',error=str(error))
+        packets.append(('role_'+label,row))
+    actual=report.get('pairs',[])
+    if actual:
+        assert [(row['first'],row['second']) for row in actual]==list(itertools.combinations([name for name,_ in ORDER],2))
+    for first,second in itertools.combinations([name for name,_ in ORDER],2):
+        matches=[row for row in actual if row['first']==first and row['second']==second]
+        row={**common,'first':first,'second':second,'comparison_available':len(matches)==1}
+        if matches:
+            pair=matches[0]
+            row['facts']={key:pair[key] for key in ('states','derived_representations','borrowed_color_dib',
+                'owned_masks','folder_view_registry_start_equal','source_representation_is_not_cache_truth') if key in pair}
+        else:row['reason']='complete_pair_comparison_not_reached'
+        packets.append(('pair_'+first+'_'+second,row))
+    result=[]
+    for kind,value in packets:
+        omitted=[];projected=compact_dib_projection(value,omissions=omitted)
+        projected['stdout_projection']={'changed_tuple_prefix_limit':64,'omissions':omitted,
+            'no_unreported_truncation':True}
+        body=json.dumps(projected,sort_keys=True,separators=(',',':'))
+        raw=body.encode()
+        assert len(raw)<=131072,('compact DIB packet cap',kind,len(raw))
+        result.append(json.dumps({'event':'borrowed_color_dib_facts','kind':kind,
+            'packet_identity':ui.digest(raw),'packet_json':body},sort_keys=True,separators=(',',':')))
+    assert sum(len(line.encode())+1 for line in result)<=1048576,'complete compact DIB stdout cap'
+    return result
+
+
+def emit_compact_dib(out,report,report_path):
+    # Hash the exact Python-emitted packet string before downstream JSON parsing;
+    # original FILETIME integers remain authoritative in retained raw JSON.
+    for line in compact_dib_packets(out,report,info(report_path)):print(line)
 
 
 def main():
@@ -1924,14 +2279,24 @@ def main():
     if args.operation=='native':
         native(out)
         report=replay(out/'artifact')
-        save(out/'artifact/replay-native.json',report)
+        report_path=out/'artifact/replay-native.json'
+        save(report_path,report)
+        evidence_out=out/'artifact'
     else:
         report=replay(out)
-        save(args.report.resolve() if args.report else out/'replay-linux.json',report)
-        if (out/'replay-native.json').exists():
-            assert report==load(out/'replay-native.json'),'independent replay differs from native saved result'
+        report_path=args.report.resolve() if args.report else out/'replay-linux.json'
+        save(report_path,report)
+        evidence_out=out
     print(json.dumps({'scope':SCOPE,'status':report['status'],'release_ready':False,
                       'counts':report.get('counts'),'error':report.get('error')},indent=2))
+    try:emit_compact_dib(evidence_out,report,report_path)
+    except Exception:
+        error=traceback.format_exc();raw=error.encode()
+        print(json.dumps({'event':'borrowed_color_dib_stdout_error','error_identity':ui.digest(raw),
+            'error_prefix':error[:2048],'error_prefix_complete':len(error)<=2048,'release_ready':False}))
+        return 1
+    if args.operation=='replay' and (out/'replay-native.json').exists():
+        assert report==load(out/'replay-native.json'),'independent replay differs from native saved result'
     return 1 if report['status'].startswith('FAIL') else (2 if report['status']=='ENVIRONMENT_INCONCLUSIVE' else 0)
 
 

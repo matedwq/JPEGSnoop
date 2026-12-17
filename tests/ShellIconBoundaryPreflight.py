@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 import ShellIconBoundaryDiagnostic as diagnostic
 from P7ShellEnvironmentPreflight import MemoryRegistry, tree, value
 
-OBSERVER_SHA256 = '88ed32429c38886508e47ba580fcd8dbc6eb9948c7a77439268f83c7fac5a3bf'
+OBSERVER_SHA256 = '66d542dbbb615ca27861ad6f59f1d92a425c3feaef4b17d627452e57c7159157'
 
 
 def approved_observer(raw):
@@ -245,6 +245,131 @@ def continuation_controls(scratch,positive,rejected,result):
     assert result['new_case_count']==33
     result['historical_failures_promoted']=False
     result['new_case_runtime_claim']=False
+
+
+def borrowed_color_controls(scratch,positive,rejected,result):
+    """Synthetic DIB records only; no process-memory, GDI or product execution."""
+    def qualified_formatters():
+        text=diagnostic.HEADER.read_text()
+        import re
+        assert not re.search(r'(?<!:)\bquoted\(std::wstring\(',text)
+    positive('DIB-wide-string-formatter-avoids-known-ADL-overload',qualified_formatters)
+    source={'pid':1234,'thread':4321,'started_tick_ms':100,'finished_tick_ms':300,
+        'borrowed_list':16,'image_index':0,'borrowed_color_bitmap':32,'borrowed_rect':[1,1,3,3],
+        'icon_width':2,'icon_height':2,'status':'OBSERVED_API_DERIVED_ICON'}
+    f={'owner_pid':1234,'owner_thread':4321,'list':16,'image_count':4,'size_result':1,'width':2,'height':2,
+       'image_result':1,'color_bitmap':32,'mask_bitmap_metadata_only':48,'rect':[1,1,3,3],
+       'getobject_called':True,'getobject_return':104,'getobject_last_error':0,'sizeof_BITMAP':32,'sizeof_DIBSECTION':104,
+       'bitmap':{'type':0,'width':4,'height':4,'stride':16,'planes':1,'bits_per_pixel':32,'bits_pointer':4096},
+       'dib':{'header_size':40,'width':4,'height':-4,'planes':1,'bits_per_pixel':32,'compression':3,'size_image':64,
+           'x_pels_per_meter':0,'y_pels_per_meter':0,'clr_used':0,'clr_important':0,'masks':[16711680,65280,255],
+           'section_metadata_only':0,'section_offset_metadata_only':0},'failure':''}
+    raw=bytes(range(16))
+    row={'schema':diagnostic.DIB_SCHEMA,'stage':'before_API_chain','status':'AVAILABLE',
+        'reason':'complete_observed_endpoints_only','started_tick_ms':100,'finished_tick_ms':111,
+        'self_process_only':True,'process_id':1234,'thread_id':4321,
+        'flush':{'called':True,'api_success':True,'last_error':0,'started_tick_ms':100,'finished_tick_ms':101,
+            'scope':'calling_UI_thread_only'},
+        'metadata_before':{'started_tick_ms':102,'finished_tick_ms':104,'facts':copy.deepcopy(f)},
+        'metadata_after':{'started_tick_ms':109,'finished_tick_ms':110,'facts':copy.deepcopy(f)},
+        'metadata_endpoints_equal':True,'storage_extent_bytes':64,'icon_width':2,'icon_height':2,
+        'row_order':diagnostic.DIB_POLICY['raw_order'],
+        'rows':[{'logical_y':y,'storage_y':y+1,'address':4096+20+16*y,'requested_bytes':8,'bytes_read':8,
+            'api_success':True,'last_error':0,'started_tick_ms':105+y*2,'finished_tick_ms':106+y*2} for y in range(2)],
+        'bytes_retained':16,'file':'borrowed-color-before.bits','file_write_attempted':True,
+        'file_write_succeeded':True,'file_write_error':'','fourth_byte_is_not_interpreted_as_alpha':True,
+        'atomic_snapshot_proved':False,'cache_origin_or_writer_proved':False}
+    def verify(value,payload=raw):
+        def read(name):
+            assert name=='borrowed-color-before.bits'
+            return payload
+        return diagnostic.verify_dib_snapshot(value,source,'before',read)
+    positive('DIB-supported-bitfields-whole-icon-literal-bytes',lambda:verify(row))
+    bottom=copy.deepcopy(row)
+    for name in ('metadata_before','metadata_after'):bottom[name]['facts']['dib']['height']=4
+    for y,item in enumerate(bottom['rows']):item.update(storage_y=2-y,address=4096+36-16*y)
+    positive('DIB-bottom-up-source-address-order',lambda:verify(bottom))
+    rgb=copy.deepcopy(row)
+    for name in ('metadata_before','metadata_after'):
+        rgb[name]['facts']['dib'].update(compression=0,masks=[0,0,0])
+    positive('DIB-BI_RGB-without-alpha-inference',lambda:verify(rgb))
+    ddb=copy.deepcopy(row)
+    ddb.update(status='UNAVAILABLE',reason='borrowed_color_not_DIBSECTION',metadata_after=None,
+        metadata_endpoints_equal=False,storage_extent_bytes=0,rows=[],bytes_retained=0,file=None,
+        file_write_attempted=False,file_write_succeeded=False)
+    ddb['metadata_before']['facts'].update(getobject_return=32,dib=None)
+    ddb['metadata_before']['facts']['bitmap']['bits_pointer']=0
+    positive('DIB-non-DIB-object-remains-unavailable',lambda:verify(ddb))
+    partial=copy.deepcopy(row)
+    partial.update(status='UNAVAILABLE',reason='borrowed_RPM_failed_or_partial',metadata_after=None,
+        metadata_endpoints_equal=False,bytes_retained=11)
+    partial['rows'][-1].update(bytes_read=3,api_success=False,last_error=299)
+    observed=positive('DIB-partial-RPM-retains-exact-reported-bytes-and-error',lambda:verify(partial,raw[:11]))
+    assert observed[0]['available'] is False and observed[1]==raw[:11]
+    zero=copy.deepcopy(partial);zero['rows']=zero['rows'][:1]
+    zero['rows'][0].update(bytes_read=0,api_success=False,last_error=5);zero['bytes_retained']=0
+    positive('DIB-zero-byte-failure-does-not-export-unread-capacity',lambda:verify(zero,b''))
+    changed=copy.deepcopy(row)
+    changed['metadata_after']['facts']['mask_bitmap_metadata_only']=49
+    changed.update(status='UNAVAILABLE',reason='borrowed_metadata_changed_during_snapshot',metadata_endpoints_equal=False)
+    positive('DIB-changed-endpoint-retained-without-atomicity-claim',lambda:verify(changed))
+    mutations=[
+        ('foreign-process',lambda x:x.update(process_id=1235)),
+        ('non-self-reader',lambda x:x.update(self_process_only=False)),
+        ('unsupported-depth',lambda x:x['metadata_before']['facts']['bitmap'].update(bits_per_pixel=24)),
+        ('unsupported-masks',lambda x:x['metadata_before']['facts']['dib'].update(masks=[255,65280,16711680])),
+        ('rectangle-outside-storage',lambda x:x['metadata_before']['facts'].update(rect=[1,1,5,3])),
+        ('short-stride',lambda x:x['metadata_before']['facts']['bitmap'].update(stride=12)),
+        ('pointer-overflow',lambda x:x['metadata_before']['facts']['bitmap'].update(bits_pointer=2**64-32)),
+        ('arbitrary-row-address',lambda x:x['rows'][0].update(address=8192)),
+        ('wrong-row-order',lambda x:x['rows'][0].update(logical_y=1)),
+        ('bool-byte-count',lambda x:x['rows'][0].update(bytes_read=True)),
+        ('false-API-success-promoted',lambda x:x['rows'][0].update(api_success=False)),
+        ('partial-read-promoted',lambda x:x['rows'][-1].update(bytes_read=3)),
+        ('deadline-expired-call',lambda x:x['rows'][0].update(started_tick_ms=1900)),
+        ('missing-flush',lambda x:x['flush'].update(called=False)),
+        ('failed-flush',lambda x:x['flush'].update(api_success=False)),
+        ('failed-payload-write',lambda x:x.update(file_write_succeeded=False,file_write_error='synthetic')),
+        ('forged-atomicity',lambda x:x.update(atomic_snapshot_proved=True)),
+        ('forged-cache-writer',lambda x:x.update(cache_origin_or_writer_proved=True)),
+    ]
+    for name,change in mutations:
+        value=copy.deepcopy(row);change(value)
+        if value['metadata_before']['facts']!=row['metadata_before']['facts']:
+            value['metadata_after']['facts']=copy.deepcopy(value['metadata_before']['facts'])
+        rejected('DIB-'+name,lambda value=value:verify(value))
+    outside=copy.deepcopy(f);basis=copy.deepcopy(source)
+    outside.update(width=4,rect=[1,1,5,3]);basis.update(icon_width=4,borrowed_rect=[1,1,5,3])
+    rejected('DIB-actual-layout-rectangle-exceeds-bitmap',lambda:diagnostic.dib_layout(outside,basis))
+    oversized=copy.deepcopy(f);oversized['bitmap'].update(height=16777217)
+    oversized['dib'].update(height=-16777217,size_image=0)
+    rejected('DIB-actual-storage-extent-cap',lambda:diagnostic.dib_layout(oversized,source))
+    promoted=copy.deepcopy(ddb);promoted.update(status='AVAILABLE',reason='complete_observed_endpoints_only')
+    rejected('DIB-non-DIB-record-cannot-be-promoted',lambda:verify(promoted))
+    rejected('DIB-payload-byte-count-mismatch',lambda:verify(row,raw[:-1]))
+    forged=copy.deepcopy(changed);forged['metadata_endpoints_equal']=True
+    rejected('DIB-forged-stable-endpoint-flag',lambda:verify(forged))
+    extra=copy.deepcopy(partial);extra['rows'].append(copy.deepcopy(row['rows'][-1]))
+    rejected('DIB-no-later-row-after-failed-read',lambda:verify(extra,raw[:11]))
+    plan=copy.deepcopy(diagnostic.load(diagnostic.PLAN));plan['borrowed_color_dib']['maximum_icon_bytes']=32768
+    rejected('DIB-plan-byte-cap-cannot-expand',lambda:diagnostic.check_plan(plan))
+    tuples=[{'point':[index,0],'before':[0,0,0],'after':[1,0,0]} for index in range(65)]
+    omitted=[]
+    projected=positive('DIB-stdout-prefix-explicit-full-list-identity',lambda:diagnostic.compact_dib_projection({
+        'changed_pixels':tuples,'pixels':65,'all_changed_coordinates_and_RGB_sha256':'a'*64},omissions=omitted))
+    assert projected['changed_pixels']==tuples[:64] and projected['stdout_changed_pixels_complete'] is False
+    assert omitted[0]['stored_tuple_count']==65 and omitted[0]['printed_prefix_count']==64
+    assert omitted[0]['original_list_canonical_json']==diagnostic.ui.digest(json.dumps(tuples,sort_keys=True,separators=(',',':')).encode())
+    empty=scratch/'dib-missing-source';empty.mkdir()
+    packets=positive('DIB-stdout-missing-role-and-pair-facts-never-invented',lambda:diagnostic.compact_dib_packets(
+        empty,{'status':'FAIL_DIAGNOSTIC_REPLAY','error':'synthetic failure'}, {'bytes':1,'sha256':'0'*64}))
+    parsed=[json.loads(json.loads(line)['packet_json']) for line in packets]
+    assert len(parsed)==11 and all(not value['source_packet_available'] for value in parsed[1:5])
+    assert all(not value['comparison_available'] for value in parsed[5:])
+    result['borrowed_color_fixture']={'synthetic':True,'Win32_calls':0,'memory_reads':0,
+        'literal_payload':diagnostic.ui.digest(raw),'read_failure_fixture':observed[0],
+        'stdout_packets':len(packets),'old_96_cases_unchanged':True}
+
 
 def run(report_path):
     report_path = report_path.resolve()
@@ -501,6 +626,7 @@ def run(report_path):
                      diagnostic.verify_environment_outcome(env, environment, host, {}))
 
             continuation_controls(scratch,positive,rejected,result)
+            borrowed_color_controls(scratch,positive,rejected,result)
 
         assert {name: diagnostic.info(diagnostic.ROOT / name) for name in diagnostic.NEW_FILES} == result['inputs']
         result['status'] = 'PASS_PORTABLE_PROTOCOL_ONLY'

@@ -1,12 +1,14 @@
 // DIAGNOSTIC ONLY. Included and attached only in explicitly sealed build copies.
-// Borrowed image-list bitmaps are never selected, changed, passed to GetDIBits
-// or destroyed. Exported pixels are API-derived owned representations.
+// Borrowed color DIBSECTION storage is observed only through bounded self RPM.
+// Borrowed bitmaps are never selected, changed, passed to GetDIBits or destroyed.
+// Endpoint checks are descriptive; they do not prove atomicity or cache origin.
 #pragma once
 #include <windows.h>
 #include <commctrl.h>
 #include <float.h>
 #include <xmmintrin.h>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -334,6 +336,235 @@ inline std::string render(HDC screen, HICON owned, int width, int height, unsign
         ",\"height\":" + std::to_string(height) + ",\"format\":\"BGRX32_BI_RGB_TOP_DOWN\",\"bytes\":" + std::to_string(count * 4) + '}';
 }
 
+
+struct BorrowedColorMetadata {
+    ULONGLONG started = 0, finished = 0;
+    DWORD owner_pid = 0, owner_thread = 0, object_error = 0;
+    HIMAGELIST list = nullptr;
+    int count = 0, width = 0, height = 0, object_bytes = 0;
+    BOOL size_result = FALSE, image_result = FALSE;
+    bool object_called = false;
+    IMAGEINFO image{};
+    DIBSECTION object{};
+    std::string failure;
+    std::string facts() const {
+        std::ostringstream out;
+        out << "{\"owner_pid\":" << owner_pid << ",\"owner_thread\":" << owner_thread
+            << ",\"list\":" << number(list) << ",\"image_count\":" << count
+            << ",\"size_result\":" << size_result << ",\"width\":" << width << ",\"height\":" << height
+            << ",\"image_result\":" << image_result << ",\"color_bitmap\":" << number(image.hbmImage)
+            << ",\"mask_bitmap_metadata_only\":" << number(image.hbmMask)
+            << ",\"rect\":" << rectangle(image.rcImage)
+            << ",\"getobject_called\":" << (object_called ? "true" : "false")
+            << ",\"getobject_return\":" << object_bytes << ",\"getobject_last_error\":" << object_error
+            << ",\"sizeof_BITMAP\":" << sizeof(BITMAP) << ",\"sizeof_DIBSECTION\":" << sizeof(DIBSECTION)
+            << ",\"bitmap\":";
+        if (object_bytes >= static_cast<int>(sizeof(BITMAP))) {
+            const auto& b = object.dsBm;
+            out << "{\"type\":" << b.bmType << ",\"width\":" << b.bmWidth << ",\"height\":" << b.bmHeight
+                << ",\"stride\":" << b.bmWidthBytes << ",\"planes\":" << b.bmPlanes
+                << ",\"bits_per_pixel\":" << b.bmBitsPixel << ",\"bits_pointer\":" << number(b.bmBits) << '}';
+        } else out << "null";
+        out << ",\"dib\":";
+        if (object_bytes == static_cast<int>(sizeof(DIBSECTION))) {
+            const auto& h = object.dsBmih;
+            out << "{\"header_size\":" << h.biSize << ",\"width\":" << h.biWidth << ",\"height\":" << h.biHeight
+                << ",\"planes\":" << h.biPlanes << ",\"bits_per_pixel\":" << h.biBitCount
+                << ",\"compression\":" << h.biCompression << ",\"size_image\":" << h.biSizeImage
+                << ",\"x_pels_per_meter\":" << h.biXPelsPerMeter << ",\"y_pels_per_meter\":" << h.biYPelsPerMeter
+                << ",\"clr_used\":" << h.biClrUsed << ",\"clr_important\":" << h.biClrImportant
+                << ",\"masks\":[" << object.dsBitfields[0] << ',' << object.dsBitfields[1] << ',' << object.dsBitfields[2]
+                << "],\"section_metadata_only\":" << number(object.dshSection) << ",\"section_offset_metadata_only\":" << object.dsOffset << '}';
+        } else out << "null";
+        out << ",\"failure\":" << shell_icon_boundary::quoted(std::wstring(failure.begin(), failure.end())) << '}';
+        return out.str();
+    }
+    std::string json() const {
+        return "{\"started_tick_ms\":" + std::to_string(started) + ",\"finished_tick_ms\":" +
+            std::to_string(finished) + ",\"facts\":" + facts() + '}';
+    }
+};
+inline BorrowedColorMetadata borrowed_color_metadata(const State& state, HWND toolbar,
+                                                     HIMAGELIST expected, int index, ULONGLONG request_started) {
+    BorrowedColorMetadata value; value.started = GetTickCount64();
+    try {
+        deadline(request_started);
+        value.owner_thread = GetWindowThreadProcessId(toolbar, &value.owner_pid);
+        require(value.owner_pid == GetCurrentProcessId() && value.owner_thread == state.thread &&
+            GetCurrentThreadId() == state.thread, "borrowed_toolbar_owner_changed");
+        value.list = reinterpret_cast<HIMAGELIST>(SendMessageW(toolbar, TB_GETIMAGELIST, 0, 0));
+        require(value.list && value.list == expected, "borrowed_list_changed");
+        value.count = ImageList_GetImageCount(value.list);
+        value.size_result = ImageList_GetIconSize(value.list, &value.width, &value.height);
+        require(value.count > 0 && value.count <= max_images && index >= 0 && index < value.count &&
+            value.size_result != FALSE, "borrowed_list_metadata_unavailable");
+        value.image_result = ImageList_GetImageInfo(value.list, index, &value.image);
+        require(value.image_result != FALSE && value.image.hbmImage, "borrowed_image_metadata_unavailable");
+        deadline(request_started);
+        value.object_called = true; SetLastError(ERROR_SUCCESS);
+        value.object_bytes = GetObjectW(value.image.hbmImage, static_cast<int>(sizeof(DIBSECTION)), &value.object);
+        value.object_error = GetLastError();
+    } catch (const std::exception& error) { value.failure = error.what(); }
+      catch (...) { value.failure = "borrowed_metadata_exception"; }
+    value.finished = GetTickCount64(); return value;
+}
+inline std::uint64_t borrowed_color_layout(const BorrowedColorMetadata& meta, const IMAGEINFO& selected,
+                                           int width, int height) {
+    require(meta.failure.empty(), meta.failure.c_str());
+    require(meta.image.hbmImage == selected.hbmImage &&
+        meta.image.rcImage.left == selected.rcImage.left && meta.image.rcImage.top == selected.rcImage.top &&
+        meta.image.rcImage.right == selected.rcImage.right && meta.image.rcImage.bottom == selected.rcImage.bottom,
+        "borrowed_selected_image_changed");
+    require(meta.width == width && meta.height == height && width > 0 && width <= max_icon_edge &&
+        height > 0 && height <= max_icon_edge, "borrowed_icon_dimensions");
+    require(meta.object_called && meta.object_bytes == static_cast<int>(sizeof(DIBSECTION)),
+        "borrowed_color_not_DIBSECTION");
+    const auto& b = meta.object.dsBm; const auto& h = meta.object.dsBmih; const auto& r = meta.image.rcImage;
+    const auto abs_height = h.biHeight < 0 ? -static_cast<std::int64_t>(h.biHeight) : h.biHeight;
+    require(b.bmType == 0 && b.bmWidth > 0 && b.bmHeight > 0 && b.bmBits &&
+        h.biSize == sizeof(BITMAPINFOHEADER) && h.biWidth == b.bmWidth && abs_height == b.bmHeight &&
+        b.bmPlanes == 1 && h.biPlanes == 1 && b.bmBitsPixel == 32 && h.biBitCount == 32,
+        "borrowed_color_unsupported_dimensions_or_depth");
+    require(h.biCompression == BI_RGB || (h.biCompression == BI_BITFIELDS &&
+        meta.object.dsBitfields[0] == 0x00ff0000UL && meta.object.dsBitfields[1] == 0x0000ff00UL &&
+        meta.object.dsBitfields[2] == 0x000000ffUL), "borrowed_color_unsupported_masks_or_compression");
+    const auto stride = static_cast<std::int64_t>(b.bmWidthBytes);
+    require(stride > 0 && stride % 4 == 0 && stride >= static_cast<std::int64_t>(b.bmWidth) * 4,
+        "borrowed_color_stride");
+    const auto storage = static_cast<std::uint64_t>(stride) * static_cast<std::uint64_t>(b.bmHeight);
+    require(storage <= 67108864ULL && (h.biSizeImage == 0 || h.biSizeImage == storage),
+        "borrowed_color_storage_bound");
+    require(r.left >= 0 && r.top >= 0 && r.right <= b.bmWidth && r.bottom <= b.bmHeight &&
+        static_cast<std::int64_t>(r.right) - r.left == width &&
+        static_cast<std::int64_t>(r.bottom) - r.top == height, "borrowed_color_rect_bound");
+    const auto base = reinterpret_cast<std::uintptr_t>(b.bmBits);
+    require(base <= UINTPTR_MAX - storage, "borrowed_color_address_overflow");
+    return storage;
+}
+struct BorrowedColorRead {
+    int logical_y = 0, storage_y = 0;
+    std::uint64_t address = 0;
+    SIZE_T requested = 0, returned = 0;
+    BOOL success = FALSE;
+    DWORD error = 0;
+    ULONGLONG started = 0, finished = 0;
+    std::string json() const {
+        std::ostringstream out;
+        out << "{\"logical_y\":" << logical_y << ",\"storage_y\":" << storage_y << ",\"address\":" << address
+            << ",\"requested_bytes\":" << requested << ",\"bytes_read\":" << returned
+            << ",\"api_success\":" << (success != FALSE ? "true" : "false") << ",\"last_error\":" << error
+            << ",\"started_tick_ms\":" << started << ",\"finished_tick_ms\":" << finished << '}';
+        return out.str();
+    }
+};
+struct BorrowedColorSnapshot {
+    const char* stage = "not_reached";
+    const char* status = "NOT_REACHED";
+    std::string reason = "existing_API_chain_did_not_reach_snapshot";
+    ULONGLONG started = 0, finished = 0, flush_started = 0, flush_finished = 0;
+    bool flush_called = false, before_read = false, after_read = false, metadata_equal = false;
+    BOOL flush_result = FALSE;
+    DWORD flush_error = 0;
+    BorrowedColorMetadata before{}, after{};
+    std::vector<BorrowedColorRead> reads;
+    std::vector<unsigned char> bytes;
+    std::uint64_t storage_bytes = 0;
+    int width = 0, height = 0;
+    bool file_attempted = false, file_written = false;
+    std::string file, file_error;
+    std::string json() const {
+        std::ostringstream out;
+        out << "{\"schema\":\"borrowed-color-dib-snapshot-v1\",\"stage\":\"" << stage
+            << "\",\"status\":\"" << status << "\",\"reason\":" << shell_icon_boundary::quoted(std::wstring(reason.begin(), reason.end()))
+            << ",\"started_tick_ms\":" << started << ",\"finished_tick_ms\":" << finished
+            << ",\"self_process_only\":true,\"process_id\":" << GetCurrentProcessId()
+            << ",\"thread_id\":" << GetCurrentThreadId()
+            << ",\"flush\":{\"called\":" << (flush_called ? "true" : "false")
+            << ",\"api_success\":" << (flush_result != FALSE ? "true" : "false")
+            << ",\"last_error\":" << flush_error << ",\"started_tick_ms\":" << flush_started
+            << ",\"finished_tick_ms\":" << flush_finished << ",\"scope\":\"calling_UI_thread_only\"}"
+            << ",\"metadata_before\":" << (before_read ? before.json() : "null")
+            << ",\"metadata_after\":" << (after_read ? after.json() : "null")
+            << ",\"metadata_endpoints_equal\":" << (metadata_equal ? "true" : "false")
+            << ",\"storage_extent_bytes\":" << storage_bytes << ",\"icon_width\":" << width << ",\"icon_height\":" << height
+            << ",\"row_order\":\"rcImage_logical_top_down_exact_unconverted_bytes\",\"rows\":[";
+        for (std::size_t i = 0; i < reads.size(); ++i) { if (i) out << ','; out << reads[i].json(); }
+        out << "],\"bytes_retained\":" << bytes.size()
+            << ",\"file\":" << (file_attempted ? shell_icon_boundary::quoted(std::wstring(file.begin(), file.end())) : "null")
+            << ",\"file_write_attempted\":" << (file_attempted ? "true" : "false")
+            << ",\"file_write_succeeded\":" << (file_written ? "true" : "false")
+            << ",\"file_write_error\":" << shell_icon_boundary::quoted(std::wstring(file_error.begin(), file_error.end()))
+            << ",\"fourth_byte_is_not_interpreted_as_alpha\":true,\"atomic_snapshot_proved\":false"
+            << ",\"cache_origin_or_writer_proved\":false}";
+        return out.str();
+    }
+};
+inline BorrowedColorSnapshot borrowed_color_snapshot(const State& state, HWND toolbar, HIMAGELIST list,
+        int index, int width, int height, const IMAGEINFO& selected, ULONGLONG request_started, bool post_chain) {
+    BorrowedColorSnapshot value;
+    value.stage = post_chain ? "after_API_chain" : "before_API_chain";
+    value.status = "UNAVAILABLE"; value.reason = "not_started";
+    value.started = GetTickCount64(); value.width = width; value.height = height;
+    try {
+        deadline(request_started);
+        require(GetCurrentThreadId() == state.thread, "borrowed_not_owner_thread");
+        value.flush_called = true; SetLastError(ERROR_SUCCESS); value.flush_started = GetTickCount64();
+        value.flush_result = GdiFlush(); value.flush_error = GetLastError(); value.flush_finished = GetTickCount64();
+        require(value.flush_result != FALSE, "borrowed_UI_thread_flush_failed");
+        deadline(request_started);
+        value.before_read = true;
+        value.before = borrowed_color_metadata(state, toolbar, list, index, request_started);
+        value.storage_bytes = borrowed_color_layout(value.before, selected, width, height);
+        const auto& b = value.before.object.dsBm; const auto& h = value.before.object.dsBmih;
+        const auto& r = value.before.image.rcImage;
+        const auto row_bytes = static_cast<std::size_t>(width) * 4;
+        require(row_bytes * static_cast<std::size_t>(height) <= 16384, "borrowed_icon_byte_cap");
+        value.bytes.reserve(row_bytes * static_cast<std::size_t>(height));
+        for (int y = 0; y < height; ++y) {
+            deadline(request_started);
+            BorrowedColorRead row; row.logical_y = y;
+            row.storage_y = h.biHeight < 0 ? r.top + y : b.bmHeight - 1 - (r.top + y);
+            const auto offset = static_cast<std::uint64_t>(row.storage_y) * static_cast<std::uint64_t>(b.bmWidthBytes) +
+                static_cast<std::uint64_t>(r.left) * 4;
+            require(offset <= value.storage_bytes && row_bytes <= value.storage_bytes - offset, "borrowed_row_storage_bound");
+            row.address = reinterpret_cast<std::uintptr_t>(b.bmBits) + offset; row.requested = row_bytes;
+            std::array<unsigned char, 256> buffer{};
+            SetLastError(ERROR_SUCCESS); row.started = GetTickCount64();
+            require(row.started - request_started < request_limit_ms, "observer_deadline");
+            row.success = ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(static_cast<std::uintptr_t>(row.address)),
+                buffer.data(), row.requested, &row.returned);
+            row.error = GetLastError(); row.finished = GetTickCount64();
+            value.reads.push_back(row);
+            require(row.returned <= row.requested, "borrowed_RPM_invalid_byte_count");
+            // Only bytes reported as read are retained. Unread zero-initialized
+            // capacity is never exported or accepted as observed bitmap data.
+            value.bytes.insert(value.bytes.end(), buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(row.returned));
+            require(row.success != FALSE && row.returned == row.requested, "borrowed_RPM_failed_or_partial");
+        }
+        deadline(request_started);
+        value.after_read = true;
+        value.after = borrowed_color_metadata(state, toolbar, list, index, request_started);
+        borrowed_color_layout(value.after, selected, width, height);
+        value.metadata_equal = value.before.facts() == value.after.facts();
+        require(value.metadata_equal, "borrowed_metadata_changed_during_snapshot");
+        deadline(request_started);
+        value.status = "AVAILABLE"; value.reason = "complete_observed_endpoints_only";
+    } catch (const std::exception& error) { value.reason = error.what(); }
+      catch (...) { value.reason = "borrowed_snapshot_exception"; }
+    if (!value.reads.empty()) {
+        value.file = post_chain ? "borrowed-color-after.bits" : "borrowed-color-before.bits";
+        value.file_attempted = true;
+        try { write(state.directory / std::filesystem::path(value.file), value.bytes.data(), value.bytes.size()); value.file_written = true; }
+        catch (const std::exception& error) { value.file_error = error.what(); if (value.status[0] == 'A') { value.status = "UNAVAILABLE"; value.reason = "borrowed_file_write_failed"; } }
+        catch (...) { value.file_error = "unknown_write_exception"; if (value.status[0] == 'A') { value.status = "UNAVAILABLE"; value.reason = "borrowed_file_write_failed"; } }
+    }
+    value.finished = GetTickCount64();
+    if (value.finished - request_started >= request_limit_ms && value.status[0] == 'A') {
+        value.status = "UNAVAILABLE"; value.reason = "observer_deadline";
+    }
+    return value;
+}
+
 inline LRESULT observe(State& state) {
     const auto started = GetTickCount64();
     std::ostringstream details;
@@ -341,6 +572,8 @@ inline LRESULT observe(State& state) {
     std::string reason = "not_started";
     bool fpu_read = false;
     Fpu before{}, after{};
+    BorrowedColorSnapshot dib_before{}, dib_after{};
+    ULONGLONG api_chain_started = 0, api_chain_finished = 0;
     PassivePacket passive_before{}, passive_after{};
     HWND passive_dialog = nullptr;
     std::vector<HWND> passive_children;
@@ -441,8 +674,10 @@ inline LRESULT observe(State& state) {
             << ",\"icon_width\":" << width << ",\"icon_height\":" << height
             << ",\"borrowed_list\":" << number(list) << ",\"borrowed_color_bitmap\":" << number(borrowed.hbmImage)
             << ",\"borrowed_mask_bitmap\":" << number(borrowed.hbmMask) << ",\"borrowed_rect\":" << rectangle(borrowed.rcImage)
-            << ",\"borrowed_bitmap_pixels_read\":false,\"geticon_flags\":1";
+            << ",\"geticon_flags\":1";
+        dib_before = borrowed_color_snapshot(state, toolbar, list, chosen.iBitmap, width, height, borrowed, started, false);
         deadline(started);
+        api_chain_started = GetTickCount64();
         OwnedIcon icon; icon.value = ImageList_GetIcon(list, chosen.iBitmap, ILD_TRANSPARENT);
         require(icon.value != nullptr, "owned_icon_extraction_failed");
         OwnedInfo owned;
@@ -457,6 +692,8 @@ inline LRESULT observe(State& state) {
         details << ",\"black_render\":" << black;
         const auto white = render(screen.value, icon.value, width, height, 255, state.directory / L"render-white.bgrx");
         details << ",\"white_render\":" << white;
+        api_chain_finished = GetTickCount64();
+        dib_after = borrowed_color_snapshot(state, toolbar, list, chosen.iBitmap, width, height, borrowed, started, true);
         after = Fpu::read();
         deadline(started);
         status = "OBSERVED_API_DERIVED_ICON"; reason = "complete";
@@ -474,7 +711,7 @@ inline LRESULT observe(State& state) {
     if (fpu_read) after = Fpu::read();
     try {
         std::ostringstream row;
-        row << "{\"schema\":\"shell-icon-boundary-source-continuation-v2\",\"status\":\"" << status
+        row << "{\"schema\":\"shell-icon-boundary-source-borrowed-color-v3\",\"status\":\"" << status
             << "\",\"reason\":" << shell_icon_boundary::quoted(std::wstring(reason.begin(), reason.end()))
             << ",\"diagnostic_only\":true,\"never_release_product\":true,\"request_sequence\":1,\"request_message\":" << request_message
             << ",\"pid\":" << GetCurrentProcessId() << ",\"creation_filetime\":" << creation()
@@ -483,6 +720,11 @@ inline LRESULT observe(State& state) {
             << ",\"fpu_observed\":" << (fpu_read ? "true" : "false")
             << ",\"fpu_before\":" << before.json() << ",\"fpu_after\":" << after.json()
             << ",\"passive_before\":" << passive_before.json << ",\"passive_after\":" << passive_after.json
+            << ",\"borrowed_bitmap_pixels_read\":" << (!dib_before.bytes.empty() || !dib_after.bytes.empty() ? "true" : "false")
+            << ",\"borrowed_color_dib\":{\"before\":" << dib_before.json() << ",\"after\":" << dib_after.json()
+            << ",\"new_UI_thread_flush_calls\":" << (static_cast<int>(dib_before.flush_called) + static_cast<int>(dib_after.flush_called))
+            << ",\"API_chain_started_tick_ms\":" << api_chain_started << ",\"API_chain_finished_tick_ms\":" << api_chain_finished
+            << ",\"atomic_snapshot_proved\":false,\"cache_origin_or_writer_proved\":false}"
             << details.str() << "}\n";
         write_text(state.directory / L"source.json", row.str());
         return status[0] == 'O' ? 1 : 2;

@@ -1,7 +1,7 @@
-name: 1.8.6.9 fixed Shell icon boundary continuation
+name: 1.8.6.9 fixed borrowed color DIB observation
 on:
   push:
-    branches: ['P7_Shell_Icon_Boundary_Continuation']
+    branches: ['P7_Shell_Borrowed_Dib_Observation']
     paths:
       - '.github/workflows/shell-icon-boundary-diagnostic.yml'
       - 'docs/SHELL_ICON_BOUNDARY_DIAGNOSTIC.md'
