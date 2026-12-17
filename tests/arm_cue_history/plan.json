@@ -1,0 +1,173 @@
+{
+  "schema": "jpegsnoop-arm-cue-history-diagnostic-v1",
+  "scope": "DIAGNOSTIC_ONLY_RETAINED_ARM64_COMPLETE_ORDINARY_HISTORY",
+  "status": "PROSPECTIVE_PREPARED_NOT_RUN",
+  "release_ready": false,
+  "qualification_claim": false,
+  "source": "0f83ffd4680fe9a2d3a77abad282a4c228295698",
+  "tree": "24ecbe4562467533f2b4671c4c00a2a0949f6533",
+  "source_files": 877,
+  "new_files": [
+    ".github/workflows/arm-cue-history-diagnostic.yml",
+    "docs/P7_ARM_CUE_HISTORY_DIAGNOSTIC.md",
+    "tests/P7ArmCueDiagnostic.py",
+    "tests/P7ArmCuePreflight.py",
+    "tests/arm_cue_history/plan.json"
+  ],
+  "phases": {
+    "startup-shell": [
+      "first-run-decline",
+      "first-run-accept",
+      "shell-cold",
+      "shell-preparation",
+      "shell-control-a",
+      "shell-control-b"
+    ],
+    "document-batch": [
+      "document",
+      "batch-complete",
+      "batch-stop"
+    ],
+    "dirty-new-open": [
+      "edit-new",
+      "edit-open"
+    ],
+    "dirty-close-save": [
+      "edit-close",
+      "edit-save-as"
+    ],
+    "direct-drop-admission": [
+      "file-drop",
+      "failed-open"
+    ],
+    "dirty-modeless-owner": [
+      "edit-modeless-owner"
+    ],
+    "active-drop-complete": [
+      "batch-drop-complete"
+    ],
+    "active-drop-stop": [
+      "batch-drop-stop"
+    ]
+  },
+  "route_counts": {
+    "phases": 8,
+    "modes": 18,
+    "mode_role_observations": 36,
+    "application_starts": 38
+  },
+  "target_mode": "batch-drop-complete",
+  "states": [
+    "frame-before",
+    "open-1-initial",
+    "open-2-initial",
+    "frame-after"
+  ],
+  "roles": [
+    "original",
+    "native"
+  ],
+  "reads_per_state": [
+    "before",
+    "after"
+  ],
+  "counts": {
+    "packets": 16,
+    "wm_queryuistate": 40,
+    "spi_getkeyboardcues": 16
+  },
+  "phase_seconds": 600,
+  "outer_phase_seconds": 630,
+  "preparation_seconds": 60,
+  "producer": {
+    "run": 49914406714,
+    "attempt": 1,
+    "job": 153847960431,
+    "job_name": "ordinary_ui (windows-11-arm, ARM64, arm64, arm64)",
+    "artifact": 17058283315,
+    "artifact_name": "final-ui-ARM64",
+    "zip": {
+      "bytes": 665599684,
+      "sha256": "28342aa736428cfeccc7cfd18b7a84808a63b0de0f0f05937ac5ec5e5c8f2b3e"
+    },
+    "entries": 4117,
+    "expanded_bytes": 6718201561,
+    "build": {
+      "bytes": 4489,
+      "sha256": "5719ec1a3441c61ce57624490780faf07ff2d90697968f646b033a2d80361bcd"
+    }
+  },
+  "executables": {
+    "build/native/JPEGsnoop.exe": {
+      "bytes": 2534912,
+      "sha256": "0693363ae098b44f40fdac02e50d3e5c99ae3b46625e93249f757fb96953c170"
+    },
+    "build/original/product/JPEGsnoop.exe": {
+      "bytes": 5402624,
+      "sha256": "6d3494dc97fb68e76dc0ba616c8c98e2b01360ee94b7a1e993bbb233633d8c4a"
+    },
+    "build/NativeUiDesktopRunner.exe": {
+      "bytes": 308224,
+      "sha256": "f83e7ab6dee16363f0896234a92f21f4a91cc6a167667c563fd36472a33d0e21"
+    },
+    "build/P44FileDropSource.exe": {
+      "bytes": 224768,
+      "sha256": "65ce37bdf0caa7d703460f42de0e36dadf181b738e89ad2b5f9015212381cb58"
+    }
+  },
+  "output_basename": "_final_ui",
+  "evidence_limits": {
+    "files": 12000,
+    "bytes": 12884901888,
+    "file_bytes": 134217728
+  },
+  "stdout_limits": {
+    "bytes": 4194304,
+    "packet_bytes": 2097152,
+    "printed_pixel_tuples": 256
+  },
+  "producer_selected_limits": {
+    "file_bytes": 67108864,
+    "total_bytes": 268435456
+  },
+  "producer_crc_policy": "whole ZIP SHA256 plus complete safe central inventory; full CRC and SHA256 only for every selected metadata/source/PE stream; no all-member CRC claim",
+  "no_added_inputs_waits_retries": true,
+  "no_product_changes": true,
+  "controller_product_provenance": "new wrapper child; unchanged separate support checkout actually at retained source HEAD; four old retained PE images for diagnosis only",
+  "source_original_oracle": "a3b71686340c479512bf4e1a47ba5fc873fcc6d7 with exactly the retained 1.8.6.9 version-only declarations",
+  "history": "all previous six phases unchanged; original target role including physical drop precedes native launch; native own physical drop follows its passive observed Open2",
+  "passive_contract": {
+    "wm_queryuistate": 297,
+    "wparam": 0,
+    "lparam": 0,
+    "send_flags": 2,
+    "transport_success_distinct_from_valid_zero_result": true,
+    "targets_frame_states": [
+      "frame"
+    ],
+    "targets_open_states": [
+      "frame",
+      "dialog",
+      "filename-label Static 1090",
+      "open-button Button 1"
+    ],
+    "spi_getkeyboardcues": 4106,
+    "bool_false_valid_with_success": true,
+    "unknown_ui_state_bits_retained": true,
+    "metadata_child_limit": 128,
+    "timeout": "positive integer milliseconds from remaining original sixty-second preparation deadline; failure retained; no retry",
+    "cue_value_selection_or_equality_waiver": false,
+    "extra_ui_setters_or_actions": false
+  },
+  "source_history_evidence": "existing Foreground activation JSON log lines, existing activation_attempts/foreground scenes, modeless chord and physical drop receipts; no new activation call",
+  "ordinary_comparison": "unchanged ordinary comparator runs once natively after complete route and before sealing; actual PASS/FAIL and its written receipts retained without changing historical outcomes",
+  "replay_scope": "independent diagnostic source/selected metadata/four PE/all sealed files/complete target raw triples/scenes/passive packets/raw Shell and caret cleanup checks; reads retained ordinary comparison, does not rerun its writers or claim complete ordinary qualification",
+  "stdout_scope": "all available full sidecars; target activation/foreground; existing prior phase activation/chord/drop projections with exact original receipt identities; phase outcomes; full caret owner; retained ordinary comparison; full Open2 RGB count/bbox/hash and <=256 pixel tuples, otherwise explicit list omission and original raw identities",
+  "limitations": [
+    "new passive queries may have an observer effect; no causal or cross-architecture inference is automatic",
+    "original physical input files were excluded from producer upload; the exact retained source regenerates them with original hashes/actions",
+    "the preserved output basename does not prove identical historical absolute path or runner host",
+    "partial route or query failure remains diagnostic failure; no shortened route or retry is substituted",
+    "fifth full qualification failure remains unchanged; no release or Stable admission"
+  ]
+}

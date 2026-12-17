@@ -1,0 +1,144 @@
+name: ARM passive cue history diagnostic
+on:
+  push:
+    branches: ['P7_ARM_Cue_History_Diagnostic']
+    paths:
+      - 'tests/P7ArmCueDiagnostic.py'
+      - 'tests/P7ArmCuePreflight.py'
+      - 'tests/arm_cue_history/plan.json'
+      - '.github/workflows/arm-cue-history-diagnostic.yml'
+      - 'docs/P7_ARM_CUE_HISTORY_DIAGNOSTIC.md'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: jpegsnoop-arm-cue-history-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0f83ffd4680fe9a2d3a77abad282a4c228295698
+          path: _arm_source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Check the diagnostic wrapper without starting a product
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7ArmCuePreflight.py --source-root _arm_source --report _arm_cue_preflight.json 2>&1 | tee _arm_cue_preflight.log
+          git diff --exit-code
+          git -C _arm_source diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm-cue-history-portable-preflight
+          path: |
+            _arm_cue_preflight.json
+            _arm_cue_preflight.log
+          if-no-files-found: error
+  native:
+    needs: portable
+    runs-on: windows-11-arm
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0f83ffd4680fe9a2d3a77abad282a4c228295698
+          path: _arm_source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - run: python -m pip install Pillow==11.3.0
+      - name: Observe the full unchanged ordinary route with the retained ARM executables
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -B tests/P7ArmCueDiagnostic.py --native --source-root _arm_source --out _final_ui *> _arm_cue_native_workflow.log
+          $armCueNativeExit = $LASTEXITCODE
+          Get-Content -LiteralPath _arm_cue_native_workflow.log
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic changed its tracked source' }
+          git -C _arm_source diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic changed the pinned ordinary support source' }
+          if ($armCueNativeExit -ne 0) { throw 'ARM cue diagnostic did not complete successfully; retained evidence remains authoritative' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm-cue-history-ARM64
+          path: |
+            _final_ui/**
+            !_final_ui/workspace/**
+            !_final_ui/build/original/source/**
+            !_final_ui/build/original/objects/**
+            !_final_ui/provenance/retained-producer.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm-cue-history-native-workflow-log
+          path: _arm_cue_native_workflow.log
+          if-no-files-found: error
+  replay:
+    needs: native
+    if: ${{ always() && (needs.native.result == 'success' || needs.native.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0f83ffd4680fe9a2d3a77abad282a4c228295698
+          path: _arm_source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm-cue-history-ARM64
+          path: _final_ui
+      - name: Independently replay retained diagnostic evidence without launching a product
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7ArmCueDiagnostic.py --verify _final_ui --source-root _arm_source --report _arm_cue_replay.json 2>&1 | tee _arm_cue_replay.log
+          git diff --exit-code
+          git -C _arm_source diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm-cue-history-replay
+          path: |
+            _arm_cue_replay.json
+            _arm_cue_replay.log
+          if-no-files-found: error
