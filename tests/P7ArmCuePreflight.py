@@ -16,7 +16,7 @@ import types
 
 import P7ArmCueDiagnostic as diagnostic
 
-CONTROLLER = {'bytes': 86580, 'sha256': 'de9627495de10326ede853f766e744d625a7fada07cb26233a1a1a3fa10f79b3'}
+CONTROLLER = {'bytes': 87185, 'sha256': 'ec7e485200d1bafff393248acf4a00c26bc68ee6d17a0092f7d537f646cd347b'}
 
 
 def mouse_revision_checks(context, ordinary, plan, accept, reject):

@@ -190,7 +190,7 @@ def mouse_caption_controls(out, results):
                      'caption-exception', 'missed-cursor-restore', 'failed-cursor-restore',
                      'expired-after', 'covered-caption-after'):
         probe, row, error = attempt(scenario)
-        assert error and row['status'] == 'FAIL' and row['operation_error']
+        assert error is not None and row['status'] == 'FAIL' and row['operation_error']
         if scenario in ('foreign-owner', 'wrong-foreground', 'expired-before'):
             assert probe.g.caption_calls == probe.g.restore_calls == []
         else: assert probe.g.caption_calls == [42]

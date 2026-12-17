@@ -38,6 +38,8 @@ REPO = 'matedwq/JPEGSnoop'
 SOURCE = '0f83ffd4680fe9a2d3a77abad282a4c228295698'
 SOURCE_TREE = '24ecbe4562467533f2b4671c4c00a2a0949f6533'
 SOURCE_COUNT = 877
+PUBLICATION_PARENT = 'bb4cc8b23b7806ff03ea9bd2051a95e51d7afb78'
+PUBLICATION_PARENT_TREE = '0ae59e80ff8f468edb278b351b7242964d78117b'
 ORIGINAL = 'a3b71686340c479512bf4e1a47ba5fc873fcc6d7'
 BRANCH = 'P7_ARM_Cue_Mouse_Precondition'
 SOURCE_ENV = 'JPEGSNOOP_ARM_CUE_SUPPORT_ROOT'
@@ -54,7 +56,7 @@ SUPPORT_REVISIONS = {
         'after': {'bytes': 54484, 'sha256': 'd7d9b5a9192798c594a333f471f6cc90f45925a4a9409c5a305b05b42155b123'}},
     'tests/P7ShellEnvironmentPreflight.py': {
         'before': {'bytes': 15070, 'sha256': '3028228c666c9e62ca9e20a2d2d6eb241c2b62e209afc030aa34fa64f3b3fd9b'},
-        'after': {'bytes': 23711, 'sha256': 'c918e83a35314402138537056d3898c0172fcb408814d1ce2527a136f3973cd2'}},
+        'after': {'bytes': 23723, 'sha256': '3ded480d5a04ae600c3ddde97d36c567cfc03ee23b7275b881ec46b543802323'}},
 }
 MOUSE_INPUT_POLICY = {
     'policy': 'one-already-foreground-caption-click-before-fixed-Shell-captures-v1',
@@ -235,6 +237,8 @@ def check_plan(plan):
             'baseline_files': SOURCE_COUNT, 'unchanged_baseline_files': SOURCE_COUNT - len(SUPPORT_REVISIONS),
             'modified_existing_files': SUPPORT_REVISIONS, 'current_files': SOURCE_COUNT + len(NEW_FILES)},
             'exact two support changes and actual current HEAD')
+    require(plan['publication_parent'] == {'commit': PUBLICATION_PARENT, 'tree': PUBLICATION_PARENT_TREE},
+            'one exact correction child; retained product baseline remains separate')
     require(plan['fixed_input_precondition'] == MOUSE_INPUT_POLICY, 'one fixed mouse gesture per Shell role')
     require(plan['no_added_inputs_waits_retries'] is False and plan['no_added_waits_retries'] is True
             and plan['no_product_changes'] is True, 'declared input change only')
@@ -278,7 +282,9 @@ def binding(source_root):
             'both checkouts at the actual current diagnostic HEAD and tree')
     header = git(DIAG_ROOT, 'cat-file', '-p', 'HEAD').split(b'\n\n', 1)[0].splitlines()
     parents = [line[7:].decode('ascii') for line in header if line.startswith(b'parent ')]
-    require(parents == [SOURCE], 'one diagnostic child of retained source; raw commit handles shallow checkout')
+    require(parents == [PUBLICATION_PARENT], 'one exact correction child; raw commit handles shallow checkout')
+    require(git(source_root, 'rev-parse', PUBLICATION_PARENT + '^{tree}').decode().strip() == PUBLICATION_PARENT_TREE,
+            'exact already-published diagnostic parent tree')
     require(os.environ.get('GITHUB_REPOSITORY') == REPO and os.environ.get('GITHUB_REF_NAME') == BRANCH
             and os.environ.get('GITHUB_EVENT_NAME') == 'push' and os.environ.get('GITHUB_RUN_ATTEMPT') == '1'
             and os.environ.get('GITHUB_SHA') == commit, 'diagnostic invocation binding')
@@ -288,6 +294,7 @@ def binding(source_root):
     revision = check_support_sources(retained, current, current_support)
     check_plan(load(PLAN))
     return {'repository': REPO, 'controller_commit': commit, 'controller_tree': current_tree,
+            'publication_parent': {'commit': PUBLICATION_PARENT, 'tree': PUBLICATION_PARENT_TREE},
             'support_commit': commit, 'support_tree': current_tree, 'support_revision': revision,
             'run_id': int(os.environ['GITHUB_RUN_ID']), 'run_attempt': 1, 'arch': 'ARM64',
             'retained_product_source': SOURCE, 'retained_source_tree': SOURCE_TREE,

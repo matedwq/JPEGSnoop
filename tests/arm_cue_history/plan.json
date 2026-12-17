@@ -133,7 +133,7 @@
   "producer_crc_policy": "whole ZIP SHA256 plus complete safe central inventory; full CRC and SHA256 only for every selected metadata/source/PE stream; no all-member CRC claim",
   "no_added_inputs_waits_retries": false,
   "no_product_changes": true,
-  "controller_product_provenance": "both actual current checkouts are the same direct child of 0f83; exactly two reviewed Shell support changes and five diagnostic additions; four retained ordinary PE images and their unedited source/build/selection receipts remain old0f83 for diagnosis only",
+  "controller_product_provenance": "both actual current checkouts are the same exact correction child of published bb4cc8b23b7806ff03ea9bd2051a95e51d7afb78; SOURCE and support_revision.parent/parent_tree remain the immutable0f83 retained comparison baseline; exactly two reviewed Shell support changes and five diagnostic additions relative to that baseline; four retained ordinary PE images and their unedited receipts remain old0f83 for diagnosis only",
   "source_original_oracle": "a3b71686340c479512bf4e1a47ba5fc873fcc6d7 with exactly the retained 1.8.6.9 version-only declarations",
   "history": "same complete eight-phase order and 38 application starts; explicit fixed caption input is added to both roles in all six Shell modes, including earlier editing phases; all other actions remain; original target physical drag precedes native launch and native own drag follows its observed second Open",
   "passive_contract": {
@@ -197,8 +197,8 @@
           "sha256": "3028228c666c9e62ca9e20a2d2d6eb241c2b62e209afc030aa34fa64f3b3fd9b"
         },
         "after": {
-          "bytes": 23711,
-          "sha256": "c918e83a35314402138537056d3898c0172fcb408814d1ce2527a136f3973cd2"
+          "bytes": 23723,
+          "sha256": "3ded480d5a04ae600c3ddde97d36c567cfc03ee23b7275b881ec46b543802323"
         }
       }
     },
@@ -258,5 +258,25 @@
     },
     "no_product_GUI_registry_or_compiler_execution": true,
     "actual_source_reads_and_synthetic_validators": true
+  },
+  "publication_parent": {
+    "commit": "bb4cc8b23b7806ff03ea9bd2051a95e51d7afb78",
+    "tree": "0ae59e80ff8f468edb278b351b7242964d78117b"
+  },
+  "prior_preflight_failure": {
+    "run": 49957072000,
+    "attempt": 1,
+    "head": "bb4cc8b23b7806ff03ea9bd2051a95e51d7afb78",
+    "portable_job": 153982814806,
+    "conclusion": "FAILURE_PRESERVED",
+    "actual_failure": "P7ShellEnvironmentPreflight.py:193 required truthiness of str(AssertionError)",
+    "correction": "only error is not None replaces error truthiness; all status/traceback checks and 51 cases retained",
+    "old_log": {
+      "blob": "a3b0727f140d8f43dd495889aa754e03139c29a6",
+      "bytes": 52782,
+      "sha256": "0b7a11c197baea4813b1a6eb4ee6e73d7554cce1f19a9ecf12123e425d01e35e"
+    },
+    "runtime_observations": "none; native and Linux replay skipped; wrapper52 not started",
+    "this_correction_status": "PREPARED_NOT_RUN"
   }
 }

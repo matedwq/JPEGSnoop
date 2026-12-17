@@ -12,9 +12,17 @@ These facts establish a cue-state difference on the actual ARM route. They do no
 
 Only the two batch-drop-complete preparations receive passive queries, on the same fixed schedule as before. The separate input change is one checked physical caption-click gesture for each role in all six Shell modes: twelve additional gestures, comprising twenty-four additional mouse SendInput events from that helper. This count excludes all pre-existing activation fallbacks, dragging and other input in the route. No WM_CHANGEUISTATE, WM_UPDATEUISTATE, forced hidden-cue flag, additional Open, capture retry, wait or returned-bit selection is introduced.
 
+## First portable attempt and the correction
+
+The first mouse-precondition revision bb4cc8b23b7806ff03ea9bd2051a95e51d7afb78 ran once as 49957072000, attempt 1. Portable job 153982814806 failed at P7ShellEnvironmentPreflight.py:193 before the ARM wrapper preflight or any Windows application started. Native and Linux replay jobs were skipped. That run remains FAILURE; its planned 51 Shell checks did not finish and the 52 wrapper checks did not start.
+
+The actual log identifies the assertion requiring a truthy error string. The source catches AssertionError as str(error), while some intended rejection paths use bare assertions and therefore yield an empty string. The corrected predicate is error is not None; the separate requirements for status FAIL and the retained operation_error traceback remain. The helper, synthetic cases, counts and runtime input policy are unchanged. The dependent source identities and exact publication-parent binding change explicitly; this is not an unchanged rerun or a reinterpretation of the failed result.
+
+The full completed log was preserved before analysis as Git blob a3b0727f140d8f43dd495889aa754e03139c29a6, 52,782 bytes, SHA256 0b7a11c197baea4813b1a6eb4ee6e73d7554cce1f19a9ecf12123e425d01e35e. This corrected revision remains source-prepared and NOT RUN at the time this document is frozen.
+
 ## Current input source and retained product source
 
-The diagnostic checkout is a direct child of 0f83ffd4680fe9a2d3a77abad282a4c228295698, tree 24ecbe4562467533f2b4671c4c00a2a0949f6533. Of its 877 existing tracked files, 875 remain byte-for-byte unchanged and exactly two reviewed Shell support files change. Five diagnostic additions make the new tree 882 files. The five additions are:
+The corrected diagnostic checkout is an exact child of published bb4cc8b23b7806ff03ea9bd2051a95e51d7afb78, tree 0ae59e80ff8f468edb278b351b7242964d78117b. That first revision was a direct child of the retained baseline 0f83ffd4680fe9a2d3a77abad282a4c228295698, tree 24ecbe4562467533f2b4671c4c00a2a0949f6533. The new publication_parent field records the immediate parent; SOURCE and support_revision.parent/parent_tree continue to name the old immutable comparison baseline. Arbitrary descendants are not accepted. Of the baseline's 877 tracked files, 875 remain byte-for-byte unchanged and exactly two reviewed Shell support files change. Five diagnostic additions make the new tree 882 files. The five additions are:
 
 - tests/P7ArmCueDiagnostic.py
 - tests/P7ArmCuePreflight.py
@@ -29,7 +37,7 @@ The two existing-file revisions are fixed before execution:
 | Current support file | Bytes | SHA256 |
 | --- | ---: | --- |
 | tests/P7ShellEnvironment.py | 54,484 | d7d9b5a9192798c594a333f471f6cc90f45925a4a9409c5a305b05b42155b123 |
-| tests/P7ShellEnvironmentPreflight.py | 23,711 | c918e83a35314402138537056d3898c0172fcb408814d1ce2527a136f3973cd2 |
+| tests/P7ShellEnvironmentPreflight.py | 23,723 | 3ded480d5a04ae600c3ddde97d36c567cfc03ee23b7275b881ec46b543802323 |
 
 The source binder requires precisely these before/after identities, every other old file unchanged, exactly the five additions, and byte equality between both actual current checkouts. Product sources, existing ordinary orchestration, caret ownership and the P44 capture/action helpers remain unchanged.
 
