@@ -1,0 +1,45 @@
+name: Read sixth retained startup failure
+on:
+  push:
+    branches: ['P7_Sixth_Startup_Evidence']
+    paths:
+      - 'tests/P7SixthStartupEvidence.py'
+      - '.github/workflows/sixth-startup-evidence.yml'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  inspect_retained:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Read exact completed ARM startup evidence without running any product
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python -B tests/P7SixthStartupEvidence.py --out _sixth_startup_evidence 2>&1 | tee _sixth_startup_evidence.log
+      - name: Retain original archive and all inspection outputs including failures
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sixth-startup-retained-evidence
+          path: |
+            _sixth_startup_evidence/
+            _sixth_startup_evidence.log
+          include-hidden-files: true
+          if-no-files-found: error
