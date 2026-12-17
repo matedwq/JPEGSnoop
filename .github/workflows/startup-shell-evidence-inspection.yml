@@ -1,0 +1,46 @@
+name: Retained startup Shell evidence inspection
+on:
+  push:
+    branches: ['P7_Startup_Shell_Evidence_Inspection']
+    paths:
+      - 'tests/P7StartupShellEvidenceInspection.py'
+      - '.github/workflows/startup-shell-evidence-inspection.yml'
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  inspect_retained:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Inspect the pinned startup evidence without running a product or replay
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python -B tests/P7StartupShellEvidenceInspection.py --out _startup_shell_inspection 2>&1 | tee _startup_shell_inspection.log
+      - name: Preserve all original evidence and analysis including failures
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: startup-shell-evidence-inspection
+          path: |
+            _startup_shell_inspection/
+            _startup_shell_inspection.log
+          include-hidden-files: true
+          if-no-files-found: error
