@@ -29,7 +29,23 @@ Own C++23 application, recovery, repair and supported pixel/metadata paths. Remo
 | N6.2 | Full fresh qualification, all 49 historical cases plus expanded corpus, both arch, Linux replay, fuzz/sanitizers, sparse >4 GiB, GUI/DPI and owner corpus | All required gates pass; explicit support coverage |
 | N7 | Publish exact qualified EXEs, clean source root, EXE-only ZIPs and checksums; archive evidence | Verified stable publication |
 
-Proposed milestones: 1.8.7.0 inventory/core raster/JPEG, 1.8.7.1 WebP, 1.8.7.2 TIFF/DNG/PSD, 1.8.7.3 HEVC, 1.8.7.4 AV1/AVIF, 1.8.7.5 JPEG 2000, 1.8.7.6 JPEG XL, 1.8.7.7 admission/optimization/dependency removal, 1.8.8.0 full native stable if all gates pass. These are planning labels, not deadlines.
+## Version and architecture policy (owner, 2026-12-18)
+
+Final fully native release: **1.8.7** (Windows PE numeric version 1.8.7.0). Intermediate milestones use **1.8.6.9.1, 1.8.6.9.2, ...**, sequentially; no 1.8.7.x intermediate series or 1.8.8.0 target. Intermediate labels are public development/release labels, not five-component Windows PE fields: when packaging is first needed, define and test a separate valid four-component numeric FileVersion/ProductVersion and the full textual release identity without claiming Windows supports five numeric components. N0.1 is inventory-only and does not change current production version fields.
+
+Prospective milestone mapping:
+- 1.8.6.9.1: N0 inventory, baseline, typed validation and budgets.
+- 1.8.6.9.2: N1.1/N1.2 core raster and JPEG.
+- 1.8.6.9.3: N1.3/N1.4 WebP.
+- 1.8.6.9.4: N2 TIFF/DNG/RAW/PSD.
+- 1.8.6.9.5: N3.1/N3.2 HEIF/HEVC.
+- 1.8.6.9.6: N3.3 AVIF/AV1.
+- 1.8.6.9.7: N4.1 JPEG 2000.
+- 1.8.6.9.8: N4.2/N4.3 JPEG XL and remaining media.
+- 1.8.6.9.9: N5/N6.1 admission, optimization and final dependency elimination.
+- Further 1.8.6.9.N increments as needed for qualification; 1.8.7 only when N6.2/N7 pass.
+
+Public release names, archive filenames, About and visible architecture labels for new versions use **AMD64** and **ARM64**, e.g. JPEGsnoop-1.8.6.9.1-AMD64.exe. Existing 1.8.6.9 and historical assets remain immutable. Internal MSVC/CMake/runner architecture identifiers may remain x64 where required; translate at the public boundary. Do not change historical reference filenames or CI identifiers by global replacement. Release ZIPs contain exactly one corresponding EXE. Preserve all existing functional/performance/ownership gates.
 
 ## Mandatory stage invariants
 
