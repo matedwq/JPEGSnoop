@@ -1,0 +1,74 @@
+name: N0.1a exact stable native dependency census
+on:
+  push:
+    branches: ['N0_1_Full_Native_Dependency_Census']
+    paths:
+      - 'tests/N01DependencyCensus.py'
+      - '.github/workflows/n01-dependency-census.yml'
+      - 'docs/N0_1_DEPENDENCY_CENSUS.md'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: jpegsnoop-n01-census
+  cancel-in-progress: false
+jobs:
+  census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Verify exact published and producer identities; collect retained artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.8.6.9
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/v1.8.6.9" --jq .object.sha)" = 096c322f3175d8be074957f931da4e60eca3453f
+          test "$(gh run view 50254542254 --json headSha,conclusion --jq '.headSha+" "+.conclusion')" = "aefaaf0913e7ae0c322ed316d038287ba2112039 success"
+          gh release download v1.8.6.9 --pattern '*.exe' --pattern 'JPEGsnoop-1.8.6.9-source.zip' --dir _n01_incoming/stable
+          gh release download v1.8.6.6 --pattern '*.exe' --dir _n01_incoming/old
+          check_artifact() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" --jq '[.name,.digest,.workflow_run.id,.expired] | @tsv' | grep -Fx "$(printf '%s\tsha256:%s\t50254542254\tfalse' "$2" "$3")"
+          }
+          check_artifact 17209036409 final-profile-x64 e5e4da592046f6422db37b229cdc33a8ae1e564af57c735819940a38cb33c6dc
+          check_artifact 17208907813 final-profile-ARM64 6a5aaa46aa9e134d8bdbd690dc36e4b0d571422dc29547ec5876d5c3f63ab65e
+          check_artifact 17211175353 native-application-ownership-x64 fabcb333bebde1643f3300f51b8edab87bce75ef0a83517df90e02aa1b7b7850
+          check_artifact 17212827161 native-application-ownership-ARM64 00b8a704a969dfbadffdebb7fe3d7beefe4b0cdf8a24ebe4165c4b344ac3dfbf
+          for arch in x64 ARM64; do
+            gh run download 50254542254 --name "final-profile-$arch" --dir "_n01_incoming/profile-$arch"
+            gh run download 50254542254 --name "native-application-ownership-$arch" --dir "_n01_incoming/ownership-$arch"
+          done
+      - name: Analyze exact PE imports, map, clean closure and retained native dispatch
+        run: |
+          python -B tests/N01DependencyCensus.py collect --incoming _n01_incoming --out _n01
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: N0.1a-dependency-census
+          path: _n01/
+          if-no-files-found: error
+  replay:
+    needs: census
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.1a-dependency-census
+          path: _n01
+      - run: python -B tests/N01DependencyCensus.py replay --out _n01
