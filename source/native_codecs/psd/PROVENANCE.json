@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "upstream_repository": "https://github.com/matedwq/Classic-Photo-Viewer-UI",
+  "upstream_commit": "a7a1686ba4ae2ded83943b6e7d5843cebe4f386cd328723a7e88f4b6e6199437",
+  "upstream_path": "src/deflate.cpp",
+  "original_reference": "../upstream/deflate.cpp",
+  "upstream_sha256": "576aa05751e8bdfa678018a46f82e6e04442dec04c71c505334d1139b9907760",
+  "upstream_git_blob_sha256": "4d9b3a8deaea782099ac12036b4d2991220ad5ac6094f69a2bf282146c6054c8",
+  "adapted_path": "DeflatePrefix.cpp",
+  "adapted_sha256": "14a29948a0dd04a883a5f8e10ef30402d7ddd06bf5f03af2f2903b6384eddc6d",
+  "patch": "deflate-prefix.patch",
+  "patch_sha256": "3eaec89e6f232af691e03a77addd602e24ab687672bcb1bcf8949302ac978f96",
+  "license": "MIT; ../LICENSE remains unchanged",
+  "changes": [
+    "Decoder-only exact extraction; remove encoder Writer/fixedCode and encoder-only functions.",
+    "Include DeflatePrefix.h and expose inflate_zlib_prefix returning bytes plus consumed size.",
+    "Locate the zlib Adler-32 footer immediately after BFINAL consumed bits instead of requiring the entire input span to end at the footer.",
+    "Retain all original inflater tree/length/distance/window/output/checksum checks and size limits."
+  ],
+  "unchanged_dependencies": {
+    "asset_pack.hpp": "3a8f72cb2f3104f44817536c2f2ea3f3f2e643cb96699069867c96a81ddc36ed",
+    "deflate.hpp": "d1fb08519240b39be1b12acc3d0aa24305a2ad93983ef30b5b6a0582d1fe6d29",
+    "tiff_packbits.hpp": "3744d4f304d356bc12aeee1417f72a660b0d378b36a5d20d76469d12d3e983a6",
+    "tiff_packbits.cpp": "32142b9536c8ac193a39381ad80dc980a45cb0a5895883e96b8791441456f6c0"
+  },
+  "format_references": [
+    "https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/",
+    "https://psd-tools.readthedocs.io/en/stable/_modules/psd_tools/compression.html"
+  ],
+  "authored": "Psd.h/Psd.cpp and qualification files are newly authored. No psd-tools implementation copied; source consulted to verify row-wise 8/16-bit prediction semantics."
+}

@@ -1,0 +1,5 @@
+/_native_product/
+/_webp_arm64/
+/out/
+/third_party/libwebp/lib/ARM64/
+/third_party/libwebp/lib/libwebp.lib

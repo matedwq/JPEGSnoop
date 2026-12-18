@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.24)
+project(JpegsnoopNativePsd LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("
+#if !defined(_M_X64) && !defined(__x86_64__) && !defined(__amd64__) && !defined(_M_ARM64) && !defined(__aarch64__)
+#error unsupported architecture
+#endif
+static_assert(sizeof(void*) == 8);
+int main(){return 0;}" JPEGSNOOP_PSD_64BIT_PROFILE)
+if(NOT JPEGSNOOP_PSD_64BIT_PROFILE)
+  message(FATAL_ERROR "The qualified native PSD profile admits x64 and ARM64 only")
+endif()
+add_library(JpegsnoopNativePsd STATIC Psd.cpp DeflatePrefix.cpp ../upstream/tiff_packbits.cpp)
+target_include_directories(JpegsnoopNativePsd PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(JpegsnoopNativePsd PRIVATE /W4 /utf-8 /fp:strict)
+  set_source_files_properties(Psd.cpp PROPERTIES COMPILE_OPTIONS /WX)
+else()
+  target_compile_options(JpegsnoopNativePsd PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
+  set_source_files_properties(Psd.cpp PROPERTIES COMPILE_OPTIONS -Werror)
+endif()

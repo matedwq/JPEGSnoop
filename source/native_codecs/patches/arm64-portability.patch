@@ -1,0 +1,38 @@
+--- a/upstream/build_architecture.hpp
++++ b/upstream/build_architecture.hpp
+@@ -1,7 +1,15 @@
+ #pragma once
+-// Classic Photo Viewer UI — native x64 (AMD64 / x86-64) build only.
+-#if !defined(_M_X64) && !defined(__x86_64__) && !defined(__amd64__)
+-#error Classic Photo Viewer UI requires an x64 (AMD64 / x86-64) compiler target.
++// JPEGSnoop P5 portability admission. Original codec algorithms are unchanged.
++// See ../PROVENANCE.json and ../patches/arm64-portability.patch.
++#if defined(_M_X64) || defined(__x86_64__) || defined(__amd64__)
++namespace cpv { inline constexpr char build_architecture[] = "x64"; }
++#elif defined(_M_ARM64) || defined(__aarch64__)
++// No x86 intrinsic object or runtime probe is compiled for ARM64.
++#ifndef CPV_JPEG_FORCE_SCALAR
++#define CPV_JPEG_FORCE_SCALAR 1
+ #endif
+-static_assert(sizeof(void*) == 8, "Classic Photo Viewer UI requires 64-bit pointers");
+-namespace cpv { inline constexpr char build_architecture[] = "x64"; }
++namespace cpv { inline constexpr char build_architecture[] = "ARM64"; }
++#else
++#error JPEGSnoop native codecs require an x64 or ARM64 target.
++#endif
++static_assert(sizeof(void*) == 8, "JPEGSnoop native codecs require 64-bit pointers");
+--- a/upstream/jpeg_idct.cpp
++++ b/upstream/jpeg_idct.cpp
+@@ -2,10 +2,12 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <numbers>
++#ifndef CPV_JPEG_FORCE_SCALAR
+ #if defined(_MSC_VER)
+ #include <intrin.h>
+ #else
+ #include <cpuid.h>
++#endif
+ #endif
+ namespace cpv::jpeg_idct {
+ const Basis& basis(){

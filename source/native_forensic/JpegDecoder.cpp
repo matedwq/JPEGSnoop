@@ -1,0 +1,7742 @@
+// JPEGsnoop - JPEG Image Decoder & Analysis Utility
+// Copyright (C) 2017 - Calvin Hass
+// http://www.impulseadventure.com/photo/jpeg-snoop.html
+//
+//    This program is free software: you can redistribute it and/or modify
+//    it under the terms of the GNU General Public License as published by
+//    the Free Software Foundation, either version 2 of the License, or
+//    (at your option) any later version.
+//
+//    This program is distributed in the hope that it will be useful,
+//    but WITHOUT ANY WARRANTY; without even the implied warranty of
+//    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//    GNU General Public License for more details.
+//
+//    You should have received a copy of the GNU General Public License
+//    along with this program.  If not, see <http://www.gnu.org/licenses/>.
+//
+
+
+
+#include "Common.h"
+
+#include "JpegDecoder.h"
+#include "Definitions.h"
+
+#include "../native_core/ByteWindow.h"
+#include "../LegacyDhtBounds.h"
+#include "../LegacyThumbnailBounds.h"
+#include "../SafeExport.h"
+
+// Preserve the Windows/MFC macros outside the portable MD5 header.
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
+#include "../NativeMd5.h"
+#pragma pop_macro("max")
+#pragma pop_macro("min")
+
+
+#include "SignatureDatabase.h"
+
+#include "General.h"
+
+namespace jpegsnoop::forensic {
+
+
+
+// Maximum number of component values to extract into array for display
+#define MAX_anValues	64
+
+
+// Clear out internal members
+void JpegDecoder::Reset()
+{
+	// File handling
+	m_nPos				= 0;
+	m_nPosSos			= 0;
+	m_nPosEoi			= 0;
+	m_nPosEmbedStart	= 0;
+	m_nPosEmbedEnd		= 0;
+	m_nPosFileEnd		= 0;
+
+	// SOS / SOF handling
+	m_nSofNumLines_Y		= 0;
+	m_nSofSampsPerLine_X	= 0;
+	m_nSofNumComps_Nf		= 0;
+
+	// Quantization tables
+	ClearDQT();
+
+	// Photoshop
+	m_nImgQualPhotoshopSfw	= 0;
+	m_nImgQualPhotoshopSa	= 0;
+
+	m_nApp14ColTransform = -1;
+
+	// Restart marker
+	m_nImgRstEn				= false;
+	m_nImgRstInterval		= 0;
+
+	// Basic metadata
+	m_strImgExifMake		= L"???";
+	m_nImgExifMakeSubtype	= 0;
+	m_strImgExifModel		= L"???";
+	m_bImgExifMakernotes	= false;
+	m_strImgExtras			= L"";
+	m_strComment			= L"";
+	m_strSoftware			= L"";
+	m_bImgProgressive		= false;
+	m_bImgSofUnsupported	= false;
+	CopyText(m_acApp0Identifier,L"");
+
+	// Derived metadata
+	m_strHash				= L"NONE";
+	m_strHashRot			= L"NONE";
+	m_eImgLandscape			= ENUM_LANDSCAPE_UNSET;
+	m_strImgQualExif		= L"";
+	m_bAvi					= false;
+	m_bAviMjpeg				= false;
+	m_bPsd					= false;
+
+	// Misc
+	m_bImgOK				= false;		// Set during SOF to indicate further proc OK
+	m_bBufFakeDHT	   		= false;			// Start in normal Buf mode
+	m_eImgEdited			= EDITED_UNSET;
+	m_eDbReqSuggest	 		= DB_ADD_SUGGEST_UNSET;
+	m_bSigExactInDB	 		= false;
+
+	// Embedded thumbnail
+	m_nImgExifThumbComp		= 0;
+	m_nImgExifThumbOffset	= 0;
+	m_nImgExifThumbLen		= 0;
+	m_strHashThumb			= L"NONE";		// Will go into DB to say NONE!
+	m_strHashThumbRot		= L"NONE";		// Will go into DB to say NONE!
+	m_nImgThumbNumLines		= 0;
+	m_nImgThumbSampsPerLine	= 0;
+
+	// Now clear out any previously generated bitmaps
+	// or image decoding parameters
+	if (m_pImgDec) {
+		if (m_pImgSrcDirty) {
+			m_pImgDec->Reset();
+		}
+	}
+
+	// Reset the decoding state checks
+	// These are to help ensure we don't start decoding SOS
+	// if we haven't seen other valid markers yet! Otherwise
+	// we could run into very bad loops (e.g. .PSD files)
+	// just because we saw FFD8FF first then JFIF_SOS
+	m_bStateAbort	= false;
+	m_bStateSoi		= false;
+	m_bStateDht		= false;
+	m_bStateDhtOk	= false;
+	m_bStateDhtFake = false;
+	m_bStateDqt		= false;
+	m_bStateDqtOk	= false;
+	m_bStateSof		= false;
+	m_bStateSofOk	= false;
+	m_bStateSos		= false;
+	m_bStateSosOk	= false;
+	m_bStateEoi		= false;
+
+}
+
+
+// Initialize the JFIF decoder. Several class pointers are provided
+// as parameters, so that we can directly access the output log, the
+// file buffer and the image scan decoder.
+// Loads up the signature database.
+//
+// INPUT:
+// - pLog			Ptr to log file class
+// - pWBuf			Ptr to Window Buf class
+// - pImgDec		Ptr to Image Decoder class
+//
+// PRE:
+// - Requires that CDocLog, CwindowBuf and CimgDecode classes
+//   are already initialized
+//
+JpegDecoder::JpegDecoder(DecodeContext& context, core::AnalysisLog* pLog,core::NativeWindow* pWBuf,ScanDecoder* pImgDec) : context_(context)
+{
+	// Ideally this would be passed by constructor, but simply access
+	// directly for now.
+
+	if (DEBUG_EN) context_.host.Debug(L"CjfifDecode::CjfifDecode() Begin");
+
+	assert(pLog);
+	assert(pWBuf);
+	assert(pImgDec);
+
+	// Need to zero out the private members
+	m_bOutputDB = false;		// mySQL output for web
+
+	// Enable verbose reporting
+	m_bVerbose = false;
+
+	m_pImgSrcDirty = true;
+
+	// Generate lookup tables for Huffman codes
+	GenLookupHuffMask();
+	if (DEBUG_EN) context_.host.Debug(L"CjfifDecode::CjfifDecode() Checkpoint 1");
+
+	// Window status bar is not ready yet, wait for call to SetStatusBar()
+
+	// Save copies of other class pointers
+	m_pLog = pLog;
+	m_pWBuf = pWBuf;
+	m_pImgDec = pImgDec;
+
+	// Reset decoding state
+	Reset();
+	if (DEBUG_EN) context_.host.Debug(L"CjfifDecode::CjfifDecode() Checkpoint 2");
+
+	// Load the local database (if it exists)
+	// The GUI loaded the shared signature database before the workers start.
+	// Reloading it in every worker would modify shared arrays concurrently.
+	// Signature database is loaded by its owner before constructing this decoder.
+	if (DEBUG_EN) context_.host.Debug(L"CjfifDecode::CjfifDecode() Checkpoint 3");
+
+	// Allocate the Photoshop decoder
+	m_pPsDec = std::make_unique<PsdDecoder>(context_,pWBuf,pLog);
+	if (!m_pPsDec) {
+		assert(false);
+		return;
+	}
+	if (DEBUG_EN) context_.host.Debug(L"CjfifDecode::CjfifDecode() Checkpoint 4");
+
+#ifdef SUPPORT_DICOM
+	// Allocate the DICOM decoder
+	m_pDecDicom = std::make_unique<DicomDecoder>(context_,pWBuf,pLog);
+	if (!m_pDecDicom) {
+		assert(false);
+		return;
+	}
+	if (DEBUG_EN) context_.host.Debug(L"CjfifDecode::CjfifDecode() Checkpoint 5");
+#endif
+
+	if (DEBUG_EN) context_.host.Debug(L"CjfifDecode::CjfifDecode() End");
+}
+
+// Destructor
+JpegDecoder::~JpegDecoder() = default;
+
+// Asynchronously update a local pointer to the status bar once
+// it becomes available. Note that the status bar is not ready by
+// the time of the CjfifDecode class constructor call.
+//
+// INPUT:
+// - pStatBar			Ptr to status bar
+//
+// POST:
+// - m_pStatBar
+//
+
+
+
+// Indicate that the source of the image scan data
+// has been dirtied. Either the source has changed
+// or some of the View2 options have changed.
+//
+// POST:
+// - m_pImgSrcDirty
+//
+void JpegDecoder::ImgSrcChanged()
+{
+	m_pImgSrcDirty = true;
+}
+
+
+// Set the AVI mode flag for this file
+//
+// POST:
+// - m_bAvi
+// - m_bAviMjpeg
+//
+void JpegDecoder::SetAviMode(bool bIsAvi,bool bIsMjpeg)
+{
+	m_bAvi = bIsAvi;
+	m_bAviMjpeg = bIsMjpeg;
+}
+
+// Fetch the AVI mode flag for this file
+//
+// PRE:
+// - m_bAvi
+// - m_bAviMjpeg
+//
+// OUTPUT:
+// - bIsAvi
+// - bIsMjpeg
+//
+void JpegDecoder::GetAviMode(bool &bIsAvi,bool &bIsMjpeg)
+{
+	bIsAvi = m_bAvi;
+	bIsMjpeg = m_bAviMjpeg;
+}
+
+// Fetch the starting file position of the embedded thumbnail
+//
+// PRE:
+// - m_nPosEmbedStart
+//
+// RETURN:
+// - File position
+//
+std::uint32_t JpegDecoder::GetPosEmbedStart()
+{
+	return m_nPosEmbedStart;
+}
+
+// Fetch the ending file position of the embedded thumbnail
+//
+// PRE:
+// - m_nPosEmbedEnd
+//
+// RETURN:
+// - File position
+//
+std::uint32_t JpegDecoder::GetPosEmbedEnd()
+{
+	return m_nPosEmbedEnd;
+}
+
+// Determine if the last analysis revealed a JFIF with known markers
+//
+// RETURN:
+// - TRUE if file (at position during analysis) appeared to decode OK
+//
+bool JpegDecoder::GetDecodeStatus()
+{
+	return m_bImgOK;
+}
+
+// Fetch a summary of the JFIF decoder results
+// These details are used in preparation of signature submission to the DB
+//
+// PRE:
+// - m_strHash
+// - m_strHashRot
+// - m_strImgExifMake
+// - m_strImgExifModel
+// - m_strImgQualExif
+// - m_strSoftware
+// - m_eDbReqSuggest
+//
+// OUTPUT:
+// - strHash
+// - strHashRot
+// - strImgExifMake
+// - strImgExifModel
+// - strImgQualExif
+// - strSoftware
+// - nDbReqSuggest
+//
+void JpegDecoder::GetDecodeSummary(std::wstring &strHash,std::wstring &strHashRot,std::wstring &strImgExifMake,std::wstring &strImgExifModel,
+							std::wstring &strImgQualExif,std::wstring &strSoftware,teDbAdd &eDbReqSuggest)
+{
+	strHash = m_strHash;
+	strHashRot = m_strHashRot;
+	strImgExifMake = m_strImgExifMake;
+	strImgExifModel = m_strImgExifModel;
+	strImgQualExif = m_strImgQualExif;
+	strSoftware = m_strSoftware;
+	eDbReqSuggest = m_eDbReqSuggest;
+}
+
+// Fetch an element from the "standard" luminance quantization table
+//
+// PRE:
+// - glb_anStdQuantLum[]
+//
+// RETURN:
+// - DQT matrix element
+//
+unsigned JpegDecoder::GetDqtQuantStd(unsigned nInd)
+{
+	if (nInd < MAX_DQT_COEFF) {
+		return glb_anStdQuantLum[nInd];
+	} else {
+#ifdef DEBUG_LOG
+		std::wstring	strTmp;
+		std::wstring	strDebug;
+		strTmp = Format(L"GetDqtQuantStd() with nInd out of range. nInd=[%u]",nInd);
+		strDebug = Format(L"## File=[%-100s] Block=[%-10s] Error=[%s]\n",context_.state.strCurFname,
+			L"JfifDecode",strTmp);
+		context_.host.Debug(strDebug);
+#else
+		assert(false);
+#endif
+		return 0;
+	}
+}
+
+// Fetch the DQT ordering index (with optional zigzag sequence)
+//
+// INPUT:
+// - nInd			Coefficient index
+// - bZigZag		Use zig-zag ordering
+//
+// RETURN:
+// - Sequence index
+//
+unsigned JpegDecoder::GetDqtZigZagIndex(unsigned nInd,bool bZigZag)
+{
+	if (nInd < MAX_DQT_COEFF) {
+		if (bZigZag) {
+			return nInd;
+		} else {
+			return glb_anZigZag[nInd];
+		}
+	} else {
+#ifdef DEBUG_LOG
+		std::wstring	strTmp;
+		std::wstring	strDebug;
+		strTmp = Format(L"GetDqtZigZagIndex() with nInd out of range. nInd=[%u]",nInd);
+		strDebug = Format(L"## File=[%-100s] Block=[%-10s] Error=[%s]\n",context_.state.strCurFname,
+			L"JfifDecode",strTmp);
+		context_.host.Debug(strDebug);
+#else
+		assert(false);
+#endif
+		return 0;
+	}
+}
+
+// Reset the DQT tables
+//
+// POST:
+// - m_anImgDqtTbl[][]
+// - m_anImgThumbDqt[][]
+// - m_adImgDqtQual[]
+// - m_abImgDqtSet[]
+// - m_abImgDqtThumbSet[]
+//
+void JpegDecoder::ClearDQT()
+{
+	for (unsigned nTblInd=0;nTblInd<MAX_DQT_DEST_ID;nTblInd++)
+	{
+		for (unsigned nCoeffInd=0;nCoeffInd<MAX_DQT_COEFF;nCoeffInd++)
+		{
+			m_anImgDqtTbl[nTblInd][nCoeffInd] = 0;
+			m_anImgThumbDqt[nTblInd][nCoeffInd] = 0;
+		}
+		m_adImgDqtQual[nTblInd] = 0;
+		m_abImgDqtSet[nTblInd] = false;
+		m_abImgDqtThumbSet[nTblInd] = false;
+	}
+}
+
+// Set the DQT matrix element
+//
+// INPUT:
+// - dqt0[]				Matrix array for table 0
+// - dqt1[]				Matrix array for table 1
+//
+// POST:
+// - m_anImgDqtTbl[][]
+// - m_eImgLandscape
+// - m_abImgDqtSet[]
+// - m_strImgQuantCss
+//
+void JpegDecoder::SetDQTQuick(unsigned short anDqt0[64],unsigned short anDqt1[64])
+{
+	m_eImgLandscape = ENUM_LANDSCAPE_YES;
+	for (unsigned ind=0;ind<MAX_DQT_COEFF;ind++)
+	{
+		m_anImgDqtTbl[0][ind] = anDqt0[ind];
+		m_anImgDqtTbl[1][ind] = anDqt1[ind];
+	}
+	m_abImgDqtSet[0] = true;
+	m_abImgDqtSet[1] = true;
+	m_strImgQuantCss = L"NA";
+}
+
+// Construct a lookup table for the Huffman code masks
+// The result is a simple bit sequence of zeros followed by
+// an increasing number of 1 bits.
+//   00000000...00000001
+//   00000000...00000011
+//   00000000...00000111
+//   ...
+//   01111111...11111111
+//   11111111...11111111
+//
+// POST:
+// - m_anMaskLookup[]
+//
+void JpegDecoder::GenLookupHuffMask()
+{
+	unsigned int mask;
+	for (unsigned len=0;len<32;len++)
+	{
+        // Define the empty mask; shifting by 32 is undefined in C++.
+        mask = len == 0 ? 0u : (0xffffffffu << (32 - len));
+		m_anMaskLookup[len] = mask;
+	}
+}
+
+
+// Provide a short-hand alias for the m_pWBuf buffer
+// Also support redirection to a local table in case we are
+// faking out the DHT (eg. for MotionJPEG files).
+//
+// PRE:
+// - m_bBufFakeDHT			Flag to include Fake DHT table
+// - m_abMJPGDHTSeg[]		DHT table used if m_bBufFakeDHT=true
+//
+// INPUT:
+// - nOffset				File offset to read from
+// - bClean					Forcibly disables any redirection to Fake DHT table
+//
+// POST:
+// - m_pLog
+//
+// RETURN:
+// - Byte from file (or local table)
+//
+std::uint8_t JpegDecoder::Buf(std::uint32_t nOffset,bool bClean=false)
+{
+	// Buffer can be redirected to internal array for AVI DHT
+	// tables, so check for it here.
+	if (m_bBufFakeDHT) {
+		return m_abMJPGDHTSeg[nOffset];
+	} else {
+		return m_pWBuf->Buf(nOffset,bClean);
+	}
+}
+
+// Reuse two verified bytes from the clean cache for common JPEG fields.
+// Synthetic DHT, recovery overlays, cache boundaries and interactive mode
+// retain the original ordered Buf() calls and their error/refill side effects.
+unsigned JpegDecoder::ReadBE16(std::uint32_t nOffset)
+{
+	unsigned value = 0;
+	if (!m_bBufFakeDHT && !context_.options.bInteractive &&
+		m_pWBuf->BufReadCachedBE16(nOffset, value))
+		return value;
+	return (static_cast<unsigned>(Buf(nOffset)) << 8) | Buf(nOffset + 1);
+}
+
+// Write out a line to the log buffer if we are in verbose mode
+//
+// PRE:
+// - m_bVerbose				Verbose mode
+//
+// INPUT:
+// - strLine				String to output
+//
+// OUTPUT:
+// - none
+//
+// POST:
+// - m_pLog
+//
+// RETURN:
+// - none
+//
+void JpegDecoder::DbgAddLine(std::wstring_view strLine)
+{
+	if (m_bVerbose)
+	{
+		m_pLog->Append(core::AnalysisStyle::text, strLine);
+	}
+}
+
+// Convert a UINT32 and decompose into 4 bytes, but support
+// either endian byte-swap mode
+//
+// PRE:
+// - m_nImgExifEndian		Byte swap mode (0=little, 1=big)
+//
+// INPUT:
+// - nVal					Input UINT32
+//
+// OUTPUT:
+// - nByte0					Byte #1
+// - nByte1					Byte #2
+// - nByte2					Byte #3
+// - nByte3					Byte #4
+//
+// RETURN:
+// - none
+//
+void JpegDecoder::UnByteSwap4(unsigned nVal,unsigned &nByte0,unsigned &nByte1,unsigned &nByte2,unsigned &nByte3)
+{
+	if (m_nImgExifEndian == 0) {
+		// Little Endian
+		nByte3 = (nVal & 0xFF000000) >> 24;
+		nByte2 = (nVal & 0x00FF0000) >> 16;
+		nByte1 = (nVal & 0x0000FF00) >> 8;
+		nByte0 = (nVal & 0x000000FF);
+	} else {
+		// Big Endian
+		nByte0 = (nVal & 0xFF000000) >> 24;
+		nByte1 = (nVal & 0x00FF0000) >> 16;
+		nByte2 = (nVal & 0x0000FF00) >> 8;
+		nByte3 = (nVal & 0x000000FF);
+	}
+}
+
+// Perform conversion from 4 bytes into UINT32 with
+// endian byte-swapping support
+//
+// PRE:
+// - m_nImgExifEndian		Byte swap mode (0=little, 1=big)
+//
+// INPUT:
+// - nByte0						Byte #1
+// - nByte1						Byte #2
+// - nByte2						Byte #3
+// - nByte3						Byte #4
+//
+// RETURN:
+// - UINT32
+//
+unsigned JpegDecoder::ByteSwap4(unsigned nByte0,unsigned nByte1, unsigned nByte2, unsigned nByte3)
+{
+	unsigned nVal;
+
+	if (m_nImgExifEndian == 0) {
+		// Little endian, byte swap required
+		nVal = (nByte3<<24) + (nByte2<<16) + (nByte1<<8) + nByte0;
+	} else {
+		// Big endian, no swap required
+		nVal = (nByte0<<24) + (nByte1<<16) + (nByte2<<8) + nByte3;
+	}
+	return nVal;
+}
+
+// Perform conversion from 2 bytes into half-word with
+// endian byte-swapping support
+//
+// PRE:
+// - m_nImgExifEndian		Byte swap mode (0=little, 1=big)
+//
+// INPUT:
+// - nByte0						Byte #1
+// - nByte1						Byte #2
+//
+// RETURN:
+// - UINT16
+//
+unsigned JpegDecoder::ByteSwap2(unsigned nByte0,unsigned nByte1)
+{
+	unsigned nVal;
+	if (m_nImgExifEndian == 0) {
+		// Little endian, byte swap required
+		nVal = (nByte1<<8) + nByte0;
+	} else {
+		// Big endian, no swap required
+		nVal = (nByte0<<8) + nByte1;
+	}
+	return nVal;
+}
+
+// Decode Canon Makernotes
+// Only the most common makernotes are supported; there are a large
+// number of makernotes that have not been documented anywhere.
+CStr2 JpegDecoder::LookupMakerCanonTag(unsigned nMainTag,unsigned nSubTag,unsigned nVal)
+{
+	std::wstring		strTmp;
+	CStr2		sRetVal;
+
+	sRetVal.strTag = L"???";
+	sRetVal.bUnknown = false;				// Set to true in default clauses
+	sRetVal.strVal = Format(L"%u",nVal);	// Provide default value
+
+	unsigned nValHi,nValLo;
+	nValHi = (nVal & 0xff00) >> 8;
+	nValLo = (nVal & 0x00ff);
+
+	switch(nMainTag)
+	{
+
+	case 0x0001:
+
+		switch(nSubTag)
+		{
+		case 0x0001: sRetVal.strTag = L"Canon.Cs1.Macro";break; // Short Macro mode
+		case 0x0002: sRetVal.strTag = L"Canon.Cs1.Selftimer";break; // Short Self timer
+		case 0x0003: sRetVal.strTag = L"Canon.Cs1.Quality";
+			if (nVal == 2) { sRetVal.strVal = L"norm"; }
+			else if (nVal == 3) { sRetVal.strVal = L"fine"; }
+			else if (nVal == 5) { sRetVal.strVal = L"superfine"; }
+			else {
+				sRetVal.strVal = L"?";
+			}
+			// Save the quality string for later
+			m_strImgQualExif = sRetVal.strVal;
+			break; // Short Quality
+		case 0x0004: sRetVal.strTag = L"Canon.Cs1.FlashMode";break; // Short Flash mode setting
+		case 0x0005: sRetVal.strTag = L"Canon.Cs1.DriveMode";break; // Short Drive mode setting
+		case 0x0007: sRetVal.strTag = L"Canon.Cs1.FocusMode"; // Short Focus mode setting
+			switch(nVal) {
+				case 0 : sRetVal.strVal = L"One-shot";break;
+				case 1 : sRetVal.strVal = L"AI Servo";break;
+				case 2 : sRetVal.strVal = L"AI Focus";break;
+				case 3 : sRetVal.strVal = L"Manual Focus";break;
+				case 4 : sRetVal.strVal = L"Single";break;
+				case 5 : sRetVal.strVal = L"Continuous";break;
+				case 6 : sRetVal.strVal = L"Manual Focus";break;
+				default : sRetVal.strVal = L"?";break;
+			}
+			break;
+		case 0x000a: sRetVal.strTag = L"Canon.Cs1.ImageSize"; // Short Image size
+			if (nVal == 0) { sRetVal.strVal = L"Large"; }
+			else if (nVal == 1) { sRetVal.strVal = L"Medium"; }
+			else if (nVal == 2) { sRetVal.strVal = L"Small"; }
+			else {
+				sRetVal.strVal = L"?";
+			}
+			break;
+		case 0x000b: sRetVal.strTag = L"Canon.Cs1.EasyMode";break; // Short Easy shooting mode
+		case 0x000c: sRetVal.strTag = L"Canon.Cs1.DigitalZoom";break; // Short Digital zoom
+		case 0x000d: sRetVal.strTag = L"Canon.Cs1.Contrast";break; // Short Contrast setting
+		case 0x000e: sRetVal.strTag = L"Canon.Cs1.Saturation";break; // Short Saturation setting
+		case 0x000f: sRetVal.strTag = L"Canon.Cs1.Sharpness";break; // Short Sharpness setting
+		case 0x0010: sRetVal.strTag = L"Canon.Cs1.ISOSpeed";break; // Short ISO speed setting
+		case 0x0011: sRetVal.strTag = L"Canon.Cs1.MeteringMode";break; // Short Metering mode setting
+		case 0x0012: sRetVal.strTag = L"Canon.Cs1.FocusType";break; // Short Focus type setting
+		case 0x0013: sRetVal.strTag = L"Canon.Cs1.AFPoint";break; // Short AF point selected
+		case 0x0014: sRetVal.strTag = L"Canon.Cs1.ExposureProgram";break; // Short Exposure mode setting
+		case 0x0016: sRetVal.strTag = L"Canon.Cs1.LensType";break; //
+		case 0x0017: sRetVal.strTag = L"Canon.Cs1.Lens";break; // Short 'long' and 'short' focal length of lens (in 'focal m_nImgUnits') and 'focal m_nImgUnits' per mm
+		case 0x001a: sRetVal.strTag = L"Canon.Cs1.MaxAperture";break; //
+		case 0x001b: sRetVal.strTag = L"Canon.Cs1.MinAperture";break; //
+		case 0x001c: sRetVal.strTag = L"Canon.Cs1.FlashActivity";break; // Short Flash activity
+		case 0x001d: sRetVal.strTag = L"Canon.Cs1.FlashDetails";break; // Short Flash details
+		case 0x0020: sRetVal.strTag = L"Canon.Cs1.FocusMode";break; // Short Focus mode setting
+		default:
+			sRetVal.strTag = Format(L"Canon.Cs1.x%04X",nSubTag);
+			sRetVal.bUnknown = true;
+			break;
+		} // switch nSubTag
+		break;
+
+	case 0x0004:
+
+		switch(nSubTag)
+		{
+		case 0x0002: sRetVal.strTag = L"Canon.Cs2.ISOSpeed";break; // Short ISO speed used
+		case 0x0004: sRetVal.strTag = L"Canon.Cs2.TargetAperture";break; // Short Target Aperture
+		case 0x0005: sRetVal.strTag = L"Canon.Cs2.TargetShutterSpeed";break; // Short Target shutter speed
+		case 0x0007: sRetVal.strTag = L"Canon.Cs2.WhiteBalance";break; // Short White balance setting
+		case 0x0009: sRetVal.strTag = L"Canon.Cs2.Sequence";break; // Short Sequence number (if in a continuous burst)
+		case 0x000e: sRetVal.strTag = L"Canon.Cs2.AFPointUsed";break; // Short AF point used
+		case 0x000f: sRetVal.strTag = L"Canon.Cs2.FlashBias";break; // Short Flash bias
+		case 0x0013: sRetVal.strTag = L"Canon.Cs2.SubjectDistance";break; // Short Subject distance (m_nImgUnits are not clear)
+		case 0x0015: sRetVal.strTag = L"Canon.Cs2.ApertureValue";break; // Short Aperture
+		case 0x0016: sRetVal.strTag = L"Canon.Cs2.ShutterSpeedValue";break; // Short Shutter speed
+		default:
+			sRetVal.strTag = Format(L"Canon.Cs2.x%04X",nSubTag);
+			sRetVal.bUnknown = true;
+			break;
+		} // switch nSubTag
+		break;
+
+	case 0x000F:
+
+		// CustomFunctions are different! Tag given by high byte, value by low
+		// Index order (usually the nSubTag) is not used.
+		sRetVal.strVal = Format(L"%u",nValLo); // Provide default value
+		switch(nValHi)
+		{
+
+		case 0x0001: sRetVal.strTag = L"Canon.Cf.NoiseReduction";break; // Short Long exposure noise reduction
+		case 0x0002: sRetVal.strTag = L"Canon.Cf.ShutterAeLock";break; // Short Shutter/AE lock buttons
+		case 0x0003: sRetVal.strTag = L"Canon.Cf.MirrorLockup";break; // Short Mirror lockup
+		case 0x0004: sRetVal.strTag = L"Canon.Cf.ExposureLevelIncrements";break; // Short Tv/Av and exposure level
+		case 0x0005: sRetVal.strTag = L"Canon.Cf.AFAssist";break; // Short AF assist light
+		case 0x0006: sRetVal.strTag = L"Canon.Cf.FlashSyncSpeedAv";break; // Short Shutter speed in Av mode
+		case 0x0007: sRetVal.strTag = L"Canon.Cf.AEBSequence";break; // Short AEB sequence/auto cancellation
+		case 0x0008: sRetVal.strTag = L"Canon.Cf.ShutterCurtainSync";break; // Short Shutter curtain sync
+		case 0x0009: sRetVal.strTag = L"Canon.Cf.LensAFStopButton";break; // Short Lens AF stop button Fn. Switch
+		case 0x000a: sRetVal.strTag = L"Canon.Cf.FillFlashAutoReduction";break; // Short Auto reduction of fill flash
+		case 0x000b: sRetVal.strTag = L"Canon.Cf.MenuButtonReturn";break; // Short Menu button return position
+		case 0x000c: sRetVal.strTag = L"Canon.Cf.SetButtonFunction";break; // Short SET button func. when shooting
+		case 0x000d: sRetVal.strTag = L"Canon.Cf.SensorCleaning";break; // Short Sensor cleaning
+		case 0x000e: sRetVal.strTag = L"Canon.Cf.SuperimposedDisplay";break; // Short Superimposed display
+		case 0x000f: sRetVal.strTag = L"Canon.Cf.ShutterReleaseNoCFCard";break; // Short Shutter Release W/O CF Card
+		default:
+			sRetVal.strTag = Format(L"Canon.Cf.x%04X",nValHi);
+			sRetVal.bUnknown = true;
+			break;
+		} // switch nSubTag
+		break;
+
+/*
+	// Other ones assumed to use high-byte/low-byte method:
+	case 0x00C0:
+		sRetVal.strVal.Format(L"%u",nValLo); // Provide default value
+		switch(nValHi)
+		{
+			//case 0x0001: sRetVal.strTag = L"Canon.x00C0.???";break; //
+			default:
+				sRetVal.strTag.Format(L"Canon.x00C0.x%04X",nValHi);
+				break;
+		}
+		break;
+
+	case 0x00C1:
+		sRetVal.strVal.Format(L"%u",nValLo); // Provide default value
+		switch(nValHi)
+		{
+			//case 0x0001: sRetVal.strTag = L"Canon.x00C1.???";break; //
+			default:
+				sRetVal.strTag.Format(L"Canon.x00C1.x%04X",nValHi);
+				break;
+		}
+		break;
+*/
+
+	case 0x0012:
+
+		switch(nSubTag)
+		{
+		case 0x0002: sRetVal.strTag = L"Canon.Pi.ImageWidth";break; //
+		case 0x0003: sRetVal.strTag = L"Canon.Pi.ImageHeight";break; //
+		case 0x0004: sRetVal.strTag = L"Canon.Pi.ImageWidthAsShot";break; //
+		case 0x0005: sRetVal.strTag = L"Canon.Pi.ImageHeightAsShot";break; //
+		case 0x0016: sRetVal.strTag = L"Canon.Pi.AFPointsUsed";break; //
+		case 0x001a: sRetVal.strTag = L"Canon.Pi.AFPointsUsed20D";break; //
+		default:
+			sRetVal.strTag = Format(L"Canon.Pi.x%04X",nSubTag);
+			sRetVal.bUnknown = true;
+			break;
+		} // switch nSubTag
+		break;
+
+	default:
+		sRetVal.strTag = Format(L"Canon.x%04X.x%04X",nMainTag,nSubTag);
+		sRetVal.bUnknown = true;
+		break;
+
+	} // switch mainTag
+
+	return sRetVal;
+}
+
+
+// Perform decode of EXIF IFD tags including MakerNote tags
+//
+// PRE:
+// - m_strImgExifMake	Used for MakerNote decode
+//
+// INPUT:
+// - strSect			IFD section
+// - nTag				Tag code value
+//
+// OUTPUT:
+// - bUnknown			Was the tag unknown?
+//
+// RETURN:
+// - Formatted string
+//
+std::wstring JpegDecoder::LookupExifTag(std::wstring strSect,unsigned nTag,bool &bUnknown)
+{
+	std::wstring strTmp;
+	bUnknown = false;
+
+	if (strSect == L"IFD0")
+	{
+
+		switch(nTag)
+		{
+
+		case 0x010E: return L"ImageDescription";break; // ascii string Describes image
+		case 0x010F: return L"Make";break; // ascii string Shows manufacturer of digicam
+		case 0x0110: return L"Model";break; // ascii string Shows model number of digicam
+		case 0x0112: return L"Orientation";break; // unsigned short 1  The orientation of the camera relative to the scene, when the image was captured. The start point of stored data is, '1' means upper left, '3' lower right, '6' upper right, '8' lower left, '9' undefined.
+		case 0x011A: return L"XResolution";break; // unsigned rational 1  Display/Print resolution of image. Large number of digicam uses 1/72inch, but it has no mean because personal computer doesn't use this value to display/print out.
+		case 0x011B: return L"YResolution";break; // unsigned rational 1
+		case 0x0128: return L"ResolutionUnit";break; // unsigned short 1  Unit of XResolution(0x011a)/YResolution(0x011b). '1' means no-unit, '2' means inch, '3' means centimeter.
+		case 0x0131: return L"Software";break; //  ascii string Shows firmware(internal software of digicam) version number.
+		case 0x0132: return L"DateTime";break; // ascii string 20  Date/Time of image was last modified. Data format is "YYYY:MM:DD HH:MM:SS"+0x00, total 20bytes. In usual, it has the same value of DateTimeOriginal(0x9003)
+		case 0x013B: return L"Artist";break; // Seems to be here and not only in SubIFD (maybe instead of SubIFD)
+		case 0x013E: return L"WhitePoint";break; // unsigned rational 2  Defines chromaticity of white point of the image. If the image uses CIE Standard Illumination D65(known as international standard of 'daylight'), the values are '3127/10000,3290/10000'.
+		case 0x013F: return L"PrimChromaticities";break; // unsigned rational 6  Defines chromaticity of the primaries of the image. If the image uses CCIR Recommendation 709 primearies, values are '640/1000,330/1000,300/1000,600/1000,150/1000,0/1000'.
+		case 0x0211: return L"YCbCrCoefficients";break; // unsigned rational 3  When image format is YCbCr, this value shows a constant to translate it to RGB format. In usual, values are '0.299/0.587/0.114'.
+		case 0x0213: return L"YCbCrPositioning";break; // unsigned short 1  When image format is YCbCr and uses 'Subsampling'(cropping of chroma data, all the digicam do that), defines the chroma sample point of subsampling pixel array. '1' means the center of pixel array, '2' means the datum point.
+		case 0x0214: return L"ReferenceBlackWhite";break; // unsigned rational 6  Shows reference value of black point/white point. In case of YCbCr format, first 2 show black/white of Y, next 2 are Cb, last 2 are Cr. In case of RGB format, first 2 show black/white of R, next 2 are G, last 2 are B.
+		case 0x8298: return L"Copyright";break; // ascii string Shows copyright information
+		case 0x8769: return L"ExifOffset";break; //unsigned long 1  Offset to Exif Sub IFD
+		case 0x8825: return L"GPSOffset";break; //unsigned long 1  Offset to Exif GPS IFD
+//NEW:
+		case 0x9C9B: return L"XPTitle";break;
+		case 0x9C9C: return L"XPComment";break;
+		case 0x9C9D: return L"XPAuthor";break;
+		case 0x9C9e: return L"XPKeywords";break;
+		case 0x9C9f: return L"XPSubject";break;
+//NEW: The following were found in IFD0 even though they should just be SubIFD?
+		case 0xA401: return L"CustomRendered";break;
+		case 0xA402: return L"ExposureMode";break;
+		case 0xA403: return L"WhiteBalance";break;
+		case 0xA406: return L"SceneCaptureType";break;
+
+		default:
+			strTmp = Format(L"IFD0.0x%04X",nTag);
+			bUnknown = true;
+			return strTmp;
+			break;
+		}
+
+	} else if (strSect == L"SubIFD") {
+
+		switch(nTag)
+		{
+		case 0x00fe: return L"NewSubfileType";break; //  unsigned long 1
+		case 0x00ff: return L"SubfileType";break; //  unsigned short 1
+		case 0x012d: return L"TransferFunction";break; //  unsigned short 3
+		case 0x013b: return L"Artist";break; //  ascii string
+		case 0x013d: return L"Predictor";break; //  unsigned short 1
+		case 0x0142: return L"TileWidth";break; //  unsigned short 1
+		case 0x0143: return L"TileLength";break; //  unsigned short 1
+		case 0x0144: return L"TileOffsets";break; //  unsigned long
+		case 0x0145: return L"TileByteCounts";break; //  unsigned short
+		case 0x014a: return L"SubIFDs";break; //  unsigned long
+		case 0x015b: return L"JPEGTables";break; //  undefined
+		case 0x828d: return L"CFARepeatPatternDim";break; //  unsigned short 2
+		case 0x828e: return L"CFAPattern";break; //  unsigned byte
+		case 0x828f: return L"BatteryLevel";break; //  unsigned rational 1
+		case 0x829A: return L"ExposureTime";break;
+		case 0x829D: return L"FNumber";break;
+		case 0x83bb: return L"IPTC/NAA";break; //  unsigned long
+		case 0x8773: return L"InterColorProfile";break; //  undefined
+		case 0x8822: return L"ExposureProgram";break;
+		case 0x8824: return L"SpectralSensitivity";break; //  ascii string
+		case 0x8825: return L"GPSInfo";break; //  unsigned long 1
+		case 0x8827: return L"ISOSpeedRatings";break;
+		case 0x8828: return L"OECF";break; //  undefined
+		case 0x8829: return L"Interlace";break; //  unsigned short 1
+		case 0x882a: return L"TimeZoneOffset";break; //  signed short 1
+		case 0x882b: return L"SelfTimerMode";break; //  unsigned short 1
+		case 0x9000: return L"ExifVersion";break;
+		case 0x9003: return L"DateTimeOriginal";break;
+		case 0x9004: return L"DateTimeDigitized";break;
+		case 0x9101: return L"ComponentsConfiguration";break;
+		case 0x9102: return L"CompressedBitsPerPixel";break;
+		case 0x9201: return L"ShutterSpeedValue";break;
+		case 0x9202: return L"ApertureValue";break;
+		case 0x9203: return L"BrightnessValue";break;
+		case 0x9204: return L"ExposureBiasValue";break;
+		case 0x9205: return L"MaxApertureValue";break;
+		case 0x9206: return L"SubjectDistance";break;
+		case 0x9207: return L"MeteringMode";break;
+		case 0x9208: return L"LightSource";break;
+		case 0x9209: return L"Flash";break;
+		case 0x920A: return L"FocalLength";break;
+		case 0x920b: return L"FlashEnergy";break; //  unsigned rational 1
+		case 0x920c: return L"SpatialFrequencyResponse";break; //  undefined
+		case 0x920d: return L"Noise";break; //  undefined
+		case 0x9211: return L"ImageNumber";break; //  unsigned long 1
+		case 0x9212: return L"SecurityClassification";break; //  ascii string 1
+		case 0x9213: return L"ImageHistory";break; //  ascii string
+		case 0x9214: return L"SubjectLocation";break; //  unsigned short 4
+		case 0x9215: return L"ExposureIndex";break; //  unsigned rational 1
+		case 0x9216: return L"TIFF/EPStandardID";break; //  unsigned byte 4
+		case 0x927C: return L"MakerNote";break;
+		case 0x9286: return L"UserComment";break;
+		case 0x9290: return L"SubSecTime";break; //  ascii string
+		case 0x9291: return L"SubSecTimeOriginal";break; //  ascii string
+		case 0x9292: return L"SubSecTimeDigitized";break; //  ascii string
+		case 0xA000: return L"FlashPixVersion";break;
+		case 0xA001: return L"ColorSpace";break;
+		case 0xA002: return L"ExifImageWidth";break;
+		case 0xA003: return L"ExifImageHeight";break;
+		case 0xA004: return L"RelatedSoundFile";break;
+		case 0xA005: return L"ExifInteroperabilityOffset";break;
+		case 0xa20b: return L"FlashEnergy  unsigned";break; // rational 1
+		case 0xa20c: return L"SpatialFrequencyResponse";break; //  unsigned short 1
+		case 0xA20E: return L"FocalPlaneXResolution";break;
+		case 0xA20F: return L"FocalPlaneYResolution";break;
+		case 0xA210: return L"FocalPlaneResolutionUnit";break;
+		case 0xa214: return L"SubjectLocation";break; //  unsigned short 1
+		case 0xa215: return L"ExposureIndex";break; //  unsigned rational 1
+		case 0xA217: return L"SensingMethod";break;
+		case 0xA300: return L"FileSource";break;
+		case 0xA301: return L"SceneType";break;
+		case 0xa302: return L"CFAPattern";break; //  undefined 1
+		case 0xa401: return L"CustomRendered";break; // Short Custom image processing
+		case 0xa402: return L"ExposureMode";break; // Short Exposure mode
+		case 0xa403: return L"WhiteBalance";break; // Short White balance
+		case 0xa404: return L"DigitalZoomRatio";break; // Rational Digital zoom ratio
+		case 0xa405: return L"FocalLengthIn35mmFilm";break; // Short Focal length in 35 mm film
+		case 0xa406: return L"SceneCaptureType";break; // Short Scene capture type
+		case 0xa407: return L"GainControl";break; // Rational Gain control
+		case 0xa408: return L"Contrast";break; // Short Contrast
+		case 0xa409: return L"Saturation";break; // Short Saturation
+		case 0xa40a: return L"Sharpness";break; // Short Sharpness
+		case 0xa40b: return L"DeviceSettingDescription";break; // Undefined Device settings description
+		case 0xa40c: return L"SubjectDistanceRange";break; // Short Subject distance range
+		case 0xa420: return L"ImageUniqueID";break; // Ascii Unique image ID
+
+		default:
+			strTmp = Format(L"SubIFD.0x%04X",nTag);
+			bUnknown = true;
+			return strTmp;
+			break;
+
+		}
+
+	} else if (strSect == L"IFD1") {
+
+		switch(nTag)
+		{
+		case 0x0100: return L"ImageWidth";break; //  unsigned short/long 1  Shows size of thumbnail image.
+		case 0x0101: return L"ImageLength";break; //  unsigned short/long 1
+		case 0x0102: return L"BitsPerSample";break; //  unsigned short 3  When image format is no compression, this value shows the number of bits per component for each pixel. Usually this value is '8,8,8'
+		case 0x0103: return L"Compression";break; //  unsigned short 1  Shows compression method. '1' means no compression, '6' means JPEG compression.
+		case 0x0106: return L"PhotometricInterpretation";break; //  unsigned short 1  Shows the color space of the image data components. '1' means monochrome, '2' means RGB, '6' means YCbCr.
+		case 0x0111: return L"StripOffsets";break; //  unsigned short/long When image format is no compression, this value shows offset to image data. In some case image data is striped and this value is plural.
+		case 0x0115: return L"SamplesPerPixel";break; //  unsigned short 1  When image format is no compression, this value shows the number of components stored for each pixel. At color image, this value is '3'.
+		case 0x0116: return L"RowsPerStrip";break; //  unsigned short/long 1  When image format is no compression and image has stored as strip, this value shows how many rows stored to each strip. If image has not striped, this value is the same as ImageLength(0x0101).
+		case 0x0117: return L"StripByteConunts";break; //  unsigned short/long  When image format is no compression and stored as strip, this value shows how many bytes used for each strip and this value is plural. If image has not stripped, this value is single and means whole data size of image.
+		case 0x011a: return L"XResolution";break; //  unsigned rational 1  Display/Print resolution of image. Large number of digicam uses 1/72inch, but it has no mean because personal computer doesn't use this value to display/print out.
+		case 0x011b: return L"YResolution";break; //  unsigned rational 1
+		case 0x011c: return L"PlanarConfiguration";break; //  unsigned short 1  When image format is no compression YCbCr, this value shows byte aligns of YCbCr data. If value is '1', Y/Cb/Cr value is chunky format, contiguous for each subsampling pixel. If value is '2', Y/Cb/Cr value is separated and stored to Y plane/Cb plane/Cr plane format.
+		case 0x0128: return L"ResolutionUnit";break; //  unsigned short 1  Unit of XResolution(0x011a)/YResolution(0x011b). '1' means inch, '2' means centimeter.
+		case 0x0201: return L"JpegIFOffset";break; //  unsigned long 1  When image format is JPEG, this value show offset to JPEG data stored.
+		case 0x0202: return L"JpegIFByteCount";break; //  unsigned long 1  When image format is JPEG, this value shows data size of JPEG image.
+		case 0x0211: return L"YCbCrCoefficients";break; //  unsigned rational 3  When image format is YCbCr, this value shows constants to translate it to RGB format. In usual, '0.299/0.587/0.114' are used.
+		case 0x0212: return L"YCbCrSubSampling";break; //  unsigned short 2  When image format is YCbCr and uses subsampling(cropping of chroma data, all the digicam do that), this value shows how many chroma data subsampled. First value shows horizontal, next value shows vertical subsample rate.
+		case 0x0213: return L"YCbCrPositioning";break; //  unsigned short 1  When image format is YCbCr and uses 'Subsampling'(cropping of chroma data, all the digicam do that), this value defines the chroma sample point of subsampled pixel array. '1' means the center of pixel array, '2' means the datum point(0,0).
+		case 0x0214: return L"ReferenceBlackWhite";break; //  unsigned rational 6  Shows reference value of black point/white point. In case of YCbCr format, first 2 show black/white of Y, next 2 are Cb, last 2 are Cr. In case of RGB format, first 2 show black/white of R, next 2 are G, last 2 are B.
+
+		default:
+			strTmp = Format(L"IFD1.0x%04X",nTag);
+			bUnknown = true;
+			return strTmp;
+			break;
+
+		}
+
+	} else if (strSect == L"InteropIFD") {
+		switch(nTag) {
+			case 0x0001: return L"InteroperabilityIndex";break;
+			case 0x0002: return L"InteroperabilityVersion";break;
+			case 0x1000: return L"RelatedImageFileFormat";break;
+			case 0x1001: return L"RelatedImageWidth";break;
+			case 0x1002: return L"RelatedImageLength";break;
+
+			default:
+				strTmp = Format(L"Interop.0x%04X",nTag);
+				bUnknown = true;
+				return strTmp;
+				break;
+		}
+	} else if (strSect == L"GPSIFD") {
+		switch(nTag) {
+			case 0x0000: return L"GPSVersionID";break;
+			case 0x0001: return L"GPSLatitudeRef";break;
+			case 0x0002: return L"GPSLatitude";break;
+			case 0x0003: return L"GPSLongitudeRef";break;
+			case 0x0004: return L"GPSLongitude";break;
+			case 0x0005: return L"GPSAltitudeRef";break;
+			case 0x0006: return L"GPSAltitude";break;
+			case 0x0007: return L"GPSTimeStamp";break;
+			case 0x0008: return L"GPSSatellites";break;
+			case 0x0009: return L"GPSStatus";break;
+			case 0x000A: return L"GPSMeasureMode";break;
+			case 0x000B: return L"GPSDOP";break;
+			case 0x000C: return L"GPSSpeedRef";break;
+			case 0x000D: return L"GPSSpeed";break;
+			case 0x000E: return L"GPSTrackRef";break;
+			case 0x000F: return L"GPSTrack";break;
+			case 0x0010: return L"GPSImgDirectionRef";break;
+			case 0x0011: return L"GPSImgDirection";break;
+			case 0x0012: return L"GPSMapDatum";break;
+			case 0x0013: return L"GPSDestLatitudeRef";break;
+			case 0x0014: return L"GPSDestLatitude";break;
+			case 0x0015: return L"GPSDestLongitudeRef";break;
+			case 0x0016: return L"GPSDestLongitude";break;
+			case 0x0017: return L"GPSDestBearingRef";break;
+			case 0x0018: return L"GPSDestBearing";break;
+			case 0x0019: return L"GPSDestDistanceRef";break;
+			case 0x001A: return L"GPSDestDistance";break;
+			case 0x001B: return L"GPSProcessingMethod";break;
+			case 0x001C: return L"GPSAreaInformation";break;
+			case 0x001D: return L"GPSDateStamp";break;
+			case 0x001E: return L"GPSDifferential";break;
+
+			default:
+				strTmp = Format(L"GPS.0x%04X",nTag);
+				bUnknown = true;
+				return strTmp;
+				break;
+		}
+	} else if (strSect == L"MakerIFD") {
+
+		// Makernotes need special handling
+		// We only support a few different manufacturers for makernotes.
+
+		// A few Canon tags are supported in this routine, the rest are
+		// handled by the LookupMakerCanonTag() call.
+		if (m_strImgExifMake == L"Canon") {
+
+			switch(nTag)
+			{
+			case 0x0001: return L"Canon.CameraSettings1";break;
+			case 0x0004: return L"Canon.CameraSettings2";break;
+			case 0x0006: return L"Canon.ImageType";break;
+			case 0x0007: return L"Canon.FirmwareVersion";break;
+			case 0x0008: return L"Canon.ImageNumber";break;
+			case 0x0009: return L"Canon.OwnerName";break;
+			case 0x000C: return L"Canon.SerialNumber";break;
+			case 0x000F: return L"Canon.CustomFunctions";break;
+			case 0x0012: return L"Canon.PictureInfo";break;
+			case 0x00A9: return L"Canon.WhiteBalanceTable";break;
+
+			default:
+				strTmp = Format(L"Canon.0x%04X",nTag);
+				bUnknown = true;
+				return strTmp;
+				break;
+			}
+
+		} // Canon
+
+		else if (m_strImgExifMake == L"SIGMA")
+		{
+			switch(nTag)
+			{
+			case 0x0002: return L"Sigma.SerialNumber";break; // Ascii Camera serial number
+			case 0x0003: return L"Sigma.DriveMode";break; // Ascii Drive Mode
+			case 0x0004: return L"Sigma.ResolutionMode";break; // Ascii Resolution Mode
+			case 0x0005: return L"Sigma.AutofocusMode";break; // Ascii Autofocus mode
+			case 0x0006: return L"Sigma.FocusSetting";break; // Ascii Focus setting
+			case 0x0007: return L"Sigma.WhiteBalance";break; // Ascii White balance
+			case 0x0008: return L"Sigma.ExposureMode";break; // Ascii Exposure mode
+			case 0x0009: return L"Sigma.MeteringMode";break; // Ascii Metering mode
+			case 0x000a: return L"Sigma.LensRange";break; // Ascii Lens focal length range
+			case 0x000b: return L"Sigma.ColorSpace";break; // Ascii Color space
+			case 0x000c: return L"Sigma.Exposure";break; // Ascii Exposure
+			case 0x000d: return L"Sigma.Contrast";break; // Ascii Contrast
+			case 0x000e: return L"Sigma.Shadow";break; // Ascii Shadow
+			case 0x000f: return L"Sigma.Highlight";break; // Ascii Highlight
+			case 0x0010: return L"Sigma.Saturation";break; // Ascii Saturation
+			case 0x0011: return L"Sigma.Sharpness";break; // Ascii Sharpness
+			case 0x0012: return L"Sigma.FillLight";break; // Ascii X3 Fill light
+			case 0x0014: return L"Sigma.ColorAdjustment";break; // Ascii Color adjustment
+			case 0x0015: return L"Sigma.AdjustmentMode";break; // Ascii Adjustment mode
+			case 0x0016: return L"Sigma.Quality";break; // Ascii Quality
+			case 0x0017: return L"Sigma.Firmware";break; // Ascii Firmware
+			case 0x0018: return L"Sigma.Software";break; // Ascii Software
+			case 0x0019: return L"Sigma.AutoBracket";break; // Ascii Auto bracket
+			default:
+				strTmp = Format(L"Sigma.0x%04X",nTag);
+				bUnknown = true;
+				return strTmp;
+				break;
+			}
+		} // SIGMA
+
+		else if (m_strImgExifMake == L"SONY")
+		{
+
+			switch(nTag)
+			{
+			case 0xb021: return L"Sony.ColorTemperature";break;
+			case 0xb023: return L"Sony.SceneMode";break;
+			case 0xb024: return L"Sony.ZoneMatching";break;
+			case 0xb025: return L"Sony.DynamicRangeOptimizer";break;
+			case 0xb026: return L"Sony.ImageStabilization";break;
+			case 0xb027: return L"Sony.LensID";break;
+			case 0xb029: return L"Sony.ColorMode";break;
+			case 0xb040: return L"Sony.Macro";break;
+			case 0xb041: return L"Sony.ExposureMode";break;
+			case 0xb047: return L"Sony.Quality";break;
+			case 0xb04e: return L"Sony.LongExposureNoiseReduction";break;
+			default:
+				// No real info is known
+				strTmp = Format(L"Sony.0x%04X",nTag);
+				bUnknown = true;
+				return strTmp;
+				break;
+			}
+		} // SONY
+
+		else if (m_strImgExifMake == L"FUJIFILM")
+		{
+			switch(nTag)
+			{
+			case 0x0000: return L"Fujifilm.Version";break; // Undefined Fujifilm Makernote version
+			case 0x1000: return L"Fujifilm.Quality";break; // Ascii Image quality setting
+			case 0x1001: return L"Fujifilm.Sharpness";break; // Short Sharpness setting
+			case 0x1002: return L"Fujifilm.WhiteBalance";break; // Short White balance setting
+			case 0x1003: return L"Fujifilm.Color";break; // Short Chroma saturation setting
+			case 0x1004: return L"Fujifilm.Tone";break; // Short Contrast setting
+			case 0x1010: return L"Fujifilm.FlashMode";break; // Short Flash firing mode setting
+			case 0x1011: return L"Fujifilm.FlashStrength";break; // SRational Flash firing strength compensation setting
+			case 0x1020: return L"Fujifilm.Macro";break; // Short Macro mode setting
+			case 0x1021: return L"Fujifilm.FocusMode";break; // Short Focusing mode setting
+			case 0x1030: return L"Fujifilm.SlowSync";break; // Short Slow synchro mode setting
+			case 0x1031: return L"Fujifilm.PictureMode";break; // Short Picture mode setting
+			case 0x1100: return L"Fujifilm.Continuous";break; // Short Continuous shooting or auto bracketing setting
+			case 0x1210: return L"Fujifilm.FinePixColor";break; // Short Fuji FinePix Color setting
+			case 0x1300: return L"Fujifilm.BlurWarning";break; // Short Blur warning status
+			case 0x1301: return L"Fujifilm.FocusWarning";break; // Short Auto Focus warning status
+			case 0x1302: return L"Fujifilm.AeWarning";break; // Short Auto Exposure warning status
+			default:
+				strTmp = Format(L"Fujifilm.0x%04X",nTag);
+				bUnknown = true;
+				return strTmp;
+				break;
+			}
+		} // FUJIFILM
+
+		else if (m_strImgExifMake == L"NIKON")
+		{
+			if (m_nImgExifMakeSubtype == 1) {
+				// Type 1
+				switch(nTag)
+				{
+				case 0x0001: return L"Nikon1.Version";break; // Undefined Nikon Makernote version
+				case 0x0002: return L"Nikon1.ISOSpeed";break; // Short ISO speed setting
+				case 0x0003: return L"Nikon1.ColorMode";break; // Ascii Color mode
+				case 0x0004: return L"Nikon1.Quality";break; // Ascii Image quality setting
+				case 0x0005: return L"Nikon1.WhiteBalance";break; // Ascii White balance
+				case 0x0006: return L"Nikon1.Sharpening";break; // Ascii Image sharpening setting
+				case 0x0007: return L"Nikon1.Focus";break; // Ascii Focus mode
+				case 0x0008: return L"Nikon1.Flash";break; // Ascii Flash mode
+				case 0x000f: return L"Nikon1.ISOSelection";break; // Ascii ISO selection
+				case 0x0010: return L"Nikon1.DataDump";break; // Undefined Data dump
+				case 0x0080: return L"Nikon1.ImageAdjustment";break; // Ascii Image adjustment setting
+				case 0x0082: return L"Nikon1.Adapter";break; // Ascii Adapter used
+				case 0x0085: return L"Nikon1.FocusDistance";break; // Rational Manual focus distance
+				case 0x0086: return L"Nikon1.DigitalZoom";break; // Rational Digital zoom setting
+				case 0x0088: return L"Nikon1.AFFocusPos";break; // Undefined AF focus position
+				default:
+					strTmp = Format(L"Nikon1.0x%04X",nTag);
+					bUnknown = true;
+					return strTmp;
+					break;
+				}
+			}
+			else if (m_nImgExifMakeSubtype == 2)
+			{
+				// Type 2
+				switch(nTag)
+				{
+				case 0x0003: return L"Nikon2.Quality";break; // Short Image quality setting
+				case 0x0004: return L"Nikon2.ColorMode";break; // Short Color mode
+				case 0x0005: return L"Nikon2.ImageAdjustment";break; // Short Image adjustment setting
+				case 0x0006: return L"Nikon2.ISOSpeed";break; // Short ISO speed setting
+				case 0x0007: return L"Nikon2.WhiteBalance";break; // Short White balance
+				case 0x0008: return L"Nikon2.Focus";break; // Rational Focus mode
+				case 0x000a: return L"Nikon2.DigitalZoom";break; // Rational Digital zoom setting
+				case 0x000b: return L"Nikon2.Adapter";break; // Short Adapter used
+				default:
+					strTmp = Format(L"Nikon2.0x%04X",nTag);
+					bUnknown = true;
+					return strTmp;
+					break;
+				}
+			}
+			else if (m_nImgExifMakeSubtype == 3)
+			{
+				// Type 3
+				switch(nTag)
+				{
+				case 0x0001: return L"Nikon3.Version";break; // Undefined Nikon Makernote version
+				case 0x0002: return L"Nikon3.ISOSpeed";break; // Short ISO speed used
+				case 0x0003: return L"Nikon3.ColorMode";break; // Ascii Color mode
+				case 0x0004: return L"Nikon3.Quality";break; // Ascii Image quality setting
+				case 0x0005: return L"Nikon3.WhiteBalance";break; // Ascii White balance
+				case 0x0006: return L"Nikon3.Sharpening";break; // Ascii Image sharpening setting
+				case 0x0007: return L"Nikon3.Focus";break; // Ascii Focus mode
+				case 0x0008: return L"Nikon3.FlashSetting";break; // Ascii Flash setting
+				case 0x0009: return L"Nikon3.FlashMode";break; // Ascii Flash mode
+				case 0x000b: return L"Nikon3.WhiteBalanceBias";break; // SShort White balance bias
+				case 0x000e: return L"Nikon3.ExposureDiff";break; // Undefined Exposure difference
+				case 0x000f: return L"Nikon3.ISOSelection";break; // Ascii ISO selection
+				case 0x0010: return L"Nikon3.DataDump";break; // Undefined Data dump
+				case 0x0011: return L"Nikon3.ThumbOffset";break; // Long Thumbnail IFD offset
+				case 0x0012: return L"Nikon3.FlashComp";break; // Undefined Flash compensation setting
+				case 0x0013: return L"Nikon3.ISOSetting";break; // Short ISO speed setting
+				case 0x0016: return L"Nikon3.ImageBoundary";break; // Short Image boundry
+				case 0x0018: return L"Nikon3.FlashBracketComp";break; // Undefined Flash bracket compensation applied
+				case 0x0019: return L"Nikon3.ExposureBracketComp";break; // SRational AE bracket compensation applied
+				case 0x0080: return L"Nikon3.ImageAdjustment";break; // Ascii Image adjustment setting
+				case 0x0081: return L"Nikon3.ToneComp";break; // Ascii Tone compensation setting (contrast)
+				case 0x0082: return L"Nikon3.AuxiliaryLens";break; // Ascii Auxiliary lens (adapter)
+				case 0x0083: return L"Nikon3.LensType";break; // Byte Lens type
+				case 0x0084: return L"Nikon3.Lens";break; // Rational Lens
+				case 0x0085: return L"Nikon3.FocusDistance";break; // Rational Manual focus distance
+				case 0x0086: return L"Nikon3.DigitalZoom";break; // Rational Digital zoom setting
+				case 0x0087: return L"Nikon3.FlashType";break; // Byte Type of flash used
+				case 0x0088: return L"Nikon3.AFFocusPos";break; // Undefined AF focus position
+				case 0x0089: return L"Nikon3.Bracketing";break; // Short Bracketing
+				case 0x008b: return L"Nikon3.LensFStops";break; // Undefined Number of lens stops
+				case 0x008c: return L"Nikon3.ToneCurve";break; // Undefined Tone curve
+				case 0x008d: return L"Nikon3.ColorMode";break; // Ascii Color mode
+				case 0x008f: return L"Nikon3.SceneMode";break; // Ascii Scene mode
+				case 0x0090: return L"Nikon3.LightingType";break; // Ascii Lighting type
+				case 0x0092: return L"Nikon3.HueAdjustment";break; // SShort Hue adjustment
+				case 0x0094: return L"Nikon3.Saturation";break; // SShort Saturation adjustment
+				case 0x0095: return L"Nikon3.NoiseReduction";break; // Ascii Noise reduction
+				case 0x0096: return L"Nikon3.CompressionCurve";break; // Undefined Compression curve
+				case 0x0097: return L"Nikon3.ColorBalance2";break; // Undefined Color balance 2
+				case 0x0098: return L"Nikon3.LensData";break; // Undefined Lens data
+				case 0x0099: return L"Nikon3.NEFThumbnailSize";break; // Short NEF thumbnail size
+				case 0x009a: return L"Nikon3.SensorPixelSize";break; // Rational Sensor pixel size
+				case 0x00a0: return L"Nikon3.SerialNumber";break; // Ascii Camera serial number
+				case 0x00a7: return L"Nikon3.ShutterCount";break; // Long Number of shots taken by camera
+				case 0x00a9: return L"Nikon3.ImageOptimization";break; // Ascii Image optimization
+				case 0x00aa: return L"Nikon3.Saturation";break; // Ascii Saturation
+				case 0x00ab: return L"Nikon3.VariProgram";break; // Ascii Vari program
+
+				default:
+					strTmp = Format(L"Nikon3.0x%04X",nTag);
+					bUnknown = true;
+					return strTmp;
+					break;
+				}
+
+			}
+		} // NIKON
+
+	} // if strSect
+
+	bUnknown = true;
+	return L"???";
+}
+
+
+// Interpret the MakerNote header to determine any applicable MakerNote subtype.
+//
+// PRE:
+// - m_strImgExifMake
+// - buffer
+//
+// INPUT:
+// - none
+//
+// RETURN:
+// - Decode success
+//
+// POST:
+// - m_nImgExifMakeSubtype
+//
+bool JpegDecoder::DecodeMakerSubType()
+{
+	std::wstring strTmp;
+
+	m_nImgExifMakeSubtype = 0;
+
+	if (m_strImgExifMake == L"NIKON")
+	{
+		strTmp = L"";
+		for (unsigned nInd=0;nInd<5;nInd++) {
+			strTmp += Buf(m_nPos+nInd);
+		}
+
+		if (strTmp == L"Nikon") {
+			if (Buf(m_nPos+6) == 1) {
+				// Type 1
+				m_pLog->Append(core::AnalysisStyle::text, L"    Nikon Makernote Type 1 detected");
+				m_nImgExifMakeSubtype = 1;
+				m_nPos += 8;
+			} else if (Buf(m_nPos+6) == 2) {
+				// Type 3
+				m_pLog->Append(core::AnalysisStyle::text, L"    Nikon Makernote Type 3 detected");
+				m_nImgExifMakeSubtype = 3;
+				m_nPos += 18;
+			} else {
+				strTmp = L"ERROR: Unknown Nikon Makernote Type";
+				m_pLog->Append(core::AnalysisStyle::error, strTmp);
+				if (context_.options.bInteractive)
+					context_.host.Diagnostic(strTmp);
+				return false;
+			}
+		} else {
+			// Type 2
+			m_pLog->Append(core::AnalysisStyle::text, L"    Nikon Makernote Type 2 detected");
+			//m_nImgExifMakeSubtype = 2;
+			// tests on D1 seem to indicate that it uses Type 1 headers
+			m_nImgExifMakeSubtype = 1;
+			m_nPos += 0;
+		}
+
+	}
+	else if (m_strImgExifMake == L"SIGMA")
+	{
+		strTmp = L"";
+		for (unsigned ind=0;ind<8;ind++) {
+			if (Buf(m_nPos+ind) != 0)
+				strTmp += Buf(m_nPos+ind);
+		}
+		if ( (strTmp == L"SIGMA") ||
+			(strTmp == L"FOVEON")  )
+		{
+			// Valid marker
+			// Now skip over the 8-chars and 2 unknown chars
+			m_nPos += 10;
+		} else {
+			strTmp = L"ERROR: Unknown SIGMA Makernote identifier";
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			if (context_.options.bInteractive)
+				context_.host.Diagnostic(strTmp);
+			return false;
+		}
+
+	} // SIGMA
+	else if (m_strImgExifMake == L"FUJIFILM")
+	{
+		strTmp = L"";
+		for (unsigned ind=0;ind<8;ind++) {
+			if (Buf(m_nPos+ind) != 0)
+				strTmp += Buf(m_nPos+ind);
+		}
+		if (strTmp == L"FUJIFILM")
+		{
+			// Valid marker
+			// Now skip over the 8-chars and 4 Pointer chars
+			// FIXME: Do I need to dereference this pointer?
+			m_nPos += 12;
+		} else {
+			strTmp = L"ERROR: Unknown FUJIFILM Makernote identifier";
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			if (context_.options.bInteractive)
+				context_.host.Diagnostic(strTmp);
+			return false;
+		}
+
+	} // FUJIFILM
+	else if (m_strImgExifMake == L"SONY")
+	{
+		strTmp = L"";
+		for (unsigned ind=0;ind<12;ind++) {
+			if (Buf(m_nPos+ind) != 0)
+				strTmp += Buf(m_nPos+ind);
+		}
+		if (strTmp == L"SONY DSC ")
+		{
+			// Valid marker
+			// Now skip over the 9-chars and 3 null chars
+			m_nPos += 12;
+		} else {
+			strTmp = L"ERROR: Unknown SONY Makernote identifier";
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			if (context_.options.bInteractive)
+				context_.host.Diagnostic(strTmp);
+			return false;
+		}
+
+	} // SONY
+
+
+	return true;
+
+}
+
+// Read two UINT32 from the buffer (8B) and interpret
+// as a rational entry. Convert to floating point.
+// Byte swap as required
+//
+// INPUT:
+// - pos		Buffer position
+// - val		Floating point value
+//
+// RETURN:
+// - Was the conversion successful?
+//
+bool JpegDecoder::DecodeValRational(unsigned nPos,float &nVal)
+{
+	int	nValNumer;
+	int nValDenom;
+	nVal = 0;
+
+	nValNumer = ByteSwap4(Buf(nPos+0),Buf(nPos+1),Buf(nPos+2),Buf(nPos+3));
+	nValDenom = ByteSwap4(Buf(nPos+4),Buf(nPos+5),Buf(nPos+6),Buf(nPos+7));
+
+	if (nValDenom == 0) {
+		// Divide by zero!
+		return false;
+	} else {
+		nVal = (float)nValNumer/(float)nValDenom;
+		return true;
+	}
+}
+
+// Read two UINT32 from the buffer (8B) to create a formatted
+// fraction string. Byte swap as required
+//
+// INPUT:
+// - pos		Buffer position
+//
+// RETURN:
+// - Formatted string
+//
+std::wstring JpegDecoder::DecodeValFraction(unsigned nPos)
+{
+	std::wstring strTmp;
+	int nValNumer = ReadSwap4(nPos+0);
+	int nValDenom = ReadSwap4(nPos+4);
+	strTmp = Format(L"%d/%d",nValNumer,nValDenom);
+	return strTmp;
+}
+
+
+// Convert multiple coordinates into a formatted GPS string
+//
+// INPUT:
+// - nCount		Number of coordinates (1,2,3)
+// - fCoord1	Coordinate #1
+// - fCoord2	Coordinate #2
+// - fCoord3	Coordinate #3
+//
+// OUTPUT:
+// - strCoord	The formatted GPS string
+//
+// RETURN:
+// - Was the conversion successful?
+//
+bool JpegDecoder::PrintValGPS(unsigned nCount, float fCoord1, float fCoord2, float fCoord3,std::wstring &strCoord)
+{
+	float		fTemp;
+	unsigned	nCoordDeg;
+	unsigned	nCoordMin;
+	float		fCoordSec;
+
+	// TODO: Extend to support 1 & 2 coordinate GPS entries
+	if (nCount == 3) {
+		nCoordDeg = unsigned(fCoord1);
+		nCoordMin = unsigned(fCoord2);
+		if (fCoord3 == 0) {
+			fTemp = fCoord2 - (float)nCoordMin;
+			fCoordSec = fTemp * (float)60.0;
+		} else {
+			fCoordSec = fCoord3;
+		}
+
+		strCoord = Format(L"%u deg %u' %.3f\"",nCoordDeg,nCoordMin,fCoordSec);
+		return true;
+	} else {
+		strCoord = Format(L"ERROR: Can't handle %u-comonent GPS coords",nCount);
+		return false;
+	}
+
+}
+
+// Read in 3 rational values from the buffer and output as a formatted GPS string
+//
+// INPUT:
+// - pos		Buffer position
+//
+// OUTPUT:
+// - strCoord	The formatted GPS string
+//
+// RETURN:
+// - Was the conversion successful?
+//
+bool JpegDecoder::DecodeValGPS(unsigned nPos,std::wstring &strCoord)
+{
+	float		fCoord1=0;
+	float		fCoord2=0;
+	float		fCoord3=0;
+	bool		bRet;
+
+	bRet = true;
+	if (bRet) { bRet = DecodeValRational(nPos,fCoord1); nPos += 8; }
+	if (bRet) { bRet = DecodeValRational(nPos,fCoord2); nPos += 8; }
+	if (bRet) { bRet = DecodeValRational(nPos,fCoord3); nPos += 8; }
+
+	if (!bRet) {
+		strCoord = Format(L"???");
+		return false;
+	} else {
+		return PrintValGPS(3,fCoord1,fCoord2,fCoord3,strCoord);
+	}
+}
+
+// Read a UINT16 from the buffer, byte swap as required
+//
+// INPUT:
+// - nPos		Buffer position
+//
+// RETURN:
+// - UINT16 from buffer
+//
+unsigned JpegDecoder::ReadSwap2(unsigned nPos)
+{
+	return ByteSwap2(Buf(nPos+0),Buf(nPos+1));
+}
+
+// Read a UINT32 from the buffer, byte swap as required
+//
+// INPUT:
+// - nPos		Buffer position
+//
+// RETURN:
+// - UINT32 from buffer
+//
+unsigned JpegDecoder::ReadSwap4(unsigned nPos)
+{
+	return ByteSwap4(Buf(nPos),Buf(nPos+1),Buf(nPos+2),Buf(nPos+3));
+}
+
+// Read a UINT32 from the buffer, force as big endian
+//
+// INPUT:
+// - nPos		Buffer position
+//
+// RETURN:
+// - UINT32 from buffer
+//
+unsigned JpegDecoder::ReadBe4(unsigned nPos)
+{
+	// Big endian, no swap required
+	return (Buf(nPos)<<24) + (Buf(nPos+1)<<16) + (Buf(nPos+2)<<8) + Buf(nPos+3);
+}
+
+// Print hex from array of unsigned char
+//
+// INPUT:
+// - anBytes	Array of unsigned chars
+// - nCount		Indicates the number of array entries originally specified
+//				but the printing routine limits it to the maximum array depth
+//				allocated (MAX_anValues) and add an ellipsis "..."
+// RETURN:
+// - A formatted string
+//
+std::wstring JpegDecoder::PrintAsHexUC(unsigned char* anBytes,unsigned nCount)
+{
+	std::wstring strVal;
+	std::wstring strFull;
+	strFull = L"0x[";
+	unsigned nMaxDisplay = MAX_anValues;
+	bool bExceedMaxDisplay;
+	bExceedMaxDisplay = (nCount > nMaxDisplay);
+	for (unsigned nInd=0;nInd<nCount;nInd++)
+	{
+		if (nInd < nMaxDisplay) {
+			if ((nInd % 4) == 0) {
+				if (nInd == 0) {
+					// Don't do anything for first value!
+				} else {
+					// Every 16 add big spacer / break
+					strFull += L" ";
+				}
+			} else {
+				//strFull += L" ";
+			}
+
+			strVal = Format(L"%02X",anBytes[nInd]);
+			strFull += strVal;
+		}
+
+		if ((nInd == nMaxDisplay) && (bExceedMaxDisplay)) {
+			strFull += L"...";
+		}
+
+	}
+	strFull += L"]";
+	return strFull;
+}
+
+
+// Print hex from array of unsigned bytes
+//
+// INPUT:
+// - anBytes	Array is passed as UINT32* even though it only
+//				represents a byte per entry
+// - nCount		Indicates the number of array entries originally specified
+//				but the printing routine limits it to the maximum array depth
+//				allocated (MAX_anValues) and add an ellipsis "..."
+//
+// RETURN:
+// - A formatted string
+//
+std::wstring JpegDecoder::PrintAsHex8(unsigned* anBytes,unsigned nCount)
+{
+	std::wstring		strVal;
+	std::wstring		strFull;
+	unsigned	nMaxDisplay = MAX_anValues;
+	bool		bExceedMaxDisplay;
+
+	strFull = L"0x[";
+	bExceedMaxDisplay = (nCount > nMaxDisplay);
+	for (unsigned nInd=0;nInd<nCount;nInd++)
+	{
+		if (nInd < nMaxDisplay) {
+			if ((nInd % 4) == 0) {
+				if (nInd == 0) {
+					// Don't do anything for first value!
+				} else {
+					// Every 16 add big spacer / break
+					strFull += L" ";
+				}
+			}
+
+			strVal = Format(L"%02X",anBytes[nInd]);
+			strFull += strVal;
+		}
+
+		if ((nInd == nMaxDisplay) && (bExceedMaxDisplay)) {
+			strFull += L"...";
+		}
+
+	}
+	strFull += L"]";
+	return strFull;
+}
+
+// Print hex from array of unsigned words
+//
+// INPUT:
+// - anWords		Array of UINT32 is passed
+// - nCount			Indicates the number of array entries originally specified
+//					but the printing routine limits it to the maximum array depth
+//					allocated (MAX_anValues) and add an ellipsis "..."
+//
+// RETURN:
+// - A formatted string
+//
+std::wstring JpegDecoder::PrintAsHex32(unsigned* anWords,unsigned nCount)
+{
+	std::wstring strVal;
+	std::wstring strFull;
+	strFull = L"0x[";
+	unsigned nMaxDisplay = MAX_anValues/4;	// Reduce number of words to display since each is 32b not 8b
+	bool bExceedMaxDisplay;
+	bExceedMaxDisplay = (nCount > nMaxDisplay);
+	for (unsigned nInd=0;nInd<nCount;nInd++)
+	{
+		if (nInd < nMaxDisplay) {
+			if (nInd == 0) {
+				// Don't do anything for first value!
+			} else {
+				// Every word add a spacer
+				strFull += L" ";
+			}
+
+			strVal = Format(L"%08X",anWords[nInd]);	// 32-bit words
+			strFull += strVal;
+		}
+
+		if ((nInd == nMaxDisplay) && (bExceedMaxDisplay)) {
+			strFull += L"...";
+		}
+
+	}
+	strFull += L"]";
+	return strFull;
+}
+
+
+
+// Process all of the entries within an EXIF IFD directory
+// This is used for the main EXIF IFDs as well as MakerNotes
+//
+// INPUT:
+// - ifdStr				The IFD section that we are processing
+// - pos_exif_start
+// - start_ifd_ptr
+//
+// PRE:
+// - m_strImgExifMake
+// - m_bImgExifMakeSupported
+// - m_nImgExifMakeSubtype
+// - m_nImgExifMakerPtr
+//
+// RETURN:
+// - 0					Decoding OK
+// - 2					Decoding failure
+//
+// POST:
+// - m_nPos
+// - m_strImgExifMake
+// - m_strImgExifModel
+// - m_strImgQualExif
+// - m_strImgExtras
+// - m_strImgExifMake
+// - m_nImgExifSubIfdPtr
+// - m_nImgExifGpsIfdPtr
+// - m_nImgExifInteropIfdPtr
+// - m_bImgExifMakeSupported
+// - m_bImgExifMakernotes
+// - m_nImgExifMakerPtr
+// - m_nImgExifThumbComp
+// - m_nImgExifThumbOffset
+// - m_nImgExifThumbLen
+// - m_strSoftware
+//
+// NOTE:
+// - IFD1 typically contains the thumbnail
+//
+unsigned JpegDecoder::DecodeExifIfd(std::wstring strIfd,unsigned nPosExifStart,unsigned nStartIfdPtr)
+{
+	// Temp variables
+	bool			bRet;
+	std::wstring			strTmp;
+	CStr2			strRetVal;
+	std::wstring			strValTmp;
+	float			fValReal;
+	std::wstring			strMaker;
+
+	// Display output variables
+	std::wstring			strFull;
+	std::wstring			strValOut;
+	bool			bExtraDecode;
+
+	// Primary IFD variables
+	unsigned char	acIfdValOffsetStr[5];
+	unsigned		nIfdDirLen;
+	unsigned		nIfdTagVal;
+	unsigned		nIfdFormat;
+	unsigned		nIfdNumComps;
+	bool			nIfdTagUnknown;
+
+
+	unsigned	nCompsToDisplay;			// Maximum number of values to capture for display
+	unsigned	anValues[MAX_anValues];		// Array of decoded values (Uint32)
+	signed		anValuesS[MAX_anValues];	// Array of decoded values (Int32)
+	float		afValues[MAX_anValues];		// Array of decoded values (float)
+	unsigned	nIfdOffset;					// First DWORD decode, usually offset
+
+
+	// Clear values array
+	for (unsigned ind=0;ind<MAX_anValues;ind++) {
+		anValues[ind] = 0;
+		anValuesS[ind] = 0;
+		afValues[ind] = 0;
+	}
+
+	// ==========================================================================
+	// Process IFD directory header
+	// ==========================================================================
+
+	// Move the file pointer to the start of the IFD
+	m_nPos = nPosExifStart+nStartIfdPtr;
+
+	strTmp = Format(L"  EXIF %s @ Absolute 0x%08X",strIfd,m_nPos);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	////////////
+
+	// NOTE: Nikon type 3 starts out with the ASCII string "Nikon\0"
+	//       before the rest of the items.
+	// TODO: need to process type1,type2,type3
+	// see: http://www.gvsoft.homedns.org/exif/makernote-nikon.html
+
+	strTmp = Format(L"strIfd=[%s] m_strImgExifMake=[%s]",strIfd,m_strImgExifMake);
+	DbgAddLine(strTmp);
+
+
+	// If this is the MakerNotes section, then we may want to skip
+	// altogether. Check to see if we are configured to process this
+	// section or if it is a supported manufacturer.
+
+	if (strIfd == L"MakerIFD")
+	{
+		// Mark the image as containing Makernotes
+		m_bImgExifMakernotes = true;
+
+		if (!context_.options.bDecodeMaker) {
+			strTmp = Format(L"    Makernote decode option not enabled.");
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			// If user didn't enable makernote decode, don't exit, just
+			// hide output. We still want to get at some info (such as Quality setting).
+			// At end, we'll need to re-enable it again.
+			m_pLog->SetEnabled(false);
+		}
+
+		// If this Make is not supported, we'll need to exit
+		if (!m_bImgExifMakeSupported) {
+			strTmp = Format(L"    Makernotes not yet supported for [%s]",m_strImgExifMake);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			m_pLog->SetEnabled(true);
+			return 2;
+		}
+
+		// Determine the sub-type of the Maker field (if applicable)
+		// and advance the m_nPos pointer past the custom header.
+		// This call uses the class members: Buf(),m_nPos
+		if (!DecodeMakerSubType())
+		{
+			// If the subtype decode failed, skip the processing
+			m_pLog->SetEnabled(true);
+			return 2;
+		}
+
+	}
+
+	// ==========================================================================
+	// Process IFD directory entries
+	// ==========================================================================
+
+	std::wstring strIfdTag;
+
+	// =========== EXIF IFD Header (Start) ===========
+	// - Defined in Exif 2.2 Standard (JEITA CP-3451) section 4.6.2
+	// - Contents (2 bytes total)
+	//   - Number of fields (2 bytes)
+
+	nIfdDirLen = ReadSwap2(m_nPos);
+	m_nPos+=2;
+	strTmp = Format(L"    Dir Length = 0x%04X",nIfdDirLen);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	// =========== EXIF IFD Header (End) ===========
+
+
+	// Start of IFD processing
+	// Step through each IFD entry and determine the type and
+	// decode accordingly.
+	for (unsigned nIfdEntryInd=0;nIfdEntryInd<nIfdDirLen;nIfdEntryInd++)
+	{
+
+		// By default, show single-line value summary
+		// bExtraDecode is used to indicate that additional special
+		// parsing output is available for this entry
+		bExtraDecode = false;
+
+		strTmp = Format(L"    Entry #%02u:",nIfdEntryInd);
+		DbgAddLine(strTmp);
+
+		// =========== EXIF IFD Interoperability entry (Start) ===========
+		// - Defined in Exif 2.2 Standard (JEITA CP-3451) section 4.6.2
+		// - Contents (12 bytes total)
+		//   - Tag (2 bytes)
+		//   - Type (2 bytes)
+		//   - Count (4 bytes)
+		//   - Value Offset (4 bytes)
+
+		// Read Tag #
+		nIfdTagVal = ReadSwap2(m_nPos);
+		m_nPos+=2;
+		nIfdTagUnknown = false;
+		strIfdTag = LookupExifTag(strIfd,nIfdTagVal,nIfdTagUnknown);
+		strTmp = Format(L"      Tag # = 0x%04X = [%s]",nIfdTagVal,strIfdTag);
+		DbgAddLine(strTmp);
+
+		// Read Format (or Type)
+		nIfdFormat = ReadSwap2(m_nPos);
+		m_nPos+=2;
+		strTmp = Format(L"      Format # = 0x%04X",nIfdFormat);
+		DbgAddLine(strTmp);
+
+		// Read number of Components
+		nIfdNumComps = ReadSwap4(m_nPos);
+		m_nPos+=4;
+		strTmp = Format(L"      # Comps = 0x%08X",nIfdNumComps);
+		DbgAddLine(strTmp);
+
+		// Check to see how many components have been listed.
+		// This helps trap errors in corrupted IFD segments, otherwise
+		// we will hang trying to decode millions of entries!
+		// See issue & testcase #1148
+		if (nIfdNumComps > 4000) {
+			// Warn user that we have clippped the component list.
+			// Note that this condition is only relevant when we are
+			// processing the general array fields. Fields such as MakerNote
+			// will also enter this condition so we shouldn't warn in those cases.
+			//
+			// TODO: Defer this warning message until after we are sure that we
+			// didn't handle the large dataset elsewhere.
+			// For now, only report this warning if we are not processing MakerNote
+			if (Compare(strIfdTag, L"MakerNote")!=0) {
+				strTmp = Format(L"      Excessive # components (%u). Limiting to first 4000.",nIfdNumComps);
+				m_pLog->Append(core::AnalysisStyle::warning, strTmp);
+			}
+			nIfdNumComps = 4000;
+		}
+
+		// Read Component Value / Offset
+		// We first treat it as a string and then re-interpret it as an integer
+
+		// ... first as a string (just in case length <=4)
+		for (unsigned i=0;i<4;i++) {
+			acIfdValOffsetStr[i] = Buf(m_nPos+i);
+		}
+		acIfdValOffsetStr[4] = '\0';
+
+		// ... now as an unsigned value
+		// This assignment is general-purpose, typically used when
+		// we know that the IFD Value/Offset is just an offset
+		nIfdOffset = ReadSwap4(m_nPos);
+		strTmp = Format(L"      # Val/Offset = 0x%08X",nIfdOffset);
+		DbgAddLine(strTmp);
+
+		// =========== EXIF IFD Interoperability entry (End) ===========
+
+
+		// ==========================================================================
+		// Extract the IFD component entries
+		// ==========================================================================
+
+		// The EXIF IFD entries can appear in a wide range of
+		// formats / data types. The formats that have been
+		// publicly documented include:
+		//   EXIF_FORMAT_BYTE       =  1,
+		//   EXIF_FORMAT_ASCII      =  2,
+		//   EXIF_FORMAT_SHORT      =  3,
+		//   EXIF_FORMAT_LONG       =  4,
+		//   EXIF_FORMAT_RATIONAL   =  5,
+		//   EXIF_FORMAT_SBYTE      =  6,
+		//   EXIF_FORMAT_UNDEFINED  =  7,
+		//   EXIF_FORMAT_SSHORT     =  8,
+		//   EXIF_FORMAT_SLONG      =  9,
+		//   EXIF_FORMAT_SRATIONAL  = 10,
+		//   EXIF_FORMAT_FLOAT      = 11,
+		//   EXIF_FORMAT_DOUBLE     = 12
+
+		// The IFD variable formatter logic operates in two stages:
+		// In the first stage, the format type is decoded, which results
+		// in a generic decode for the IFD entry. Then, we start a second
+		// stage which re-interprets the values for a number of known
+		// special types.
+
+		switch(nIfdFormat)
+		{
+
+		// ----------------------------------------
+		// --- IFD Entry Type: Unsigned Byte
+		// ----------------------------------------
+		case 1:
+			strFull = L"        Unsigned Byte=[";
+			strValOut = L"";
+
+			// Limit display output
+			nCompsToDisplay = NativeMin(MAX_anValues,nIfdNumComps);
+
+			// If only a single value, use decimal, else use hex
+			if (nIfdNumComps == 1) {
+				anValues[0] = Buf(m_nPos+0);
+				strTmp = Format(L"%u",anValues[0]);
+				strValOut += strTmp;
+			} else {
+				for (unsigned nInd=0;nInd<nCompsToDisplay;nInd++)
+				{
+					if (nIfdNumComps <= 4) {
+						// Components fit inside 4B inline region
+						anValues[nInd] = Buf(m_nPos+nInd);
+					} else {
+						// Since the components don't fit inside 4B inline region
+						// we need to dereference
+						anValues[nInd] = Buf(nPosExifStart+nIfdOffset+nInd);
+					}
+				}
+				strValOut = PrintAsHex8(anValues,nIfdNumComps);
+			}
+			strFull += strValOut;
+			strFull += L"]";
+			DbgAddLine(strFull);
+			break;
+
+
+		// ----------------------------------------
+		// --- IFD Entry Type: ASCII string
+		// ----------------------------------------
+		case 2:
+			strFull = L"        String=";
+			strValOut = L"";
+			char cVal;
+			std::uint8_t nVal;
+
+			// Limit display output
+			// TODO: Decide what an appropriate string limit would be
+			nCompsToDisplay = NativeMin(250,nIfdNumComps);
+
+			for (unsigned nInd=0;nInd<nCompsToDisplay;nInd++)
+			{
+				if (nIfdNumComps<=4) {
+					nVal = acIfdValOffsetStr[nInd];
+				}
+				else
+				{
+					// TODO: See if this can be migrated to the "custom decode"
+					// section later in the code. Decoding makernotes here is
+					// less desirable but unfortunately some Nikon makernotes use
+					// a non-standard offset value.
+					if ( (strIfd == L"MakerIFD") && (m_strImgExifMake == L"NIKON") && (m_nImgExifMakeSubtype == 3) )
+					{
+						// It seems that pointers in the Nikon Makernotes are
+						// done relative to the start of Maker IFD
+						// But why 10? Is this 10 = 18-8?
+						nVal = Buf(nPosExifStart+m_nImgExifMakerPtr+nIfdOffset+10+nInd);
+					} else if ( (strIfd == L"MakerIFD") && (m_strImgExifMake == L"NIKON") )
+					{
+						// It seems that pointers in the Nikon Makernotes are
+						// done relative to the start of Maker IFD
+						nVal = Buf(nPosExifStart+nIfdOffset+0+nInd);
+					} else {
+						// Canon Makernotes seem to be relative to the start
+						// of the EXIF IFD
+						nVal = Buf(nPosExifStart+nIfdOffset+nInd);
+					}
+				}
+
+				// Just in case the string has been null-terminated early
+				// or we have garbage, replace with '.'
+				// TODO: Clean this up
+				if (nVal != 0) {
+					cVal = (char)nVal;
+					if (!isprint(nVal)) {
+						cVal = '.';
+					}
+					strValOut += cVal;
+				}
+
+			}
+			strFull += strValOut;
+			DbgAddLine(strFull);
+
+			// TODO: Ideally, we would use a different string for display
+			// purposes that is wrapped in quotes. Currently "strValOut" is used
+			// in other sections of code (eg. in assignment to EXIF Make/Model/Software, etc.)
+			// so we don't want to affect that.
+
+			break;
+
+
+		// ----------------------------------------
+		// --- IFD Entry Type: Unsigned Short (2 bytes)
+		// ----------------------------------------
+		case 3:
+			// Limit display output
+			nCompsToDisplay = NativeMin(MAX_anValues,nIfdNumComps);
+
+			// Unsigned Short (2 bytes)
+			if (nIfdNumComps == 1) {
+				strFull = L"        Unsigned Short=[";
+				// TODO: Confirm endianness is correct here
+				// Refer to Exif2-2 spec, page 14.
+				// Currently selecting 2 byte conversion from [1:0] out of [3:0]
+				anValues[0] = ReadSwap2(m_nPos);
+				strValOut = Format(L"%u",anValues[0]);
+				strFull += strValOut;
+				strFull += L"]";
+				DbgAddLine(strFull);
+			} else if (nIfdNumComps == 2) {
+				strFull = L"        Unsigned Short=[";
+				// 2 unsigned shorts in 1 word
+				anValues[0] = ReadSwap2(m_nPos+0);
+				anValues[1] = ReadSwap2(m_nPos+2);
+				strValOut = Format(L"%u, %u",anValues[0],anValues[1]);
+				strFull += strValOut;
+				strFull += L"]";
+				DbgAddLine(strFull);
+			} else if (nIfdNumComps > MAX_IFD_COMPS) {
+				strValTmp = Format(L"    Unsigned Short=[Too many entries (%u) to display]",nIfdNumComps);
+				DbgAddLine(strValTmp);
+				strValOut = Format(L"[Too many entries (%u) to display]",nIfdNumComps);
+			} else {
+				// Try to handle multiple entries... note that this
+				// is used by the Maker notes IFD decode
+
+				strValOut = L"";
+				strFull = L"        Unsigned Short=[";
+				for (unsigned nInd=0;nInd<nCompsToDisplay;nInd++) {
+					if (nInd!=0)	{ strValOut += L", "; }
+					anValues[nInd] = ReadSwap2(nPosExifStart+nIfdOffset+(2*nInd));
+					strValTmp = Format(L"%u",anValues[nInd]);
+					strValOut += strValTmp;
+				}
+				strFull += strValOut;
+				strFull += L"]";
+				DbgAddLine(strFull);
+
+
+			}
+			break;
+
+
+		// ----------------------------------------
+		// --- IFD Entry Type: Unsigned Long (4 bytes)
+		// ----------------------------------------
+		case 4:
+			strFull = L"        Unsigned Long=[";
+			strValOut = L"";
+
+			// Limit display output
+			nCompsToDisplay = NativeMin(MAX_anValues,nIfdNumComps);
+
+			for (unsigned nInd=0;nInd<nCompsToDisplay;nInd++)
+			{
+				if (nIfdNumComps == 1) {
+					// Components fit inside 4B inline region
+					anValues[nInd] = ReadSwap4(m_nPos+(nInd*4));
+				} else {
+					// Since the components don't fit inside 4B inline region
+					// we need to dereference
+					anValues[nInd] = ReadSwap4(nPosExifStart+nIfdOffset+(nInd*4));
+				}
+			}
+			strValOut = PrintAsHex32(anValues,nIfdNumComps);
+			// If we only have a single component, then display both the hex and decimal
+			if (nCompsToDisplay==1) {
+				strTmp = Format(L"%s / %u",strValOut,anValues[0]);
+				strValOut = strTmp;
+			}
+			break;
+
+
+		// ----------------------------------------
+		// --- IFD Entry Type: Unsigned Rational (8 bytes)
+		// ----------------------------------------
+		case 5:
+			// Unsigned Rational
+			strFull = L"        Unsigned Rational=[";
+			strValOut = L"";
+
+			// Limit display output
+			nCompsToDisplay = NativeMin(MAX_anValues,nIfdNumComps);
+
+			for (unsigned nInd=0;nInd<nCompsToDisplay;nInd++)
+			{
+				if (nInd!=0)	{ strValOut += L", "; }
+				strValTmp = DecodeValFraction(nPosExifStart+nIfdOffset+(nInd*8));
+				bRet = DecodeValRational(nPosExifStart+nIfdOffset+(nInd*8),fValReal);
+				afValues[nInd] = fValReal;
+				strValOut += strValTmp;
+			}
+			strFull += strValOut;
+			strFull += L"]";
+			DbgAddLine(strFull);
+			break;
+
+		// ----------------------------------------
+		// --- IFD Entry Type: Undefined (?)
+		// ----------------------------------------
+		case 7:
+			// Undefined -- assume 1 word long
+			// This is supposed to be a series of 8-bit bytes
+			// It is usually used for 32-bit pointers (in case of offsets), but could
+			// also represent ExifVersion, etc.
+			strFull = L"        Undefined=[";
+			strValOut = L"";
+
+			// Limit display output
+			nCompsToDisplay = NativeMin(MAX_anValues,nIfdNumComps);
+
+			if (nIfdNumComps <= 4) {
+				// This format is not defined, so output as hex for now
+				for (unsigned nInd=0;nInd<nCompsToDisplay;nInd++) {
+					anValues[nInd] = Buf(m_nPos+nInd);
+				}
+				strValOut = PrintAsHex8(anValues,nIfdNumComps);
+				strFull += strValOut;
+
+			} else {
+
+				// Dereference pointer
+				for (unsigned nInd=0;nInd<nCompsToDisplay;nInd++) {
+					anValues[nInd] = Buf(nPosExifStart+nIfdOffset+nInd);
+				}
+				strValOut = PrintAsHex8(anValues,nIfdNumComps);
+				strFull += strValOut;
+			}
+			strFull += L"]";
+			DbgAddLine(strFull);
+
+			break;
+
+
+		// ----------------------------------------
+		// --- IFD Entry Type: Signed Short (2 bytes)
+		// ----------------------------------------
+		case 8:
+			// Limit display output
+			nCompsToDisplay = NativeMin(MAX_anValues,nIfdNumComps);
+
+			// Signed Short (2 bytes)
+			if (nIfdNumComps == 1) {
+				strFull = L"        Signed Short=[";
+				// TODO: Confirm endianness is correct here
+				// Refer to Exif2-2 spec, page 14.
+				// Currently selecting 2 byte conversion from [1:0] out of [3:0]
+
+				// TODO: Ensure that ReadSwap2 handles signed notation properly
+				anValuesS[0] = ReadSwap2(m_nPos);
+				strValOut = Format(L"%d",anValuesS[0]);
+				strFull += strValOut;
+				strFull += L"]";
+				DbgAddLine(strFull);
+			} else if (nIfdNumComps == 2) {
+				strFull = L"        Signed Short=[";
+				// 2 signed shorts in 1 word
+
+				// TODO: Ensure that ReadSwap2 handles signed notation properly
+				anValuesS[0] = ReadSwap2(m_nPos+0);
+				anValuesS[1] = ReadSwap2(m_nPos+2);
+				strValOut = Format(L"%d, %d",anValuesS[0],anValuesS[0]);
+				strFull += strValOut;
+				strFull += L"]";
+				DbgAddLine(strFull);
+			} else if (nIfdNumComps > MAX_IFD_COMPS) {
+				// Only print it out if it has less than MAX_IFD_COMPS entries
+				strValTmp = Format(L"    Signed Short=[Too many entries (%u) to display]",nIfdNumComps);
+				DbgAddLine(strValTmp);
+				strValOut = Format(L"[Too many entries (%u) to display]",nIfdNumComps);
+			} else {
+				// Try to handle multiple entries... note that this
+				// is used by the Maker notes IFD decode
+
+				// Note that we don't call LookupMakerCanonTag() here
+				// as that is only needed for the "unsigned short", not
+				// "signed short".
+				strValOut = L"";
+				strFull = L"        Signed Short=[";
+				for (unsigned nInd=0;nInd<nCompsToDisplay;nInd++) {
+					if (nInd!=0)	{ strValOut += L", "; }
+					anValuesS[nInd] = ReadSwap2(nPosExifStart+nIfdOffset+(2*nInd));
+					strValTmp = Format(L"%d",anValuesS[nInd]);
+					strValOut += strValTmp;
+				}
+				strFull += strValOut;
+				strFull += L"]";
+				DbgAddLine(strFull);
+
+			}
+			break;
+
+
+
+		// ----------------------------------------
+		// --- IFD Entry Type: Signed Rational (8 bytes)
+		// ----------------------------------------
+		case 10:
+			// Signed Rational
+			strFull = L"        Signed Rational=[";
+			strValOut = L"";
+
+			// Limit display output
+			nCompsToDisplay = NativeMin(MAX_anValues,nIfdNumComps);
+
+			for (unsigned nInd=0;nInd<nCompsToDisplay;nInd++)
+			{
+				if (nInd!=0)	{ strValOut += L", "; }
+				strValTmp = DecodeValFraction(nPosExifStart+nIfdOffset+(nInd*8));
+				bRet = DecodeValRational(nPosExifStart+nIfdOffset+(nInd*8),fValReal);
+				afValues[nInd] = fValReal;
+				strValOut += strValTmp;
+			}
+			strFull += strValOut;
+			strFull += L"]";
+			DbgAddLine(strFull);
+			break;
+
+		default:
+			strTmp = Format(L"ERROR: Unsupported format [%d]",nIfdFormat);
+			anValues[0] = ReadSwap4(m_nPos);
+			strValOut = Format(L"0x%08X???",anValues[0]);
+			m_pLog->SetEnabled(true);
+			return 2;
+			break;
+		} // switch nIfdTagVal
+
+
+
+		// ==========================================================================
+		// Custom Value String decodes
+		// ==========================================================================
+
+		// At this point we might re-format the values, thereby
+		// overriding the default strValOut. We have access to the
+		//   anValues[]  (array of unsigned int)
+		//   anValuesS[] (array of signed int)
+		//   afValues[]  (array of float)
+
+		// Re-format special output items
+		//   This will override "strValOut" that may have previously been defined
+
+		if ((strIfdTag == L"GPSLatitude") ||
+			(strIfdTag == L"GPSLongitude")) {
+			bRet = PrintValGPS(nIfdNumComps,afValues[0],afValues[1],afValues[2],strValOut);
+		} else if (strIfdTag == L"GPSVersionID") {
+			strValOut = Format(L"%u.%u.%u.%u",anValues[0],anValues[1],anValues[2],anValues[3]);
+		} else if (strIfdTag == L"GPSAltitudeRef") {
+			switch (anValues[0]) {
+				case 0 : strValOut = L"Above Sea Level"; break;
+				case 1 : strValOut = L"Below Sea Level"; break;
+			}
+		} else if (strIfdTag == L"GPSStatus") {
+			switch (acIfdValOffsetStr[0]) {
+				case 'A' : strValOut = L"Measurement in progress"; break;
+				case 'V' : strValOut = L"Measurement Interoperability"; break;
+			}
+		} else if (strIfdTag == L"GPSMeasureMode") {
+			switch (acIfdValOffsetStr[0]) {
+				case '2' : strValOut = L"2-dimensional"; break;
+				case '3' : strValOut = L"3-dimensional"; break;
+			}
+		} else if ((strIfdTag == L"GPSSpeedRef") ||
+					(strIfdTag == L"GPSDestDistanceRef")) {
+			switch (acIfdValOffsetStr[0]) {
+				case 'K' : strValOut = L"km/h"; break;
+				case 'M' : strValOut = L"mph"; break;
+				case 'N' : strValOut = L"knots"; break;
+			}
+		} else if ((strIfdTag == L"GPSTrackRef") ||
+					(strIfdTag == L"GPSImgDirectionRef") ||
+					(strIfdTag == L"GPSDestBearingRef")) {
+			switch (acIfdValOffsetStr[0]) {
+				case 'T' : strValOut = L"True direction"; break;
+				case 'M' : strValOut = L"Magnetic direction"; break;
+			}
+		} else if (strIfdTag == L"GPSDifferential") {
+			switch (anValues[0]) {
+				case 0 : strValOut = L"Measurement without differential correction"; break;
+				case 1 : strValOut = L"Differential correction applied"; break;
+			}
+		} else if (strIfdTag == L"GPSAltitude") {
+			strValOut = Format(L"%.3f m",afValues[0]);
+		} else if (strIfdTag == L"GPSSpeed") {
+			strValOut = Format(L"%.3f",afValues[0]);
+		} else if (strIfdTag == L"GPSTimeStamp") {
+			strValOut = Format(L"%.0f:%.0f:%.2f",afValues[0],afValues[1],afValues[2]);
+		} else if (strIfdTag == L"GPSTrack") {
+			strValOut = Format(L"%.2f",afValues[0]);
+		} else if (strIfdTag == L"GPSDOP") {
+			strValOut = Format(L"%.4f",afValues[0]);
+		}
+
+
+		if (strIfdTag == L"Compression") {
+			switch (anValues[0]) {
+				case 1 : strValOut = L"None"; break;
+				case 6 : strValOut = L"JPEG"; break;
+			}
+		} else if (strIfdTag == L"ExposureTime") {
+			// Assume only one
+			strValTmp = strValOut;
+			strValOut = Format(L"%s s",strValTmp);
+		} else if (strIfdTag == L"FNumber") {
+			// Assume only one
+			strValOut = Format(L"F%.1f",afValues[0]);
+		} else if (strIfdTag == L"FocalLength") {
+			// Assume only one
+			strValOut = Format(L"%.0f mm",afValues[0]);
+		} else if (strIfdTag == L"ExposureBiasValue") {
+			// Assume only one
+			// TODO: Need to test negative numbers
+			strValOut = Format(L"%0.2f eV",afValues[0]);
+		} else if (strIfdTag == L"ExifVersion") {
+			// Assume only one
+			strValOut = Format(L"%c%c.%c%c",anValues[0],anValues[1],anValues[2],anValues[3]);
+		} else if (strIfdTag == L"FlashPixVersion") {
+			// Assume only one
+			strValOut = Format(L"%c%c.%c%c",anValues[0],anValues[1],anValues[2],anValues[3]);
+		} else if (strIfdTag == L"PhotometricInterpretation") {
+			switch (anValues[0]) {
+				case 1 : strValOut = L"Monochrome"; break;
+				case 2 : strValOut = L"RGB"; break;
+				case 6 : strValOut = L"YCbCr"; break;
+			}
+		} else if (strIfdTag == L"Orientation") {
+			switch (anValues[0]) {
+				case 1 : strValOut = L"1 = Row 0: top, Col 0: left"; break;
+				case 2 : strValOut = L"2 = Row 0: top, Col 0: right"; break;
+				case 3 : strValOut = L"3 = Row 0: bottom, Col 0: right"; break;
+				case 4 : strValOut = L"4 = Row 0: bottom, Col 0: left"; break;
+				case 5 : strValOut = L"5 = Row 0: left, Col 0: top"; break;
+				case 6 : strValOut = L"6 = Row 0: right, Col 0: top"; break;
+				case 7 : strValOut = L"7 = Row 0: right, Col 0: bottom"; break;
+				case 8 : strValOut = L"8 = Row 0: left, Col 0: bottom"; break;
+			}
+		} else if (strIfdTag == L"PlanarConfiguration") {
+			switch (anValues[0]) {
+				case 1 : strValOut = L"Chunky format"; break;
+				case 2 : strValOut = L"Planar format"; break;
+			}
+		} else if (strIfdTag == L"YCbCrSubSampling") {
+			switch (anValues[0]*65536 + anValues[1]) {
+				case 0x00020001 : strValOut = L"4:2:2"; break;
+				case 0x00020002 : strValOut = L"4:2:0"; break;
+			}
+		} else if (strIfdTag == L"YCbCrPositioning") {
+			switch (anValues[0]) {
+				case 1 : strValOut = L"Centered"; break;
+				case 2 : strValOut = L"Co-sited"; break;
+			}
+		} else if (strIfdTag == L"ResolutionUnit") {
+			switch (anValues[0]) {
+				case 1 : strValOut = L"None"; break;
+				case 2 : strValOut = L"Inch"; break;
+				case 3 : strValOut = L"Centimeter"; break;
+			}
+		} else if (strIfdTag == L"FocalPlaneResolutionUnit") {
+			switch (anValues[0]) {
+				case 1 : strValOut = L"None"; break;
+				case 2 : strValOut = L"Inch"; break;
+				case 3 : strValOut = L"Centimeter"; break;
+			}
+		} else if (strIfdTag == L"ColorSpace") {
+			switch (anValues[0]) {
+				case 1 : strValOut = L"sRGB"; break;
+				case 0xFFFF : strValOut = L"Uncalibrated"; break;
+			}
+		} else if (strIfdTag == L"ComponentsConfiguration") {
+			// Undefined type, assume 4 bytes
+			strValOut = L"[";
+			for (unsigned vind=0;vind<4;vind++) {
+				if (vind != 0) { strValOut += L" "; }
+				switch (anValues[vind]) {
+					case 0 : strValOut += L"."; break;
+					case 1 : strValOut += L"Y"; break;
+					case 2 : strValOut += L"Cb"; break;
+					case 3 : strValOut += L"Cr"; break;
+					case 4 : strValOut += L"R"; break;
+					case 5 : strValOut += L"G"; break;
+					case 6 : strValOut += L"B"; break;
+					default : strValOut += L"?"; break;
+				}
+			}
+			strValOut += L"]";
+
+		} else if ( (strIfdTag == L"XPTitle") ||
+					(strIfdTag == L"XPComment") ||
+					(strIfdTag == L"XPAuthor") ||
+					(strIfdTag == L"XPKeywords") ||
+					(strIfdTag == L"XPSubject") ) {
+			strValOut = L"\"";
+			std::wstring		strVal;
+			strVal = m_pWBuf->BufReadUniStr2(nPosExifStart+nIfdOffset,nIfdNumComps);
+			strValOut += strVal;
+			strValOut += L"\"";
+
+		} else if (strIfdTag == L"UserComment") {
+			// Character code
+			unsigned anCharCode[8];
+			for (unsigned vInd=0;vInd<8;vInd++) {
+				anCharCode[vInd] = Buf(nPosExifStart+nIfdOffset+0+vInd);
+			}
+			// Actual string
+			strValOut = L"\"";
+			bool bDone = false;
+			unsigned char cTmp;
+
+			for (unsigned vInd=0;(vInd<nIfdNumComps-8)&&(!bDone);vInd++) {
+				cTmp = Buf(nPosExifStart+nIfdOffset+8+vInd);
+				if (cTmp == 0) { bDone = true; } else {	strValOut += cTmp;	}
+			}
+			strValOut += L"\"";
+		} else if (strIfdTag == L"MeteringMode") {
+			switch (anValues[0]) {
+				case 0 : strValOut = L"Unknown"; break;
+				case 1 : strValOut = L"Average"; break;
+				case 2 : strValOut = L"CenterWeightedAverage"; break;
+				case 3 : strValOut = L"Spot"; break;
+				case 4 : strValOut = L"MultiSpot"; break;
+				case 5 : strValOut = L"Pattern"; break;
+				case 6 : strValOut = L"Partial"; break;
+				case 255 : strValOut = L"Other"; break;
+			}
+		} else if (strIfdTag == L"ExposureProgram") {
+			switch (anValues[0]) {
+				case 0 : strValOut = L"Not defined"; break;
+				case 1 : strValOut = L"Manual"; break;
+				case 2 : strValOut = L"Normal program"; break;
+				case 3 : strValOut = L"Aperture priority"; break;
+				case 4 : strValOut = L"Shutter priority"; break;
+				case 5 : strValOut = L"Creative program (depth of field)"; break;
+				case 6 : strValOut = L"Action program (fast shutter speed)"; break;
+				case 7 : strValOut = L"Portrait mode"; break;
+				case 8 : strValOut = L"Landscape mode"; break;
+			}
+		} else if (strIfdTag == L"Flash") {
+			switch (anValues[0] & 1) {
+				case 0 : strValOut = L"Flash did not fire"; break;
+				case 1 : strValOut = L"Flash fired"; break;
+			}
+			// TODO: Add other bitfields?
+		} else if (strIfdTag == L"SensingMethod") {
+			switch (anValues[0]) {
+				case 1 : strValOut = L"Not defined"; break;
+				case 2 : strValOut = L"One-chip color area sensor"; break;
+				case 3 : strValOut = L"Two-chip color area sensor"; break;
+				case 4 : strValOut = L"Three-chip color area sensor"; break;
+				case 5 : strValOut = L"Color sequential area sensor"; break;
+				case 7 : strValOut = L"Trilinear sensor"; break;
+				case 8 : strValOut = L"Color sequential linear sensor"; break;
+			}
+		} else if (strIfdTag == L"FileSource") {
+			switch (anValues[0]) {
+				case 3 : strValOut = L"DSC"; break;
+			}
+		} else if (strIfdTag == L"CustomRendered") {
+			switch (anValues[0]) {
+				case 0 : strValOut = L"Normal process"; break;
+				case 1 : strValOut = L"Custom process"; break;
+			}
+		} else if (strIfdTag == L"ExposureMode") {
+			switch (anValues[0]) {
+				case 0 : strValOut = L"Auto exposure"; break;
+				case 1 : strValOut = L"Manual exposure"; break;
+				case 2 : strValOut = L"Auto bracket"; break;
+			}
+		} else if (strIfdTag == L"WhiteBalance") {
+			switch (anValues[0]) {
+				case 0 : strValOut = L"Auto white balance"; break;
+				case 1 : strValOut = L"Manual white balance"; break;
+			}
+		} else if (strIfdTag == L"SceneCaptureType") {
+			switch (anValues[0]) {
+				case 0 : strValOut = L"Standard"; break;
+				case 1 : strValOut = L"Landscape"; break;
+				case 2 : strValOut = L"Portrait"; break;
+				case 3 : strValOut = L"Night scene"; break;
+			}
+		} else if (strIfdTag == L"SceneType") {
+			switch (anValues[0]) {
+				case 1 : strValOut = L"A directly photographed image"; break;
+			}
+		} else if (strIfdTag == L"LightSource") {
+			switch (anValues[0]) {
+				case 0 : strValOut = L"unknown"; break;
+				case 1 : strValOut = L"Daylight"; break;
+				case 2 : strValOut = L"Fluorescent"; break;
+				case 3 : strValOut = L"Tungsten (incandescent light)"; break;
+				case 4 : strValOut = L"Flash"; break;
+				case 9 : strValOut = L"Fine weather"; break;
+				case 10 : strValOut = L"Cloudy weather"; break;
+				case 11 : strValOut = L"Shade"; break;
+				case 12 : strValOut = L"Daylight fluorescent (D 5700 – 7100K)"; break;
+				case 13 : strValOut = L"Day white fluorescent (N 4600 – 5400K)"; break;
+				case 14 : strValOut = L"Cool white fluorescent (W 3900 – 4500K)"; break;
+				case 15 : strValOut = L"White fluorescent (WW 3200 – 3700K)"; break;
+				case 17 : strValOut = L"Standard light A"; break;
+				case 18 : strValOut = L"Standard light B"; break;
+				case 19 : strValOut = L"Standard light C"; break;
+				case 20 : strValOut = L"D55"; break;
+				case 21 : strValOut = L"D65"; break;
+				case 22 : strValOut = L"D75"; break;
+				case 23 : strValOut = L"D50"; break;
+				case 24 : strValOut = L"ISO studio tungsten"; break;
+				case 255 : strValOut = L"other light source"; break;
+			}
+		} else if (strIfdTag == L"SubjectArea") {
+			switch (nIfdNumComps) {
+				case 2 :
+					// coords
+					strValOut = Format(L"Coords: Center=[%u,%u]",
+						anValues[0],anValues[1]);
+					break;
+				case 3 :
+					// circle
+					strValOut = Format(L"Coords (Circle): Center=[%u,%u] Diameter=%u",
+						anValues[0],anValues[1],anValues[2]);
+					break;
+				case 4 :
+					// rectangle
+					strValOut = Format(L"Coords (Rect): Center=[%u,%u] Width=%u Height=%u",
+						anValues[0],anValues[1],anValues[2],anValues[3]);
+					break;
+				default:
+					// Leave default decode, unexpected value
+					break;
+			}
+		}
+
+		if (strIfdTag == L"CFAPattern") {
+			unsigned nHorzRepeat,nVertRepeat;
+			unsigned anCfaVal[16][16];
+			unsigned nInd=0;
+			unsigned nVal;
+			std::wstring	 strLine,strCol;
+			nHorzRepeat = anValues[nInd+0]*256+anValues[nInd+1];
+			nVertRepeat = anValues[nInd+2]*256+anValues[nInd+3];
+			nInd+=4;
+			if ((nHorzRepeat < 16) && (nVertRepeat < 16)) {
+				bExtraDecode = true;
+				strTmp = Format(L"    [%-36s] =",strIfdTag);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+				for (unsigned nY=0;nY<nVertRepeat;nY++) {
+					strLine = Format(L"     %-36s  = [ ",L"");
+					for (unsigned nX=0;nX<nHorzRepeat;nX++) {
+						if (nInd<MAX_anValues) {
+							nVal = anValues[nInd++];
+							anCfaVal[nY][nX] = nVal;
+							switch(nVal) {
+								case 0: strCol = L"Red";break;
+								case 1: strCol = L"Grn";break;
+								case 2: strCol = L"Blu";break;
+								case 3: strCol = L"Cya";break;
+								case 4: strCol = L"Mgn";break;
+								case 5: strCol = L"Yel";break;
+								case 6: strCol = L"Wht";break;
+								default: strCol = Format(L"x%02X",nVal);break;
+							}
+							strLine += Format(L"%s ",strCol);
+						}
+					}
+					strLine.append(L"]");
+					m_pLog->Append(core::AnalysisStyle::text, strLine);
+				}
+			}
+
+		}
+
+
+		if ((strIfd == L"InteropIFD") && (strIfdTag == L"InteroperabilityVersion")) {
+			// Assume only one
+			strValOut = Format(L"%c%c.%c%c",anValues[0],anValues[1],anValues[2],anValues[3]);
+		}
+
+
+		// ==========================================================================
+
+		// ----------------------------------------
+		// Handle certain MakerNotes
+		//   For Canon, we have a special parser routine to handle these
+		// ----------------------------------------
+		if (strIfd == L"MakerIFD") {
+
+			if ((m_strImgExifMake == L"Canon") && (nIfdFormat == 3) && (nIfdNumComps > 4)) {
+				// Print summary line now, before sub details
+				// Disable later summary line
+				bExtraDecode = true;
+				if ((!context_.options.bExifHideUnknown) || (!nIfdTagUnknown)) {
+					strTmp = Format(L"    [%-36s]",strIfdTag);
+					m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+					// Assume it is a maker field with subentries!
+
+					for (unsigned ind=0;ind<nIfdNumComps;ind++) {
+						// Limit the number of entries (in case there was a decode error
+						// or simply too many to report)
+						if (ind<MAX_anValues) {
+							strValOut = Format(L"#%u=%u ",ind,anValues[ind]);
+							strRetVal = LookupMakerCanonTag(nIfdTagVal,ind,anValues[ind]);
+							strMaker = strRetVal.strTag;
+							strValTmp = Format(L"      [%-34s] = %s",strMaker,(strRetVal.strVal));
+							if ((!context_.options.bExifHideUnknown) || (!strRetVal.bUnknown)) {
+								m_pLog->Append(core::AnalysisStyle::text, strValTmp);
+							}
+						} else if (ind == MAX_anValues) {
+							m_pLog->Append(core::AnalysisStyle::text, L"      [... etc ...]");
+						} else {
+							// Don't print!
+						}
+					}
+				}
+
+
+				strValOut = L"...";
+			}
+
+			// For Nikon & Sigma, we simply support the quality field
+			if ( (strIfdTag==L"Nikon1.Quality") ||
+				(strIfdTag==L"Nikon2.Quality") ||
+				(strIfdTag==L"Nikon3.Quality") ||
+				(strIfdTag==L"Sigma.Quality") )
+			{
+				m_strImgQualExif = strValOut;
+
+				// Collect extra details (for later DB submission)
+				strTmp = L"";
+				strTmp = Format(L"[%s]:[%s],",strIfdTag,strValOut);
+				m_strImgExtras += strTmp;
+			}
+
+			// Collect extra details (for later DB submission)
+			if (strIfdTag==L"Canon.ImageType") {
+				strTmp = L"";
+				strTmp = Format(L"[%s]:[%s],",strIfdTag,strValOut);
+				m_strImgExtras += strTmp;
+			}
+		}
+
+		// ----------------------------------------
+
+		// Now extract some of the important offsets / pointers
+		if ((strIfd == L"IFD0") && (strIfdTag == L"ExifOffset")) {
+			// EXIF SubIFD - Pointer
+			m_nImgExifSubIfdPtr = nIfdOffset;
+			strValOut = Format(L"@ 0x%04X",nIfdOffset);
+		}
+
+		if ((strIfd == L"IFD0") && (strIfdTag == L"GPSOffset")) {
+			// GPS SubIFD - Pointer
+			m_nImgExifGpsIfdPtr = nIfdOffset;
+			strValOut = Format(L"@ 0x%04X",nIfdOffset);
+		}
+
+		// TODO: Add Interoperability IFD (0xA005)?
+		if ((strIfd == L"SubIFD") && (strIfdTag == L"ExifInteroperabilityOffset")) {
+			m_nImgExifInteropIfdPtr = nIfdOffset;
+			strValOut = Format(L"@ 0x%04X",nIfdOffset);
+		}
+
+		// Extract software field
+		if ((strIfd == L"IFD0") && (strIfdTag == L"Software")) {
+			m_strSoftware = strValOut;
+		}
+
+		// -------------------------
+		// IFD0 - ExifMake
+		// -------------------------
+		if ((strIfd == L"IFD0") && (strIfdTag == L"Make")) {
+			m_strImgExifMake = strValOut;
+			Trim(m_strImgExifMake); // Trim whitespace (e.g. Pentax)
+
+		}
+
+		// -------------------------
+		// IFD0 - ExifModel
+		// -------------------------
+		if ((strIfd == L"IFD0") && (strIfdTag == L"Model")) {
+			m_strImgExifModel= strValOut;
+			Trim(m_strImgExifModel);
+		}
+
+
+		if ((strIfd == L"SubIFD") && (strIfdTag == L"MakerNote")) {
+			// Maker IFD - Pointer
+			m_nImgExifMakerPtr = nIfdOffset;
+			strValOut = Format(L"@ 0x%04X",nIfdOffset);
+		}
+
+
+		// -------------------------
+		// IFD1 - Embedded Thumbnail
+		// -------------------------
+		if ((strIfd == L"IFD1") && (strIfdTag == L"Compression")) {
+			// Embedded thumbnail, compression format
+			m_nImgExifThumbComp = ReadSwap4(m_nPos);
+		}
+		if ((strIfd == L"IFD1") && (strIfdTag == L"JpegIFOffset")) {
+			// Embedded thumbnail, offset
+			m_nImgExifThumbOffset = nIfdOffset + nPosExifStart;
+			strValOut = Format(L"@ +0x%04X = @ 0x%04X",nIfdOffset,m_nImgExifThumbOffset);
+		}
+		if ((strIfd == L"IFD1") && (strIfdTag == L"JpegIFByteCount")) {
+			// Embedded thumbnail, length
+			m_nImgExifThumbLen = ReadSwap4(m_nPos);
+		}
+
+
+		// ==========================================================================
+		// Determine MakerNote support
+		// ==========================================================================
+
+		if (m_strImgExifMake != L"") {
+			// 1) Identify the supported MakerNotes
+			// 2) Remap variations of the Maker field (e.g. Nikon)
+			//    as some manufacturers have been inconsistent in their
+			//    use of the Make field
+
+			m_bImgExifMakeSupported = false;
+			if (m_strImgExifMake == L"Canon") {
+				m_bImgExifMakeSupported = true;
+			}
+			else if (m_strImgExifMake == L"PENTAX Corporation") {
+				m_strImgExifMake = L"PENTAX";
+			}
+			else if (m_strImgExifMake == L"NIKON CORPORATION") {
+				m_strImgExifMake = L"NIKON";
+				m_bImgExifMakeSupported = true;
+			}
+			else if (m_strImgExifMake == L"NIKON") {
+				m_strImgExifMake = L"NIKON";
+				m_bImgExifMakeSupported = true;
+			}
+			else if (m_strImgExifMake == L"SIGMA") {
+				m_bImgExifMakeSupported = true;
+			}
+			else if (m_strImgExifMake == L"SONY") {
+				m_bImgExifMakeSupported = true;
+			}
+			else if (m_strImgExifMake == L"FUJIFILM") {
+				// TODO:
+				// FUJIFILM Maker notes apparently use
+				// big endian format even though main section uses little.
+				// Need to switch if in maker section for FUJI
+				// For now, disable support
+				m_bImgExifMakeSupported = false;
+			}
+		}
+
+		// Now advance the m_nPos ptr as we have finished with valoffset
+		m_nPos+=4;
+
+
+		// ==========================================================================
+		// SUMMARY REPORT
+		// ==========================================================================
+
+		// If we haven't already output a detailed decode of this field
+		// then we can output the generic representation here
+		if (!bExtraDecode)
+		{
+			// Provide option to skip unknown fields
+			if ((!context_.options.bExifHideUnknown) || (!nIfdTagUnknown)) {
+
+				// If the tag is an ASCII string, we want to wrap with quote marks
+				if (nIfdFormat == 2) {
+					strTmp = Format(L"    [%-36s] = \"%s\"",strIfdTag,strValOut);
+				} else {
+					strTmp = Format(L"    [%-36s] = %s",strIfdTag,strValOut);
+				}
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			}
+		}
+
+		DbgAddLine(L"");
+
+	} // for nIfdEntryInd
+
+
+	// =========== EXIF IFD (End) ===========
+	// - Defined in Exif 2.2 Standard (JEITA CP-3451) section 4.6.2
+	// - Is completed by 4-byte offset to next IFD, which is
+	//   read in next iteration.
+
+	m_pLog->SetEnabled(true);
+	return 0;
+}
+
+
+// Handle APP13 marker
+// This includes:
+// - Photoshop "Save As" and "Save for Web" quality settings
+// - IPTC entries
+// PRE:
+// - m_nPos
+// POST:
+// - m_nImgQualPhotoshopSa
+unsigned JpegDecoder::DecodeApp13Ps()
+{
+	// Photoshop APP13 marker definition doesn't appear to have a
+	// well-defined length, so I will read until I encounter a
+	// non-"8BIM" entry, then we reset the position counter
+	// and move on to the next marker.
+	// FIXME: This does not appear to be very robust
+
+	std::wstring			strTmp;
+	std::wstring			strBimName;
+	bool			bDone = false;
+
+	//unsigned		nVal = 0x8000;
+
+	std::wstring			strVal;
+	std::wstring			strByte;
+
+	std::wstring			strBimSig;
+
+	// Reset PsDec decoder state
+	m_pPsDec->Reset();
+
+	while (!bDone)
+	{
+		// FIXME: Need to check for actual marker section extent, not
+		// just the lack of an 8BIM signature as the terminator!
+
+		// Check the signature but don't advance the file pointer
+		strBimSig = m_pWBuf->BufReadStrn(m_nPos,4);
+		// Check for signature "8BIM"
+		if (strBimSig == L"8BIM") {
+			m_pPsDec->PhotoshopParseImageResourceBlock(m_nPos,3);
+		} else {
+			// Not 8BIM?
+			bDone = true;
+		}
+	}
+
+	// Now that we've finished with the PsDec decoder we can fetch
+	// some of the parser state
+	// TODO: Migrate into accessor
+	m_nImgQualPhotoshopSa = m_pPsDec->m_nQualitySaveAs;
+	m_nImgQualPhotoshopSfw = m_pPsDec->m_nQualitySaveForWeb;
+	m_bPsd = m_pPsDec->m_bPsd;
+
+	return 0;
+}
+
+
+// Start decoding a single ICC header segment @ nPos
+unsigned JpegDecoder::DecodeIccHeader(unsigned nPos)
+{
+	std::wstring strTmp,strTmp1;
+
+	// Profile header
+	unsigned nProfSz;
+	unsigned nPrefCmmType;
+	unsigned nProfVer;
+	unsigned nProfDevClass;
+	unsigned nDataColorSpace;
+	unsigned nPcs;
+	unsigned anDateTimeCreated[3];
+	unsigned nProfFileSig;
+	unsigned nPrimPlatSig;
+	unsigned nProfFlags;
+	unsigned nDevManuf;
+	unsigned nDevModel;
+	unsigned anDevAttrib[2];
+	unsigned nRenderIntent;
+	unsigned anIllumPcsXyz[3];
+	unsigned nProfCreatorSig;
+	unsigned anProfId[4];
+	unsigned anRsvd[7];
+
+	// Read in all of the ICC header bytes
+	nProfSz = ReadBe4(nPos);nPos+=4;
+	nPrefCmmType = ReadBe4(nPos);nPos+=4;
+	nProfVer = ReadBe4(nPos);nPos+=4;
+	nProfDevClass = ReadBe4(nPos);nPos+=4;
+	nDataColorSpace = ReadBe4(nPos);nPos+=4;
+	nPcs = ReadBe4(nPos);nPos+=4;
+	anDateTimeCreated[2] = ReadBe4(nPos);nPos+=4;
+	anDateTimeCreated[1] = ReadBe4(nPos);nPos+=4;
+	anDateTimeCreated[0] = ReadBe4(nPos);nPos+=4;
+	nProfFileSig = ReadBe4(nPos);nPos+=4;
+	nPrimPlatSig = ReadBe4(nPos);nPos+=4;
+	nProfFlags = ReadBe4(nPos);nPos+=4;
+	nDevManuf = ReadBe4(nPos);nPos+=4;
+	nDevModel = ReadBe4(nPos);nPos+=4;
+	anDevAttrib[1] = ReadBe4(nPos);nPos+=4;
+	anDevAttrib[0] = ReadBe4(nPos);nPos+=4;
+	nRenderIntent = ReadBe4(nPos);nPos+=4;
+	anIllumPcsXyz[2] = ReadBe4(nPos);nPos+=4;
+	anIllumPcsXyz[1] = ReadBe4(nPos);nPos+=4;
+	anIllumPcsXyz[0] = ReadBe4(nPos);nPos+=4;
+	nProfCreatorSig = ReadBe4(nPos);nPos+=4;
+	anProfId[3] = ReadBe4(nPos);nPos+=4;
+	anProfId[2] = ReadBe4(nPos);nPos+=4;
+	anProfId[1] = ReadBe4(nPos);nPos+=4;
+	anProfId[0] = ReadBe4(nPos);nPos+=4;
+	anRsvd[6] = ReadBe4(nPos);nPos+=4;
+	anRsvd[5] = ReadBe4(nPos);nPos+=4;
+	anRsvd[4] = ReadBe4(nPos);nPos+=4;
+	anRsvd[3] = ReadBe4(nPos);nPos+=4;
+	anRsvd[2] = ReadBe4(nPos);nPos+=4;
+	anRsvd[1] = ReadBe4(nPos);nPos+=4;
+	anRsvd[0] = ReadBe4(nPos);nPos+=4;
+
+	// Now output the formatted version of the above data structures
+	strTmp = Format(L"        %-33s : %u bytes",L"Profile Size",nProfSz);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	strTmp = Format(L"        %-33s : %s",L"Preferred CMM Type",Uint2Chars(nPrefCmmType));
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	strTmp = Format(L"        %-33s : %u.%u.%u.%u (0x%08X)",L"Profile Version",
+		((nProfVer & 0xF0000000)>>28),
+		((nProfVer & 0x0F000000)>>24),
+		((nProfVer & 0x00F00000)>>20),
+		((nProfVer & 0x000F0000)>>16),
+		nProfVer);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	switch (nProfDevClass) {
+		case 'scnr':
+			strTmp1 = Format(L"Input Device profile");break;
+		case 'mntr':
+			strTmp1 = Format(L"Display Device profile");break;
+		case 'prtr':
+			strTmp1 = Format(L"Output Device profile");break;
+		case 'link':
+			strTmp1 = Format(L"DeviceLink Device profile");break;
+		case 'spac':
+			strTmp1 = Format(L"ColorSpace Conversion profile");break;
+		case 'abst':
+			strTmp1 = Format(L"Abstract profile");break;
+		case 'nmcl':
+			strTmp1 = Format(L"Named colour profile");break;
+		default:
+			strTmp1 = Format(L"? (0x%08X)",nProfDevClass);
+			break;
+	}
+	strTmp = Format(L"        %-33s : %s (%s)",L"Profile Device/Class",strTmp1,Uint2Chars(nProfDevClass));
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	switch (nDataColorSpace) {
+		case 'XYZ ':
+			strTmp1 = Format(L"XYZData");break;
+		case 'Lab ':
+			strTmp1 = Format(L"labData");break;
+		case 'Luv ':
+			strTmp1 = Format(L"lubData");break;
+		case 'YCbr':
+			strTmp1 = Format(L"YCbCrData");break;
+		case 'Yxy ':
+			strTmp1 = Format(L"YxyData");break;
+		case 'RGB ':
+			strTmp1 = Format(L"rgbData");break;
+		case 'GRAY':
+			strTmp1 = Format(L"grayData");break;
+		case 'HSV ':
+			strTmp1 = Format(L"hsvData");break;
+		case 'HLS ':
+			strTmp1 = Format(L"hlsData");break;
+		case 'CMYK':
+			strTmp1 = Format(L"cmykData");break;
+		case 'CMY ':
+			strTmp1 = Format(L"cmyData");break;
+		case '2CLR':
+			strTmp1 = Format(L"2colourData");break;
+		case '3CLR':
+			strTmp1 = Format(L"3colourData");break;
+		case '4CLR':
+			strTmp1 = Format(L"4colourData");break;
+		case '5CLR':
+			strTmp1 = Format(L"5colourData");break;
+		case '6CLR':
+			strTmp1 = Format(L"6colourData");break;
+		case '7CLR':
+			strTmp1 = Format(L"7colourData");break;
+		case '8CLR':
+			strTmp1 = Format(L"8colourData");break;
+		case '9CLR':
+			strTmp1 = Format(L"9colourData");break;
+		case 'ACLR':
+			strTmp1 = Format(L"10colourData");break;
+		case 'BCLR':
+			strTmp1 = Format(L"11colourData");break;
+		case 'CCLR':
+			strTmp1 = Format(L"12colourData");break;
+		case 'DCLR':
+			strTmp1 = Format(L"13colourData");break;
+		case 'ECLR':
+			strTmp1 = Format(L"14colourData");break;
+		case 'FCLR':
+			strTmp1 = Format(L"15colourData");break;
+		default:
+			strTmp1 = Format(L"? (0x%08X)",nDataColorSpace);
+			break;
+	}
+	strTmp = Format(L"        %-33s : %s (%s)",L"Data Colour Space",strTmp1,Uint2Chars(nDataColorSpace));
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	strTmp = Format(L"        %-33s : %s",L"Profile connection space (PCS)",Uint2Chars(nPcs));
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	strTmp = Format(L"        %-33s : %s",L"Profile creation date",DecodeIccDateTime(anDateTimeCreated));
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	strTmp = Format(L"        %-33s : %s",L"Profile file signature",Uint2Chars(nProfFileSig));
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	switch (nPrimPlatSig) {
+		case 'APPL':
+			strTmp1 = Format(L"Apple Computer, Inc.");break;
+		case 'MSFT':
+			strTmp1 = Format(L"Microsoft Corporation");break;
+		case 'SGI ':
+			strTmp1 = Format(L"Silicon Graphics, Inc.");break;
+		case 'SUNW':
+			strTmp1 = Format(L"Sun Microsystems, Inc.");break;
+		default:
+			strTmp1 = Format(L"? (0x%08X)",nPrimPlatSig);
+			break;
+	}
+	strTmp = Format(L"        %-33s : %s (%s)",L"Primary platform",strTmp1,Uint2Chars(nPrimPlatSig));
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	strTmp = Format(L"        %-33s : 0x%08X",L"Profile flags",nProfFlags);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+	strTmp1 = (TestBit(nProfFlags,0))?L"Embedded profile":L"Profile not embedded";
+	strTmp = Format(L"        %-35s > %s",L"Profile flags",strTmp1);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+	strTmp1 = (TestBit(nProfFlags,1))?L"Profile can be used independently of embedded":L"Profile can't be used independently of embedded";
+	strTmp = Format(L"        %-35s > %s",L"Profile flags",strTmp1);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	strTmp = Format(L"        %-33s : %s",L"Device Manufacturer",Uint2Chars(nDevManuf));
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	strTmp = Format(L"        %-33s : %s",L"Device Model",Uint2Chars(nDevModel));
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	strTmp = Format(L"        %-33s : 0x%08X_%08X",L"Device attributes",anDevAttrib[1],anDevAttrib[0]);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+	strTmp1 = (TestBit(anDevAttrib[0],0))?L"Transparency":L"Reflective";
+	strTmp = Format(L"        %-35s > %s",L"Device attributes",strTmp1);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+	strTmp1 = (TestBit(anDevAttrib[0],1))?L"Matte":L"Glossy";
+	strTmp = Format(L"        %-35s > %s",L"Device attributes",strTmp1);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+	strTmp1 = (TestBit(anDevAttrib[0],2))?L"Media polarity = positive":L"Media polarity = negative";
+	strTmp = Format(L"        %-35s > %s",L"Device attributes",strTmp1);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+	strTmp1 = (TestBit(anDevAttrib[0],3))?L"Colour media":L"Black & white media";
+	strTmp = Format(L"        %-35s > %s",L"Device attributes",strTmp1);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	switch(nRenderIntent) {
+		case 0x00000000:	strTmp1 = Format(L"Perceptual");break;
+		case 0x00000001:	strTmp1 = Format(L"Media-Relative Colorimetric");break;
+		case 0x00000002:	strTmp1 = Format(L"Saturation");break;
+		case 0x00000003:	strTmp1 = Format(L"ICC-Absolute Colorimetric");break;
+		default:
+			strTmp1 = Format(L"0x%08X",nRenderIntent);
+			break;
+	}
+	strTmp = Format(L"        %-33s : %s",L"Rendering intent",strTmp1);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	// PCS illuminant
+
+	strTmp = Format(L"        %-33s : %s",L"Profile creator",Uint2Chars(nProfCreatorSig));
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	strTmp = Format(L"        %-33s : 0x%08X_%08X_%08X_%08X",L"Profile ID",
+		anProfId[3],anProfId[2],anProfId[1],anProfId[0]);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	return 0;
+}
+
+// Provide special output formatter for ICC Date/Time
+// NOTE: It appears that the nParts had to be decoded in the
+//       reverse order from what I had expected, so one should
+//       confirm that the byte order / endianness is appropriate.
+std::wstring JpegDecoder::DecodeIccDateTime(unsigned anVal[3])
+{
+	std::wstring			strDate;
+	unsigned short	anParts[6];
+	anParts[0] = (anVal[2] & 0xFFFF0000) >> 16;	// Year
+	anParts[1] = (anVal[2] & 0x0000FFFF);			// Mon
+	anParts[2] = (anVal[1] & 0xFFFF0000) >> 16;	// Day
+	anParts[3] = (anVal[1] & 0x0000FFFF);			// Hour
+	anParts[4] = (anVal[0] & 0xFFFF0000) >> 16;	// Min
+	anParts[5] = (anVal[0] & 0x0000FFFF);			// Sec
+	strDate = Format(L"%04u-%02u-%02u %02u:%02u:%02u",
+		anParts[0],anParts[1],anParts[2],anParts[3],anParts[4],anParts[5]);
+	return strDate;
+}
+
+
+// Parser for APP2 ICC profile marker
+unsigned JpegDecoder::DecodeApp2IccProfile(unsigned nLen)
+{
+	std::wstring		strTmp;
+	unsigned	nMarkerSeqNum;	// Byte
+	unsigned	nNumMarkers;	// Byte
+	unsigned	nPayloadLen;	// Len of this ICC marker payload
+
+	unsigned	nMarkerPosStart;
+
+	nMarkerSeqNum = Buf(m_nPos++);
+	nNumMarkers = Buf(m_nPos++);
+	nPayloadLen = nLen - 2 - 12 - 2; // TODO: check?
+
+	strTmp = Format(L"      Marker Number = %u of %u",nMarkerSeqNum,nNumMarkers);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	if (nMarkerSeqNum == 1) {
+		nMarkerPosStart = m_nPos;
+		DecodeIccHeader(nMarkerPosStart);
+	} else {
+		m_pLog->Append(core::AnalysisStyle::warning, L"      Only support decode of 1st ICC Marker");
+	}
+
+	return 0;
+}
+
+// Parser for APP2 FlashPix marker
+unsigned JpegDecoder::DecodeApp2Flashpix()
+{
+
+	std::wstring strTmp;
+
+	unsigned	nFpxVer;
+	unsigned	nFpxSegType;
+	unsigned	nFpxInteropCnt;
+	unsigned	nFpxEntitySz;
+	unsigned	nFpxDefault;
+
+	bool		bFpxStorage;
+	std::wstring		strFpxStorageClsStr;
+	unsigned	nFpxStIndexCont;
+	unsigned	nFpxStOffset;
+
+	unsigned	nFpxStWByteOrder;
+	unsigned	nFpxStWFormat;
+	std::wstring		strFpxStClsidStr;
+	unsigned	nFpxStDwOsVer;
+	unsigned	nFpxStRsvd;
+
+	std::wstring		streamStr;
+
+	nFpxVer = Buf(m_nPos++);
+	nFpxSegType = Buf(m_nPos++);
+
+	// FlashPix segments: Contents List or Stream Data
+
+	if (nFpxSegType == 1) {
+		// Contents List
+		strTmp = Format(L"    Segment: CONTENTS LIST");
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nFpxInteropCnt = (Buf(m_nPos++)<<8) + Buf(m_nPos++);
+		strTmp = Format(L"      Interoperability Count = %u",nFpxInteropCnt);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		for (unsigned ind=0;ind<nFpxInteropCnt;ind++) {
+			strTmp = Format(L"      Entity Index #%u",ind);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+			nFpxEntitySz = (Buf(m_nPos++)<<24) + (Buf(m_nPos++)<<16) + (Buf(m_nPos++)<<8) + Buf(m_nPos++);
+
+			// If the "entity size" field is 0xFFFFFFFF, then it should be treated as
+			// a "storage". It looks like we should probably be using this to determine
+			// that we have a "storage"
+			bFpxStorage = false;
+			if (nFpxEntitySz == 0xFFFFFFFF) {
+				bFpxStorage = true;
+			}
+
+			if (!bFpxStorage) {
+				strTmp = Format(L"        Entity Size = %u",nFpxEntitySz);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+			} else {
+				strTmp = Format(L"        Entity is Storage");
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+			}
+
+			nFpxDefault = Buf(m_nPos++);
+
+
+			// BUG: #1112
+			//streamStr = m_pWBuf->BufReadUniStr(m_nPos);
+			streamStr = m_pWBuf->BufReadUniStr2(m_nPos,core::NativeWindow::MaximumString);
+			m_nPos += 2*((unsigned)streamStr.size()+1); // 2x because unicode
+
+			strTmp = Format(L"        Stream Name = [%s]",streamStr);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+
+			// In the case of "storage", we decode the next 16 bytes as the class
+			if (bFpxStorage) {
+
+				// FIXME:
+				// NOTE: Very strange reordering required here. Doesn't seem consistent
+				//       This means that other fields are probably wrong as well (endian)
+				strFpxStorageClsStr = Format(L"%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+					Buf(m_nPos+3),Buf(m_nPos+2),Buf(m_nPos+1),Buf(m_nPos+0),
+					Buf(m_nPos+5),Buf(m_nPos+4),
+					Buf(m_nPos+7),Buf(m_nPos+6),
+					Buf(m_nPos+8),Buf(m_nPos+9),
+					Buf(m_nPos+10),Buf(m_nPos+11),Buf(m_nPos+12),Buf(m_nPos+13),Buf(m_nPos+14),Buf(m_nPos+15) );
+				m_nPos+= 16;
+				strTmp = Format(L"        Storage Class = [%s]",strFpxStorageClsStr);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+
+			}
+
+		}
+
+		return 0;
+
+	} else if (nFpxSegType == 2) {
+		// Stream Data
+		strTmp = Format(L"    Segment: STREAM DATA");
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nFpxStIndexCont = (Buf(m_nPos++)<<8) + Buf(m_nPos++);
+		strTmp = Format(L"      Index in Contents List = %u",nFpxStIndexCont);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nFpxStOffset = (Buf(m_nPos++)<<24) + (Buf(m_nPos++)<<16) + (Buf(m_nPos++)<<8) + Buf(m_nPos++);
+		strTmp = Format(L"      Offset in stream = %u (0x%08X)",nFpxStOffset,nFpxStOffset);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		// Now decode the Property Set Header
+
+		// NOTE: Should only decode this if we are doing first part of stream
+		// TODO: How do we know this? First reference to index #?
+
+		nFpxStWByteOrder = (Buf(m_nPos++)<<8) + Buf(m_nPos++);
+		nFpxStWFormat = (Buf(m_nPos++)<<8) + Buf(m_nPos++);
+		nFpxStDwOsVer = (Buf(m_nPos++)<<24) + (Buf(m_nPos++)<<16) + (Buf(m_nPos++)<<8) + Buf(m_nPos++);
+
+		// FIXME:
+		// NOTE: Very strange reordering required here. Doesn't seem consistent!
+		//       This means that other fields are probably wrong as well (endian)
+		strFpxStClsidStr = Format(L"%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+			Buf(m_nPos+3),Buf(m_nPos+2),Buf(m_nPos+1),Buf(m_nPos+0),
+			Buf(m_nPos+5),Buf(m_nPos+4),
+			Buf(m_nPos+7),Buf(m_nPos+6),
+			Buf(m_nPos+8),Buf(m_nPos+9),
+			Buf(m_nPos+10),Buf(m_nPos+11),Buf(m_nPos+12),Buf(m_nPos+13),Buf(m_nPos+14),Buf(m_nPos+15) );
+		m_nPos+= 16;
+		nFpxStRsvd = (Buf(m_nPos++)<<8) + Buf(m_nPos++);
+
+		strTmp = Format(L"      ByteOrder = 0x%04X",nFpxStWByteOrder);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		strTmp = Format(L"      Format = 0x%04X",nFpxStWFormat);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		strTmp = Format(L"      OSVer = 0x%08X",nFpxStDwOsVer);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		strTmp = Format(L"      clsid = %s",strFpxStClsidStr);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		strTmp = Format(L"      reserved = 0x%08X",nFpxStRsvd);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		// ....
+
+		return 2;
+
+	} else {
+		strTmp = Format(L"      Reserved Segment. Stopping.");
+		m_pLog->Append(core::AnalysisStyle::error, strTmp);
+		return 1;
+	}
+
+}
+
+
+// Decode the DHT marker segment (Huffman Tables)
+// In some cases (such as for MotionJPEG), we fake out
+// the DHT tables (when bInject=true) with a standard table
+// as each JPEG frame in the MJPG does not include the DHT.
+// In all other cases (bInject=false), we simply read the
+// DHT table from the file buffer via Buf()
+//
+// ITU-T standard indicates that we can expect up to a
+// maximum of 16-bit huffman code bitstrings.
+void JpegDecoder::DecodeDHT(bool bInject)
+{
+	unsigned	nLength;
+	unsigned	nTmpVal;
+	std::wstring		strTmp,strFull;
+	unsigned	nPosEnd;
+	unsigned	nPosSaved = 0;
+
+	bool		bRet;
+
+
+	if (bInject) {
+		// Redirect Buf() to DHT table in MJPGDHTSeg[]
+		// ... so change mode that Buf() call uses
+		m_bBufFakeDHT = true;
+
+		// Preserve the "m_nPos" pointer, at end we undo it
+		// And we also start at 2 which is just after FFC4 in array
+		nPosSaved = m_nPos;
+		m_nPos = 2;
+	}
+
+	nLength = ReadBE16(m_nPos);
+	nPosEnd = m_nPos+nLength;
+	m_nPos+=2;
+	strTmp = Format(L"  Huffman table length = %u",nLength);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+	// A damaged segment length must never allow DHT parsing beyond the input.
+	// Fake MotionJPEG tables have their own buffer rather than file offsets.
+	if (nLength < 2 || nPosEnd < m_nPos ||
+		(!bInject && nPosEnd > m_nPosFileEnd)) {
+		m_pLog->Append(core::AnalysisStyle::error, L"ERROR: Invalid/truncated DHT segment length. Aborting this JPEG candidate.");
+		m_bStateAbort = true;
+	}
+
+	unsigned	nDhtClass_Tc;		// Range 0..1
+	unsigned	nDhtHuffTblId_Th;	// Range 0..3
+
+	// In various places, added m_bStateAbort check to allow us
+	// to escape in case we get in excessive number of DHT entries
+	// See BUG FIX #1003
+
+	while ((!m_bStateAbort)&&(nPosEnd > m_nPos))
+	{
+		// One Tc/Th byte and sixteen Li bytes must fit before reading them.
+		if (nPosEnd - m_nPos < 1u + MAX_DHT_CODELEN) {
+			m_pLog->Append(core::AnalysisStyle::error, L"ERROR: Truncated DHT code-length header. Aborting this JPEG candidate.");
+			m_bStateAbort = true;
+			break;
+		}
+		m_pLog->Append(core::AnalysisStyle::text, L"  ----");
+
+		nTmpVal = Buf(m_nPos++);
+		nDhtClass_Tc = (nTmpVal & 0xF0) >> 4;	// Tc, range 0..1
+		nDhtHuffTblId_Th = nTmpVal & 0x0F;		// Th, range 0..3
+		strTmp = Format(L"  Destination ID = %u",nDhtHuffTblId_Th);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		strTmp = Format(L"  Class = %u (%s)",nDhtClass_Tc,(nDhtClass_Tc?L"AC Table":L"DC / Lossless Table"));
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		// Add in some error checking to prevent
+		if (nDhtClass_Tc >= MAX_DHT_CLASS) {
+			strTmp = Format(L"ERROR: Invalid DHT Class (%u). Aborting DHT Load.",nDhtClass_Tc);
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			m_nPos = nPosEnd;
+			//m_bStateAbort = true;	// Stop decoding
+			break;
+		}
+		if (nDhtHuffTblId_Th >= MAX_DHT_DEST_ID) {
+			strTmp = Format(L"ERROR: Invalid DHT Dest ID (%u). Aborting DHT Load.",nDhtHuffTblId_Th);
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			m_nPos = nPosEnd;
+			//m_bStateAbort = true;	// Stop decoding
+			break;
+		}
+
+		// Read in the array of DHT code lengths
+		for (unsigned int i=1;i<=MAX_DHT_CODELEN;i++)
+		{
+			m_anDhtNumCodesLen_Li[i] = Buf(m_nPos++);	// Li, range 0..255
+		}
+
+		#define DECODE_DHT_MAX_DHT 256
+		unsigned nDhtDeclared = 0;
+		if (!modernjpeg::LegacyDhtCountsFit(m_anDhtNumCodesLen_Li,
+			nPosEnd - m_nPos, nDhtDeclared)) {
+			strTmp = Format(L"ERROR: Invalid DHT table (%u symbols, at most %u allowed, %u bytes left). Aborting this JPEG candidate.",
+				nDhtDeclared, DECODE_DHT_MAX_DHT, nPosEnd - m_nPos);
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			m_bStateAbort = true;
+			break;
+		}
+
+		unsigned int	anDhtCodeVal[DECODE_DHT_MAX_DHT+1]; // Should only need max 162 codes
+		unsigned int	nDhtInd;
+		unsigned int	nDhtCodesTotal;
+
+		// Clear out the code list
+		for (nDhtInd = 0;nDhtInd <DECODE_DHT_MAX_DHT;nDhtInd++)
+		{
+			anDhtCodeVal[nDhtInd] = 0xFFFF; // Dummy value
+		}
+
+		// Now read in all of the DHT codes according to the lengths
+		// read in earlier
+		nDhtCodesTotal = 0;
+		nDhtInd = 0;
+		for (unsigned int nIndLen=1;((!m_bStateAbort)&&(nIndLen<=MAX_DHT_CODELEN));nIndLen++)
+		{
+			// Keep a total count of the number of DHT codes read
+			nDhtCodesTotal += m_anDhtNumCodesLen_Li[nIndLen];
+
+			strFull = Format(L"    Codes of length %02u bits (%03u total): ",nIndLen,m_anDhtNumCodesLen_Li[nIndLen]);
+			for (unsigned int nIndCode=0;((!m_bStateAbort)&&(nIndCode<m_anDhtNumCodesLen_Li[nIndLen]));nIndCode++)
+			{
+				// Start a new line for every 16 codes
+				if ( (nIndCode != 0) && ((nIndCode % 16) == 0) ) {
+					strFull = L"                                         ";
+				}
+				nTmpVal = Buf(m_nPos++);
+				strTmp = Format(L"%02X ",nTmpVal);
+				strFull += strTmp;
+
+				// Only write 16 codes per line
+				if ((nIndCode % 16) == 15) {
+					m_pLog->Append(core::AnalysisStyle::text, strFull);
+					strFull = L"";
+				}
+
+				// Save the huffman code
+				// Just in case we have more DHT codes than we expect, trap
+				// the range check here, otherwise we'll have buffer overrun!
+				if (nDhtInd < DECODE_DHT_MAX_DHT) {
+					anDhtCodeVal[nDhtInd++] = nTmpVal;	// Vij, range 0..255
+				} else {
+					nDhtInd++;
+					strTmp = Format(L"Excessive DHT entries (%u)... skipping",nDhtInd);
+					m_pLog->Append(core::AnalysisStyle::error, strTmp);
+					// Defensive fallback: never build an out-of-bounds code lookup.
+					m_bStateAbort = true;
+				}
+
+			}
+			m_pLog->Append(core::AnalysisStyle::text, strFull);
+		}
+		strTmp = Format(L"    Total number of codes: %03u",nDhtCodesTotal);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		unsigned int nDhtLookupInd = 0;
+
+		// Now print out the actual binary strings!
+		unsigned int	nCodeVal = 0;
+		nDhtInd = 0;
+		if (context_.options.bOutputDHTexpand) {
+			m_pLog->Append(core::AnalysisStyle::text, L"");
+			m_pLog->Append(core::AnalysisStyle::text, L"  Expanded Form of Codes:");
+		}
+		for (unsigned int nBitLen=1;((!m_bStateAbort)&&(nBitLen<=16));nBitLen++)
+		{
+			if (m_anDhtNumCodesLen_Li[nBitLen] > 0)
+			{
+				if (context_.options.bOutputDHTexpand) {
+					strTmp = Format(L"    Codes of length %02u bits:",nBitLen);
+					m_pLog->Append(core::AnalysisStyle::text, strTmp);
+				}
+				// Codes exist for this bit-length
+				// Walk through and generate the bitvalues
+				for (unsigned int bit_ind=1;((!m_bStateAbort)&&(bit_ind<=m_anDhtNumCodesLen_Li[nBitLen]));bit_ind++)
+				{
+					unsigned int	nDecVal = nCodeVal;
+					unsigned int	nBinBit;
+					wchar_t			acBinStr[17] = L"";
+					unsigned int	nBinStrLen = 0;
+
+					// If the user has enabled output of DHT expanded tables,
+					// report the bit-string sequences.
+					if (context_.options.bOutputDHTexpand) {
+						for (unsigned int nBinInd=nBitLen;nBinInd>=1;nBinInd--)
+						{
+							nBinBit = (nDecVal >> (nBinInd-1)) & 1;
+							acBinStr[nBinStrLen++] = (nBinBit)?'1':'0';
+						}
+						acBinStr[nBinStrLen] = '\0';
+						strFull = Format(L"      %s = %02X",acBinStr,anDhtCodeVal[nDhtInd]);
+
+						// The following are only valid for AC components
+						// Bug [3442132]
+						if (nDhtClass_Tc == DHT_CLASS_AC) {
+							if (anDhtCodeVal[nDhtInd] == 0x00) { strFull += L" (EOB)"; }
+							if (anDhtCodeVal[nDhtInd] == 0xF0) { strFull += L" (ZRL)"; }
+						}
+
+						strTmp = Format(L"%-40s (Total Len = %2u)",strFull,nBitLen + (anDhtCodeVal[nDhtInd] & 0xF));
+
+						m_pLog->Append(core::AnalysisStyle::text, strTmp);
+					}
+
+					// Store the lookup value
+					// Shift left to MSB of 32-bit
+					unsigned nTmpMask = m_anMaskLookup[nBitLen];
+
+					unsigned nTmpBits = nDecVal << (32-nBitLen);
+					unsigned nTmpCode = anDhtCodeVal[nDhtInd];
+					bRet = m_pImgDec->SetDhtEntry(nDhtHuffTblId_Th,nDhtClass_Tc,nDhtLookupInd,nBitLen,
+						nTmpBits,nTmpMask,nTmpCode);
+
+					DecodeErrCheck(bRet);
+
+					nDhtLookupInd++;
+
+					// Move to the next code
+					nCodeVal++;
+					nDhtInd++;
+				}
+			}
+			// For each loop iteration (on bit length), we shift the code value
+			nCodeVal <<= 1;
+		}
+
+
+		// Now store the dht_lookup_size
+		unsigned nTmpSize = nDhtLookupInd;
+		bRet = m_pImgDec->SetDhtSize(nDhtHuffTblId_Th,nDhtClass_Tc,nTmpSize);
+		if (!m_bStateAbort) { DecodeErrCheck(bRet); }
+
+		m_pLog->Append(core::AnalysisStyle::text, L"");
+
+	}
+
+	if (bInject) {
+		// Restore position (as if we didn't move)
+		m_nPos = nPosSaved;
+		m_bBufFakeDHT = false;
+	}
+}
+
+
+// Check return value of previous call. If failed, then ask
+// user if they wish to continue decoding. If no, then flag to
+// the decoder that we're done (avoids continuous failures)
+void JpegDecoder::DecodeErrCheck(bool bRet)
+{
+	if (!bRet) {
+		if (context_.options.bInteractive) {
+			if (context_.host.Diagnostic(L"Do you want to continue decoding?",DiagnosticYesNo|DiagnosticQuestion)== DiagnosticNo) {
+				m_bStateAbort = true;
+			}
+		}
+	}
+}
+
+// This routine is called after the expected fields of the marker segment
+// have been processed. The file position should line up with the offset
+// dictated by the marker length. If a mismatch is detected, report an
+// error.
+//
+// RETURN:
+// - True if decode error is fatal (configurable)
+//
+bool JpegDecoder::ExpectMarkerEnd(std::uint32_t nMarkerStart,unsigned nMarkerLen)
+{
+	std::wstring			strTmp;
+	std::uint32_t	nMarkerEnd = nMarkerStart + nMarkerLen;
+	std::uint32_t	nMarkerExtra = nMarkerEnd - m_nPos;
+	if (m_nPos < nMarkerEnd) {
+		// The length indicates that there is more data than we processed
+		strTmp = Format(L"  WARNING: Marker length longer than expected");
+		m_pLog->Append(core::AnalysisStyle::warning, strTmp);
+		if (!context_.options.bRelaxedParsing) {
+			// Abort
+			m_pLog->Append(core::AnalysisStyle::error, L"  Stopping decode");
+			m_pLog->Append(core::AnalysisStyle::error, L"  Use [Img Search Fwd/Rev] to locate other valid embedded JPEGs");
+			return false;
+		} else {
+			// Warn and skip
+			strTmp = Format(L"  Skipping remainder [%u bytes]",nMarkerExtra);
+			m_pLog->Append(core::AnalysisStyle::warning, strTmp);
+			m_nPos += nMarkerExtra;
+		}
+	} else if (m_nPos > nMarkerEnd) {
+		// The length indicates that there is less data than we processed
+		strTmp = Format(L"  WARNING: Marker length shorter than expected");
+		m_pLog->Append(core::AnalysisStyle::warning, strTmp);
+		if (!context_.options.bRelaxedParsing) {
+			// Abort
+			m_pLog->Append(core::AnalysisStyle::error, L"  Stopping decode");
+			m_pLog->Append(core::AnalysisStyle::error, L"  Use [Img Search Fwd/Rev] to locate other valid embedded JPEGs");
+			return false;
+		} else {
+			// Warn but no skip
+			// Note that we can't skip as the length would imply a rollback
+			// Most resilient solution is probably to assume length was
+			// wrong and continue from where the marker should have ended.
+			// For resiliency, attempt two methods to find point to resume:
+			// 1) Current position
+			// 2) Actual length defined in marker
+			if (Buf(m_nPos) == 0xFF) {
+				// Using actual data expected seems more promising
+				m_pLog->Append(core::AnalysisStyle::warning, L"  Resuming decode");
+			} else if (Buf(nMarkerEnd) == 0xFF) {
+				// Using actual length seems more promising
+				m_nPos = nMarkerEnd;
+				m_pLog->Append(core::AnalysisStyle::warning, L"  Rolling back pointer to end indicated by length");
+				m_pLog->Append(core::AnalysisStyle::warning, L"  Resuming decode");
+			} else {
+				// No luck. Expect marker failure now
+				m_pLog->Append(core::AnalysisStyle::warning, L"  Resuming decode");
+			}
+		}
+	}
+
+	// If we get here, then we haven't seen a fatal issue
+	return true;
+}
+
+// Validate an unsigned value to ensure it is in allowable range
+// - If the value is outside the range, an error is shown and
+//   the parsing stops if relaxed parsing is not enabled
+// - An optional override value is provided for the resume case
+//
+// INPUT:
+// - nVal			Input value (unsigned 32-bit)
+// - nMin			Minimum allowed value
+// - nMax			Maximum allowed value
+// - strName		Name of the field
+// - bOverride		Should we override the value upon out-of-range?
+// - nOverrideVal	Value to override if bOverride and out-of-range
+//
+// PRE:
+// - m_pAppConfig
+//
+// OUTPUT:
+// - nVal			Output value (including any override)
+//
+bool JpegDecoder::ValidateValue(unsigned &nVal,unsigned nMin,unsigned nMax,std::wstring strName,bool bOverride,unsigned nOverrideVal)
+{
+	std::wstring		strErr;
+	if ((nVal >= nMin) && (nVal <= nMax)) {
+		// Value is within range
+		return true;
+	} else {
+		if (nVal < nMin) {
+			strErr = Format(L"  ERROR: %s value too small (Actual = %u, Expected >= %u)",
+				strName,nVal,nMin);
+			m_pLog->Append(core::AnalysisStyle::error, strErr);
+		} else if (nVal > nMax) {
+			strErr = Format(L"  ERROR: %s value too large (Actual = %u, Expected <= %u)",
+				strName,nVal,nMax);
+			m_pLog->Append(core::AnalysisStyle::error, strErr);
+		}
+		if (!context_.options.bRelaxedParsing) {
+			// Defined as fatal error
+			// TODO: Replace with glb_strMsgStopDecode?
+			m_pLog->Append(core::AnalysisStyle::error, L"  Stopping decode");
+			m_pLog->Append(core::AnalysisStyle::error, L"  Use [Relaxed Parsing] to continue");
+			return false;
+		} else {
+			// Non-fatal
+			if (bOverride) {
+				// Update value with override
+				nVal = nOverrideVal;
+				strErr = Format(L"  WARNING: Forcing value to [%u]",nOverrideVal);
+				m_pLog->Append(core::AnalysisStyle::warning, strErr);
+				m_pLog->Append(core::AnalysisStyle::warning, L"  Resuming decode");
+			} else {
+				// No override
+				strErr = Format(L"  Resuming decode");
+				m_pLog->Append(core::AnalysisStyle::warning, strErr);
+			}
+			return true;
+		}
+	}
+
+}
+
+// This is the primary JFIF marker parser. It reads the
+// marker value at the current file position and launches the
+// specific parser routine. This routine exits when
+#define DECMARK_OK 0
+#define DECMARK_ERR 1
+#define DECMARK_EOI 2
+unsigned JpegDecoder::DecodeMarker()
+{
+	wchar_t			acIdentifier[MAX_IDENTIFIER];
+	std::wstring			strTmp;
+	std::wstring			strFull;				// Used for concatenation
+	unsigned		nLength;				// General purpose
+	unsigned		nTmpVal;
+	std::uint8_t			nTmpVal1;
+	unsigned short	nTmpVal2;
+	unsigned		nCode;
+	std::uint32_t	nPosEnd;
+	std::uint32_t	nPosSaved;				// General-purpose saved position in file
+	std::uint32_t	nPosExifStart;
+	unsigned		nRet;					// General purpose return value
+	bool			bRet;
+	std::uint32_t	nPosMarkerStart;		// Offset for current marker
+
+	unsigned		nColTransform = 0;		// Color Transform from APP14 marker
+
+	// For DQT
+	std::wstring	strDqtPrecision = L"";
+	std::wstring	strDqtZigZagOrder = L"";
+
+
+	unsigned cachedMarker = 0;
+	const bool cachedMarkerPair = !m_bBufFakeDHT &&
+		!context_.options.bInteractive &&
+		m_pWBuf->BufReadCachedBE16(m_nPos, cachedMarker) &&
+		(cachedMarker >> 8) == 0xFF;
+	if (cachedMarkerPair) {
+		// Two previously loaded bytes, with no repeated cache checks.
+		m_nPos += 2;
+		nCode = cachedMarker & 0xFF;
+	} else {
+		if (Buf(m_nPos) != 0xFF) {
+			if (m_nPos == 0) {
+				// Don't give error message if we've already alerted them of AVI / PSD
+				if ((!m_bAvi) && (!m_bPsd)) {
+					strTmp = Format(L"NOTE: File did not start with JPEG marker. Consider using [Tools->Img Search Fwd] to locate embedded JPEG.");
+					m_pLog->Append(core::AnalysisStyle::error, strTmp);
+				}
+			} else {
+				strTmp = Format(L"ERROR: Expected marker 0xFF, got 0x%02X @ offset 0x%08X. Consider using [Tools->Img Search Fwd/Rev].",Buf(m_nPos),m_nPos);
+				m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			}
+			m_nPos++;
+			return DECMARK_ERR;
+		}
+		m_nPos++;
+		// The original reads remain authoritative after cache misses.
+		nCode = Buf(m_nPos++);
+	}
+
+	// Handle Marker Padding
+	//
+	// According to Section B.1.1.2:
+	//   "Any marker may optionally be preceded by any number of fill bytes, which are bytes assigned code X’FF’."
+	//
+	unsigned	nSkipMarkerPad = 0;
+	while (nCode == 0xFF) {
+		// Count the pad
+		nSkipMarkerPad++;
+		// Read another byte
+		nCode = Buf(m_nPos++);
+	}
+
+	// Report out any padding
+	if (nSkipMarkerPad>0) {
+		strTmp = Format(L"*** Skipped %u marker pad bytes ***",nSkipMarkerPad);
+		m_pLog->Append(core::AnalysisStyle::header, strTmp);
+	}
+
+
+	// Save the current marker offset
+	nPosMarkerStart = m_nPos;
+
+	AddHeader(nCode);
+
+	switch (nCode)
+	{
+	case JFIF_SOI: // SOI
+		m_bStateSoi = true;
+		break;
+
+
+	case JFIF_APP12:
+		// Photoshop DUCKY (Save For Web)
+		nLength = ReadBE16(m_nPos);
+		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
+		strTmp = Format(L"  Length          = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nPosSaved = m_nPos;
+
+		m_nPos += 2; // Move past length now that we've used it
+
+		CopyText(acIdentifier,m_pWBuf->BufReadStrn(m_nPos,MAX_IDENTIFIER-1));
+		acIdentifier[MAX_IDENTIFIER-1] = 0; // Null terminate just in case
+		strTmp = Format(L"  Identifier      = [%s]",acIdentifier);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		m_nPos += (unsigned)std::wcslen(acIdentifier)+1;
+		if (Compare(acIdentifier,L"Ducky") != 0)
+		{
+			m_pLog->Append(core::AnalysisStyle::text, L"    Not Photoshop DUCKY. Skipping remainder.");
+		}
+		else // Photoshop
+		{
+			// Please see reference on http://cpan.uwinnipeg.ca/htdocs/Image-ExifTool/Image/ExifTool/APP12.pm.html
+			// A direct indexed approach should be safe
+			m_nImgQualPhotoshopSfw = Buf(m_nPos+6);
+			strTmp = Format(L"  Photoshop Save For Web Quality = [%d]",m_nImgQualPhotoshopSfw);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		}
+		// Restore original position in file to a point
+		// after the section
+		m_nPos = nPosSaved+nLength;
+		break;
+
+	case JFIF_APP14:
+		// JPEG Adobe  tag
+
+		nLength = ReadBE16(m_nPos);
+		strTmp = Format(L"  Length            = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nPosSaved = m_nPos;
+		// Some files had very short segment (eg. nLength=2)
+		if (nLength < 2+12) {
+			m_pLog->Append(core::AnalysisStyle::text, L"    Segment too short for Identifier. Skipping remainder.");
+			m_nPos = nPosSaved+nLength;
+			break;
+		}
+		m_nPos += 2; // Move past length now that we've used it
+
+		// TODO: Confirm Adobe flag
+		m_nPos += 5;
+
+		nTmpVal = ReadBE16(m_nPos);
+		strTmp = Format(L"  DCTEncodeVersion  = %u",nTmpVal);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nTmpVal = Buf(m_nPos+2)*256 + Buf(m_nPos+3);
+		strTmp = Format(L"  APP14Flags0       = %u",nTmpVal);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nTmpVal = Buf(m_nPos+4)*256 + Buf(m_nPos+5);
+		strTmp = Format(L"  APP14Flags1       = %u",nTmpVal);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nColTransform = Buf(m_nPos+6);
+		switch (nColTransform) {
+		case APP14_COLXFM_UNK_RGB:
+			strTmp = Format(L"  ColorTransform    = %u [Unknown (RGB or CMYK)]",nColTransform);
+			break;
+		case APP14_COLXFM_YCC:
+			strTmp = Format(L"  ColorTransform    = %u [YCbCr]",nColTransform);
+			break;
+		case APP14_COLXFM_YCCK:
+			strTmp = Format(L"  ColorTransform    = %u [YCCK]",nColTransform);
+			break;
+		default:
+			strTmp = Format(L"  ColorTransform    = %u [???]",nColTransform);
+			break;
+
+		}
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		m_nApp14ColTransform = (nColTransform & 0xFF);
+
+		// Restore original position in file to a point
+		// after the section
+		m_nPos = nPosSaved+nLength;
+
+		break;
+
+	case JFIF_APP13:
+		// Photoshop (Save As)
+		nLength = ReadBE16(m_nPos);
+		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
+		strTmp = Format(L"  Length          = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nPosSaved = m_nPos;
+
+		// Some files had very short segment (eg. nLength=2)
+		if (nLength < 2+20) {
+			m_pLog->Append(core::AnalysisStyle::text, L"    Segment too short for Identifier. Skipping remainder.");
+			m_nPos = nPosSaved+nLength;
+			break;
+		}
+		m_nPos += 2; // Move past length now that we've used it
+
+		CopyText(acIdentifier,m_pWBuf->BufReadStrn(m_nPos,MAX_IDENTIFIER-1));
+		acIdentifier[MAX_IDENTIFIER-1] = 0; // Null terminate just in case
+		strTmp = Format(L"  Identifier      = [%s]",acIdentifier);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		m_nPos += (unsigned)std::wcslen(acIdentifier)+1;
+		if (Compare(acIdentifier,L"Photoshop 3.0") != 0)
+		{
+			m_pLog->Append(core::AnalysisStyle::text, L"    Not Photoshop. Skipping remainder.");
+		}
+		else // Photoshop
+		{
+			DecodeApp13Ps();
+		}
+		// Restore original position in file to a point
+		// after the section
+		m_nPos = nPosSaved+nLength;
+		break;
+
+	case JFIF_APP1:
+		nLength = ReadBE16(m_nPos);
+		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
+		strTmp = Format(L"  Length          = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nPosSaved = m_nPos;
+
+		m_nPos += 2; // Move past length now that we've used it
+
+		CopyText(acIdentifier,m_pWBuf->BufReadStrn(m_nPos,MAX_IDENTIFIER-1));
+		acIdentifier[MAX_IDENTIFIER-1] = 0; // Null terminate just in case
+		strTmp = Format(L"  Identifier      = [%s]",acIdentifier);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		m_nPos += (unsigned)std::wcslen(acIdentifier);
+
+
+		if (!CompareFirst(acIdentifier,L"http://ns.adobe.com/xap/1.0/\x00",29) != 0) {
+			// XMP
+
+			m_pLog->Append(core::AnalysisStyle::text, L"    XMP = ");
+
+			m_nPos++;
+
+			// NOTE: This code currently treats the strings from the XMP section
+			// as single byte characters. In reality, it should probably be
+			// updated to support unicode properly.
+
+			unsigned nPosMarkerEnd = nPosSaved+nLength-1;
+			unsigned sXmpLen = nPosMarkerEnd-m_nPos;
+			unsigned char cXmpChar;
+			bool bNonSpace;
+			std::wstring strLine;
+
+			// Reset state
+			strLine = L"          |";
+			bNonSpace = false;
+
+			for (unsigned nInd=0;nInd<sXmpLen;nInd++) {
+
+				// Get the next char (8-bit byte)
+				cXmpChar = m_pWBuf->Buf(m_nPos+nInd);
+
+				// Detect a non-space in line
+				if ((cXmpChar != 0x20) && (cXmpChar != 0x0A)) {
+					bNonSpace = true;
+				}
+
+				// Detect Linefeed, print out line
+				if (cXmpChar == 0x0A) {
+					// Only print line if some non-space elements!
+					if (bNonSpace) {
+						m_pLog->Append(core::AnalysisStyle::text, strLine);
+					}
+					// Reset state
+					strLine = L"          |";
+					bNonSpace = false;
+				} else {
+					// Add the char
+					strLine.push_back(cXmpChar);
+				}
+			}
+		}
+		else if (!Compare(acIdentifier,L"Exif") != 0)
+		{
+			// Only decode it further if it is EXIF format
+
+			m_nPos += 2; // Skip two 00 bytes
+
+
+			nPosExifStart = m_nPos; // Save m_nPos @ start of EXIF used for all IFD offsets
+
+			// =========== EXIF TIFF Header (Start) ===========
+			// - Defined in Exif 2.2 Standard (JEITA CP-3451) section 4.5.2
+			// - Contents (8 bytes total)
+			//   - Byte order (2 bytes)
+			//   - 0x002A (2 bytes)
+			//   - Offset of 0th IFD (4 bytes)
+
+			unsigned char acIdentifierTiff[9];
+			strFull = L"";
+			strTmp = L"";
+
+			strFull = L"  Identifier TIFF = ";
+			for (unsigned int i=0;i<8;i++) {
+				acIdentifierTiff[i] = (unsigned char)Buf(m_nPos++);
+			}
+			strTmp = PrintAsHexUC(acIdentifierTiff,8);
+			strFull += strTmp;
+			m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+
+			switch (acIdentifierTiff[0]*256+acIdentifierTiff[1])
+			{
+			case 0x4949: // "II"
+				// Intel alignment
+				m_nImgExifEndian = 0;
+				m_pLog->Append(core::AnalysisStyle::text, L"  Endian          = Intel (little)");
+				break;
+			case 0x4D4D: // "MM"
+				// Motorola alignment
+				m_nImgExifEndian = 1;
+				m_pLog->Append(core::AnalysisStyle::text, L"  Endian          = Motorola (big)");
+				break;
+			}
+
+			// We expect the TAG mark of 0x002A (depending on endian mode)
+			unsigned test_002a;
+			test_002a = ByteSwap2(acIdentifierTiff[2],acIdentifierTiff[3]);
+			strTmp = Format(L"  TAG Mark x002A  = 0x%04X",test_002a);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			unsigned nIfdCount;     // Current IFD #
+			unsigned nOffsetIfd1;
+
+			// Mark pointer to EXIF Sub IFD as 0 so that we can
+			// detect if the tag never showed up.
+			m_nImgExifSubIfdPtr = 0;
+			m_nImgExifMakerPtr = 0;
+			m_nImgExifGpsIfdPtr = 0;
+			m_nImgExifInteropIfdPtr = 0;
+
+			bool exif_done = false;
+
+			nOffsetIfd1 = ByteSwap4(acIdentifierTiff[4],acIdentifierTiff[5],
+				acIdentifierTiff[6],acIdentifierTiff[7]);
+
+			// =========== EXIF TIFF Header (End) ===========
+
+			// =========== EXIF IFD 0 ===========
+			// Do we start the 0th IFD for the "Primary Image Data"?
+			// Even though the nOffsetIfd1 pointer should indicate to
+			// us where the IFD should start (0x0008 if immediately after
+			// EXIF TIFF Header), I have observed JPEG files that
+			// do not contain the IFD. Therefore, we must check for this
+			// condition by comparing against the APP marker length.
+			// Example file: http://img9.imageshack.us/img9/194/90114543.jpg
+
+			if ((nPosSaved + nLength) <= (nPosExifStart+nOffsetIfd1)) {
+				// We've run out of space for any IFD, so cancel now
+				exif_done = true;
+				m_pLog->Append(core::AnalysisStyle::text, L"  NOTE: No IFD entries");
+			}
+
+
+			nIfdCount = 0;
+			while (!exif_done) {
+
+				m_pLog->Append(core::AnalysisStyle::text, L"");
+
+				strTmp = Format(L"IFD%u",nIfdCount);
+
+				// Process the IFD
+				nRet = DecodeExifIfd(strTmp,nPosExifStart,nOffsetIfd1);
+
+				// Now that we have gone through all entries in the IFD directory,
+				// we read the offset to the next IFD
+				nOffsetIfd1 = ByteSwap4(Buf(m_nPos+0),Buf(m_nPos+1),Buf(m_nPos+2),Buf(m_nPos+3));
+				m_nPos += 4;
+
+
+				strTmp = Format(L"    Offset to Next IFD = 0x%08X",nOffsetIfd1);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+
+				if (nRet != 0) {
+					// Error condition (DecodeExifIfd returned error)
+					nOffsetIfd1 = 0x00000000;
+				}
+
+
+				if (nOffsetIfd1 == 0x00000000) {
+					// Either error condition or truly end of IFDs
+					exif_done = true;
+				} else {
+					nIfdCount++;
+				}
+
+			} // while ! exif_done
+
+			// If EXIF SubIFD was defined, then handle it now
+			if (m_nImgExifSubIfdPtr != 0)
+			{
+				m_pLog->Append(core::AnalysisStyle::text, L"");
+				DecodeExifIfd(L"SubIFD",nPosExifStart,m_nImgExifSubIfdPtr);
+			}
+			if (m_nImgExifMakerPtr != 0)
+			{
+				m_pLog->Append(core::AnalysisStyle::text, L"");
+				DecodeExifIfd(L"MakerIFD",nPosExifStart,m_nImgExifMakerPtr);
+			}
+			if (m_nImgExifGpsIfdPtr != 0)
+			{
+				m_pLog->Append(core::AnalysisStyle::text, L"");
+				DecodeExifIfd(L"GPSIFD",nPosExifStart,m_nImgExifGpsIfdPtr);
+			}
+			if (m_nImgExifInteropIfdPtr != 0)
+			{
+				m_pLog->Append(core::AnalysisStyle::text, L"");
+				DecodeExifIfd(L"InteropIFD",nPosExifStart,m_nImgExifInteropIfdPtr);
+			}
+
+		} else {
+			strTmp = Format(L"Identifier [%s] not supported. Skipping remainder.",acIdentifier);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		}
+
+		//////////
+
+
+		// Dump out Makernote area
+
+		// TODO: Disabled for now
+#if 0
+		unsigned ptr_base;
+
+		if (m_bVerbose)
+		{
+			if (m_nImgExifMakerPtr != 0)
+			{
+				// FIXME: Seems that nPosExifStart is not initialized in VERBOSE mode
+				ptr_base = nPosExifStart+m_nImgExifMakerPtr;
+
+				m_pLog->Append(core::AnalysisStyle::text, L"Exif Maker IFD DUMP");
+				strFull = Format(L"  MarkerOffset @ 0x%08X",ptr_base);
+				m_pLog->Append(core::AnalysisStyle::text, strFull);
+			}
+		}
+#endif
+
+		// End of dump out makernote area
+
+
+
+		// Restore file position
+		m_nPos = nPosSaved;
+
+
+		// Restore original position in file to a point
+		// after the section
+		m_nPos = nPosSaved+nLength;
+
+		break;
+
+	case JFIF_APP2:
+		// Typically used for Flashpix and possibly ICC profiles
+		// Photoshop (Save As)
+		nLength = ReadBE16(m_nPos);
+		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
+		strTmp = Format(L"  Length          = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nPosSaved = m_nPos;
+
+		m_nPos += 2; // Move past length now that we've used it
+
+
+		CopyText(acIdentifier,m_pWBuf->BufReadStrn(m_nPos,MAX_IDENTIFIER-1));
+		acIdentifier[MAX_IDENTIFIER-1] = 0; // Null terminate just in case
+		strTmp = Format(L"  Identifier      = [%s]",acIdentifier);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		m_nPos += (unsigned)std::wcslen(acIdentifier)+1;
+		if (Compare(acIdentifier,L"FPXR") == 0) {
+			// Photoshop
+			m_pLog->Append(core::AnalysisStyle::text, L"    FlashPix:");
+			DecodeApp2Flashpix();
+		} else if (Compare(acIdentifier,L"ICC_PROFILE") == 0) {
+			// ICC Profile
+			m_pLog->Append(core::AnalysisStyle::text, L"    ICC Profile:");
+			DecodeApp2IccProfile(nLength);
+		} else {
+			m_pLog->Append(core::AnalysisStyle::text, L"    Not supported. Skipping remainder.");
+		}
+		// Restore original position in file to a point
+		// after the section
+		m_nPos = nPosSaved+nLength;
+		break;
+
+
+	case JFIF_APP3:
+	case JFIF_APP4:
+	case JFIF_APP5:
+	case JFIF_APP6:
+	case JFIF_APP7:
+	case JFIF_APP8:
+	case JFIF_APP9:
+	case JFIF_APP10:
+	case JFIF_APP11:
+		//case JFIF_APP12: // Handled separately
+		//case JFIF_APP13: // Handled separately
+		//case JFIF_APP14: // Handled separately
+	case JFIF_APP15:
+		nLength = ReadBE16(m_nPos);
+		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
+		strTmp = Format(L"  Length     = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		if (m_bVerbose)
+		{
+
+			strFull = L"";
+			for (unsigned int i=0;i<nLength;i++)
+			{
+				// Start a new line for every 16 codes
+				if ((i % 16) == 0) {
+					strFull = Format(L"  MarkerOffset [%04X]: ",i);
+				} else if ((i % 8) == 0) {
+					strFull += L"  ";
+				}
+				nTmpVal = Buf(m_nPos+i);
+				strTmp = Format(L"%02X ",nTmpVal);
+				strFull += strTmp;
+				if ((i%16) == 15) {
+					m_pLog->Append(core::AnalysisStyle::text, strFull);
+					strFull = L"";
+				}
+			}
+			m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+			strFull = L"";
+			for (unsigned int i=0;i<nLength;i++)
+			{
+				// Start a new line for every 16 codes
+				if ((i % 32) == 0) {
+					strFull = Format(L"  MarkerOffset [%04X]: ",i);
+				} else if ((i % 8) == 0) {
+					strFull += L" ";
+				}
+				nTmpVal1 = Buf(m_nPos+i);
+				if (std::iswprint(nTmpVal1)) {
+					strTmp = Format(L"%c",nTmpVal1);
+					strFull += strTmp;
+				} else {
+					strFull += L".";
+				}
+				if ((i%32)==31) {
+					m_pLog->Append(core::AnalysisStyle::text, strFull);
+				}
+			}
+			m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+		} // nVerbose
+
+		m_nPos += nLength;
+		break;
+
+	case JFIF_APP0: // APP0
+
+		nLength = ReadBE16(m_nPos);
+		//nLength = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
+		m_nPos+=2;
+		strTmp = Format(L"  Length     = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		CopyText(m_acApp0Identifier,m_pWBuf->BufReadStrn(m_nPos,MAX_IDENTIFIER-1));
+		m_acApp0Identifier[MAX_IDENTIFIER-1] = 0; // Null terminate just in case
+		strTmp = Format(L"  Identifier = [%s]",m_acApp0Identifier);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		if (!Compare(m_acApp0Identifier,L"JFIF"))
+		{
+			// Only process remainder if it is JFIF. This marker
+			// is also used for application-specific functions.
+
+			m_nPos += (unsigned)(std::wcslen(m_acApp0Identifier)+1);
+
+			m_nImgVersionMajor = Buf(m_nPos++);
+			m_nImgVersionMinor = Buf(m_nPos++);
+			strTmp = Format(L"  version    = [%u.%u]",m_nImgVersionMajor,m_nImgVersionMinor);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			m_nImgUnits = Buf(m_nPos++);
+
+			m_nImgDensityX = ReadBE16(m_nPos);
+			//m_nImgDensityX = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
+			m_nPos+=2;
+			m_nImgDensityY = ReadBE16(m_nPos);
+			//m_nImgDensityY = m_pWBuf->BufX(m_nPos,2,!m_nImgExifEndian);
+			m_nPos+=2;
+			strTmp = Format(L"  density    = %u x %u ",m_nImgDensityX,m_nImgDensityY);
+			strFull = strTmp;
+
+			switch (m_nImgUnits)
+			{
+			case 0:
+				strFull += L"(aspect ratio)";
+				m_pLog->Append(core::AnalysisStyle::text, strFull);
+				break;
+			case 1:
+				strFull += L"DPI (dots per inch)";
+				m_pLog->Append(core::AnalysisStyle::text, strFull);
+				break;
+			case 2:
+				strFull += L"DPcm (dots per cm)";
+				m_pLog->Append(core::AnalysisStyle::text, strFull);
+				break;
+			default:
+				strTmp = Format(L"ERROR: Unknown ImgUnits parameter [%u]",m_nImgUnits);
+				strFull += strTmp;
+				m_pLog->Append(core::AnalysisStyle::warning, strFull);
+				//return DECMARK_ERR;
+				break;
+			}
+
+
+			m_nImgThumbSizeX = Buf(m_nPos++);
+			m_nImgThumbSizeY = Buf(m_nPos++);
+			strTmp = Format(L"  thumbnail  = %u x %u",m_nImgThumbSizeX,m_nImgThumbSizeY);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			// Unpack the thumbnail:
+			unsigned thumbnail_r,thumbnail_g,thumbnail_b;
+			if (m_nImgThumbSizeX && m_nImgThumbSizeY) {
+				for (unsigned y=0;y<m_nImgThumbSizeY;y++) {
+					strFull = Format(L"   Thumb[%03u] = ",y);
+					for (unsigned x=0;x<m_nImgThumbSizeX;x++) {
+						thumbnail_r = Buf(m_nPos++);
+						thumbnail_g = Buf(m_nPos++);
+						thumbnail_b = Buf(m_nPos++);
+						strTmp = Format(L"(0x%02X,0x%02X,0x%02X) ",thumbnail_r,thumbnail_g,thumbnail_b);
+						strFull += strTmp;
+						m_pLog->Append(core::AnalysisStyle::text, strFull);
+					}
+				}
+			}
+
+			// TODO:
+			// - In JPEG-B mode (GeoRaster), we will need to fake out
+			//   the DHT & DQT tables here. Unfortunately, we'll have to
+			//   rely on the user to put us into this mode as there is nothing
+			//   in the file that specifies this mode.
+
+			/*
+			// TODO: Need to ensure that Faked DHT is correct table
+
+			AddHeader(JFIF_DHT_FAKE);
+			DecodeDHT(true);
+			// Need to mark DHT tables as OK
+			m_bStateDht = true;
+			m_bStateDhtFake = true;
+			m_bStateDhtOk = true;
+
+			// ... same for DQT
+			*/
+
+
+
+		} else if (!CompareFirst(m_acApp0Identifier,L"AVI1",4))
+		{
+			// AVI MJPEG type
+
+			// Need to fill in predefined DHT table from spec:
+			//   OpenDML file format for AVI, section "Proposed Data Chunk Format"
+			//   Described in MMREG.H
+			m_pLog->Append(core::AnalysisStyle::text, L"  Detected MotionJPEG");
+			m_pLog->Append(core::AnalysisStyle::text, L"  Importing standard Huffman table...");
+			m_pLog->Append(core::AnalysisStyle::text, L"");
+
+			AddHeader(JFIF_DHT_FAKE);
+
+			DecodeDHT(true);
+			// Need to mark DHT tables as OK
+			m_bStateDht = true;
+			m_bStateDhtFake = true;
+			m_bStateDhtOk = true;
+
+			m_nPos += nLength-2; // Skip over, and undo length short read
+
+
+		} else {
+			// Not JFIF or AVI1
+			m_pLog->Append(core::AnalysisStyle::text, L"    Not known APP0 type. Skipping remainder.");
+			m_nPos += nLength-2;
+		}
+
+		if (!ExpectMarkerEnd(nPosMarkerStart,nLength))
+			return DECMARK_ERR;
+
+		break;
+
+	case JFIF_DQT:  // Define quantization tables
+		m_bStateDqt = true;
+		unsigned nDqtPrecision_Pq;
+		unsigned nDqtQuantDestId_Tq;
+		nLength = ReadBE16(m_nPos);	// Lq
+		nPosEnd = m_nPos+nLength;
+		m_nPos+=2;
+//XXX		strTmp.Format(L"  Table length <Lq> = %u",nLength);
+		strTmp = Format(L"  Table length = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		while (nPosEnd > m_nPos)
+		{
+			strTmp = Format(L"  ----");
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			nTmpVal = Buf(m_nPos++);					// Pq | Tq
+			nDqtPrecision_Pq = (nTmpVal & 0xF0) >> 4;	// Pq, range 0-1
+			nDqtQuantDestId_Tq = nTmpVal & 0x0F;		// Tq, range 0-3
+
+			// Decode per ITU-T.81 standard
+#if 1
+
+			if (nDqtPrecision_Pq == 0) {
+				strDqtPrecision = L"8 bits";
+			} else if (nDqtPrecision_Pq == 1) {
+				strDqtPrecision = L"16 bits";
+			} else {
+				strTmp = Format(L"    Unsupported precision value [%u]",nDqtPrecision_Pq);
+				m_pLog->Append(core::AnalysisStyle::warning, strTmp);
+				strDqtPrecision = L"???";
+				// FIXME: Consider terminating marker parsing early
+			}
+
+			if (!ValidateValue(nDqtPrecision_Pq,0,1,L"DQT Precision <Pq>",true,0)) return DECMARK_ERR;
+			if (!ValidateValue(nDqtQuantDestId_Tq,0,3,L"DQT Destination ID <Tq>",true,0)) return DECMARK_ERR;
+
+			strTmp = Format(L"  Precision=%s",strDqtPrecision);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+#else
+			// Decode with additional DQT extension (ITU-T-JPEG-Plus-Proposal_R3.doc)
+
+			if ((nDqtPrecision_Pq & 0xE) == 0) {
+				// Per ITU-T.81 Standard
+				if (nDqtPrecision_Pq == 0) {
+					strDqtPrecision = L"8 bits";
+				} else if (nDqtPrecision_Pq == 1) {
+					strDqtPrecision = L"16 bits";
+				}
+				strTmp = Format(L"  Precision=%s",strDqtPrecision);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+			} else {
+				// Non-standard
+				// JPEG-Plus-Proposal-R3:
+				// - Alternative sub-block-wise sequence
+				strTmp = Format(L"  Non-Standard DQT Extension detected");
+				m_pLog->Append(core::AnalysisStyle::warning, strTmp);
+
+				// FIXME: Should prevent attempt to decode until this is implemented
+
+				if (nDqtPrecision_Pq == 0) {
+					strDqtPrecision = L"8 bits";
+				} else if (nDqtPrecision_Pq == 1) {
+					strDqtPrecision = L"16 bits";
+				}
+				strTmp = Format(L"  Precision=%s",strDqtPrecision);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+				if ((nDqtPrecision_Pq & 0x2) == 0) {
+					strDqtZigZagOrder = L"Diagonal zig-zag coeff scan seqeunce";
+				} else if ((nDqtPrecision_Pq & 0x2) == 1) {
+					strDqtZigZagOrder = L"Alternate coeff scan seqeunce";
+				}
+				strTmp = Format(L"  Coeff Scan Sequence=%s",strDqtZigZagOrder);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+				if ((nDqtPrecision_Pq & 0x4) == 1) {
+					strTmp = Format(L"  Custom coeff scan sequence");
+					m_pLog->Append(core::AnalysisStyle::text, strTmp);
+					// Now expect sequence of 64 coefficient entries
+					std::wstring strSequence = L"";
+					for (unsigned nInd=0;nInd<64;nInd++) {
+						nTmpVal = Buf(m_nPos++);
+						strTmp = Format(L"%u",nTmpVal);
+						strSequence += strTmp;
+						if (nInd!=63) {
+							strSequence += L", ";
+						}
+					}
+					strTmp = Format(L"  Custom sequence = [ %s ]",strSequence);
+					m_pLog->Append(core::AnalysisStyle::text, strTmp);
+				}
+			}
+#endif
+
+			strTmp = Format(L"  Destination ID=%u",nDqtQuantDestId_Tq);
+			if (nDqtQuantDestId_Tq == 0) {
+				strTmp += L" (Luminance)";
+			}
+			else if (nDqtQuantDestId_Tq == 1) {
+				strTmp += L" (Chrominance)";
+			}
+			else if (nDqtQuantDestId_Tq == 2) {
+				strTmp += L" (Chrominance)";
+			}
+			else {
+				strTmp += L" (???)";
+			}
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+
+			// FIXME: The following is somewhat superseded by ValidateValue() above
+			// with the exception of skipping remainder
+			if (nDqtQuantDestId_Tq >= MAX_DQT_DEST_ID) {
+				strTmp = Format(L"ERROR: Destination ID <Tq> = %u, >= %u",nDqtQuantDestId_Tq,MAX_DQT_DEST_ID);
+				m_pLog->Append(core::AnalysisStyle::error, strTmp);
+				if (!context_.options.bRelaxedParsing) {
+					m_pLog->Append(core::AnalysisStyle::error, L"  Stopping decode");
+					return DECMARK_ERR;
+				} else {
+					// Now skip remainder of DQT
+					// FIXME
+					strTmp = Format(L"  Skipping remainder of marker [%u bytes]",nPosMarkerStart + nLength - m_nPos);
+					m_pLog->Append(core::AnalysisStyle::warning, strTmp);
+					m_pLog->Append(core::AnalysisStyle::text, L"");
+					m_nPos = nPosMarkerStart + nLength;
+					return DECMARK_OK;
+				}
+			}
+
+			bool	bQuantAllOnes = true;
+			double	dComparePercent;
+			double	dSumPercent=0;
+			double	dSumPercentSqr=0;
+
+
+			for (unsigned nCoeffInd=0;nCoeffInd<MAX_DQT_COEFF;nCoeffInd++)
+			{
+				nTmpVal2 = Buf(m_nPos++);
+				if (nDqtPrecision_Pq == 1) {
+					// 16-bit DQT entries!
+					nTmpVal2 <<= 8;
+					nTmpVal2 += Buf(m_nPos++);
+				}
+				m_anImgDqtTbl[nDqtQuantDestId_Tq][glb_anZigZag[nCoeffInd]] = nTmpVal2;
+
+
+				/* scaling factor in percent */
+
+				// Now calculate the comparison with the Annex sample
+
+				// FIXME: Should probably use check for landscape orientation and
+				//        rotate comparison matrix accordingly
+
+				if (nDqtQuantDestId_Tq == 0) {
+					if (m_anImgDqtTbl[nDqtQuantDestId_Tq][glb_anZigZag[nCoeffInd]] != 0) {
+						m_afStdQuantLumCompare[glb_anZigZag[nCoeffInd]] =
+							(float)(glb_anStdQuantLum[glb_anZigZag[nCoeffInd]]) /
+							(float)(m_anImgDqtTbl[nDqtQuantDestId_Tq][glb_anZigZag[nCoeffInd]]);
+						dComparePercent = 100.0 *
+							(double)(m_anImgDqtTbl[nDqtQuantDestId_Tq][glb_anZigZag[nCoeffInd]]) /
+							(double)(glb_anStdQuantLum[glb_anZigZag[nCoeffInd]]);
+					} else {
+						m_afStdQuantLumCompare[glb_anZigZag[nCoeffInd]] = (float)999.99;
+						dComparePercent = 999.99;
+					}
+				} else {
+					if (m_anImgDqtTbl[nDqtQuantDestId_Tq][glb_anZigZag[nCoeffInd]] != 0) {
+						m_afStdQuantChrCompare[glb_anZigZag[nCoeffInd]] =
+							(float)(glb_anStdQuantChr[glb_anZigZag[nCoeffInd]]) /
+							(float)(m_anImgDqtTbl[nDqtQuantDestId_Tq][glb_anZigZag[nCoeffInd]]);
+						dComparePercent = 100.0 *
+							(double)(m_anImgDqtTbl[nDqtQuantDestId_Tq][glb_anZigZag[nCoeffInd]]) /
+							(double)(glb_anStdQuantChr[glb_anZigZag[nCoeffInd]]);
+
+					} else {
+						m_afStdQuantChrCompare[glb_anZigZag[nCoeffInd]] = (float)999.99;
+					}
+				}
+
+				dSumPercent += dComparePercent;
+				dSumPercentSqr += dComparePercent * dComparePercent;
+
+				// Check just in case entire table are ones (Quality 100)
+				if (m_anImgDqtTbl[nDqtQuantDestId_Tq][glb_anZigZag[nCoeffInd]] != 1) bQuantAllOnes = 0;
+
+
+			} // 0..63
+
+			// Note that the DQT table that we are saving is already
+			// after doing zigzag reordering:
+			// From high freq -> low freq
+			// To X,Y, left-to-right, top-to-bottom
+
+			// Flag this DQT table as being set!
+			m_abImgDqtSet[nDqtQuantDestId_Tq] = true;
+
+			unsigned nCoeffInd;
+
+			// Now display the table
+			for (unsigned nDqtY=0;nDqtY<8;nDqtY++) {
+				strFull = Format(L"    DQT, Row #%u: ",nDqtY);
+				for (unsigned nDqtX=0;nDqtX<8;nDqtX++) {
+					nCoeffInd = nDqtY*8+nDqtX;
+					strTmp = Format(L"%3u ",m_anImgDqtTbl[nDqtQuantDestId_Tq][nCoeffInd]);
+					strFull += strTmp;
+
+					// Store the DQT entry into the Image Decoder
+					bRet = m_pImgDec->SetDqtEntry(nDqtQuantDestId_Tq,nCoeffInd,glb_anUnZigZag[nCoeffInd],
+						m_anImgDqtTbl[nDqtQuantDestId_Tq][nCoeffInd]);
+					DecodeErrCheck(bRet);
+				}
+
+				// Now add the compare with Annex K
+				// Decided to disable this as it was confusing users
+				/*
+				strFull += L"   AnnexRatio: <";
+				for (unsigned nDqtX=0;nDqtX<8;nDqtX++) {
+					nCoeffInd = nDqtY*8+nDqtX;
+					if (nDqtQuantDestId_Tq == 0) {
+						strTmp.Format(L"%5.1f ",m_afStdQuantLumCompare[nCoeffInd]);
+					} else {
+						strTmp.Format(L"%5.1f ",m_afStdQuantChrCompare[nCoeffInd]);
+					}
+					strFull += strTmp;
+				}
+				strFull += L">";
+				*/
+
+				m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+			}
+
+
+
+			// Perform some statistical analysis of the quality factor
+			// to determine the likelihood of the current quantization
+			// table being a scaled version of the "standard" tables.
+			// If the variance is high, it is unlikely to be the case.
+			double	dQuality;
+			double	dVariance;
+			dSumPercent /= 64.0;	/* mean scale factor */
+			dSumPercentSqr /= 64.0;
+			dVariance = dSumPercentSqr - (dSumPercent * dSumPercent); /* variance */
+
+			// Generate the equivalent IJQ "quality" factor
+			if (bQuantAllOnes)		/* special case for all-ones table */
+				dQuality = 100.0;
+			else if (dSumPercent <= 100.0)
+				dQuality = (200.0 - dSumPercent) / 2.0;
+			else
+				dQuality = 5000.0 / dSumPercent;
+
+			// Save the quality rating for later
+			m_adImgDqtQual[nDqtQuantDestId_Tq] = dQuality;
+
+			strTmp = Format(L"    Approx quality factor = %.2f (scaling=%.2f variance=%.2f)",
+				dQuality,dSumPercent,dVariance);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+
+		}
+		m_bStateDqtOk = true;
+
+		if (!ExpectMarkerEnd(nPosMarkerStart,nLength))
+			return DECMARK_ERR;
+
+		break;
+
+	case JFIF_DAC: // DAC (Arithmetic Coding)
+		nLength = ReadBE16(m_nPos);	// La
+		m_nPos+=2;
+//XXX		strTmp.Format(L"  Arithmetic coding header length <La> = %u",nLength);
+		strTmp = Format(L"  Arithmetic coding header length = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		unsigned	nDAC_n;
+		unsigned	nDAC_Tc,nDAC_Tb;
+		unsigned	nDAC_Cs;
+		nDAC_n = (nLength>2)?(nLength-2)/2:0;
+		for (unsigned nInd=0;nInd<nDAC_n;nInd++) {
+			nTmpVal = Buf(m_nPos++);	// Tc,Tb
+			nDAC_Tc = (nTmpVal & 0xF0) >> 4;
+			nDAC_Tb = (nTmpVal & 0x0F);
+//XXX			strTmp.Format(L"  #%02u: Table class <Tc>                  = %u",nInd+1,nDAC_Tc);
+			strTmp = Format(L"  #%02u: Table class                  = %u",nInd+1,nDAC_Tc);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+//XXX			strTmp.Format(L"  #%02u: Table destination identifier <Tb> = %u",nInd+1,nDAC_Tb);
+			strTmp = Format(L"  #%02u: Table destination identifier = %u",nInd+1,nDAC_Tb);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			nDAC_Cs = Buf(m_nPos++);	// Cs
+//XXX			strTmp.Format(L"  #%02u: Conditioning table value <Cs>     = %u",nInd+1,nDAC_Cs);
+			strTmp = Format(L"  #%02u: Conditioning table value     = %u",nInd+1,nDAC_Cs);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			if (!ValidateValue(nDAC_Tc,0,1,L"Table class <Tc>",true,0)) return DECMARK_ERR;
+			if (!ValidateValue(nDAC_Tb,0,3,L"Table destination ID <Tb>",true,0)) return DECMARK_ERR;
+
+			// Parameter range constraints per Table B.6:
+			// ------------|-------------------------|-------------------|------------
+			//             |     Sequential DCT      |  Progressive DCT  | Lossless
+			//   Parameter |  Baseline    Extended   |                   |
+			// ------------|-----------|-------------|-------------------|------------
+			//     Cs      |   Undef   | Tc=0: 0-255 | Tc=0: 0-255       | 0-255
+			//             |           | Tc=1: 1-63  | Tc=1: 1-63        |
+			// ------------|-----------|-------------|-------------------|------------
+
+			// However, to keep it simple (and not depend on lossless mode),
+			// we will only check the maximal range
+			if (!ValidateValue(nDAC_Cs,0,255,L"Conditioning table value <Cs>",true,0)) return DECMARK_ERR;
+		}
+		if (!ExpectMarkerEnd(nPosMarkerStart,nLength))
+			return DECMARK_ERR;
+
+		break;
+
+	case JFIF_DNL: // DNL (Define number of lines)
+		nLength = ReadBE16(m_nPos);	// Ld
+		m_nPos+=2;
+//XXX		strTmp.Format(L"  Header length <Ld> = %u",nLength);
+		strTmp = Format(L"  Header length = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nTmpVal = ReadBE16(m_nPos);	// NL
+		m_nPos+=2;
+//XXX		strTmp.Format(L"  Number of lines <NL> = %u",nTmpVal);
+		strTmp = Format(L"  Number of lines = %u",nTmpVal);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		if (!ValidateValue(nTmpVal,1,65535,L"Number of lines <NL>",true,1)) return DECMARK_ERR;
+
+		if (!ExpectMarkerEnd(nPosMarkerStart,nLength))
+			return DECMARK_ERR;
+		break;
+
+	case JFIF_EXP:
+		nLength = ReadBE16(m_nPos);	// Le
+		m_nPos+=2;
+//XXX		strTmp.Format(L"  Header length <Le> = %u",nLength);
+		strTmp = Format(L"  Header length = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		unsigned	nEXP_Eh,nEXP_Ev;
+		nTmpVal = ReadBE16(m_nPos);	// Eh,Ev
+		nEXP_Eh = (nTmpVal & 0xF0) >> 4;
+		nEXP_Ev = (nTmpVal & 0x0F);
+		m_nPos+=2;
+//XXX		strTmp.Format(L"  Expand horizontally <Eh> = %u",nEXP_Eh);
+		strTmp = Format(L"  Expand horizontally = %u",nEXP_Eh);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+//XXX		strTmp.Format(L"  Expand vertically <Ev>   = %u",nEXP_Ev);
+		strTmp = Format(L"  Expand vertically   = %u",nEXP_Ev);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		if (!ValidateValue(nEXP_Eh,0,1,L"Expand horizontally <Eh>",true,0)) return DECMARK_ERR;
+		if (!ValidateValue(nEXP_Ev,0,1,L"Expand vertically <Ev>",true,0)) return DECMARK_ERR;
+
+		if (!ExpectMarkerEnd(nPosMarkerStart,nLength))
+			return DECMARK_ERR;
+		break;
+
+
+	case JFIF_SOF0: // SOF0 (Baseline DCT)
+	case JFIF_SOF1: // SOF1 (Extended sequential)
+	case JFIF_SOF2: // SOF2 (Progressive)
+	case JFIF_SOF3:
+	case JFIF_SOF5:
+	case JFIF_SOF6:
+	case JFIF_SOF7:
+	case JFIF_SOF9:
+	case JFIF_SOF10:
+	case JFIF_SOF11:
+	case JFIF_SOF13:
+	case JFIF_SOF14:
+	case JFIF_SOF15:
+
+		// TODO:
+		// - JFIF_DHP should be able to reuse the JFIF_SOF marker parsing
+		//   however as we don't support hierarchical image decode, we
+		//   would want to skip the update of class members.
+
+		m_bStateSof = true;
+
+		// Determine if this is a SOF mode that we support
+		// At this time, we only support Baseline DCT & Extended Sequential Baseline DCT
+		// (non-differential) with Huffman coding. Progressive, Lossless,
+		// Differential and Arithmetic coded modes are not supported.
+		m_bImgSofUnsupported = true;
+		if (nCode == JFIF_SOF0) { m_bImgSofUnsupported = false; }
+		if (nCode == JFIF_SOF1) { m_bImgSofUnsupported = false; }
+
+		// For reference, note progressive scan files even though
+		// we don't currently support their decode
+		if (nCode == JFIF_SOF2) { m_bImgProgressive = true; }
+
+
+		nLength = ReadBE16(m_nPos);	// Lf
+		m_nPos+=2;
+//XXX		strTmp.Format(L"  Frame header length <Lf> = %u",nLength);
+		strTmp = Format(L"  Frame header length = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		m_nSofPrecision_P = Buf(m_nPos++);	// P
+//XXX		strTmp.Format(L"  Precision <P> = %u",m_nSofPrecision_P);
+		strTmp = Format(L"  Precision = %u",m_nSofPrecision_P);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		if (!ValidateValue(m_nSofPrecision_P,2,16,L"Precision <P>",true,8)) return DECMARK_ERR;
+
+		m_nSofNumLines_Y = ReadBE16(m_nPos);	// Y
+		m_nPos += 2;
+//XXX		strTmp.Format(L"  Number of Lines <Y> = %u",m_nSofNumLines_Y);
+		strTmp = Format(L"  Number of Lines = %u",m_nSofNumLines_Y);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		if (!ValidateValue(m_nSofNumLines_Y,0,65535,L"Number of Lines <Y>",true,0)) return DECMARK_ERR;
+
+		m_nSofSampsPerLine_X = ReadBE16(m_nPos);	// X
+		m_nPos += 2;
+//XXX		strTmp.Format(L"  Samples per Line <X> = %u",m_nSofSampsPerLine_X);
+		strTmp = Format(L"  Samples per Line = %u",m_nSofSampsPerLine_X);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		if (!ValidateValue(m_nSofSampsPerLine_X,1,65535,L"Samples per Line <X>",true,1)) return DECMARK_ERR;
+
+		strTmp = Format(L"  Image Size = %u x %u",m_nSofSampsPerLine_X,m_nSofNumLines_Y);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		// Determine orientation
+		//   m_nSofSampsPerLine_X = X
+		//   m_nSofNumLines_Y = Y
+		m_eImgLandscape = ENUM_LANDSCAPE_YES;
+		if (m_nSofNumLines_Y > m_nSofSampsPerLine_X)
+			m_eImgLandscape = ENUM_LANDSCAPE_NO;
+		strTmp = Format(L"  Raw Image Orientation = %s",(m_eImgLandscape==ENUM_LANDSCAPE_YES)?L"Landscape":L"Portrait");
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		m_nSofNumComps_Nf = Buf(m_nPos++);	// Nf, range 1..255
+//XXX		strTmp.Format(L"  Number of Img components <Nf> = %u",m_nSofNumComps_Nf);
+		strTmp = Format(L"  Number of Img components = %u",m_nSofNumComps_Nf);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		if (!ValidateValue(m_nSofNumComps_Nf,1,255,L"Number of Img components <Nf>",true,1)) return DECMARK_ERR;
+
+		unsigned nCompIdent;
+		unsigned anSofSampFact[MAX_SOF_COMP_NF];
+
+		m_nSofHorzSampFactMax_Hmax = 0;
+		m_nSofVertSampFactMax_Vmax = 0;
+
+		// Now clear the output image content (all components)
+		// TODO: Migrate some of the bitmap allocation / clearing from
+		// DecodeScanImg() into ResetImageContent() and call here
+		//m_pImgDec->ResetImageContent();
+
+		// Per JFIF v1.02:
+		// - Nf = 1 or 3
+		// - C1 = Y
+		// - C2 = Cb
+		// - C3 = Cr
+
+		for (unsigned nCompInd=1;((!m_bStateAbort)&&(nCompInd<=m_nSofNumComps_Nf));nCompInd++)
+		{
+			nCompIdent = Buf(m_nPos++);												// Ci, range 0..255
+			m_anSofQuantCompId[nCompInd] = nCompIdent;
+			//if (!ValidateValue(m_anSofQuantCompId[nCompInd],0,255,L"Component ID <Ci>",true,0)) return DECMARK_ERR;
+
+			anSofSampFact[nCompIdent] = Buf(m_nPos++);
+			m_anSofQuantTblSel_Tqi[nCompIdent] = Buf(m_nPos++);						// Tqi, range 0..3
+			//if (!ValidateValue(m_anSofQuantTblSel_Tqi[nCompIdent],0,3,L"Table Destination ID <Tqi>",true,0)) return DECMARK_ERR;
+
+			// NOTE: We protect against bad input here as replication ratios are
+			// determined later that depend on dividing by sampling factor (hence
+			// possibility of div by 0).
+			m_anSofHorzSampFact_Hi[nCompIdent] = (anSofSampFact[nCompIdent] & 0xF0) >> 4;	// Hi, range 1..4
+			m_anSofVertSampFact_Vi[nCompIdent] = (anSofSampFact[nCompIdent] & 0x0F);		// Vi, range 1..4
+			if (!ValidateValue(m_anSofHorzSampFact_Hi[nCompIdent],1,4,L"Horizontal Sampling Factor <Hi>",true,1)) return DECMARK_ERR;
+			if (!ValidateValue(m_anSofVertSampFact_Vi[nCompIdent],1,4,L"Vertical Sampling Factor <Vi>",true,1)) return DECMARK_ERR;
+
+		}
+
+		// Calculate max sampling factors
+		for (unsigned nCompInd=1;((!m_bStateAbort)&&(nCompInd<=m_nSofNumComps_Nf));nCompInd++)
+		{
+			nCompIdent = m_anSofQuantCompId[nCompInd];
+			// Calculate maximum sampling factor for the SOF. This is only
+			// used for later generation of m_strImgQuantCss an the SOF
+			// reporting below. The CimgDecode block is responsible for
+			// calculating the maximum sampling factor on a per-scan basis.
+			m_nSofHorzSampFactMax_Hmax = NativeMax(m_nSofHorzSampFactMax_Hmax,m_anSofHorzSampFact_Hi[nCompIdent]);
+			m_nSofVertSampFactMax_Vmax = NativeMax(m_nSofVertSampFactMax_Vmax,m_anSofVertSampFact_Vi[nCompIdent]);
+		}
+
+		// Report per-component sampling factors and quantization table selectors
+		for (unsigned nCompInd=1;((!m_bStateAbort)&&(nCompInd<=m_nSofNumComps_Nf));nCompInd++)
+		{
+			nCompIdent = m_anSofQuantCompId[nCompInd];
+
+			// Create subsampling ratio
+			// - Protect against division-by-zero
+			std::wstring		strSubsampH = L"?";
+			std::wstring		strSubsampV = L"?";
+			if (m_anSofHorzSampFact_Hi[nCompIdent] > 0) {
+				strSubsampH = Format(L"%u",m_nSofHorzSampFactMax_Hmax/m_anSofHorzSampFact_Hi[nCompIdent]);
+			}
+			if (m_anSofVertSampFact_Vi[nCompIdent] > 0) {
+				strSubsampV = Format(L"%u",m_nSofVertSampFactMax_Vmax/m_anSofVertSampFact_Vi[nCompIdent]);
+			}
+
+			strFull = Format(L"    Component[%u]: ",nCompInd);	// Note i in Ci is 1-based
+//XXX			strTmp.Format(L"ID=0x%02X, Samp Fac <Hi,Vi>=0x%02X (Subsamp %u x %u), Quant Tbl Sel <Tqi>=0x%02X",
+			strTmp = Format(L"ID=0x%02X, Samp Fac=0x%02X (Subsamp %s x %s), Quant Tbl Sel=0x%02X",
+				nCompIdent,anSofSampFact[nCompIdent],
+				strSubsampH,strSubsampV,
+				m_anSofQuantTblSel_Tqi[nCompIdent]);
+			strFull += strTmp;
+
+			// Mapping from component index (not ID) to colour channel per JFIF
+			if (m_nSofNumComps_Nf == 1) {
+				// Assume grayscale
+				strFull += L" (Lum: Y)";
+			} else if (m_nSofNumComps_Nf == 3) {
+				// Assume YCC
+				if (nCompInd == SCAN_COMP_Y) {
+					strFull += L" (Lum: Y)";
+				}
+				else if (nCompInd == SCAN_COMP_CB) {
+					strFull += L" (Chrom: Cb)";
+				}
+				else if (nCompInd == SCAN_COMP_CR) {
+					strFull += L" (Chrom: Cr)";
+				}
+			} else if (m_nSofNumComps_Nf == 4) {
+				// Assume YCCK
+				if (nCompInd == 1) {
+					strFull += L" (Y)";
+				}
+				else if (nCompInd == 2) {
+					strFull += L" (Cb)";
+				}
+				else if (nCompInd == 3) {
+					strFull += L" (Cr)";
+				}
+				else if (nCompInd == 4) {
+					strFull += L" (K)";
+				}
+			} else {
+				strFull += L" (???)";	// Unknown
+			}
+			m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+		}
+
+		// Test for bad input, clean up if bad
+		for (unsigned nCompInd=1;((!m_bStateAbort)&&(nCompInd<=m_nSofNumComps_Nf));nCompInd++)
+		{
+			nCompIdent = m_anSofQuantCompId[nCompInd];
+			if (!ValidateValue(m_anSofQuantCompId[nCompInd],0,255,L"Component ID <Ci>",true,0)) return DECMARK_ERR;
+			if (!ValidateValue(m_anSofQuantTblSel_Tqi[nCompIdent],0,3,L"Table Destination ID <Tqi>",true,0)) return DECMARK_ERR;
+			if (!ValidateValue(m_anSofHorzSampFact_Hi[nCompIdent],1,4,L"Horizontal Sampling Factor <Hi>",true,1)) return DECMARK_ERR;
+			if (!ValidateValue(m_anSofVertSampFact_Vi[nCompIdent],1,4,L"Vertical Sampling Factor <Vi>",true,1)) return DECMARK_ERR;
+		}
+
+
+		// Finally, assign the cleaned values to the decoder
+		for (unsigned nCompInd=1;((!m_bStateAbort)&&(nCompInd<=m_nSofNumComps_Nf));nCompInd++)
+		{
+			nCompIdent = m_anSofQuantCompId[nCompInd];
+			// Store the DQT Table selection for the Image Decoder
+			//   Param values: Nf,Tqi
+			//   Param ranges: 1..255,0..3
+			// Note that the Image Decoder doesn't need to see the Component Identifiers
+			bRet = m_pImgDec->SetDqtTables(nCompInd,m_anSofQuantTblSel_Tqi[nCompIdent]);
+			DecodeErrCheck(bRet);
+
+			// Store the Precision (to handle 12-bit decode)
+			m_pImgDec->SetPrecision(m_nSofPrecision_P);
+
+		}
+
+		if (!m_bStateAbort) {
+
+			// Set the component sampling factors (chroma subsampling)
+			// FIXME: check ranging
+			for (unsigned nCompInd=1;nCompInd<=m_nSofNumComps_Nf;nCompInd++) {
+				// nCompInd is component index (1...Nf)
+				// nCompIdent is Component Identifier (Ci)
+				// Note that the Image Decoder doesn't need to see the Component Identifiers
+				nCompIdent = m_anSofQuantCompId[nCompInd];
+				m_pImgDec->SetSofSampFactors(nCompInd,m_anSofHorzSampFact_Hi[nCompIdent],m_anSofVertSampFact_Vi[nCompIdent]);
+			}
+
+			// Now mark the image as been somewhat OK (ie. should
+			// also be suitable for EmbeddedThumb() and PrepareSignature()
+			m_bImgOK = true;
+
+			m_bStateSofOk = true;
+
+		}
+
+		if (!ExpectMarkerEnd(nPosMarkerStart,nLength))
+			return DECMARK_ERR;
+
+		break;
+
+
+	case JFIF_COM: // COM
+		nLength = ReadBE16(m_nPos);
+		m_nPos+=2;
+		strTmp = Format(L"  Comment length = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		// Check for JPEG COM vulnerability
+		//   http://marc.info/?l=bugtraq&m=109524346729948
+		// Note that the recovery is not very graceful. It will assume that the
+		// field is actually zero-length, which will make the next byte trigger the
+		// "Expected marker 0xFF" error message and probably abort. There is no
+		// obvious way to
+
+		if ( (nLength == 0) || (nLength == 1) ) {
+			strTmp = Format(L"    JPEG Comment Field Vulnerability detected!");
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			strTmp = Format(L"    Skipping data until next marker...");
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			nLength = 2;
+
+			bool bDoneSearch = false;
+			unsigned nSkipStart = m_nPos;
+			while (!bDoneSearch) {
+                if (Buf(m_nPos) != 0xFF) {
+					m_nPos++;
+				} else {
+					bDoneSearch = true;
+				}
+				if (m_nPos >= m_pWBuf->GetPosEof()) {
+					bDoneSearch = true;
+				}
+			}
+			strTmp = Format(L"    Skipped %u bytes",m_nPos - nSkipStart);
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+
+			// Break out of case statement
+			break;
+		}
+
+		// Assume COM field valid length (ie. >= 2)
+		strFull = L"    Comment=";
+		m_strComment = L"";
+		for (unsigned ind=0;ind<nLength-2;ind++)
+		{
+			nTmpVal1 = Buf(m_nPos++);
+			if (std::iswprint(nTmpVal1)) {
+				strTmp = Format(L"%c",nTmpVal1);
+				m_strComment += strTmp;
+			} else {
+				m_strComment += L".";
+			}
+		}
+		strFull += m_strComment;
+		m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+		break;
+
+	case JFIF_DHT: // DHT
+		m_bStateDht = true;
+		DecodeDHT(false);
+		m_bStateDhtOk = true;
+		break;
+
+	case JFIF_SOS: // SOS
+		std::uint32_t nPosScanStart;	// Byte count at start of scan data segment
+
+		m_bStateSos = true;
+
+		// NOTE: Only want to capture position of first SOS
+		//       This should make other function such as AVI frame extract
+		//       more robust in case we get multiple SOS segments.
+		// We assume that this value is reset when we start a new decode
+		if (m_nPosSos == 0) {
+			m_nPosSos = m_nPos-2;	// Used for Extract. Want to include actual marker
+		}
+
+		nLength = ReadBE16(m_nPos);
+		m_nPos+=2;
+
+		// Ensure that we have seen proper markers before we try this one!
+		if (!m_bStateSofOk) {
+			strTmp = Format(L"  ERROR: SOS before valid SOF defined");
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			return DECMARK_ERR;
+		}
+
+		strTmp = Format(L"  Scan header length = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		m_nSosNumCompScan_Ns = Buf(m_nPos++);		// Ns, range 1..4
+//XXX		strTmp.Format(L"  Number of image components <Ns> = %u",m_nSosNumCompScan_Ns);
+		strTmp = Format(L"  Number of img components = %u",m_nSosNumCompScan_Ns);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		// Just in case something got corrupted, don't want to get out
+		// of range here. Note that this will be a hard abort, and
+		// will not resume decoding.
+		if (m_nSosNumCompScan_Ns > MAX_SOS_COMP_NS) {
+			strTmp = Format(L"  ERROR: Scan decode does not support > %u components",MAX_SOS_COMP_NS);
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			return DECMARK_ERR;
+		}
+
+		unsigned nSosCompSel_Cs;
+		unsigned nSosHuffTblSel;
+		unsigned nSosHuffTblSelDc_Td;
+		unsigned nSosHuffTblSelAc_Ta;
+		// Max range of components indices is between 1..4
+		for (unsigned int nScanCompInd=1;((nScanCompInd<=m_nSosNumCompScan_Ns) && (!m_bStateAbort));nScanCompInd++)
+		{
+			strFull = Format(L"    Component[%u]: ",nScanCompInd);
+			nSosCompSel_Cs = Buf(m_nPos++);	// Cs, range 0..255
+			nSosHuffTblSel = Buf(m_nPos++);
+			nSosHuffTblSelDc_Td = (nSosHuffTblSel & 0xf0)>>4;	// Td, range 0..3
+			nSosHuffTblSelAc_Ta = (nSosHuffTblSel & 0x0f);		// Ta, range 0..3
+			strTmp = Format(L"selector=0x%02X, table=%u(DC),%u(AC)",nSosCompSel_Cs,nSosHuffTblSelDc_Td,nSosHuffTblSelAc_Ta);
+			strFull += strTmp;
+			m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+			bRet = m_pImgDec->SetDhtTables(nScanCompInd,nSosHuffTblSelDc_Td,nSosHuffTblSelAc_Ta);
+
+			DecodeErrCheck(bRet);
+		}
+
+
+		m_nSosSpectralStart_Ss = Buf(m_nPos++);
+		m_nSosSpectralEnd_Se = Buf(m_nPos++);
+		m_nSosSuccApprox_A = Buf(m_nPos++);
+
+		strTmp = Format(L"  Spectral selection = %u .. %u",m_nSosSpectralStart_Ss,m_nSosSpectralEnd_Se);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		strTmp = Format(L"  Successive approximation = 0x%02X",m_nSosSuccApprox_A);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		if (context_.options.bOutputScanDump) {
+			m_pLog->Append(core::AnalysisStyle::text, L"");
+			m_pLog->Append(core::AnalysisStyle::text, L"  Scan Data: (after bitstuff removed)");
+		}
+
+		// Save the scan data segment position
+		nPosScanStart = m_nPos;
+
+		// Skip over the Scan Data segment
+		//   Pass 1) Quick, allowing for bOutputScanDump to dump first 640B.
+		//   Pass 2) If bDecodeScanImg, we redo the process but in detail decoding.
+
+		// FIXME: Not sure why, but if I skip over Pass 1 (eg if I leave in the
+		// following line uncommented), then I get an error at the end of the
+		// pass 2 decode (indicating that EOI marker not seen, and expecting
+		// marker).
+//		if (context_.options.bOutputScanDump) {
+
+			// --- PASS 1 ---
+			bool		bSkipDone;
+			unsigned	nSkipCount;
+			unsigned	nSkipData;
+			unsigned	nSkipPos;
+			bool		bScanDumpTrunc;
+
+			bSkipDone = false;
+			nSkipCount = 0;
+			nSkipPos = 0;
+			bScanDumpTrunc = false;
+
+			strFull = L"";
+			while (!bSkipDone)
+			{
+				// In the common case, skip ordinary scan bytes in bulk through
+				// the existing cache. Keep the exact original FF/EOF handling.
+				// Scan dumps, synthetic DHT and recovery overlays use the
+				// original byte-by-byte path without modification.
+				if (!context_.options.bOutputScanDump && !m_bBufFakeDHT &&
+					m_pWBuf->OverlayGetNum() == 0) {
+					const std::uint32_t nSkipped = m_pWBuf->BufSkipNonFF(m_nPos);
+					m_nPos += nSkipped;
+					nSkipCount += static_cast<unsigned>(nSkipped);
+					nSkipPos += static_cast<unsigned>(nSkipped);
+				}
+				nSkipCount++;
+				nSkipPos++;
+				nSkipData = Buf(m_nPos++);
+
+				if (nSkipData == 0xFF) {
+					// this could either be a marker or a byte stuff
+					nSkipData = Buf(m_nPos++);
+					nSkipCount++;
+					if (nSkipData == 0x00) {
+						// Byte stuff
+						nSkipData = 0xFF;
+					} else if ((nSkipData >= JFIF_RST0) && (nSkipData <= JFIF_RST7)) {
+						// Skip over
+					} else {
+						// Marker
+						bSkipDone = true;
+						m_nPos -= 2;
+					}
+				}
+
+				if (context_.options.bOutputScanDump && (!bSkipDone) ) {
+					// Only display 20 lines of scan data
+					if (nSkipPos > 640) {
+						if (!bScanDumpTrunc) {
+							m_pLog->Append(core::AnalysisStyle::warning, L"    WARNING: Dump truncated.");
+							bScanDumpTrunc = true;
+						}
+					} else {
+						if ( ((nSkipPos-1) == 0) || (((nSkipPos-1) % 32) == 0) ) {
+							strFull = L"    ";
+						}
+
+						strTmp = Format(L"%02x ",nSkipData);
+						strFull += strTmp;
+
+						if (((nSkipPos-1) % 32) == 31) {
+							m_pLog->Append(core::AnalysisStyle::text, strFull);
+							strFull = L"";
+						}
+					}
+				}
+
+				// Did we run out of bytes?
+
+				// FIXME:
+				// NOTE: This line here doesn't allow us to attempt to
+				// decode images that are missing EOI. Maybe this is
+				// not the best solution here? Instead, we should be
+				// checking m_nPos against file length? .. and not
+				// return but "break".
+				if (!m_pWBuf->GetBufOk()) {
+					strTmp = Format(L"ERROR: Ran out of buffer before EOI during phase 1 of Scan decode @ 0x%08X",m_nPos);
+					m_pLog->Append(core::AnalysisStyle::error, strTmp);
+					break;
+				}
+
+			}
+			m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+//		}
+
+		// --- PASS 2 ---
+		// If the option is set, start parsing!
+		if (context_.options.bDecodeScanImg && m_bImgSofUnsupported) {
+			// SOF marker was of type we don't support, so skip decoding
+			m_pLog->Append(core::AnalysisStyle::warning, L"  NOTE: Scan parsing doesn't support this SOF mode.");
+#ifndef DEBUG_YCCK
+		} else if (context_.options.bDecodeScanImg && (m_nSofNumComps_Nf == 4)) {
+			m_pLog->Append(core::AnalysisStyle::warning, L"  NOTE: Scan parsing doesn't support CMYK files yet.");
+#endif
+		} else if (context_.options.bDecodeScanImg && !m_bImgSofUnsupported) {
+			if (!m_bStateSofOk) {
+				m_pLog->Append(core::AnalysisStyle::warning, L"  NOTE: Scan decode disabled as SOF not decoded.");
+			} else if (!m_bStateDqtOk) {
+				m_pLog->Append(core::AnalysisStyle::warning, L"  NOTE: Scan decode disabled as DQT not decoded.");
+			} else if (!m_bStateDhtOk) {
+				m_pLog->Append(core::AnalysisStyle::warning, L"  NOTE: Scan decode disabled as DHT not decoded.");
+
+			} else {
+				m_pLog->Append(core::AnalysisStyle::text, L"");
+
+				// Set the primary image details
+				m_pImgDec->SetImageDetails(m_nSofSampsPerLine_X,m_nSofNumLines_Y,
+					m_nSofNumComps_Nf,m_nSosNumCompScan_Ns,m_nImgRstEn,m_nImgRstInterval);
+
+				// Only recalculate the scan decoding if we need to (i.e. file
+				// changed, offset changed, scan option changed)
+				// TODO: In order to decode multiple scans, we will need to alter the
+				// way that m_pImgSrcDirty is set
+				if (m_pImgSrcDirty) {
+					m_pImgDec->DecodeScanImg(nPosScanStart,true,false);
+					m_pImgSrcDirty = false;
+				}
+			}
+
+		}
+
+		m_bStateSosOk = true;
+
+		break;
+
+	case JFIF_DRI:
+		unsigned	nVal;
+		nLength = ReadBE16(m_nPos);
+		strTmp = Format(L"  Length     = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		nVal = Buf(m_nPos+2)*256 + Buf(m_nPos+3);
+
+		// According to ITU-T spec B.2.4.4, we only expect
+		// restart markers if DRI value is non-zero!
+		m_nImgRstInterval = nVal;
+		if (nVal != 0) {
+			m_nImgRstEn = true;
+		} else {
+			m_nImgRstEn = false;
+		}
+		strTmp = Format(L"  interval   = %u",m_nImgRstInterval);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		m_nPos += 4;
+		if (!ExpectMarkerEnd(nPosMarkerStart,nLength))
+			return DECMARK_ERR;
+		break;
+
+	case JFIF_EOI: // EOI
+		m_pLog->Append(core::AnalysisStyle::text, L"");
+
+		// Save the EOI file position
+		// NOTE: If the file is missing the EOI, then this variable will be
+		//       set to mark the end of file.
+		m_nPosEmbedEnd = m_nPos;
+		m_nPosEoi = m_nPos;
+		m_bStateEoi = true;
+
+		return DECMARK_EOI;
+
+		break;
+
+	// Markers that are not yet supported in JPEGsnoop
+	case JFIF_DHP:
+	// Markers defined for future use / extensions
+	case JFIF_JPG:
+	case JFIF_JPG0:
+	case JFIF_JPG1:
+	case JFIF_JPG2:
+	case JFIF_JPG3:
+	case JFIF_JPG4:
+	case JFIF_JPG5:
+	case JFIF_JPG6:
+	case JFIF_JPG7:
+	case JFIF_JPG8:
+	case JFIF_JPG9:
+	case JFIF_JPG10:
+	case JFIF_JPG11:
+	case JFIF_JPG12:
+	case JFIF_JPG13:
+	case JFIF_TEM:
+		// Unsupported marker
+		// - Provide generic decode based on length
+		nLength = ReadBE16(m_nPos);	// Length
+		strTmp = Format(L"  Header length = %u",nLength);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		m_pLog->Append(core::AnalysisStyle::warning, L"  Skipping unsupported marker");
+		m_nPos += nLength;
+		break;
+
+	case JFIF_RST0:
+	case JFIF_RST1:
+	case JFIF_RST2:
+	case JFIF_RST3:
+	case JFIF_RST4:
+	case JFIF_RST5:
+	case JFIF_RST6:
+	case JFIF_RST7:
+		// We don't expect to see restart markers outside the entropy coded segment.
+		// NOTE: RST# are standalone markers, so no length indicator exists
+		// But for the sake of robustness, we can check here to see if treating
+		// as a standalone marker will arrive at another marker (ie. OK). If not,
+		// proceed to assume there is a length indicator.
+		strTmp = Format(L"  WARNING: Restart marker [0xFF%02X] detected outside scan",nCode);
+		m_pLog->Append(core::AnalysisStyle::warning, strTmp);
+		if (!context_.options.bRelaxedParsing) {
+			// Abort
+			m_pLog->Append(core::AnalysisStyle::error, L"  Stopping decode");
+			m_pLog->Append(core::AnalysisStyle::text, L"  Use [Img Search Fwd/Rev] to locate other valid embedded JPEGs");
+			return DECMARK_ERR;
+		} else {
+			// Ignore
+			// Check to see if standalone marker treatment looks OK
+			if (Buf(m_nPos+2) == 0xFF) {
+				// Looks like standalone
+				m_pLog->Append(core::AnalysisStyle::warning, L"  Ignoring standalone marker. Proceeding with decode.");
+				m_nPos += 2;
+			} else {
+				// Looks like marker with length
+
+				nLength = ReadBE16(m_nPos);
+				strTmp = Format(L"  Header length = %u",nLength);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+				m_pLog->Append(core::AnalysisStyle::warning, L"  Skipping marker");
+				m_nPos += nLength;
+			}
+		}
+		break;
+
+	default:
+		strTmp = Format(L"  WARNING: Unknown marker [0xFF%02X]",nCode);
+		m_pLog->Append(core::AnalysisStyle::warning, strTmp);
+		if (!context_.options.bRelaxedParsing) {
+			// Abort
+			m_pLog->Append(core::AnalysisStyle::error, L"  Stopping decode");
+			m_pLog->Append(core::AnalysisStyle::text, L"  Use [Img Search Fwd/Rev] to locate other valid embedded JPEGs");
+			return DECMARK_ERR;
+		} else {
+			// Skip
+			nLength = ReadBE16(m_nPos);
+			strTmp = Format(L"  Header length = %u",nLength);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+			m_pLog->Append(core::AnalysisStyle::warning, L"  Skipping marker");
+			m_nPos += nLength;
+		}
+	}
+
+	// Add white-space between each marker
+	m_pLog->Append(core::AnalysisStyle::text, L" ");
+
+	// If we decided to abort for any reason, make sure we trap it now.
+	// This will stop the ProcessFile() while loop. We can set m_bStateAbort
+	// if user says that they want to stop.
+	if (m_bStateAbort) {
+		return DECMARK_ERR;
+	}
+
+	return DECMARK_OK;
+}
+
+
+// Print out a header for the current JFIF marker code
+void JpegDecoder::AddHeader(unsigned nCode)
+{
+	std::wstring strTmp;
+
+	switch(nCode)
+	{
+	case JFIF_SOI: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOI (xFFD8) ***"); break;
+
+	case JFIF_APP0: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP0 (xFFE0) ***"); break;
+	case JFIF_APP1: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP1 (xFFE1) ***"); break;
+	case JFIF_APP2: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP2 (xFFE2) ***"); break;
+	case JFIF_APP3: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP3 (xFFE3) ***"); break;
+	case JFIF_APP4: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP4 (xFFE4) ***"); break;
+	case JFIF_APP5: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP5 (xFFE5) ***"); break;
+	case JFIF_APP6: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP6 (xFFE6) ***"); break;
+	case JFIF_APP7: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP7 (xFFE7) ***"); break;
+	case JFIF_APP8: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP8 (xFFE8) ***"); break;
+	case JFIF_APP9: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP9 (xFFE9) ***"); break;
+	case JFIF_APP10: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP10 (xFFEA) ***"); break;
+	case JFIF_APP11: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP11 (xFFEB) ***"); break;
+	case JFIF_APP12: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP12 (xFFEC) ***"); break;
+	case JFIF_APP13: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP13 (xFFED) ***"); break;
+	case JFIF_APP14: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP14 (xFFEE) ***"); break;
+	case JFIF_APP15: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: APP15 (xFFEF) ***"); break;
+
+	case JFIF_SOF0:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF0 (Baseline DCT) (xFFC0) ***"); break;
+	case JFIF_SOF1:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF1 (Extended Sequential DCT, Huffman) (xFFC1) ***"); break;
+	case JFIF_SOF2:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF2 (Progressive DCT, Huffman) (xFFC2) ***"); break;
+	case JFIF_SOF3:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF3 (Lossless Process, Huffman) (xFFC3) ***"); break;
+	case JFIF_SOF5:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF5 (Differential Sequential DCT, Huffman) (xFFC4) ***"); break;
+	case JFIF_SOF6:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF6 (Differential Progressive DCT, Huffman) (xFFC5) ***"); break;
+	case JFIF_SOF7:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF7 (Differential Lossless Process, Huffman) (xFFC6) ***"); break;
+	case JFIF_SOF9:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF9 (Sequential DCT, Arithmetic) (xFFC9) ***"); break;
+	case JFIF_SOF10: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF10 (Progressive DCT, Arithmetic) (xFFCA) ***"); break;
+	case JFIF_SOF11: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF11 (Lossless Process, Arithmetic) (xFFCB) ***"); break;
+	case JFIF_SOF13: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF13 (Differential Sequential, Arithmetic) (xFFCD) ***"); break;
+	case JFIF_SOF14: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF14 (Differential Progressive DCT, Arithmetic) (xFFCE) ***"); break;
+	case JFIF_SOF15: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOF15 (Differential Lossless Process, Arithmetic) (xFFCF) ***"); break;
+
+	case JFIF_JPG:   m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG (xFFC8) ***"); break;
+	case JFIF_DAC:   m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: DAC (xFFCC) ***"); break;
+
+	case JFIF_RST0:
+	case JFIF_RST1:
+	case JFIF_RST2:
+	case JFIF_RST3:
+	case JFIF_RST4:
+	case JFIF_RST5:
+	case JFIF_RST6:
+	case JFIF_RST7:
+		m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: RST# ***");
+		break;
+
+	case JFIF_DQT:  // Define quantization tables
+		m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: DQT (xFFDB) ***");
+		m_pLog->Append(core::AnalysisStyle::description, L"  Define a Quantization Table.");
+		break;
+
+
+	case JFIF_COM: // COM
+		m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: COM (Comment) (xFFFE) ***");
+		break;
+
+	case JFIF_DHT: // DHT
+		m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: DHT (Define Huffman Table) (xFFC4) ***");
+		break;
+	case JFIF_DHT_FAKE: // DHT from standard table (MotionJPEG)
+		m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: DHT from MotionJPEG standard (Define Huffman Table) ***");
+		break;
+
+	case JFIF_SOS: // SOS
+		m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: SOS (Start of Scan) (xFFDA) ***");
+		break;
+
+	case JFIF_DRI: // DRI
+		m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: DRI (Restart Interval) (xFFDD) ***");
+		break;
+
+	case JFIF_EOI: // EOI
+		m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: EOI (End of Image) (xFFD9) ***");
+		break;
+
+	case JFIF_DNL:   m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: DNL (Define Number of Lines) (xFFDC) ***"); break;
+	case JFIF_DHP:   m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: DHP (Define Hierarchical Progression) (xFFDE) ***"); break;
+	case JFIF_EXP:   m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: EXP (Expand Reference Components) (xFFDF) ***"); break;
+	case JFIF_JPG0:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG0 (JPEG Extension) (xFFF0) ***"); break;
+	case JFIF_JPG1:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG1 (JPEG Extension) (xFFF1) ***"); break;
+	case JFIF_JPG2:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG2 (JPEG Extension) (xFFF2) ***"); break;
+	case JFIF_JPG3:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG3 (JPEG Extension) (xFFF3) ***"); break;
+	case JFIF_JPG4:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG4 (JPEG Extension) (xFFF4) ***"); break;
+	case JFIF_JPG5:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG5 (JPEG Extension) (xFFF5) ***"); break;
+	case JFIF_JPG6:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG6 (JPEG Extension) (xFFF6) ***"); break;
+	case JFIF_JPG7:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG7 (JPEG Extension) (xFFF7) ***"); break;
+	case JFIF_JPG8:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG8 (JPEG Extension) (xFFF8) ***"); break;
+	case JFIF_JPG9:  m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG9 (JPEG Extension) (xFFF9) ***"); break;
+	case JFIF_JPG10: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG10 (JPEG Extension) (xFFFA) ***"); break;
+	case JFIF_JPG11: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG11 (JPEG Extension) (xFFFB) ***"); break;
+	case JFIF_JPG12: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG12 (JPEG Extension) (xFFFC) ***"); break;
+	case JFIF_JPG13: m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: JPG13 (JPEG Extension) (xFFFD) ***"); break;
+	case JFIF_TEM:   m_pLog->Append(core::AnalysisStyle::header, L"*** Marker: TEM (Temporary) (xFF01) ***"); break;
+
+
+
+	default:
+		strTmp = Format(L"*** Marker: ??? (Unknown) (xFF%02X) ***",nCode);
+		m_pLog->Append(core::AnalysisStyle::header, strTmp);
+		break;
+	}
+	// Adjust position to account for the word used in decoding the marker!
+	strTmp = Format(L"  OFFSET: 0x%08X",m_nPos-2);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+}
+
+
+// Update the status bar with a message
+void JpegDecoder::SetStatusText(std::wstring strText)
+{
+	// Make sure that we have been connected to the status
+	// bar of the main window first! Note that it is jpegsnoopDoc
+	// that sets this variable.
+	context_.host.Status(0,strText);
+}
+
+// Generate a special output form of the current image's
+// compression signature and other characteristics. This is only
+// used during development and batch import to build the MySQL repository.
+void JpegDecoder::OutputSpecial()
+{
+	std::wstring strTmp;
+	std::wstring strFull;
+
+	assert(m_eImgLandscape!=ENUM_LANDSCAPE_UNSET);
+
+	// This mode of operation is currently only used
+	// to import the local signature database into a MySQL database
+	// backend. It simply reports the MySQL commands which can be input
+	// into a MySQL client application.
+	if (m_bOutputDB)
+	{
+		m_pLog->Append(core::AnalysisStyle::text, L"*** DB OUTPUT START ***");
+		m_pLog->Append(core::AnalysisStyle::text, L"INSERT INTO `quant` (`key`, `make`, `model`, ");
+		m_pLog->Append(core::AnalysisStyle::text, L"`qual`, `subsamp`, `lum_00`, `lum_01`, `lum_02`, `lum_03`, `lum_04`, ");
+		m_pLog->Append(core::AnalysisStyle::text, L"`lum_05`, `lum_06`, `lum_07`, `chr_00`, `chr_01`, `chr_02`, ");
+		m_pLog->Append(core::AnalysisStyle::text, L"`chr_03`, `chr_04`, `chr_05`, `chr_06`, `chr_07`, `qual_lum`, `qual_chr`) VALUES (");
+
+		strFull = L"'*KEY*', "; // key -- need to override
+
+		// Might need to change m_strImgExifMake to be lowercase
+		strTmp = Format(L"'%s', ",m_strImgExifMake);
+		strFull += strTmp; // make
+
+		strTmp = Format(L"'%s', ",m_strImgExifModel);
+		strFull += strTmp; // model
+
+		strTmp = Format(L"'%s', ",m_strImgQualExif);
+		strFull += strTmp; // quality
+
+		strTmp = Format(L"'%s', ",m_strImgQuantCss);
+		strFull += strTmp; // subsampling
+
+		m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+		// Step through both quantization tables (0=lum,1=chr)
+		unsigned nMatrixInd;
+
+		for (unsigned nDqtInd=0;nDqtInd<2;nDqtInd++) {
+
+			strFull = L"";
+			for (unsigned nY=0;nY<8;nY++) {
+				strFull += L"'";
+				for (unsigned nX=0;nX<8;nX++) {
+					// Rotate the matrix if necessary!
+					nMatrixInd = (m_eImgLandscape!=ENUM_LANDSCAPE_NO)?(nY*8+nX):(nX*8+nY);
+					strTmp = Format(L"%u",m_anImgDqtTbl[nDqtInd][nMatrixInd]);
+					strFull += strTmp;
+					if (nX!=7) { strFull += L","; }
+				}
+				strFull += L"', ";
+				if (nY==3) {
+					m_pLog->Append(core::AnalysisStyle::text, strFull);
+					strFull = L"";
+				}
+			}
+			m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+		}
+
+		strFull = L"";
+		// Output quality ratings
+		strTmp = Format(L"'%f', ",m_adImgDqtQual[0]);
+		strFull += strTmp;
+		// Don't put out comma separator on last line!
+		strTmp = Format(L"'%f'",m_adImgDqtQual[1]);
+		strFull += strTmp;
+		strFull += L");";
+		m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+		m_pLog->Append(core::AnalysisStyle::text, L"*** DB OUTPUT END ***");
+	}
+
+}
+
+// Generate the compression signatures (both unrotated and
+// rotated) in advance of submitting to the database.
+void JpegDecoder::PrepareSignature()
+{
+	// Set m_strHash
+	PrepareSignatureSingle(false);
+	// Set m_strHashRot
+	PrepareSignatureSingle(true);
+}
+
+// Prepare the image signature for later submission
+// NOTE: ASCII vars are used (instead of unicode) to support usage of MD5 library
+void JpegDecoder::PrepareSignatureSingle(bool bRotate)
+{
+	std::string			strTmp;
+	std::string			strSet;
+
+	std::string			strHashIn;
+	unsigned char		pHashIn[2000];
+	std::string			strDqt;
+	jpeg_md5::Context				sMd5;
+	unsigned			nLenHashIn;
+	unsigned			nInd;
+
+	assert(m_eImgLandscape!=ENUM_LANDSCAPE_UNSET);
+
+	// -----------------------------------------------------------
+	// Calculate the MD5 hash for online/internal database!
+	// signature "00" : DQT0,DQT1,CSS
+	// signature "01" : salt,DQT0,DQT1,..DQTx(if defined)
+
+
+	// Build the source string
+	// NOTE: For the purposes of the hash, we need to rotate the DQT tables
+	// if we detect that the photo is in portrait orientation! This keeps everything
+	// consistent.
+
+
+	// If no DQT tables have been defined (e.g. could have loaded text file!)
+	// then override the sig generation!
+	bool bDqtDefined = false;
+	for (unsigned nSet=0;nSet<4;nSet++) {
+		if (m_abImgDqtSet[nSet]) {
+			bDqtDefined = true;
+		}
+	}
+	if (!bDqtDefined) {
+		m_strHash = L"NONE";
+		m_strHashRot = L"NONE";
+		return;
+	}
+
+	// NOTE:
+	// The following MD5 code depends on an ASCII string for input
+	// We are therefore using std::string for the hash input instead
+	// of the generic text functions. No special (non-ASCII)
+	// characters are expected in this string.
+
+	if (DB_SIG_VER == 0x00) {
+		strHashIn = "";
+	} else {
+		strHashIn = "JPEGsnoop";
+	}
+
+	// Need to duplicate DQT0 if we only have one DQT table
+	for (unsigned nSet=0;nSet<4;nSet++) {
+		if (m_abImgDqtSet[nSet]) {
+			strSet = "";
+			strSet = Format("*DQT%u,",nSet);
+			strHashIn += strSet;
+			for (unsigned i=0;i<64;i++) {
+				nInd = (!bRotate)?i:glb_anQuantRotate[i];
+				strTmp = Format("%03u,",m_anImgDqtTbl[nSet][nInd]);
+				strHashIn += strTmp;
+			}
+		} // if DQTx defined
+	} // loop through sets (DQT0..DQT3)
+
+	// Removed CSS from signature after version 0x00
+	if (DB_SIG_VER == 0x00) {
+		strHashIn += "*CSS,";
+		strHashIn += Ascii(m_strImgQuantCss);
+		strHashIn += ",";
+	}
+	strHashIn += "*END";
+	nLenHashIn = static_cast<unsigned>(strHashIn.size());
+
+	// Display hash input
+	for (unsigned i=0;i<nLenHashIn;i+=80) {
+		strTmp = "";
+		strTmp = Format("In%u: [",i/80);
+		strTmp += Slice(strHashIn, i,80);
+		strTmp += "]";
+#ifdef DEBUG_SIG
+		//m_pLog->Append(core::AnalysisStyle::text, strTmp);
+#endif
+	}
+
+	// Copy into buffer
+	assert(nLenHashIn < 2000);
+	for (unsigned i=0;i<nLenHashIn;i++) {
+		pHashIn[i] = strHashIn[i];
+	}
+
+
+	// Calculate the hash
+	jpeg_md5::init(sMd5);
+	jpeg_md5::update(sMd5, pHashIn, nLenHashIn);
+	jpeg_md5::finish(sMd5);
+
+	// Overwrite top 8 bits for signature version number
+	sMd5.digest32[0] = (sMd5.digest32[0] & 0x00FFFFFF) + (DB_SIG_VER << 24);
+
+	// Convert hash to string format
+	// The hexadecimal string is converted to Unicode (if that is build directive)
+	if (!bRotate) {
+		m_strHash = Format(L"%08X%08X%08X%08X",sMd5.digest32[0],sMd5.digest32[1],sMd5.digest32[2],sMd5.digest32[3]);
+	} else {
+		m_strHashRot = Format(L"%08X%08X%08X%08X",sMd5.digest32[0],sMd5.digest32[1],sMd5.digest32[2],sMd5.digest32[3]);
+	}
+
+}
+
+// Generate the compression signatures for the thumbnails
+void JpegDecoder::PrepareSignatureThumb()
+{
+	// Generate m_strHashThumb
+	PrepareSignatureThumbSingle(false);
+	// Generate m_strHashThumbRot
+	PrepareSignatureThumbSingle(true);
+}
+
+// Prepare the image signature for later submission
+// NOTE: ASCII vars are used (instead of unicode) to support usage of MD5 library
+void JpegDecoder::PrepareSignatureThumbSingle(bool bRotate)
+{
+	std::string			strTmp;
+	std::string			strSet;
+
+	std::string			strHashIn;
+	unsigned char		pHashIn[2000];
+	std::string			strDqt;
+	jpeg_md5::Context				sMd5;
+	unsigned			nLenHashIn;
+	unsigned			nInd;
+
+	// -----------------------------------------------------------
+	// Calculate the MD5 hash for online/internal database!
+	// signature "00" : DQT0,DQT1,CSS
+	// signature "01" : salt,DQT0,DQT1
+
+
+	// Build the source string
+	// NOTE: For the purposes of the hash, we need to rotate the DQT tables
+	// if we detect that the photo is in portrait orientation! This keeps everything
+	// consistent.
+
+	// If no DQT tables have been defined (e.g. could have loaded text file!)
+	// then override the sig generation!
+	bool bDqtDefined = false;
+	for (unsigned nSet=0;nSet<4;nSet++) {
+		if (m_abImgDqtThumbSet[nSet]) {
+			bDqtDefined = true;
+		}
+	}
+	if (!bDqtDefined) {
+		m_strHashThumb = L"NONE";
+		m_strHashThumbRot = L"NONE";
+		return;
+	}
+
+	if (DB_SIG_VER == 0x00) {
+		strHashIn = "";
+	} else {
+		strHashIn = "JPEGsnoop";
+	}
+
+	//tblSelY = m_anSofQuantTblSel_Tqi[0]; // Y
+	//tblSelC = m_anSofQuantTblSel_Tqi[1]; // Cb (should be same as for Cr)
+
+	// Need to duplicate DQT0 if we only have one DQT table
+
+	for (unsigned nSet=0;nSet<4;nSet++) {
+		if (m_abImgDqtThumbSet[nSet]) {
+			strSet = "";
+			strSet = Format("*DQT%u,",nSet);
+			strHashIn += strSet;
+			for (unsigned i=0;i<64;i++) {
+				nInd = (!bRotate)?i:glb_anQuantRotate[i];
+				strTmp = Format("%03u,",m_anImgThumbDqt[nSet][nInd]);
+				strHashIn += strTmp;
+			}
+		} // if DQTx defined
+	} // loop through sets (DQT0..DQT3)
+
+	// Removed CSS from signature after version 0x00
+	if (DB_SIG_VER == 0x00) {
+		strHashIn += "*CSS,";
+		strHashIn += Ascii(m_strImgQuantCss);
+		strHashIn += ",";
+	}
+	strHashIn += "*END";
+	nLenHashIn = static_cast<unsigned>(strHashIn.size());
+
+	// Display hash input
+	for (unsigned i=0;i<nLenHashIn;i+=80) {
+		strTmp = "";
+		strTmp = Format("In%u: [",i/80);
+		strTmp += Slice(strHashIn, i,80);
+		strTmp += "]";
+#ifdef DEBUG_SIG
+		//m_pLog->Append(core::AnalysisStyle::text, strTmp);
+#endif
+	}
+
+	// Copy into buffer
+	assert(nLenHashIn < 2000);
+	for (unsigned i=0;i<nLenHashIn;i++) {
+		pHashIn[i] = strHashIn[i];
+	}
+
+	// Calculate the hash
+	jpeg_md5::init(sMd5);
+	jpeg_md5::update(sMd5, pHashIn, nLenHashIn);
+	jpeg_md5::finish(sMd5);
+
+	// Overwrite top 8 bits for signature version number
+	sMd5.digest32[0] = (sMd5.digest32[0] & 0x00FFFFFF) + (DB_SIG_VER << 24);
+
+	// Convert hash to string format
+	if (!bRotate) {
+		m_strHashThumb = Format(L"%08X%08X%08X%08X",sMd5.digest32[0],sMd5.digest32[1],sMd5.digest32[2],sMd5.digest32[3]);
+	} else {
+		m_strHashThumbRot = Format(L"%08X%08X%08X%08X",sMd5.digest32[0],sMd5.digest32[1],sMd5.digest32[2],sMd5.digest32[3]);
+	}
+
+}
+
+
+// Compare the image compression signature & metadata against the database.
+// This is the routine that is also responsible for creating an
+// "Image Assessment" -- ie. whether the image may have been edited or not.
+//
+// PRE: m_strHash signature has already been calculated by PrepareSignature()
+bool JpegDecoder::CompareSignature(bool bQuiet=false)
+{
+	std::wstring strTmp;
+	std::wstring strHashOut;
+	std::wstring locationStr;
+
+	unsigned ind;
+
+	bool	bCurXsw = false;
+	bool	bCurXmm = false;
+	bool	bCurXmkr = false;
+	bool	bCurXextrasw = false;	// EXIF Extra fields match software indicator
+	bool	bCurXcomsw = false;		// EXIF COM field match software indicator
+	bool	bCurXps = false;		// EXIF photoshop IRB present
+	bool	bSrchXsw = false;
+	bool	bSrchXswUsig = false;
+	bool	bSrchXmmUsig = false;
+	bool	bSrchUsig = false;
+	bool	bMatchIjg = false;
+	std::wstring	sMatchIjgQual = L"";
+
+	assert(m_strHash != L"NONE");
+	assert(m_strHashRot != L"NONE");
+
+	if (bQuiet) { m_pLog->SetEnabled(false); }
+
+
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+	m_pLog->Append(core::AnalysisStyle::header, L"*** Searching Compression Signatures ***");
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+
+	// Output the hash
+	strHashOut = L"  Signature:           ";
+	strHashOut += m_strHash;
+	m_pLog->Append(core::AnalysisStyle::text, strHashOut);
+	strHashOut = L"  Signature (Rotated): ";
+	strHashOut += m_strHashRot;
+	m_pLog->Append(core::AnalysisStyle::text, strHashOut);
+
+	strTmp = Format(L"  File Offset:         %lu bytes",context_.state.nPosStart);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	// Output the CSS
+	strTmp = Format(L"  Chroma subsampling:  %s",m_strImgQuantCss);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+
+	// Calculate the final fields
+	// Add Photoshop IRB entries
+	// Note that we always add an entry to the m_strImgExtras even if
+	// there are no photoshop tags detected. It will appear as "[PS]:[0/0]"
+	strTmp = L"";
+	strTmp = Format(L"[PS]:[%u/%u],",m_nImgQualPhotoshopSa,m_nImgQualPhotoshopSfw);
+	m_strImgExtras += strTmp;
+
+
+	// --------------------------------------
+	// Determine current entry fields
+
+	// Note that some cameras/phones have an empty Make, but use the Model! (eg. Palm Treo)
+	if ((m_strImgExifMake == L"???") && (m_strImgExifModel == L"???")) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  EXIF Make/Model:     NONE");
+		bCurXmm = false;
+	} else {
+		strTmp = Format(L"  EXIF Make/Model:     OK   [%s] [%s]",m_strImgExifMake,m_strImgExifModel);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		bCurXmm = true;
+	}
+
+	if (m_bImgExifMakernotes) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  EXIF Makernotes:     OK  ");
+		bCurXmkr = true;
+	} else {
+		m_pLog->Append(core::AnalysisStyle::text, L"  EXIF Makernotes:     NONE");
+		bCurXmkr = false;
+	}
+
+	if (m_strSoftware.size() == 0) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  EXIF Software:       NONE");
+		bCurXsw = false;
+	} else {
+		strTmp = Format(L"  EXIF Software:       OK   [%s]",m_strSoftware);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		// EXIF software field is non-empty
+		bCurXsw = true;
+	}
+
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+
+	// --------------------------------------
+	// Determine search results
+
+
+	// All of the rest of the search results require searching
+	// through the database entries
+
+	bSrchXswUsig = false;
+	bSrchXmmUsig = false;
+	bSrchUsig = false;
+	bMatchIjg = false;
+	sMatchIjgQual = L"";
+
+	unsigned nSigsInternal = context_.signatures.GetNumSigsInternal();
+	unsigned nSigsExtra = context_.signatures.GetNumSigsExtra();
+
+	strTmp = Format(L"  Searching Compression Signatures: (%u built-in, %u user(*) )",nSigsInternal,nSigsExtra);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+
+	// Now in SIG version 0x01 and later, we are not including
+	// the CSS in the signature. Therefore, we need to compare it
+	// manually.
+
+	bool curMatchMm;
+	bool curMatchSw;
+	bool curMatchSig;
+	bool curMatchSigCss;
+
+
+	// Check on Extras field
+	// Noted that Canon EOS Viewer Utility (EVU) seems to convert RAWs with
+	// the only identifying information being this:
+	//  e.g. "[Canon.ImageType]:[CRW:EOS 300D DIGITAL CMOS RAW],L"
+	if (Find(m_strImgExtras, L"[Canon.ImageType]:[CRW:") != -1) {
+		bCurXextrasw = true;
+	}
+	if (Find(m_strImgExtras, L"[Nikon1.Quality]:[RAW") != -1) {
+		bCurXextrasw = true;
+	}
+	if (Find(m_strImgExtras, L"[Nikon2.Quality]:[RAW") != -1) {
+		bCurXextrasw = true;
+	}
+	if (Find(m_strImgExtras, L"[Nikon3.Quality]:[RAW") != -1) {
+		bCurXextrasw = true;
+	}
+	if ((m_nImgQualPhotoshopSa != 0) || (m_nImgQualPhotoshopSfw != 0)) {
+		bCurXps = true;
+	}
+
+	// Search for known COMment field indicators
+	if (context_.signatures.SearchCom(m_strComment)) {
+		bCurXcomsw = true;
+	}
+
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+	m_pLog->Append(core::AnalysisStyle::text, L"          EXIF.Make / Software        EXIF.Model                            Quality           Subsamp Match?");
+	m_pLog->Append(core::AnalysisStyle::text, L"          -------------------------   -----------------------------------   ----------------  --------------");
+
+	CompSig pEntry;
+	unsigned ind_max = context_.signatures.GetDBNumEntries();
+	for (ind=0;ind<ind_max;ind++) {
+		context_.signatures.GetDBEntry(ind,&pEntry);
+
+		// Reset current entry state
+		curMatchMm = false;
+		curMatchSw = false;
+		curMatchSig = false;
+		curMatchSigCss = false;
+
+		// Compare make/model (only for digicams)
+		if ((pEntry.eEditor == ENUM_EDITOR_CAM) &&
+			(bCurXmm == true) &&
+			(pEntry.strXMake  == m_strImgExifMake) &&
+			(pEntry.strXModel == m_strImgExifModel) )
+		{
+			curMatchMm = true;
+		}
+
+		// For software entries, do a loose search
+		if ((pEntry.eEditor == ENUM_EDITOR_SW) &&
+			(bCurXsw == true) &&
+			(pEntry.strMSwTrim != L"") &&
+			(Find(m_strSoftware, pEntry.strMSwTrim) != -1) )
+		{
+			// Software field matches known software string
+			bSrchXsw = true;
+			curMatchSw = true;
+		}
+
+
+		// Compare signature (and CSS for digicams)
+		if ( (pEntry.strCSig == m_strHash) || (pEntry.strCSigRot == m_strHash) ||
+			(pEntry.strCSig == m_strHashRot) || (pEntry.strCSigRot == m_strHashRot) )
+		{
+			curMatchSig = true;
+
+			// If Database entry is for an editor, sig matches irrespective of CSS
+			if (pEntry.eEditor == ENUM_EDITOR_SW) {
+				bSrchUsig = true;
+				curMatchSigCss = true; // FIXME: do I need this?
+
+				// For special case of IJG
+				if (pEntry.strMSwDisp == L"IJG Library") {
+					bMatchIjg = true;
+					sMatchIjgQual = pEntry.strUmQual;
+				}
+
+			} else {
+				// Database entry is for a digicam, sig match only if CSS matches too
+				if (pEntry.strXSubsamp == m_strImgQuantCss) {
+					bSrchUsig = true;
+					curMatchSigCss = true;
+				} else {
+					curMatchSigCss = false;
+				}
+
+			} // editor
+
+		} else {
+			// sig doesn't match
+			curMatchSig = false;
+			curMatchSigCss = false;
+		}
+
+
+		// For digicams:
+		if (curMatchMm && curMatchSigCss) {
+			bSrchXmmUsig = true;
+		}
+		// For software:
+		if (curMatchSw && curMatchSig) {
+			bSrchXswUsig = true;
+		}
+
+		if (context_.signatures.IsDBEntryUser(ind)) {
+			locationStr = L"*";
+		} else {
+			locationStr = L" ";
+		}
+
+		// Display entry if it is a good match
+		if (curMatchSig) {
+			if (pEntry.eEditor==ENUM_EDITOR_CAM) {
+				strTmp = Format(L"    %s%4s[%-25s] [%-35s] [%-16s] %-5s %-5s %-5s",locationStr,L"CAM:",
+					Left(pEntry.strXMake, 25),Left(pEntry.strXModel, 35),Left(pEntry.strUmQual, 16),
+					(curMatchSigCss?L"Yes":L"No"),L"",L"");
+			} else if (pEntry.eEditor==ENUM_EDITOR_SW) {
+				strTmp = Format(L"    %s%4s[%-25s]  %-35s  [%-16s] %-5s %-5s %-5s",locationStr,L"SW :",
+					Left(pEntry.strMSwDisp, 25),L"",Left(pEntry.strUmQual, 16),
+					L"",L"",L"");
+			} else {
+				strTmp = Format(L"    %s%4s[%-25s] [%-35s] [%-16s] %-5s %-5s %-5s",locationStr,L"?? :",
+					Left(pEntry.strXMake, 25),Left(pEntry.strXModel, 35),Left(pEntry.strUmQual, 16),
+					L"",L"",L"");
+			}
+			if (curMatchMm || curMatchSw) {
+				m_pLog->Append(core::AnalysisStyle::good, strTmp);
+			} else {
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+			}
+
+		}
+
+
+	} // loop through DB
+
+	std::wstring strSw;
+	// If it matches an IJG signature, report other possible sources:
+	if (bMatchIjg) {
+		m_pLog->Append(core::AnalysisStyle::text, L"");
+		m_pLog->Append(core::AnalysisStyle::text, L"    The following IJG-based editors also match this signature:");
+		unsigned nIjgNum;
+		std::wstring strIjgSw;
+		nIjgNum = context_.signatures.GetIjgNum();
+		for (ind=0;ind<nIjgNum;ind++)
+		{
+			strIjgSw = context_.signatures.GetIjgEntry(ind);
+			strTmp = Format(L"     %4s[%-25s]  %-35s  [%-16s] %-5s %-5s %-5s",L"SW :",
+				Left(strIjgSw, 25),L"",Left(sMatchIjgQual, 16),
+				L"",L"",L"");
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		}
+	}
+
+	//m_pLog->Append(core::AnalysisStyle::text, L"          --------------------   -----------------------------------   ----------------  --------------");
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+
+	if (bCurXps) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  NOTE: Photoshop IRB detected");
+	}
+	if (bCurXextrasw) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  NOTE: Additional EXIF fields indicate software processing");
+	}
+	if (bSrchXsw) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  NOTE: EXIF Software field recognized as from editor");
+	}
+	if (bCurXcomsw) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  NOTE: JFIF COMMENT field is known software");
+	}
+
+
+
+	// ============================================
+	// Image Assessment Algorithm
+	// ============================================
+
+	bool bEditDefinite = false;
+	bool bEditLikely = false;
+	bool bEditNot = false;
+	bool bEditNotUnknownSw = false;
+
+	if (bCurXps) {
+		bEditDefinite = true;
+	}
+	if (!bCurXmm) {
+		bEditDefinite = true;
+	}
+	if (bCurXextrasw) {
+		bEditDefinite = true;
+	}
+	if (bCurXcomsw) {
+		bEditDefinite = true;
+	}
+	if (bSrchXsw) {
+		// Software field matches known software string
+		bEditDefinite = true;
+	}
+	if (context_.signatures.LookupExcMmIsEdit(m_strImgExifMake,m_strImgExifModel)) {
+		// Make/Model is in exception list of ones that mark known software
+		bEditDefinite = true;
+	}
+
+	if (!bCurXmkr) {
+		// If we are missing maker notes, we are almost always dealing with
+		// edited images. There are some known exceptions, so far:
+		//  - Very old digicams
+		//  - Certain camera phones
+		//  - Blackberry
+		// Perhaps we can make an exception for particular digicams (based on
+		// make/model) that this determination will not apply. This means that
+		// we open up the doors for these files being edited and not caught.
+
+		if (context_.signatures.LookupExcMmNoMkr(m_strImgExifMake,m_strImgExifModel)) {
+			// This is a known exception!
+		} else {
+			bEditLikely = true;
+		}
+	}
+
+
+	// Filter down remaining scenarios
+	if (!bEditDefinite && !bEditLikely) {
+
+		if (bSrchXmmUsig) {
+			// DB cam signature matches DQT & make/model
+			if (!bCurXsw) {
+				// EXIF software field is empty
+				//
+				// We can now be pretty confident that this file has not
+				// been edited by all the means that we are checking
+				bEditNot = true;
+			} else {
+				// EXIF software field is set
+				//
+				// This field is often used by:
+				//  - Software editors (edited)
+				//  - RAW converter software (edited)
+				//  - Digicams to indicate firmware (original)
+				//  - Phones to indicate firmware (original)
+				//
+				// However, in generating bEditDefinite, we have already
+				// checked for bSrchXsw which looked for known software
+				// strings. Therefore, we will primarily be left with
+				// firmware strings, etc.
+				//
+				// We will mark this as NOT EDITED but with caution of unknown SW field
+				bEditNot = true;
+				bEditNotUnknownSw = true;
+			}
+		} else {
+			// No DB cam signature matches DQT & make/model
+			// According to EXIF data, this file does not appear to be edited,
+			// but no compression signatures in the database match this
+			// particular make/model. Therefore, result is UNSURE.
+		}
+
+	}
+
+
+	// Now make final assessment call
+
+
+
+	// Determine if image has been processed/edited
+	m_eImgEdited = EDITED_UNSET;
+	if (bEditDefinite) {
+		m_eImgEdited = EDITED_YES;
+	} else if (bEditLikely) {
+		m_eImgEdited = EDITED_YESPROB;
+	} else if (bEditNot) {
+		// Images that fall into this category will have:
+		//  - No Photoshop tags
+		//  - Make/Model is present
+		//  - Makernotes present
+		//  - No extra software tags (eg. IFD)
+		//  - No comment field with known software
+		//  - No software field or it does not match known software
+		//  - Signature matches DB for this make/model
+		m_eImgEdited = EDITED_NO;
+	} else {
+		// Images that fall into this category will have:
+		//  - Same as EDITED_NO but:
+		//  - Signature does not match DB for this make/model
+		// In all likelihood, this image will in fact be original
+		m_eImgEdited = EDITED_UNSURE;
+	}
+
+
+
+
+	// If the file offset is non-zero, then don't ask for submit or show assessment
+	if (context_.state.nPosStart != 0) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  ASSESSMENT not done as file offset non-zero");
+		if (bQuiet) { m_pLog->SetEnabled(true); }
+		return false;
+	}
+
+	// ============================================
+	// Display final assessment
+	// ============================================
+
+	m_pLog->Append(core::AnalysisStyle::text, L"  Based on the analysis of compression characteristics and EXIF metadata:");
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+	if (m_eImgEdited == EDITED_YES) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  ASSESSMENT: Class 1 - Image is processed/edited");
+	} else if (m_eImgEdited == EDITED_YESPROB) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  ASSESSMENT: Class 2 - Image has high probability of being processed/edited");
+	} else if (m_eImgEdited == EDITED_NO) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  ASSESSMENT: Class 3 - Image has high probability of being original");
+		// In case the EXIF Software field was detected,
+		if (bEditNotUnknownSw) {
+			m_pLog->Append(core::AnalysisStyle::text, L"              Note that EXIF Software field is set (typically contains Firmware version)");
+		}
+	} else if (m_eImgEdited == EDITED_UNSURE) {
+		m_pLog->Append(core::AnalysisStyle::text, L"  ASSESSMENT: Class 4 - Uncertain if processed or original");
+		m_pLog->Append(core::AnalysisStyle::text, L"              While the EXIF fields indicate original, no compression signatures ");
+		m_pLog->Append(core::AnalysisStyle::text, L"              in the current database were found matching this make/model");
+	} else {
+		m_pLog->Append(core::AnalysisStyle::error, L"  ASSESSMENT: *** Failed to complete ***");
+	}
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+
+
+
+	// Determine if user should add entry to DB
+	bool bDbReqAdd = false;		// Ask user to add
+	bool bDbReqAddAuto = false;	// Automatically add (in batch operation)
+
+
+	// TODO: This section should be rewritten to reduce complexity
+
+	m_eDbReqSuggest = DB_ADD_SUGGEST_UNSET;
+	if (m_eImgEdited == EDITED_NO) {
+		bDbReqAdd = false;
+		m_eDbReqSuggest = DB_ADD_SUGGEST_CAM;
+	} else if (m_eImgEdited == EDITED_UNSURE) {
+		bDbReqAdd = true;
+		bDbReqAddAuto = true;
+		m_eDbReqSuggest = DB_ADD_SUGGEST_CAM;
+		m_pLog->Append(core::AnalysisStyle::text, L"  Appears to be new signature for known camera.");
+		m_pLog->Append(core::AnalysisStyle::text, L"  If the camera/software doesn't appear in list above,");
+		m_pLog->Append(core::AnalysisStyle::warning, L"  PLEASE ADD TO DATABASE with [Tools->Add Camera to DB]");
+	} else if (bCurXps && bSrchUsig) {
+		// Photoshop and we already have sig
+		bDbReqAdd = false;
+		m_eDbReqSuggest = DB_ADD_SUGGEST_SW;
+	} else if (bCurXps && !bSrchUsig) {
+		// Photoshop and we don't already have sig
+		bDbReqAdd = true;
+		bDbReqAddAuto = true;
+		m_eDbReqSuggest = DB_ADD_SUGGEST_SW;
+		m_pLog->Append(core::AnalysisStyle::text, L"  Appears to be new signature for Photoshop.");
+		m_pLog->Append(core::AnalysisStyle::text, L"  If it doesn't appear in list above,");
+		m_pLog->Append(core::AnalysisStyle::warning, L"  PLEASE ADD TO DATABASE with [Tools->Add Camera to DB]");
+	} else if (bCurXsw && bSrchXsw && bSrchXswUsig) {
+		bDbReqAdd = false;
+		m_eDbReqSuggest = DB_ADD_SUGGEST_SW;
+	} else if (bCurXextrasw) {
+		bDbReqAdd = false;
+		m_eDbReqSuggest = DB_ADD_SUGGEST_SW;
+	} else if (bCurXsw && bSrchXsw && !bSrchXswUsig) {
+		bDbReqAdd = true;
+		//bDbReqAddAuto = true;
+		m_eDbReqSuggest = DB_ADD_SUGGEST_SW;
+		m_pLog->Append(core::AnalysisStyle::text, L"  Appears to be new signature for known software.");
+		m_pLog->Append(core::AnalysisStyle::text, L"  If the camera/software doesn't appear in list above,");
+		m_pLog->Append(core::AnalysisStyle::warning, L"  PLEASE ADD TO DATABASE with [Tools->Add Camera to DB]");
+	} else if (bCurXmm && bCurXmkr && !bSrchXsw && !bSrchXmmUsig) {
+		// unsure if cam, so ask user
+		bDbReqAdd = true;
+		bDbReqAddAuto = true;
+		m_eDbReqSuggest = DB_ADD_SUGGEST_CAM;
+		m_pLog->Append(core::AnalysisStyle::text, L"  This may be a new camera for the database.");
+		m_pLog->Append(core::AnalysisStyle::text, L"  If this file is original, and camera doesn't appear in list above,");
+		m_pLog->Append(core::AnalysisStyle::warning, L"  PLEASE ADD TO DATABASE with [Tools->Add Camera to DB]");
+	} else if (!bCurXmm && !bCurXmkr && !bSrchXsw) {
+		// unsure if SW, so ask user
+		bDbReqAdd = true;
+		m_eDbReqSuggest = DB_ADD_SUGGEST_SW;
+		m_pLog->Append(core::AnalysisStyle::text, L"  This may be a new software editor for the database.");
+		m_pLog->Append(core::AnalysisStyle::text, L"  If this file is processed, and editor doesn't appear in list above,");
+		m_pLog->Append(core::AnalysisStyle::warning, L"  PLEASE ADD TO DATABASE with [Tools->Add Camera to DB]");
+	}
+
+
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+
+	// -----------------------------------------------------------
+
+	if (bQuiet) { m_pLog->SetEnabled(true); }
+
+#ifdef BATCH_DO_DBSUBMIT_ALL
+	bDbReqAddAuto = true;
+#endif
+
+	// Return a value that indicates whether or not we should add this
+	// entry to the database
+	return bDbReqAddAuto;
+
+}
+
+
+// Build the image data string that will be sent to the database repository
+// This data string contains the compression siganture and a few special
+// fields such as image dimensions, etc.
+//
+// If Portrait, Rotates DQT table, Width/Height.
+//   m_strImgQuantCss is already rotated by ProcessFile()
+// PRE: m_strHash already defined
+void JpegDecoder::PrepareSendSubmit(std::wstring strQual,teSource eUserSource,std::wstring strUserSoftware,std::wstring strUserNotes)
+{
+	// Generate the DQT arrays suitable for posting
+	std::wstring		strTmp1;
+	std::wstring		asDqt[4];
+	unsigned	nMatrixInd;
+
+	assert(m_strHash != L"NONE");
+	assert(m_eImgLandscape!=ENUM_LANDSCAPE_UNSET);
+
+	for (unsigned nSet=0;nSet<4;nSet++) {
+		asDqt[nSet] = L"";
+
+		if (m_abImgDqtSet[nSet]) {
+			for (unsigned nInd=0;nInd<64;nInd++) {
+				// FIXME: Still consider rotating DQT table even though we
+				// don't know for sure if m_eImgLandscape is accurate
+				// Not a big deal if we get it wrong as we still add
+				// both pre- and post-rotated sigs.
+				nMatrixInd = (m_eImgLandscape!=ENUM_LANDSCAPE_NO)?nInd:glb_anQuantRotate[nInd];
+				if ((nInd%8 == 0) && (nInd != 0)) {
+					asDqt[nSet].append(L"!");
+				}
+
+				asDqt[nSet] += Format(L"%u",m_anImgDqtTbl[nSet][nMatrixInd]);
+				if (nInd%8 != 7) {
+					asDqt[nSet].append(L",");
+				}
+			}
+		} // set defined?
+	} // up to 4 sets
+
+	unsigned nOrigW,nOrigH;
+	nOrigW = (m_eImgLandscape!=ENUM_LANDSCAPE_NO)?m_nSofSampsPerLine_X:m_nSofNumLines_Y;
+	nOrigH = (m_eImgLandscape!=ENUM_LANDSCAPE_NO)?m_nSofNumLines_Y:m_nSofSampsPerLine_X;
+
+	unsigned nOrigThumbW,nOrigThumbH;
+	nOrigThumbW = (m_eImgLandscape!=ENUM_LANDSCAPE_NO)?m_nImgThumbSampsPerLine:m_nImgThumbNumLines;
+	nOrigThumbH = (m_eImgLandscape!=ENUM_LANDSCAPE_NO)?m_nImgThumbNumLines:m_nImgThumbSampsPerLine;
+
+	teMaker eMaker;
+	eMaker = (m_bImgExifMakernotes)?ENUM_MAKER_PRESENT:ENUM_MAKER_NONE;
+
+	// Sort sig additions
+	// To create some determinism in the database, arrange the sigs
+	// to be in numerical order
+	std::wstring strSig0,strSig1,strSigThm0,strSigThm1;
+	if (m_strHash <= m_strHashRot) {
+		strSig0 = m_strHash;
+		strSig1 = m_strHashRot;
+	} else {
+		strSig0 = m_strHashRot;
+		strSig1 = m_strHash;
+	}
+	if (m_strHashThumb <= m_strHashThumbRot) {
+		strSigThm0 = m_strHashThumb;
+		strSigThm1 = m_strHashThumbRot;
+	} else {
+		strSigThm0 = m_strHashThumbRot;
+		strSigThm1 = m_strHashThumb;
+	}
+
+	SendSubmit(m_strImgExifMake,m_strImgExifModel,strQual,asDqt[0],asDqt[1],asDqt[2],asDqt[3],m_strImgQuantCss,
+		strSig0,strSig1,strSigThm0,strSigThm1,(float)m_adImgDqtQual[0],(float)m_adImgDqtQual[1],nOrigW,nOrigH,
+		m_strSoftware,m_strComment,eMaker,eUserSource,strUserSoftware,m_strImgExtras,
+		strUserNotes,m_eImgLandscape,nOrigThumbW,nOrigThumbH);
+
+}
+
+
+// Send the compression signature string to the local database file
+// in addition to the web repository if the user has enabled it.
+void JpegDecoder::SendSubmit(std::wstring strExifMake, std::wstring strExifModel, std::wstring strQual,
+							std::wstring strDqt0, std::wstring strDqt1, std::wstring strDqt2, std::wstring strDqt3,
+							std::wstring strCss,
+							std::wstring strSig, std::wstring strSigRot, std::wstring strSigThumb,
+							std::wstring strSigThumbRot, float fQFact0, float fQFact1, unsigned nImgW, unsigned nImgH,
+							std::wstring strExifSoftware, std::wstring strComment, teMaker eMaker,
+							teSource eUserSource, std::wstring strUserSoftware, std::wstring strExtra,
+							std::wstring strUserNotes, unsigned nExifLandscape,
+							unsigned nThumbX,unsigned nThumbY)
+{
+	// NOTE: This assumes that we've already run PrepareSignature()
+	// which usually happens when we process a file.
+	assert(strSig != L"");
+	assert(strSigRot != L"");
+
+#ifndef BATCH_DO
+	if (m_bSigExactInDB) {
+		if (context_.options.bInteractive)
+			context_.host.Diagnostic(L"Compression signature already in database");
+	} else {
+
+		// Persistence is an explicit owner operation. Parser workers only
+		// borrow an immutable database view and cannot rewrite shared storage.
+        const SignatureSubmission submission{strExifMake, strExifModel, strQual,
+            strSig, strSigRot, strCss, eUserSource, strUserSoftware};
+        if (!context_.host.submit || !context_.host.submit(submission)) return;
+
+		if (context_.options.bInteractive)
+			context_.host.Diagnostic(L"Added Compression signature to database");
+	}
+#endif
+}
+
+
+// Parse the embedded JPEG thumbnail. This routine is a much-reduced
+// version of the main JFIF parser, in that it focuses primarily on the
+// DQT tables.
+void JpegDecoder::DecodeEmbeddedThumb()
+{
+	std::wstring		strTmp;
+	std::wstring		strMarker;
+	unsigned	nPosSaved;
+	unsigned	nPosSaved_sof;
+	unsigned	nPosEnd;
+	bool		bDone;
+	unsigned	nCode;
+	bool		bRet;
+
+	std::wstring		strFull;
+	unsigned	nDqtPrecision_Pq;
+	unsigned	nDqtQuantDestId_Tq;
+	unsigned	nImgPrecision;
+	unsigned	nLength;
+	unsigned	nTmpVal;
+	bool		bScanSkipDone;
+	bool		bErrorAny = false;
+	bool		bErrorThumbLenZero = false;
+	unsigned	nSkipCount;
+
+	nPosSaved = m_nPos;
+
+	// Examine the EXIF embedded thumbnail (if it exists)
+	if (m_nImgExifThumbComp == 6) {
+		m_pLog->Append(core::AnalysisStyle::text, L"");
+		m_pLog->Append(core::AnalysisStyle::header, L"*** Embedded JPEG Thumbnail ***");
+		strTmp = Format(L"  Offset: 0x%08X",m_nImgExifThumbOffset);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		strTmp = Format(L"  Length: 0x%08X (%u)",m_nImgExifThumbLen,m_nImgExifThumbLen);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		// Bound diagnostics by both declared thumbnail bytes and real EOF.
+		const std::uint32_t thumbBytes = m_nImgExifThumbOffset < m_nPosFileEnd ?
+			NativeMin(static_cast<std::uint32_t>(m_nImgExifThumbLen),
+				m_nPosFileEnd - m_nImgExifThumbOffset) : 0;
+		const std::uint32_t thumbEnd = m_nImgExifThumbOffset + thumbBytes;
+
+		// Quick scan for DQT tables
+		m_nPos = m_nImgExifThumbOffset;
+		bDone = false;
+		while (!bDone) {
+			if (m_nPos >= thumbEnd || thumbEnd - m_nPos < 2) {
+				m_pLog->Append(core::AnalysisStyle::warning, L"  Embedded thumbnail is truncated; original extraction continues.");
+				bErrorAny = true;
+				bDone = true;
+			}
+
+			// For some reason, I have found files that have a nLength of 0
+			if (m_nImgExifThumbLen != 0) {
+				if ((m_nPos-m_nImgExifThumbOffset) > m_nImgExifThumbLen) {
+					strTmp = Format(L"ERROR: Read more than specified EXIF thumb nLength (%u bytes) before EOI",m_nImgExifThumbLen);
+					m_pLog->Append(core::AnalysisStyle::error, strTmp);
+					bErrorAny = true;
+					bDone = true;
+				}
+			} else {
+				// Don't try to process if nLength is 0!
+				// Seen this in a Canon 1ds file (processed by photoshop)
+				bDone = true;
+				bErrorAny = true;
+				bErrorThumbLenZero = true;
+			}
+			if ((!bDone) && (Buf(m_nPos++) != 0xFF)) {
+				strTmp = Format(L"ERROR: Expected marker 0xFF, got 0x%02X @ offset 0x%08X",Buf(m_nPos-1),(m_nPos-1));
+				m_pLog->Append(core::AnalysisStyle::error, strTmp);
+				bErrorAny = true;
+				bDone = true;
+
+			}
+
+
+
+			if (!bDone) {
+				nCode = Buf(m_nPos++);
+				// Validate marker extent before any body read or position addition.
+				if (nCode != JFIF_SOI && nCode != JFIF_EOI && nCode != JFIF_TEM &&
+					(nCode < JFIF_RST0 || nCode > JFIF_RST7)) {
+					if (thumbEnd - m_nPos < 2 || (nLength = ReadBE16(m_nPos)) < 2 ||
+						nLength > thumbEnd - m_nPos) {
+						m_pLog->Append(core::AnalysisStyle::warning, L"  Embedded thumbnail marker exceeds available bytes.");
+						bErrorAny = true; bDone = true; break;
+					}
+				}
+
+				m_pLog->Append(core::AnalysisStyle::text, L"");
+				switch (nCode) {
+					case JFIF_TEM:
+					case JFIF_SOI: // SOI
+						m_pLog->Append(core::AnalysisStyle::text, L"  * Embedded Thumb Marker: SOI");
+						break;
+
+					case JFIF_DQT:  // Define quantization tables
+						m_pLog->Append(core::AnalysisStyle::text, L"  * Embedded Thumb Marker: DQT");
+
+						nLength = ReadBE16(m_nPos);
+						nPosEnd = m_nPos+nLength;
+						m_nPos+=2;
+						strTmp = Format(L"    Length = %u",nLength);
+						m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+						while (nPosEnd > m_nPos)
+						{
+							strTmp = Format(L"    ----");
+							m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+							nTmpVal = Buf(m_nPos++);
+							nDqtPrecision_Pq = (nTmpVal & 0xF0) >> 4;
+							nDqtQuantDestId_Tq = nTmpVal & 0x0F;
+							std::wstring	strPrecision = L"";
+							if (nDqtPrecision_Pq == 0) {
+								strPrecision = L"8 bits";
+							} else if (nDqtPrecision_Pq == 1) {
+								strPrecision = L"16 bits";
+							} else {
+								strPrecision = Format(L"??? unknown [value=%u]",nDqtPrecision_Pq);
+							}
+
+							strTmp = Format(L"    Precision=%s",strPrecision);
+							m_pLog->Append(core::AnalysisStyle::text, strTmp);
+							strTmp = Format(L"    Destination ID=%u",nDqtQuantDestId_Tq);
+							// NOTE: The mapping between destination IDs and the actual
+							// usage is defined in the SOF marker which is often later.
+							// In nearly all images, the following is true. However, I have
+							// seen some test images that set Tbl 3 = Lum, Tbl 0=Chr,
+							// Tbl1=Chr, and Tbl2 undefined
+							if (nDqtQuantDestId_Tq == 0) {
+								strTmp += L" (Luminance, typically)";
+							}
+							else if (nDqtQuantDestId_Tq == 1) {
+								strTmp += L" (Chrominance, typically)";
+							}
+							else if (nDqtQuantDestId_Tq == 2) {
+								strTmp += L" (Chrominance, typically)";
+							}
+							else {
+								strTmp += L" (???)";
+							}
+							m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+
+							if (nDqtQuantDestId_Tq >= 4) {
+								strTmp = Format(L"ERROR: nDqtQuantDestId_Tq = %u, >= 4",nDqtQuantDestId_Tq);
+								m_pLog->Append(core::AnalysisStyle::error, strTmp);
+								bDone = true;
+								bErrorAny = true;
+								break;
+							}
+
+							const unsigned tableBytes = nDqtPrecision_Pq == 1 ? 128u : 64u;
+							if (nDqtPrecision_Pq > 1 || m_nPos > nPosEnd ||
+								tableBytes > nPosEnd - m_nPos) {
+								bDone = true; bErrorAny = true; break;
+							}
+							for (unsigned nInd=0;nInd<=63;nInd++)
+							{
+								nTmpVal = nDqtPrecision_Pq == 1 ? ReadBE16(m_nPos) : Buf(m_nPos);
+								m_nPos += nDqtPrecision_Pq == 1 ? 2 : 1;
+								m_anImgThumbDqt[nDqtQuantDestId_Tq][glb_anZigZag[nInd]] = nTmpVal;
+							}
+							m_abImgDqtThumbSet[nDqtQuantDestId_Tq] = true;
+
+							// Now display the table
+							for (unsigned nY=0;nY<8;nY++) {
+								strFull = Format(L"      DQT, Row #%u: ",nY);
+								for (unsigned nX=0;nX<8;nX++) {
+									strTmp = Format(L"%3u ",m_anImgThumbDqt[nDqtQuantDestId_Tq][nY*8+nX]);
+									strFull += strTmp;
+
+									// Store the DQT entry into the Image DenCoder
+									bRet = m_pImgDec->SetDqtEntry(nDqtQuantDestId_Tq,nY*8+nX,
+										glb_anUnZigZag[nY*8+nX],m_anImgDqtTbl[nDqtQuantDestId_Tq][nY*8+nX]);
+									DecodeErrCheck(bRet);
+
+								}
+
+								m_pLog->Append(core::AnalysisStyle::text, strFull);
+
+							}
+
+						}
+
+						break;
+
+					case JFIF_SOF0:
+						m_pLog->Append(core::AnalysisStyle::text, L"  * Embedded Thumb Marker: SOF");
+						nLength = ReadBE16(m_nPos);
+						if (nLength < 8) { bDone = true; bErrorAny = true; break; }
+						nPosSaved_sof = m_nPos;
+						m_nPos+=2;
+						strTmp = Format(L"    Frame header length = %u",nLength);
+						m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+
+						nImgPrecision = Buf(m_nPos++);
+						strTmp = Format(L"    Precision = %u",nImgPrecision);
+						m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+						m_nImgThumbNumLines = ReadBE16(m_nPos);
+						m_nPos += 2;
+						strTmp = Format(L"    Number of Lines = %u",m_nImgThumbNumLines);
+						m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+						m_nImgThumbSampsPerLine = ReadBE16(m_nPos);
+						m_nPos += 2;
+						strTmp = Format(L"    Samples per Line = %u",m_nImgThumbSampsPerLine);
+						m_pLog->Append(core::AnalysisStyle::text, strTmp);
+						strTmp = Format(L"    Image Size = %u x %u",m_nImgThumbSampsPerLine,m_nImgThumbNumLines);
+						m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+						m_nPos = nPosSaved_sof+nLength;
+
+						break;
+
+					case JFIF_SOS: { // SOS
+						m_pLog->Append(core::AnalysisStyle::text, L"  * Embedded Thumb Marker: SOS");
+						// Skip its validated header before scanning entropy data.
+						m_nPos += nLength;
+						const std::uint32_t scanStart = m_nPos;
+						bScanSkipDone = modernjpeg::SkipLegacyThumbnailEntropy(
+							m_nPos, thumbEnd, [this](std::uint32_t at) { return Buf(at); });
+						nSkipCount = m_nPos - scanStart;
+						if (!bScanSkipDone) { bErrorAny = true; bDone = true; }
+						strTmp = Format(L"    Skipped %u bytes",nSkipCount);
+						m_pLog->Append(core::AnalysisStyle::text, strTmp);
+						break;
+					}
+
+					case JFIF_EOI:
+						m_pLog->Append(core::AnalysisStyle::text, L"  * Embedded Thumb Marker: EOI");
+						bDone = true;
+						break;
+
+					case JFIF_RST0:
+					case JFIF_RST1:
+					case JFIF_RST2:
+					case JFIF_RST3:
+					case JFIF_RST4:
+					case JFIF_RST5:
+					case JFIF_RST6:
+					case JFIF_RST7:
+						break;
+
+					default:
+						GetMarkerName(nCode,strMarker);
+						strTmp = Format(L"  * Embedded Thumb Marker: %s",strMarker);
+						m_pLog->Append(core::AnalysisStyle::text, strTmp);
+						nLength = ReadBE16(m_nPos);
+						strTmp = Format(L"    Length = %u",nLength);
+						m_pLog->Append(core::AnalysisStyle::text, strTmp);
+						m_nPos += nLength;
+						break;
+
+				}
+			} // if !bDone
+		} // while !bDone
+
+		// Now calculate the signature
+		if (!bErrorAny) {
+			PrepareSignatureThumb();
+			m_pLog->Append(core::AnalysisStyle::text, L"");
+			strTmp = Format(L"  * Embedded Thumb Signature: %s",m_strHashThumb);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		}
+
+		if (bErrorThumbLenZero) {
+			m_strHashThumb = L"ERR: Len=0";
+			m_strHashThumbRot = L"ERR: Len=0";
+		}
+
+	} // if JPEG compressed
+
+	m_nPos = nPosSaved;
+}
+
+
+// Lookup the EXIF marker name from the code value
+bool JpegDecoder::GetMarkerName(unsigned nCode,std::wstring &markerStr)
+{
+	bool		bDone = false;
+	bool		bFound = false;
+	unsigned	nInd=0;
+
+	while (!bDone)
+	{
+		if (m_pMarkerNames[nInd].nCode==0) {
+			bDone = true;
+		} else if (m_pMarkerNames[nInd].nCode==nCode) {
+			bDone = true;
+			bFound = true;
+			markerStr = m_pMarkerNames[nInd].strName;
+			return true;
+		} else {
+			nInd++;
+		}
+	}
+	if (!bFound) {
+		markerStr = L"";
+		markerStr = Format(L"(0xFF%02X)",nCode);
+		return false;
+	}
+	return true;
+
+}
+
+
+// Determine if the file is an AVI MJPEG.
+// If so, parse the headers.
+// TODO: Expand this function to use sub-functions for each block type
+bool JpegDecoder::DecodeAvi()
+{
+	std::wstring		strTmp;
+	unsigned	nPosSaved;
+
+	m_bAvi = false;
+	m_bAviMjpeg = false;
+
+	// Perhaps start from file position 0?
+	nPosSaved = m_nPos;
+
+	// Start from file position 0
+	m_nPos = 0;
+
+	bool		bSwap = true;
+
+	std::wstring		strRiff;
+	unsigned	nRiffLen;
+	std::wstring		strForm;
+
+	strRiff = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+	nRiffLen = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+	strForm = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+	if ((strRiff == L"RIFF") && (strForm == L"AVI ")) {
+		m_bAvi = true;
+		m_pLog->Append(core::AnalysisStyle::text, L"");
+		m_pLog->Append(core::AnalysisStyle::header, L"*** AVI File Decoding ***");
+		m_pLog->Append(core::AnalysisStyle::text, L"Decoding RIFF AVI format...");
+		m_pLog->Append(core::AnalysisStyle::text, L"");
+	} else {
+		// Reset file position
+		m_nPos = nPosSaved;
+		return false;
+	}
+
+	std::wstring		strHeader;
+	unsigned	nChunkSize;
+	unsigned	nChunkDataStart;
+
+	bool	done = false;
+	while (!done) {
+		if (m_nPos >= m_pWBuf->GetPosEof()) {
+			done = true;
+			break;
+		}
+
+		strHeader = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+        strTmp = Format(L"  %s",strHeader);
+		m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+		nChunkSize = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+		nChunkDataStart = m_nPos;
+
+
+		if (strHeader == L"LIST") {
+
+			// --- LIST ---
+
+			std::wstring strListType;
+			strListType = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+
+			strTmp = Format(L"    %s",strListType);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			if (strListType == L"hdrl") {
+
+				// --- hdrl ---
+
+				unsigned nPosHdrlStart;
+				std::wstring strHdrlId;
+				strHdrlId = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+				unsigned nHdrlLen;
+				nHdrlLen = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				nPosHdrlStart = m_nPos;
+
+				// nHdrlLen should be 14*4 bytes
+
+				m_nPos = nPosHdrlStart + nHdrlLen;
+
+			} else if (strListType == L"strl") {
+
+				// --- strl ---
+
+				// strhHEADER
+				unsigned nPosStrlStart;
+				std::wstring strStrlId;
+				strStrlId = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+				unsigned nStrhLen;
+				nStrhLen = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				nPosStrlStart = m_nPos;
+
+				std::wstring fccType;
+				std::wstring fccHandler;
+				unsigned dwFlags,dwReserved1,dwInitialFrames,dwScale,dwRate;
+				unsigned dwStart,dwLength,dwSuggestedBufferSize,dwQuality;
+				unsigned dwSampleSize,xdwQuality,xdwSampleSize;
+				fccType = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+				fccHandler = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+				dwFlags = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				dwReserved1 = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				dwInitialFrames = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				dwScale = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				dwRate = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				dwStart = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				dwLength = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				dwSuggestedBufferSize = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				dwQuality = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				dwSampleSize = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				xdwQuality = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				xdwSampleSize = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+
+				std::wstring fccTypeDecode = L"";
+				if (fccType == L"vids") { fccTypeDecode = L"[vids] Video"; }
+				else if (fccType == L"auds") { fccTypeDecode = L"[auds] Audio"; }
+				else if (fccType == L"txts") { fccTypeDecode = L"[txts] Subtitle"; }
+				else { fccTypeDecode = Format(L"[%s]",fccType); }
+				strTmp = Format(L"      -[FourCC Type]  = %s",fccTypeDecode);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+				strTmp = Format(L"      -[FourCC Codec] = [%s]",fccHandler);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+				float fSampleRate = 0;
+				if (dwScale != 0) {
+					fSampleRate = (float)dwRate / (float)dwScale;
+				}
+				strTmp = Format(L"      -[Sample Rate]  = [%.2f]",fSampleRate);
+				if (fccType == L"vids") { strTmp.append(L" frames/sec"); }
+				else if (fccType == L"auds") { strTmp.append(L" samples/sec"); }
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+				m_nPos = nPosStrlStart + nStrhLen;	// Skip
+
+				strTmp = Format(L"      %s",fccType);
+				m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+				if (fccType == L"vids") {
+					// --- vids ---
+
+					// Is it MJPEG?
+					//strTmp.Format(L"      -[Video Stream FourCC]=[%s]",fccHandler);
+					//m_pLog->Append(core::AnalysisStyle::text, strTmp);
+					if (fccHandler == L"mjpg") {
+						m_bAviMjpeg = true;
+					}
+					if (fccHandler == L"MJPG") {
+						m_bAviMjpeg = true;
+					}
+
+					// strfHEADER_BIH
+					std::wstring strSkipId;
+					unsigned nSkipLen;
+					unsigned nSkipStart;
+					strSkipId = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+					nSkipLen = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+					nSkipStart = m_nPos;
+
+					m_nPos = nSkipStart + nSkipLen; // Skip
+
+				} else if (fccType == L"auds") {
+					// --- auds ---
+
+					// strfHEADER_WAVE
+
+					std::wstring strSkipId;
+					unsigned nSkipLen;
+					unsigned nSkipStart;
+					strSkipId = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+					nSkipLen = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+					nSkipStart = m_nPos;
+
+					m_nPos = nSkipStart + nSkipLen; // Skip
+				} else {
+					// strfHEADER
+
+					std::wstring strSkipId;
+					unsigned nSkipLen;
+					unsigned nSkipStart;
+					strSkipId = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+					nSkipLen = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+					nSkipStart = m_nPos;
+
+					m_nPos = nSkipStart + nSkipLen; // Skip
+				}
+
+				// strnHEADER
+				unsigned nPosStrnStart;
+				std::wstring strStrnId;
+				strStrnId = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+				unsigned nStrnLen;
+				nStrnLen = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+				nPosStrnStart = m_nPos;
+
+				// FIXME: Can we rewrite in terms of ChunkSize and ChunkDataStart?
+				//ASSERT ((nPosStrnStart + nStrnLen + (nStrnLen%2)) == (nChunkDataStart + nChunkSize + (nChunkSize%2)));
+				//m_nPos = nChunkDataStart + nChunkSize + (nChunkSize%2);
+				m_nPos = nPosStrnStart + nStrnLen + (nStrnLen%2); // Skip
+
+			} else if (strListType == L"movi") {
+				// movi
+
+				m_nPos = nChunkDataStart + nChunkSize + (nChunkSize%2);
+			} else if (strListType == L"INFO") {
+				// INFO
+				unsigned nInfoStart;
+				nInfoStart = m_nPos;
+
+				std::wstring strInfoId;
+				unsigned nInfoLen;
+				strInfoId = m_pWBuf->BufReadStrn(m_nPos,4); m_nPos+=4;
+				nInfoLen = m_pWBuf->BufX(m_nPos,4,bSwap); m_nPos+=4;
+
+				if (strInfoId == L"ISFT") {
+					std::wstring strIsft=L"";
+					strIsft = m_pWBuf->BufReadStrn(m_nPos,nChunkSize);
+					TrimRight(strIsft);
+					strTmp = Format(L"      -[Software] = [%s]",strIsft);
+					m_pLog->Append(core::AnalysisStyle::text, strTmp);
+				}
+
+				m_nPos = nChunkDataStart + nChunkSize + (nChunkSize%2);
+			} else {
+				// ?
+				m_nPos = nChunkDataStart + nChunkSize + (nChunkSize%2);
+			}
+
+		} else if (strHeader == L"JUNK") {
+			// Junk
+
+			m_nPos = nChunkDataStart + nChunkSize + (nChunkSize%2);
+		} else if (strHeader == L"IDIT") {
+			// Timestamp info (Canon, etc.)
+
+			std::wstring strIditTimestamp=L"";
+			strIditTimestamp = m_pWBuf->BufReadStrn(m_nPos,nChunkSize);
+			TrimRight(strIditTimestamp);
+			strTmp = Format(L"    -[Timestamp] = [%s]",strIditTimestamp);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+			m_nPos = nChunkDataStart + nChunkSize + (nChunkSize%2);
+
+		} else if (strHeader == L"indx") {
+			// Index
+
+			m_nPos = nChunkDataStart + nChunkSize + (nChunkSize%2);
+		} else if (strHeader == L"idx1") {
+			// Index
+			//unsigned nIdx1Entries = nChunkSize / (4*4);
+
+			m_nPos = nChunkDataStart + nChunkSize + (nChunkSize%2);
+
+		} else {
+			// Unsupported
+			m_nPos = nChunkDataStart + nChunkSize + (nChunkSize%2);
+
+		}
+
+	}
+
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+	if (m_bAviMjpeg) {
+		m_strImgExtras += L"[AVI]:[mjpg],";
+		m_pLog->Append(core::AnalysisStyle::good, L"  AVI is MotionJPEG");
+		m_pLog->Append(core::AnalysisStyle::warning, L"  Use [Tools->Img Search Fwd] to locate next frame");
+	} else {
+		m_strImgExtras += L"[AVI]:[????],";
+		m_pLog->Append(core::AnalysisStyle::warning, L"  AVI is not MotionJPEG. [Img Search Fwd/Rev] unlikely to find frames.");
+	}
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+
+	// Reset file position
+	m_nPos = nPosSaved;
+
+	return m_bAviMjpeg;
+}
+
+
+
+// This is the primary JFIF parsing routine.
+// The main loop steps through all of the JFIF markers and calls
+// DecodeMarker() each time until we reach the end of file or an error.
+// Finally, we invoke the compression signature search function.
+//
+// Processing starts at the file offset context_.state.nPosStart
+//
+// INPUT:
+// - inFile						= Input file pointer
+//
+// PRE:
+// - context_.state.nPosStart	= Starting file offset for decode
+//
+void JpegDecoder::ProcessFile()
+{
+
+	std::wstring strTmp;
+
+	// Reset the JFIF decoder state as we may be redoing another file
+	Reset();
+
+	// Reset the IMG Decoder state
+	if (m_pImgSrcDirty) {
+		m_pImgDec->ResetState();
+	}
+
+	// Set the statusbar text to Processing...
+
+	// Ensure the status bar has been allocated
+	// NOTE: The stat bar is NULL if we drag & drop a file onto
+	//       the JPEGsnoop app icon.
+	context_.host.Status(0,L"Processing...");
+
+
+	// Note that we don't clear out the logger (with m_pLog->Reset())
+	// as we want top-level caller to do this. This way we can
+	// still insert extra lines from top level.
+
+	// GetLength returns ULONGLONG. Abort on large files (>=4GB)
+	std::uint64_t	nPosFileEnd;
+	nPosFileEnd = m_pWBuf->GetPosEof();
+	if (nPosFileEnd > 0xFFFFFFFFUL) {
+		strTmp = L"File too large. Skipping.";
+		m_pLog->Append(core::AnalysisStyle::error, strTmp);
+		if (context_.options.bInteractive)
+			context_.host.Diagnostic(strTmp);
+		return;
+	}
+	m_nPosFileEnd = static_cast<std::uint32_t>(nPosFileEnd);
+
+
+	unsigned nStartPos;
+	nStartPos = context_.state.nPosStart;
+	m_nPos = nStartPos;
+	m_nPosEmbedStart = nStartPos;	// Save the embedded file start position
+
+	strTmp = Format(L"Start Offset: 0x%08X",nStartPos);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+
+	// ----------------------------------------------------------------
+
+	// Test for AVI file
+	// - Detect header
+	// - start from beginning of file
+	DecodeAvi();
+	// TODO: Should we skip decode of file if not MJPEG?
+
+
+	// ----------------------------------------------------------------
+
+	// Test for PSD file
+	// - Detect header
+	// - FIXME: start from current offset?
+	unsigned	nWidth=0;
+	unsigned	nHeight=0;
+
+#ifdef PS_IMG_DEC_EN
+	// If PSD image decoding is enabled, associate the PSD parsing with
+	// the current DIB. After decoding, flag the DIB as ready for display.
+
+	// Attempt decode as PSD
+	bool bDecPsdOk;
+	bDecPsdOk = m_pPsDec->DecodePsd(nStartPos,&m_pImgDec->m_pDibTemp,nWidth,nHeight);
+	if (bDecPsdOk) {
+		// FIXME: The following is a bit of a hack
+		m_pImgDec->m_bDibTempReady = true;
+		m_pImgDec->m_bPreviewIsJpeg = false;			// MCU/Block info not available
+		m_pImgDec->SetImageDimensions(nWidth,nHeight);
+
+		// Clear the image information
+		// The primary reason for this is to ensure we don't have stale information from a previous
+		// JPEG image (eg. real image border inside MCU border which would be overlayed during draw).
+		m_pImgDec->SetImageDetails(0,0,0,0,false,0);
+
+		// No more processing of file
+		// - Otherwise we'd continue to attempt to decode as JPEG
+		return;
+	}
+#else
+	// Don't attempt to display Photoshop image data
+	if (m_pPsDec->DecodePsd(nStartPos,nullptr,nWidth,nHeight)) {
+		return;
+	}
+#endif
+
+
+	// ----------------------------------------------------------------
+
+// Disable DICOM for now until fully tested
+#ifdef SUPPORT_DICOM
+	// Test for DICOM
+	// - Detect header
+	// - start from beginning of file
+	bool			bDicom = false;
+	std::uint32_t	nPosJpeg = 0;		// File offset to embedded JPEG in DICOM
+	bDicom = m_pDecDicom->DecodeDicom(0,m_nPosFileEnd,nPosJpeg);
+	if (bDicom) {
+		// Adjust start of JPEG decoding if we are currently without an offset
+		if (nStartPos == 0) {
+			context_.state.nPosStart = nPosJpeg;
+
+			nStartPos = context_.state.nPosStart;
+			m_nPos = nStartPos;
+			m_nPosEmbedStart = nStartPos;	// Save the embedded file start position
+
+			strTmp = Format(L"Adjusting Start Offset to: 0x%08X",nStartPos);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+			m_pLog->Append(core::AnalysisStyle::text, L"");
+		}
+	}
+#endif
+
+
+	// ----------------------------------------------------------------
+
+	// Decode as JPEG JFIF file
+
+	// If we are in a non-zero offset, add this to extras
+	if (context_.state.nPosStart!=0) {
+		strTmp = Format(L"[Offset]=[%lu],",context_.state.nPosStart);
+        m_strImgExtras += strTmp;
+	}
+
+	unsigned nDataAfterEof = 0;
+
+	bool bDone = false;
+	while (!bDone)
+	{
+		// Allow some other threads to jump in
+
+		// Return value 0 - OK
+		//              1 - Error
+		//              2 - EOI
+		if (DecodeMarker() != DECMARK_OK) {
+			bDone = true;
+			if (m_nPosFileEnd >= m_nPosEoi) {
+				nDataAfterEof = m_nPosFileEnd - m_nPosEoi;
+			}
+		} else {
+			if (m_nPos > m_pWBuf->GetPosEof()) {
+				m_pLog->Append(core::AnalysisStyle::error, L"ERROR: Early EOF - file may be missing EOI");
+				bDone = true;
+			}
+		}
+	}
+
+	// -----------------------------------------------------------
+	// Perform any other informational calculations that require all tables
+	// to be present.
+
+	// Determine the CSS Ratio
+	// Save the subsampling string. Assume component 2 is representative of the overall chrominance.
+
+	// NOTE: Ensure that we don't execute the following code if we haven't
+	//       completed our read (ie. get bad marker earlier in processing).
+	// TODO: What is the best way to determine all is OK?
+
+	m_strImgQuantCss = L"?x?";
+	m_strHash = L"NONE";
+	m_strHashRot = L"NONE";
+
+	if (m_bImgOK) {
+		assert(m_eImgLandscape!=ENUM_LANDSCAPE_UNSET);
+
+		if (m_nSofNumComps_Nf == NUM_CHAN_YCC) {
+			// We only try to determine the chroma subsampling ratio if we have 3 components (assume YCC)
+			// In general, we should be able to use the 2nd or 3rd component
+
+			// NOTE: The following assumes m_anSofHorzSampFact_Hi and m_anSofVertSampFact_Vi
+			// are non-zero as otherwise we'll have a divide-by-0 exception.
+			unsigned	nCompIdent = m_anSofQuantCompId[SCAN_COMP_CB];
+			unsigned	nCssFactH = m_nSofHorzSampFactMax_Hmax/m_anSofHorzSampFact_Hi[nCompIdent];
+			unsigned	nCssFactV = m_nSofVertSampFactMax_Vmax/m_anSofVertSampFact_Vi[nCompIdent];
+			if (m_eImgLandscape!=ENUM_LANDSCAPE_NO) {
+				// Landscape orientation
+				m_strImgQuantCss = Format(L"%ux%u",nCssFactH,nCssFactV);
+			}
+			else {
+				// Portrait orientation (flip subsampling ratio)
+				m_strImgQuantCss = Format(L"%ux%u",nCssFactV,nCssFactH);
+			}
+		} else if (m_nSofNumComps_Nf == NUM_CHAN_GRAYSCALE) {
+			m_strImgQuantCss = L"Gray";
+		}
+
+		DecodeEmbeddedThumb();
+
+		// Generate the signature
+		PrepareSignature();
+
+		// Compare compression signature
+		if (context_.options.bSigSearch) {
+			// In the case of lossless files, there won't be any DQT and
+			// hence no compression signatures to compare. Therefore, skip this process.
+			if (m_strHash == L"NONE") {
+				m_pLog->Append(core::AnalysisStyle::warning, L"Skipping compression signature search as no DQT");
+			} else {
+				CompareSignature();
+			}
+		}
+
+		if (nDataAfterEof > 0) {
+			m_pLog->Append(core::AnalysisStyle::text, L"");
+			m_pLog->Append(core::AnalysisStyle::header, L"*** Additional Info ***");
+			strTmp = Format(L"NOTE: Data exists after EOF, range: 0x%08X-0x%08X (%u bytes)",
+				m_nPosEoi,m_nPosFileEnd,nDataAfterEof);
+			m_pLog->Append(core::AnalysisStyle::text, strTmp);
+		}
+
+		// Print out the special-purpose outputs
+		OutputSpecial();
+	}
+
+
+	// Reset the status bar text
+	context_.host.Status(0,L"Done");
+
+	// Mark the file as closed
+	//m_pWBuf->BufFileUnset();
+
+}
+
+
+// Determine if the analyzed file is in a state ready for image
+// extraction. Confirms that the important JFIF markers have been
+// detected in the previous analysis.
+//
+// PRE:
+// - m_nPosEmbedStart
+// - m_nPosEmbedEnd
+// - m_nPosFileEnd
+//
+// RETURN:
+// - True if image is ready for extraction
+//
+bool JpegDecoder::ExportJpegPrepare(std::wstring strFileIn,bool bForceSoi,bool bForceEoi,bool bIgnoreEoi)
+{
+	// Extract from current file
+	//   [m_nPosEmbedStart ... m_nPosEmbedEnd]
+	// If state is valid (i.e. file opened)
+
+	std::wstring		strTmp = L"";
+
+	m_pLog->Append(core::AnalysisStyle::text, L"");
+	m_pLog->Append(core::AnalysisStyle::header, L"*** Exporting JPEG ***");
+
+	strTmp = Format(L"  Exporting from: [%s]",strFileIn);
+	m_pLog->Append(core::AnalysisStyle::text, strTmp);
+
+	// Only bother to extract if all main sections are present
+	bool		bExtractWarn = false;
+	std::wstring		strMissing = L"";
+
+	if (!m_bStateEoi) {
+		if (!bForceEoi && !bIgnoreEoi) {
+			strTmp = Format(L"  ERROR: Missing marker: %s",L"EOI");
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			m_pLog->Append(core::AnalysisStyle::error, L"         Aborting export. Consider enabling [Force EOI] or [Ignore Missing EOI] option");
+			return false;
+		} else if (bIgnoreEoi) {
+			// Ignore the EOI, so mark the end of file, but don't
+			// set the flag where we force one.
+			m_nPosEmbedEnd = m_nPosFileEnd;
+		} else {
+			// We're missing the EOI but the user has requested
+			// that we force an EOI, so let's fix things up
+			m_nPosEmbedEnd = m_nPosFileEnd;
+		}
+	}
+
+
+	if ((m_nPosEmbedStart == 0) && (m_nPosEmbedEnd == 0)) {
+		strTmp = Format(L"  No frame found at this position in file. Consider using [Img Search]");
+		m_pLog->Append(core::AnalysisStyle::error, strTmp);
+		return false;
+	}
+
+	if (!m_bStateSoi) {
+		if (!bForceSoi) {
+			strTmp = Format(L"  ERROR: Missing marker: %s",L"SOI");
+			m_pLog->Append(core::AnalysisStyle::error, strTmp);
+			m_pLog->Append(core::AnalysisStyle::error, L"         Aborting export. Consider enabling [Force SOI] option");
+			return false;
+		} else {
+			// We're missing the SOI but the user has requested
+			// that we force an SOI, so let's fix things up
+		}
+
+	}
+	if (!m_bStateSos) {
+		strTmp = Format(L"  ERROR: Missing marker: %s",L"SOS");
+		m_pLog->Append(core::AnalysisStyle::error, strTmp);
+		m_pLog->Append(core::AnalysisStyle::error, L"         Aborting export");
+		return false;
+	}
+
+	if (!m_bStateDqt) { bExtractWarn = true; strMissing += L"DQT "; }
+	if (!m_bStateDht) { bExtractWarn = true; strMissing += L"DHT "; }
+	if (!m_bStateSof) { bExtractWarn = true; strMissing += L"SOF "; }
+
+	if (bExtractWarn) {
+		strTmp = Format(L"  NOTE: Missing marker: %s",strMissing);
+		m_pLog->Append(core::AnalysisStyle::warning, strTmp);
+		m_pLog->Append(core::AnalysisStyle::warning, L"        Exported JPEG may not be valid");
+	}
+
+	if (m_nPosEmbedEnd < m_nPosEmbedStart) {
+		strTmp = Format(L"ERROR: Invalid SOI-EOI order. Export aborted.");
+		m_pLog->Append(core::AnalysisStyle::error, strTmp);
+		if (context_.options.bInteractive)
+			context_.host.Diagnostic(strTmp);
+		return false;
+	}
+
+	return true;
+}
+
+
+
+#define EXPORT_BUF_SIZE 131072
+
+// The final filename is published only after all bytes are written, flushed,
+// and closed. Every exit, including a CFile input exception, removes its own
+// temporary file. Existing exports are never overwritten.
+class LegacyJpegExport {
+public:
+	explicit LegacyJpegExport(const std::wstring& output)
+		: file_(nullptr, &std::fclose)
+	{
+		const std::wstring wide(output);
+		wanted_ = safeexport::detail::FitComponentName(
+			std::wstring(TextPointer(wide)));
+		for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
+			const std::wstring name = safeexport::detail::ShortTemporaryName(wanted_, attempt);
+			int error = 0;
+			file_ = safeexport::detail::OpenNew(name, error);
+			if (file_) { temporary_ = name; break; }
+			if (error != EEXIST) break;
+		}
+	}
+	~LegacyJpegExport() {
+		file_.reset();
+		if (!temporary_.empty()) safeexport::detail::Delete(temporary_);
+	}
+	bool Ready() const { return file_ != nullptr; }
+	bool Write(const void* bytes, std::size_t count) {
+		return file_ && std::fwrite(bytes, 1, count, file_.get()) == count;
+	}
+	bool Finish(std::wstring& actual) {
+		if (!file_) return false;
+		bool okay = std::fflush(file_.get()) == 0;
+		if (std::fclose(file_.release()) != 0) okay = false;
+		if (!okay) return false;
+		for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
+			const std::wstring name = safeexport::detail::CandidateName(wanted_, attempt);
+			bool exists = false;
+			if (safeexport::detail::Publish(temporary_, name, exists)) {
+				temporary_.clear();
+				actual = std::wstring(name.c_str());
+				return true;
+			}
+			if (!exists) break;
+		}
+		return false;
+	}
+private:
+	safeexport::detail::File file_;
+	std::wstring wanted_, temporary_;
+	LegacyJpegExport(const LegacyJpegExport&) = delete;
+	LegacyJpegExport& operator=(const LegacyJpegExport&) = delete;
+};
+
+// Copy half-open ranges, including the last byte of a one-byte remainder.
+// The legacy parser is 32-bit; wider arithmetic here avoids endpoint wrap.
+static bool CopyLegacyExport(core::NativeWindow* source, LegacyJpegExport& target,
+	std::uint64_t begin, std::uint64_t end, bool clean)
+{
+	if (end < begin || end > 0xffffffffULL) return false;
+	// Reuse only this thread's scratch; never share a seek position or buffer.
+	thread_local std::vector<std::uint8_t> buffer(EXPORT_BUF_SIZE);
+	for (std::uint64_t at = begin; at < end;) {
+		const std::uint32_t count = static_cast<std::uint32_t>(
+			std::min<std::uint64_t>(buffer.size(), end - at));
+		if (!source->BufReadExportSpanChecked(static_cast<std::uint32_t>(at),
+			buffer.data(), count, clean) || !target.Write(buffer.data(), count))
+			return false;
+		at += count;
+	}
+	return true;
+}
+
+// Export the current embedded JPEG, retaining overlays and optional inserted
+// SOI/DHT/EOI bytes. Pixel decoding success is not a condition of raw export.
+bool JpegDecoder::ExportJpegDo(std::wstring strFileIn, std::wstring& strFileOut,
+	std::uint32_t nFileLen, bool bOverlayEn, bool bDhtAviInsert,
+	bool bForceSoi, bool bForceEoi)
+{
+	if (strFileIn.empty() || strFileIn == strFileOut || !nFileLen ||
+		m_nPosEmbedStart > m_nPosSos || m_nPosSos > m_nPosEmbedEnd ||
+		m_nPosEmbedEnd > nFileLen) {
+		m_pLog->Append(core::AnalysisStyle::error, L"ERROR: Invalid JPEG source or export range; no output published.");
+		return false;
+	}
+	LegacyJpegExport output(strFileOut);
+	if (!output.Ready()) {
+		m_pLog->Append(core::AnalysisStyle::error, L"ERROR: Cannot create temporary JPEG export.");
+		return false;
+	}
+	const std::uint8_t soi[2] = {0xff, JFIF_SOI};
+	const std::uint8_t eoi[2] = {0xff, JFIF_EOI};
+	bool okay = true;
+	if (!m_bStateSoi && bForceSoi) okay = output.Write(soi, sizeof(soi));
+	if (okay) okay = CopyLegacyExport(m_pWBuf, output,
+		m_nPosEmbedStart, m_nPosSos, !bOverlayEn);
+	if (okay && bDhtAviInsert)
+		okay = output.Write(m_abMJPGDHTSeg, JFIF_DHT_FAKE_SZ);
+	if (okay) okay = CopyLegacyExport(m_pWBuf, output,
+		m_nPosSos, m_nPosEmbedEnd, !bOverlayEn);
+	if (okay && bForceEoi) okay = output.Write(eoi, sizeof(eoi));
+	if (okay) okay = output.Finish(strFileOut);
+	SetStatusText(L"");
+	if (!okay) {
+		m_pLog->Append(core::AnalysisStyle::error, L"ERROR: JPEG read/write/close failed; incomplete output was not published.");
+		return false;
+	}
+	std::wstring message;
+	message = Format(L"  Export done: [%s]", TextPointer(strFileOut));
+	m_pLog->Append(core::AnalysisStyle::text, message);
+	return true;
+}
+
+// nEnd is inclusive, as in the original public range-export contract.
+bool JpegDecoder::ExportJpegDoRange(std::wstring strFileIn, std::wstring strFileOut,
+	std::uint32_t nStart, std::uint32_t nEnd)
+{
+	if (strFileIn.empty() || strFileIn == strFileOut || nEnd < nStart ||
+		nEnd >= m_nPosFileEnd) return false;
+	LegacyJpegExport output(strFileOut);
+	const bool okay = output.Ready() && CopyLegacyExport(m_pWBuf, output,
+		nStart, static_cast<std::uint64_t>(nEnd) + 1, false) && output.Finish(strFileOut);
+	SetStatusText(L"");
+	if (!okay) m_pLog->Append(core::AnalysisStyle::error, L"ERROR: Range export failed; incomplete output was not published.");
+	return okay;
+}
+
+
+// ====================================================================================
+// JFIF Decoder Constants
+// ====================================================================================
+
+// List of the JFIF markers
+const MarkerNameTable JpegDecoder::m_pMarkerNames[] = {
+	{JFIF_SOF0,L"SOF0"},
+	{JFIF_SOF1,L"SOF1"},
+	{JFIF_SOF2,L"SOF2"},
+	{JFIF_SOF3,L"SOF3"},
+	{JFIF_SOF5,L"SOF5"},
+	{JFIF_SOF6,L"SOF6"},
+	{JFIF_SOF7,L"SOF7"},
+	{JFIF_JPG,L"JPG"},
+	{JFIF_SOF9,L"SOF9"},
+	{JFIF_SOF10,L"SOF10"},
+	{JFIF_SOF11,L"SOF11"},
+	{JFIF_SOF13,L"SOF13"},
+	{JFIF_SOF14,L"SOF14"},
+	{JFIF_SOF15,L"SOF15"},
+	{JFIF_DHT,L"DHT"},
+	{JFIF_DAC,L"DAC"},
+	{JFIF_RST0,L"RST0"},
+	{JFIF_RST1,L"RST1"},
+	{JFIF_RST2,L"RST2"},
+	{JFIF_RST3,L"RST3"},
+	{JFIF_RST4,L"RST4"},
+	{JFIF_RST5,L"RST5"},
+	{JFIF_RST6,L"RST6"},
+	{JFIF_RST7,L"RST7"},
+	{JFIF_SOI,L"SOI"},
+	{JFIF_EOI,L"EOI"},
+	{JFIF_SOS,L"SOS"},
+	{JFIF_DQT,L"DQT"},
+	{JFIF_DNL,L"DNL"},
+	{JFIF_DRI,L"DRI"},
+	{JFIF_DHP,L"DHP"},
+	{JFIF_EXP,L"EXP"},
+	{JFIF_APP0,L"APP0"},
+	{JFIF_APP1,L"APP1"},
+	{JFIF_APP2,L"APP2"},
+	{JFIF_APP3,L"APP3"},
+	{JFIF_APP4,L"APP4"},
+	{JFIF_APP5,L"APP5"},
+	{JFIF_APP6,L"APP6"},
+	{JFIF_APP7,L"APP7"},
+	{JFIF_APP8,L"APP8"},
+	{JFIF_APP9,L"APP9"},
+	{JFIF_APP10,L"APP10"},
+	{JFIF_APP11,L"APP11"},
+	{JFIF_APP12,L"APP12"},
+	{JFIF_APP13,L"APP13"},
+	{JFIF_APP14,L"APP14"},
+	{JFIF_APP15,L"APP15"},
+	{JFIF_JPG0,L"JPG0"},
+	{JFIF_JPG1,L"JPG1"},
+	{JFIF_JPG2,L"JPG2"},
+	{JFIF_JPG3,L"JPG3"},
+	{JFIF_JPG4,L"JPG4"},
+	{JFIF_JPG5,L"JPG5"},
+	{JFIF_JPG6,L"JPG6"},
+	{JFIF_JPG7,L"JPG7"},
+	{JFIF_JPG8,L"JPG8"},
+	{JFIF_JPG9,L"JPG9"},
+	{JFIF_JPG10,L"JPG10"},
+	{JFIF_JPG11,L"JPG11"},
+	{JFIF_JPG12,L"JPG12"},
+	{JFIF_JPG13,L"JPG13"},
+	{JFIF_COM,L"COM"},
+	{JFIF_TEM,L"TEM"},
+	//{JFIF_RES*,L"RES"},
+	{0x00,L"*"},
+};
+
+
+// For Motion JPEG, define the DHT tables that we use since they won't exist
+// in each frame within the AVI. This table will be read in during
+// DecodeDHT()'s call to Buf().
+const std::uint8_t JpegDecoder::m_abMJPGDHTSeg[JFIF_DHT_FAKE_SZ] = {
+	/* JPEG DHT Segment for YCrCb omitted from MJPG data */
+	0xFF,0xC4,0x01,0xA2,
+		0x00,0x00,0x01,0x05,0x01,0x01,0x01,0x01,0x01,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+		0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x01,0x00,0x03,0x01,0x01,0x01,0x01,
+		0x01,0x01,0x01,0x01,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,
+		0x08,0x09,0x0A,0x0B,0x10,0x00,0x02,0x01,0x03,0x03,0x02,0x04,0x03,0x05,0x05,0x04,0x04,0x00,
+		0x00,0x01,0x7D,0x01,0x02,0x03,0x00,0x04,0x11,0x05,0x12,0x21,0x31,0x41,0x06,0x13,0x51,0x61,
+		0x07,0x22,0x71,0x14,0x32,0x81,0x91,0xA1,0x08,0x23,0x42,0xB1,0xC1,0x15,0x52,0xD1,0xF0,0x24,
+		0x33,0x62,0x72,0x82,0x09,0x0A,0x16,0x17,0x18,0x19,0x1A,0x25,0x26,0x27,0x28,0x29,0x2A,0x34,
+		0x35,0x36,0x37,0x38,0x39,0x3A,0x43,0x44,0x45,0x46,0x47,0x48,0x49,0x4A,0x53,0x54,0x55,0x56,
+		0x57,0x58,0x59,0x5A,0x63,0x64,0x65,0x66,0x67,0x68,0x69,0x6A,0x73,0x74,0x75,0x76,0x77,0x78,
+		0x79,0x7A,0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8A,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,
+		0x9A,0xA2,0xA3,0xA4,0xA5,0xA6,0xA7,0xA8,0xA9,0xAA,0xB2,0xB3,0xB4,0xB5,0xB6,0xB7,0xB8,0xB9,
+		0xBA,0xC2,0xC3,0xC4,0xC5,0xC6,0xC7,0xC8,0xC9,0xCA,0xD2,0xD3,0xD4,0xD5,0xD6,0xD7,0xD8,0xD9,
+		0xDA,0xE1,0xE2,0xE3,0xE4,0xE5,0xE6,0xE7,0xE8,0xE9,0xEA,0xF1,0xF2,0xF3,0xF4,0xF5,0xF6,0xF7,
+		0xF8,0xF9,0xFA,0x11,0x00,0x02,0x01,0x02,0x04,0x04,0x03,0x04,0x07,0x05,0x04,0x04,0x00,0x01,
+		0x02,0x77,0x00,0x01,0x02,0x03,0x11,0x04,0x05,0x21,0x31,0x06,0x12,0x41,0x51,0x07,0x61,0x71,
+		0x13,0x22,0x32,0x81,0x08,0x14,0x42,0x91,0xA1,0xB1,0xC1,0x09,0x23,0x33,0x52,0xF0,0x15,0x62,
+		0x72,0xD1,0x0A,0x16,0x24,0x34,0xE1,0x25,0xF1,0x17,0x18,0x19,0x1A,0x26,0x27,0x28,0x29,0x2A,
+		0x35,0x36,0x37,0x38,0x39,0x3A,0x43,0x44,0x45,0x46,0x47,0x48,0x49,0x4A,0x53,0x54,0x55,0x56,
+		0x57,0x58,0x59,0x5A,0x63,0x64,0x65,0x66,0x67,0x68,0x69,0x6A,0x73,0x74,0x75,0x76,0x77,0x78,
+		0x79,0x7A,0x82,0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8A,0x92,0x93,0x94,0x95,0x96,0x97,0x98,
+		0x99,0x9A,0xA2,0xA3,0xA4,0xA5,0xA6,0xA7,0xA8,0xA9,0xAA,0xB2,0xB3,0xB4,0xB5,0xB6,0xB7,0xB8,
+		0xB9,0xBA,0xC2,0xC3,0xC4,0xC5,0xC6,0xC7,0xC8,0xC9,0xCA,0xD2,0xD3,0xD4,0xD5,0xD6,0xD7,0xD8,
+		0xD9,0xDA,0xE2,0xE3,0xE4,0xE5,0xE6,0xE7,0xE8,0xE9,0xEA,0xF2,0xF3,0xF4,0xF5,0xF6,0xF7,0xF8,
+		0xF9,0xFA
+};
+
+
+
+// TODO: Add ITU-T Example DQT & DHT
+//       These will be useful for GeoRaster decode (ie. JPEG-B)
+
+std::wstring		glb_strMsgStopDecode = L"  Stopping decode. Use [Relaxed Parsing] to continue.";
+
+} // namespace jpegsnoop::forensic

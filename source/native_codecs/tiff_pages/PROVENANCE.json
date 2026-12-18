@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "upstream_repository": "https://github.com/matedwq/Classic-Photo-Viewer-UI",
+  "upstream_commit": "a7a1686ba4ae2ded83943b6e7d5843cebe4f386cd328723a7e88f4b6e6199437",
+  "upstream_path": "src/tiff.cpp",
+  "upstream_sha256": "d6d9dc8b6014d819a4252b9b6d616d7e0a251c10ce4582a357c05f17c8f4dbfd",
+  "upstream_git_blob_sha256": "b6e3b7d3b66beddea7d095be9c33c3fce63c968b0b6a730d83d84ce1973956af",
+  "original_reference": "../upstream/tiff.cpp",
+  "adapted_path": "SelectedTiff.cpp",
+  "adapted_sha256": "b735896b3535b694b7a06f2c4fc422e035a36c96aa3259b36b410aa9c0b644af",
+  "patch": "selected-ifd.patch",
+  "patch_sha256": "3c4820803b8a99c7796f1f77b68f700e72b0972eae69c0b999e495ec9f3e7b88",
+  "license": "MIT; ../LICENSE is retained unchanged",
+  "changes": [
+    "Rename decode_tiff to decode_tiff_selected and add explicit selected_ifd argument.",
+    "Use selected_ifd instead of reading the first directory offset from header."
+  ],
+  "unchanged": "All raster algorithms, data, parser checks, error handling, color math and includes retain exact original bytes outside the two replacements. No input-header rewriting."
+}

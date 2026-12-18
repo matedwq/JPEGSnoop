@@ -1,0 +1,51 @@
+// Native Win32 resource owner. Byte templates are expanded only at build time.
+// Templates are linked from generated NativeUiResources.res.
+// Source definitions and identity: native_ui/ResourceOrigins.json.
+#include <windows.h>
+#include <winver.h>
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,8,6,9
+ PRODUCTVERSION 1,8,6,9
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS 0x4L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904e4"
+        BEGIN
+            VALUE "CompanyName", "ImpulseAdventure"
+#ifdef JPEGSNOOP_ARM64
+            VALUE "FileDescription", "JPEGsnoop Modern ARM64"
+#else
+            VALUE "FileDescription", "JPEGsnoop Modern x64"
+#endif
+            VALUE "FileVersion", "1.8.6.9"
+#ifdef JPEGSNOOP_ARM64
+            VALUE "InternalName", "JPEGsnoop-1.8.6.9-ARM64.exe"
+#else
+            VALUE "InternalName", "JPEGsnoop-1.8.6.9.exe"
+#endif
+            VALUE "LegalCopyright", "(c) 2017 Calvin Hass.  All rights reserved."
+#ifdef JPEGSNOOP_ARM64
+            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.9-ARM64.exe"
+#else
+            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.9.exe"
+#endif
+            VALUE "ProductName", "JPEGsnoop"
+            VALUE "ProductVersion", "1.8.6.9"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

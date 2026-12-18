@@ -1,0 +1,189 @@
+{
+  "parent": "84ffcc3de763e57b0d250cf5ad2302d2ab7e9f49",
+  "status": "PROSPECTIVE_NATIVE_FORENSIC_GATE",
+  "files": {
+    "snoop.h": {
+      "source_sha256": "b08ee8a98634ef689987462a5507da3a463dd352460278045c1209ee9345bb2b",
+      "source_bytes": 4800,
+      "encoding": "utf-8",
+      "output": "Definitions.h",
+      "paired_oracle_source_sha256": "b08ee8a98634ef689987462a5507da3a463dd352460278045c1209ee9345bb2b",
+      "native_sha256": "c541334d8f33575918c5284f589be5ba873122dbf6cb3ff30ff87fdf529cca8f",
+      "native_bytes": 4692
+    },
+    "General.cpp": {
+      "source_sha256": "2eac5a26a195e1a032e81c0705210ee41976250927c94c4eb1bc977a7e5c3b65",
+      "source_bytes": 8705,
+      "encoding": "utf-8",
+      "output": "General.cpp",
+      "paired_oracle_source_sha256": "2eac5a26a195e1a032e81c0705210ee41976250927c94c4eb1bc977a7e5c3b65",
+      "native_sha256": "021df89637ca81eaa8a3c189643d2b442e2988ef3ef9c3f5c0e54fea5dfcd1c5",
+      "native_bytes": 5341
+    },
+    "General.h": {
+      "source_sha256": "75ea040aaf1a58067d09e6659b97faad0437e6c1a6f9ad15631b2db7b2ed64c4",
+      "source_bytes": 1633,
+      "encoding": "utf-8",
+      "output": "General.h",
+      "paired_oracle_source_sha256": "75ea040aaf1a58067d09e6659b97faad0437e6c1a6f9ad15631b2db7b2ed64c4",
+      "native_sha256": "239e52e78bee4fcc3b16d8aa232c4ff0a0789766b9cdef105009e3a4533f523d",
+      "native_bytes": 1606
+    },
+    "JfifDecode.cpp": {
+      "source_sha256": "ad5e37396ab694b704578c9b44cf428e77c6662c8dd11dd3e10823226157b534",
+      "source_bytes": 264206,
+      "encoding": "cp1252",
+      "output": "JpegDecoder.cpp",
+      "paired_oracle_source_sha256": "ad5e37396ab694b704578c9b44cf428e77c6662c8dd11dd3e10823226157b534",
+      "native_sha256": "a3904c7146f47ac12996292f4292da69292dcb96fdb69c1be3276cb8a612719a",
+      "native_bytes": 263354
+    },
+    "JfifDecode.h": {
+      "source_sha256": "ba4a38f94feab234c0a361b743f2d27d6b488b3a2b60556962e34cabd8d1b399",
+      "source_bytes": 13262,
+      "encoding": "utf-8",
+      "output": "JpegDecoder.h",
+      "paired_oracle_source_sha256": "ba4a38f94feab234c0a361b743f2d27d6b488b3a2b60556962e34cabd8d1b399",
+      "native_sha256": "0a3b56db04b8a51a48465c7cc4a89dee1780b07a20d622ba50b6d08c05cc55f9",
+      "native_bytes": 13269
+    },
+    "ImgDecode.cpp": {
+      "source_sha256": "40f42e67adee3216d6fc3240ac4e725c98844d3c6653ce026c1d30a4ccb4e9e2",
+      "source_bytes": 173737,
+      "encoding": "utf-8",
+      "output": "ScanDecoder.cpp",
+      "paired_oracle_source_sha256": "40f42e67adee3216d6fc3240ac4e725c98844d3c6653ce026c1d30a4ccb4e9e2",
+      "native_sha256": "02fb4a23d6b97fea6d9e7d4831df136cb2a37dce6c1e20a7748d00e64ad1a922",
+      "native_bytes": 160324
+    },
+    "ImgDecode.h": {
+      "source_sha256": "4535d5149f5396aa57b37cf73cafdc948be6386c274573135bc0d50a97dfa374",
+      "source_bytes": 24939,
+      "encoding": "utf-8",
+      "output": "ScanDecoder.h",
+      "paired_oracle_source_sha256": "4535d5149f5396aa57b37cf73cafdc948be6386c274573135bc0d50a97dfa374",
+      "native_sha256": "5f190dfe4530f9fcfca7d55472cb70862c32e697aced94f5c87887983ddb6820",
+      "native_bytes": 24089
+    },
+    "DecodePs.cpp": {
+      "source_sha256": "940237444a1703fe905b16121faf448eb2657ffba905b4e5207be9fad626f0c7",
+      "source_bytes": 101354,
+      "encoding": "utf-8",
+      "output": "PsdDecoder.cpp",
+      "paired_oracle_source_sha256": "940237444a1703fe905b16121faf448eb2657ffba905b4e5207be9fad626f0c7",
+      "native_sha256": "352adf1849914891718c41298edfaa9da87b29b10017f6562d84ae974d27f21c",
+      "native_bytes": 97610
+    },
+    "DecodePs.h": {
+      "source_sha256": "4419d9da286fd4237577cb145f42f284e6c6a5db3d9ce968bccd4da413b9a589",
+      "source_bytes": 9769,
+      "encoding": "utf-8",
+      "output": "PsdDecoder.h",
+      "paired_oracle_source_sha256": "4419d9da286fd4237577cb145f42f284e6c6a5db3d9ce968bccd4da413b9a589",
+      "native_sha256": "1f28de2bc6a460a35cb38d37dd69192016752ca93005bb04f08c1f4526255a1a",
+      "native_bytes": 9780
+    },
+    "DecodeDicom.cpp": {
+      "source_sha256": "64c47100852724d50e4181e1ba8ca88c1edc41744106198408d7759f45563bd1",
+      "source_bytes": 23361,
+      "encoding": "utf-8",
+      "output": "DicomDecoder.cpp",
+      "paired_oracle_source_sha256": "64c47100852724d50e4181e1ba8ca88c1edc41744106198408d7759f45563bd1",
+      "native_sha256": "78996974f91259edcedc3d23cd316d4268e2c020826b3af519d2d248db446310",
+      "native_bytes": 22813
+    },
+    "DecodeDicom.h": {
+      "source_sha256": "5c1b6b68a17a361ef66d890bcd7ac00975e2afb7940ba5792a01203e347f7fbb",
+      "source_bytes": 4412,
+      "encoding": "utf-8",
+      "output": "DicomDecoder.h",
+      "paired_oracle_source_sha256": "5c1b6b68a17a361ef66d890bcd7ac00975e2afb7940ba5792a01203e347f7fbb",
+      "native_sha256": "0229cc4d3e38186c9f44616b3ea2f33a4649ecb43382ba176dac990f6aad441c",
+      "native_bytes": 4508
+    },
+    "DecodeDicomTags.cpp": {
+      "source_sha256": "e9827cd3a43a5d43ed538e629aa386f9e394a630e65a896199bead0f27dc14cf",
+      "source_bytes": 281835,
+      "encoding": "utf-8",
+      "output": "DicomTags.cpp",
+      "paired_oracle_source_sha256": "e9827cd3a43a5d43ed538e629aa386f9e394a630e65a896199bead0f27dc14cf",
+      "native_sha256": "01bcffa8d38ddcedf355d25b1425b12b66bc6635eaca642c04001d0f94b107d7",
+      "native_bytes": 266312
+    },
+    "DbSigs.cpp": {
+      "source_sha256": "937c5bf689eb0676f81cba5279ff9f18b7be0189ea97dfac3ba2d402a81eb9b4",
+      "source_bytes": 30766,
+      "encoding": "utf-8",
+      "output": "SignatureDatabase.cpp",
+      "paired_oracle_source_sha256": "937c5bf689eb0676f81cba5279ff9f18b7be0189ea97dfac3ba2d402a81eb9b4",
+      "native_sha256": "68feb477e0670fd78a01d34b8ad604d6378bf8dcc41eeb56ac4589400e54506d",
+      "native_bytes": 17375
+    },
+    "DbSigs.h": {
+      "source_sha256": "3a81f4b01dd1cbfe13a1c28532d447299306b1f9fb5464b04402169fec5be5ed",
+      "source_bytes": 4132,
+      "encoding": "utf-8",
+      "output": "SignatureDatabase.h",
+      "paired_oracle_source_sha256": "3a81f4b01dd1cbfe13a1c28532d447299306b1f9fb5464b04402169fec5be5ed",
+      "native_sha256": "ab98db046db154fae3c4154dd73b3b090637f6fa00e55675f5936bbe95f2c272",
+      "native_bytes": 5706
+    },
+    "Signatures.inl": {
+      "source_sha256": "d3abe81ff790f4d848f71062e715f40026a3ed8f22bebc28924d66a4d94ad06e",
+      "source_bytes": 420874,
+      "encoding": "utf-8",
+      "output": "SignatureData.inl",
+      "paired_oracle_source_sha256": "d3abe81ff790f4d848f71062e715f40026a3ed8f22bebc28924d66a4d94ad06e",
+      "native_sha256": "8eed012f9c434832ab8282aaf4f08b34b427ccff419b7807659f5dca128679af",
+      "native_bytes": 393475
+    },
+    "FileTiff.cpp": {
+      "source_sha256": "3afec8f9cdaae7475a59f4ec3817b49a9442747a87b23697e3404fb9814369e1",
+      "source_bytes": 14403,
+      "encoding": "cp1252",
+      "output": "TiffExport.cpp",
+      "paired_oracle_source_sha256": "3afec8f9cdaae7475a59f4ec3817b49a9442747a87b23697e3404fb9814369e1",
+      "native_sha256": "39ccb8a03e645b6c373c538a0a6ffc825e1feb9501226d0d9b29ad7b30281eb9",
+      "native_bytes": 13988
+    },
+    "FileTiff.h": {
+      "source_sha256": "c0ffe64e51a3e273f5a30fd5c199872b3103b1cb663dc0e850109ebf9288e6ac",
+      "source_bytes": 2956,
+      "encoding": "utf-8",
+      "output": "TiffExport.h",
+      "paired_oracle_source_sha256": "c0ffe64e51a3e273f5a30fd5c199872b3103b1cb663dc0e850109ebf9288e6ac",
+      "native_sha256": "260f9ec773f9a1e7803d05e5c11b79fd5ecc15699df25bedd6874785e10c089f",
+      "native_bytes": 3483
+    }
+  },
+  "paired_oracle": "a3b71686340c479512bf4e1a47ba5fc873fcc6d7",
+  "adaptations": [
+    "Explicit DecodeContext and owner callbacks replace global App/config/UI dependencies",
+    "Standard strings and fixed-width integer types preserve report and Windows integer contracts",
+    "Qualified NativeWindow and AnalysisLog provide real typed core boundaries",
+    "Native raster stores a 40-byte bitmap header and complete BGRX bytes; drawing belongs to frontend",
+    "SignatureDatabase supplies read-only lookup plus typed explicit persistence and submission ownership",
+    "TiffEncoder emits exact legacy bytes through a checked stream callback",
+    "Undefined zero-length Huffman mask and extraction shifts produce explicit zero",
+    "Decoder subobjects and TIFF temporary arrays use unique ownership",
+    "Original native JPEG AVX2 implementation and CPUID/OS-state guard retained",
+    "Normalize insignificant trailing/indentation whitespace in owned port files; keep frozen signature table bytes intact"
+  ],
+  "analysis_owner": {
+    "source": "source/JPEGsnoopCore.cpp",
+    "commit": "a3b71686340c479512bf4e1a47ba5fc873fcc6d7",
+    "source_bytes": 49184,
+    "source_sha256": "99153544a748a316a6fc008f11fd22f5eadce544c08868cc213094988d456c2a",
+    "scope": "Report framing and empty-input admission; broader owner adoption is not qualified by the component gate.",
+    "outputs": {
+      "AnalysisSession.h": {
+        "bytes": 2188,
+        "sha256": "b49025855ea481f7926776fdb332016e0f53c676851e1949c02da8a43539996a"
+      },
+      "AnalysisSession.cpp": {
+        "bytes": 2963,
+        "sha256": "22f6477eee7b7adc4d0b3b46015f011351fc48c18544f2696aa6fe44d20cab20"
+      }
+    }
+  }
+}

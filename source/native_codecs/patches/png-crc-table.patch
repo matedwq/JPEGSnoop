@@ -1,0 +1,22 @@
+--- a/upstream/png.cpp
++++ b/upstream/png.cpp
+@@ -12,9 +12,18 @@
+     if(p>b.size()||b.size()-p<4)bad();
+     return (std::uint32_t(b[p])<<24)|(std::uint32_t(b[p+1])<<16)|(std::uint32_t(b[p+2])<<8)|b[p+3];
+ }
++constexpr auto kCrcTable = [] {
++    std::array<std::uint32_t,256> table{};
++    for(std::size_t i=0;i<table.size();++i){
++        std::uint32_t c=static_cast<std::uint32_t>(i);
++        for(unsigned bit=0;bit<8;++bit)c=(c>>1)^((c&1)?0xedb88320u:0);
++        table[i]=c;
++    }
++    return table;
++}();
+ std::uint32_t crc(View b){
+     std::uint32_t c=0xffffffffu;
+-    for(auto v:b){c^=v;for(unsigned i=0;i<8;++i)c=(c>>1)^((c&1)?0xedb88320u:0);}
++    for(auto v:b)c=kCrcTable[(c^v)&0xffu]^(c>>8);
+     return c^0xffffffffu;
+ }
+ unsigned paeth(int a,int b,int c){
