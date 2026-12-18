@@ -1021,7 +1021,8 @@ def compare(out, arch):
                 approved = None
                 if not is_cold_shell and shell_icon_exception is not None:
                     approved = shell_icon_exception(arch, environments[0]['expected_dpi'], 'primary', mode, name,
-                        captures[0], captures[1], contract(first['state'], True) == contract(second['state'], False))
+                        captures[0], captures[1], contract(first['state'], True) == contract(second['state'], False),
+                        is_shell_dialog(first['state']) and is_shell_dialog(second['state']))
                 if approved is not None:
                     accepted_shell_icons.append(approved)
                 else:

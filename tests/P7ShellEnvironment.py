@@ -2117,7 +2117,9 @@ def _verify(api, out, phases, accepted_shell_icons=None):
             if first[1][name] != second[1][name]:
                 approve = getattr(api, 'shell_icon_exception', None)
                 approved = (approve(load(out / 'build.json')['arch'], 96, 'preparation', mode, name,
-                            first[1][name], second[1][name], True)
+                            first[1][name], second[1][name], True,
+                            api.ui.is_shell_dialog(first[0]['states'][name]['state'])
+                            and api.ui.is_shell_dialog(second[0]['states'][name]['state']))
                             if approve is not None and accepted_shell_icons is not None else None)
                 assert approved is not None, ('fixed preparation A/B full RGB differs', mode, name)
                 accepted_shell_icons.append(approved)
@@ -2129,7 +2131,7 @@ def _verify(api, out, phases, accepted_shell_icons=None):
 
 def verify(api, out, phases):
     result = {'status': 'FAIL', 'schema': SCHEMA, 'scope': 'SHELL_FIXTURE_ONLY',
-              'existing_editing_comparisons_unchanged': True}
+              'existing_editing_control_and_output_comparisons_unchanged': True}
     try:
         accepted = []
         result['counts'] = _verify(api, Path(out), phases, accepted)

@@ -1,6 +1,6 @@
 # 1.8.6.9 qualification status
 
-**Latest checkpoint (2026-12-18): P7.3 eighth full qualification TESTING.** The owner authorized the narrow Shell icon disposition documented in FINAL_NATIVE_CANDIDATE.md. ARM64 scoped 49-case qualification passed; the complete fresh run is still required. All historical entries below retain their original results.
+**Latest checkpoint (2026-12-18): P7.3 ninth full qualification TESTING.** The eighth run 50243525530 passed both full functional matrices and cross replay, but x64 Document Shell icon disposition and ARM64 JPEG repeat control blocked final qualification. The revised literal Shell policy and prospective V4 fixed longer confirmation are documented in FINAL_NATIVE_CANDIDATE.md. No Stable or owner kit is admitted. All historical entries below retain their original results.
 
 Updated for the sixth complete run. This file is the current development checkpoint. The long
 modernization roadmap retains earlier experiments, failures and decisions as

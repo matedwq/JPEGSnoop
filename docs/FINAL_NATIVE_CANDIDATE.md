@@ -127,3 +127,49 @@ The ARM64 observer fix from 96b35fbf is integrated unchanged after its
 49-case matrix and independent Linux replay passed (50233533221). The full
 candidate must be rebuilt, reprofiled, tested and independently replayed.
 Neither extra prefix experiments nor modified production C++ are included.
+
+
+## Ninth full qualification: V2 literal Shell disposition and V4 timing plan
+
+Run 50243525530 at a6ec86cc remains FAIL (15 successful, 3 failed, 3 skipped).
+Both 49-case ordinary functional matrices and independent cross replay passed.
+R5, both profile selectors and ARM64 ordinary UI passed. The selected x64
+LTCG EXE was 2,448,896 bytes and ARM64 LTCG EXE 2,534,912 bytes. Neither
+profile experiment qualified PGO for adoption in that run.
+
+The x64 ordinary GUI archive 17205019727, 456,174,229 bytes, SHA256
+b834fa7b6da96eba2c8e589d21ff602d72b694ff51eaf89196ed0a2fe465718b,
+has the same 32 exact coordinate/RGB tuples in the Document mode rather than
+Batch Complete. Independent local inspection of the full original/native
+PNGs and their raw capture triples confirms eight primary 32-pixel pairs,
+six primary folder-only 18-pixel pairs and two preparation Opens. All are
+actual #32770 dialogs containing SHELLDLL_DefView; the folder-only tuples
+are exactly the first 18 of the already approved 32. All other image bytes
+in those pairs are equal. No claim that the failing full comparator ran to
+completion; it stopped at Document's second preparation Open.
+
+The owner waived the minor system icon variation. The prospective V2 policy
+applies only to verified actual system file dialogs on x64 at 96 DPI with
+equal complete controls, across existing primary modes and second preparation
+Open pairs. It accepts either complete observed template (18 or 32 pixels),
+in either direction, and requires exact equality of every other desktop
+byte. No generic tolerance, arbitrary subset, new color tuple or new
+coordinate is admitted. All complete captures, strict intra-process and
+startup same-role controls, geometry, outputs and functional requirements
+remain. Dispositions are explicitly recorded as non-identical, separately
+from true equality. No production source change.
+
+ARM64 native timing failed the longer repair0-w4-96-input confirmation:
+reference median 1.63542745 s, candidate 1.557395 s, ratio 0.9522862;
+reference repeat spread 1.052051536837947 exceeded 1.05. All ARM64 measured
+slowdown gates passed. Three other noisy primary JPEG cases qualified via
+the fixed longer controls; mixed w4 had a 0.9445294 ratio and unresolved
+repeat controls. Mixed longer confirmation was skipped due to failed JPEG
+prerequisite. No timing verdict is retroactively changed. The new fixed V4
+schedule changes only the w4/96 confirmation from 4 to 12 complete processes
+per observation on both architectures (4/16/12/16/4). Eight primary series,
+five confirmation series, eight balanced blocks and both 5% limits remain.
+Per-architecture totals are 240 warmup and 1,920 scored complete calls.
+Native job timeout increases from 90 to 120 minutes to accommodate the
+additional evidence, not the per-process timing or slowdown limit.
+The ninth full run builds and qualifies new exact source identities.

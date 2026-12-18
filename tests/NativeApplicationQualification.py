@@ -168,12 +168,12 @@ def preflight_jpeg():
     """Exercise the real collector with bounded synthetic raw timing records."""
     from copy import deepcopy
     expected = {'repair0-w1-24-input': 4, 'repair0-w4-24-input': 16,
-        'repair0-w4-96-input': 4, 'repair0-w16-24-input': 16, 'repair0-w16-96-input': 4}
-    assert timing.CONFIRMATION_REVISION == 'JPEG_CONFIRMATION_V3'
+        'repair0-w4-96-input': 12, 'repair0-w16-24-input': 16, 'repair0-w16-96-input': 4}
+    assert timing.CONFIRMATION_REVISION == 'JPEG_CONFIRMATION_V4'
     assert timing.CONFIRMATIONS == tuple(expected) and timing.CONFIRMATION_REPEATS == expected
     assert len(timing.CASES) == 8 and timing.BLOCKS == 8
-    assert 4 * (len(timing.CASES) + sum(expected.values())) == 208
-    assert 32 * (len(timing.CASES) + sum(expected.values())) == 1664
+    assert 4 * (len(timing.CASES) + sum(expected.values())) == 240
+    assert 32 * (len(timing.CASES) + sum(expected.values())) == 1920
     specs = {name: (repair, workers, size) for name, repair, workers, size in timing.CASES}
     def case(name, repeats, *, slow=False, noisy=False):
         repair, workers, size = specs[name]
@@ -236,7 +236,7 @@ def preflight_jpeg():
     reject('historical scalar-four plan', bad)
     bad = deepcopy(good); bad['confirmation_plan']['complete_processes_per_observation'] = dict.fromkeys(expected, 4)
     bad['longer_confirmations'] = {name: case(name, 4) for name in expected}
-    reject('deferred uniform-five-by-four data relabelled V3', finish(bad))
+    reject('deferred uniform-five-by-four data relabelled V4', finish(bad))
     bad = deepcopy(good); bad['longer_confirmations'][fast] = case(fast, 4)
     bad['longer_confirmations'][fast]['complete_processes_per_observation'] = 16
     reject('forged sixteen count with four actual calls', finish(bad))
@@ -244,10 +244,10 @@ def preflight_jpeg():
     reject('short warmup hidden by complete scored blocks', bad)
     bad = deepcopy(good); bad['longer_confirmations'][fast]['complete_processes_per_observation'] = 4
     reject('case count contradicts correct plan', bad)
-    bad = deepcopy(good); bad['confirmation_plan']['revision'] = 'JPEG_CONFIRMATION_V2'
+    bad = deepcopy(good); bad['confirmation_plan']['revision'] = 'JPEG_CONFIRMATION_V3'
     reject('stale policy revision', bad)
     assert len(rejected) == 14
-    print('JPEG V3 collector preflight PASS (2 positive, 14 rejection controls; synthetic raw only)')
+    print('JPEG V4 collector preflight PASS (2 positive, 14 rejection controls; synthetic raw only)')
 
 
 def mixed_analysis(report):
