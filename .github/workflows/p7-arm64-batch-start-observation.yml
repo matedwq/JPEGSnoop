@@ -1,0 +1,101 @@
+name: P7 ARM64 ordinary Batch start observer diagnostic
+on:
+  push:
+    branches: ['P7_ARM64_Batch_Start_Observation']
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13.17'
+      - run: python -B tests/P7BatchStartPollTest.py
+  native:
+    needs: portable
+    runs-on: windows-11-arm
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13.17'
+          architecture: arm64
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-selected-ARM64
+          path: _selected
+          run-id: 49989871078
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-controller-ARM64
+          path: _controller
+          run-id: 49989871078
+          github-token: ${{ github.token }}
+      - name: Verify the exact retained candidate and controller
+        shell: pwsh
+        run: |
+          $exe = Get-Item _selected/JPEGsnoop-1.8.6.9-ARM64.exe
+          $runner = Get-Item _controller/NativeUiDesktopRunner.exe
+          if ($exe.Length -ne 2358272 -or (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ca27eee5ba8607654cd84c41ca575e7c10de7cdddbb47db23a6c050c5915c084') { throw 'Candidate identity mismatch' }
+          if ($runner.Length -ne 308224 -or (Get-FileHash $runner.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'a2210c8841e0884eb7ae4fdb399f5eba13eae087ab2a05fef34596601075798b') { throw 'Desktop runner identity mismatch' }
+      - name: Retrieve actual published reference products
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force _assets | Out-Null
+          foreach ($version in @('1.8.6.6', '1.8.6.8')) {
+            gh release download "v$version" --repo $env:GITHUB_REPOSITORY --pattern "JPEGsnoop-$version-ARM64.exe" --dir _assets
+            if ($LASTEXITCODE -ne 0) { throw 'Published reference retrieval failed' }
+          }
+      - name: Full unchanged 49-case ARM64 functional matrix using retained EXE
+        shell: pwsh
+        run: |
+          python -B tests/P7ThreeWayProduct.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen corpus plan failed' }
+          python -B tests/P7ThreeWayProduct.py --assets _assets --candidate _selected/JPEGsnoop-1.8.6.9-ARM64.exe --runner _controller/NativeUiDesktopRunner.exe --out _arm_batch_observer --arch ARM64
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary-product diagnostic failed' }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked source changed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm64-batch-start-observer
+          path: |
+            _arm_batch_observer/**
+            !_arm_batch_observer/owned-work/**
+            !_arm_batch_observer/inputs/**
+          if-no-files-found: error
+  replay:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13.17'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-batch-start-observer
+          path: _arm_batch_observer
+      - run: python -B tests/P7ThreeWayProduct.py --replay _arm_batch_observer
