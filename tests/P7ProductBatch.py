@@ -162,6 +162,11 @@ def observe(job):
             g.activate(frame, report)
             report['dpi'] = g.dpi(frame)
             assert report['dpi'] == 96, ('actual worker DPI', report['dpi'])
+            module_probe = None
+            if job.get('dependency_census') is True:
+                from N01ModuleObservation import ModuleObservation
+                module_probe = ModuleObservation(process, exe, report)
+                module_probe.sample('main_frame_ready')
             def dialog(caption):
                 assert process.poll() is None, ('product exited', process.returncode)
                 return next((h for h in g.owned(process.pid) if g.visible(h)
@@ -203,12 +208,14 @@ def observe(job):
                 ('IDC_EDIT_DIR_SRC', 'IDC_EDIT_DIR_DST', 'IDC_EDIT_DIR_EXTRACT',
                  'IDC_EDIT_WORKERS', 'IDC_EDIT_FORMATS', 'IDC_EDIT_MIN_EXPORT_VALUE', 'IDC_EDIT_EXPORT_LIMIT_MB')}
             meter = meter_for(process); initial = meter(); peak = initial['private_bytes']
+            if module_probe is not None: module_probe.sample('before_batch')
             started = time.perf_counter()
             assert g.post(control(1), 0xf5, 0, 0)
             completion = None
             while time.perf_counter() - started < 300:
                 assert process.poll() is None, ('product exited during Batch', process.returncode)
                 current = meter(); samples += 1
+                if module_probe is not None: module_probe.poll()
                 peak = max(peak, current['private_bytes'], current['peak_pagefile_bytes'])
                 assert peak <= PRIVATE_LIMIT, ('product memory cap', peak)
                 if 'setup_closed_seconds' not in report and not dialog('Batch Processing'):
@@ -233,6 +240,7 @@ def observe(job):
                 time.sleep(.01)
             assert completion, 'actual Batch completion timeout'
             assert 'start_observed_seconds' in report
+            if module_probe is not None: module_probe.sample('completion_notice')
             report['measurement'] = {'seconds_diagnostic_only': time.perf_counter() - started,
                 'cpu_seconds': current['cpu_seconds'] - initial['cpu_seconds'],
                 'peak_private_or_pagefile_bytes': peak, 'samples': samples, 'sample_seconds': .01}
@@ -325,13 +333,15 @@ def desktop_facts(path):
 def invoke(runner, exe, source, work, out, blobs, *, workers=1, repair=False,
            standalone=False, formats='*', minimum=(2048, 0), maximum=(200, 2),
            video_minimum=(2048, 0), video_maximum=(20, 3), preserve_outputs=False,
-           diagnostic_cohort=None):
+           diagnostic_cohort=None, dependency_census=False):
+    assert type(dependency_census) is bool
     assert 1 <= workers <= 128 and not (repair and standalone)
     job = {key: str(value.resolve()) for key, value in
            dict(exe=exe, source=source, work=work, out=out, blobs=blobs).items()}
     job.update(inputs=manifest(source), preserve_outputs=preserve_outputs, diagnostic_cohort=diagnostic_cohort,
         options=dict(workers=workers, repair=repair, standalone=standalone, formats=formats,
                      minimum=minimum, maximum=maximum, video_minimum=video_minimum, video_maximum=video_maximum))
+    if dependency_census: job['dependency_census'] = True
     job_path = sidecar(out, '.job.json'); save(job_path, job)
     desktop = sidecar(out, '.desktop.jsonl')
     with sidecar(out, '.controller.log').open('wb') as log:

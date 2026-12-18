@@ -32,3 +32,35 @@ Fixed historical producer artifacts: profile AMD64/ARM64 17209036409/17208907813
 Review complete hit inventory into an auditable format/operation/dependency matrix (extraction, integrity, repair, preview, metadata, export). Explicitly mark compile-time conditional and potential paths, observed paths, unsupported variants and unresolved dynamic loads. Where evidence is missing, use bounded read-only Windows observations of ordinary EXEs and independent fixtures; do not turn source-only or instrumented-harness evidence into a live ordinary EXE claim. N0.1 closes only when the inventory and residual unknowns are reviewed; N0.2 follows. Do not remove codecs or change release versions during inventory.
 
 Status: N0.1a TESTING. Main and published 1.8.6.9 untouched.
+
+
+## N0.1a completed — 50280056150
+
+Both census and independent replay PASS. All 222 files and exact published
+EXE identities matched. 13 normal imports per architecture, no delayed imports,
+no MFC/ATL/dynamic CRT imports. 27,462 AMD64 and 28,275 ARM64 public map
+symbols. AMD64 map: 40 libwebp and two libwebpdemux modules; ARM64: 33 and two.
+Both have 11 native WebP/recovery modules; no separately named sharpyuv public
+module. This does not prove absence of inlined/private sharpyuv code. Lexical
+hits WIC 134, dynamic 18, HEIF 34, WebP 195, native validation 153, link/build
+15, Windows integration 26. Artifact 17219272509, digest
+cddcf1caef2dd0b26ab8b3eac5097b243bca5cdc1137a05f1aa4f360a3dbc229.
+
+## N0.1b — TESTING
+
+Reviewed route matrix binds literal source anchors to the exact stable root
+and archived census; 14 operation rows (extraction versus integrity/repair,
+preview, export, build restoration and admission). The new scoped Windows
+test uses the unchanged published EXEs and retained desktop runner on native
+AMD64 and ARM64. Fixed single-worker Batch off/on on eight fixture groups,
+16 starts per architecture. Ordinary controller receives an opt-in external
+module sampling flag only; historic qualification default is unchanged.
+Read-only Toolhelp snapshots of the actual owned child before Batch, every
+100 ms during the existing bounded poll, and at completion, no injected code.
+Full reports, source/output byte identities and occurrence journals retained.
+Independent Linux replay verifies original-span equality and module snapshot
+membership. No general absence, reachability, pixel coverage or performance
+claim from sampling. PSD/PSB/JXL, installed optional codecs and additional
+preview/export dynamic routes remain explicit unresolved observations; prior
+source/harness evidence is retained for the corresponding later work.
+Main and production source unchanged.

@@ -1,0 +1,115 @@
+name: N0.1b reviewed routes and ordinary module census
+on:
+  push:
+    branches: ['N0_1_Full_Native_Dependency_Census']
+    paths: ['tests/N01RouteMatrix.py', 'tests/N01OrdinaryModuleCensus.py', 'tests/N01ModuleObservation.py', '.github/workflows/n01-ordinary-module-census.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  routes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.1a-dependency-census
+          path: _n01a
+          run-id: 50280056150
+          github-token: ${{ github.token }}
+      - name: Replay pinned N0.1a and bind every reviewed source anchor
+        run: |
+          python -B tests/N01DependencyCensus.py replay --out _n01a
+          python -B tests/N01OrdinaryModuleCensus.py matrix --static _n01a/census.json --out _routes.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: N0.1b-route-matrix
+          path: _routes.json
+          if-no-files-found: error
+  native:
+    needs: routes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            public: AMD64
+            arch: x64
+            artifact: 17208113306
+            digest: 39663ccfdb535d1c3917c3ab138bdb89f226a916d37762f2816872429766a9f9
+          - runner: windows-11-arm
+            public: ARM64
+            arch: ARM64
+            artifact: 17208778374
+            digest: 1fa454415ffb4fd712ef3e6fbb8ee656e6233dcdeb16d709befd419fbdb1b3b2
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Pin selected ordinary EXE and retained desktop runner
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ matrix.artifact }}" --jq .digest)" = "sha256:${{ matrix.digest }}"
+          gh release download v1.8.6.9 --pattern "JPEGsnoop-1.8.6.9-${{ matrix.arch }}.exe" --dir _published
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-controller-${{ matrix.arch }}
+          path: _controller
+          run-id: 50254542254
+          github-token: ${{ github.token }}
+      - name: Execute bounded ordinary Batch off/on matrix and module snapshots
+        shell: pwsh
+        run: |
+          python -B tests/N01OrdinaryModuleCensus.py native --out _n01b --arch ${{ matrix.public }} --exe "_published/JPEGsnoop-1.8.6.9-${{ matrix.arch }}.exe" --runner "_controller/NativeUiDesktopRunner.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary module census failed' }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked source changed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: N0.1b-ordinary-${{ matrix.public }}
+          path: |
+            _n01b/**
+            !_n01b/fixture-work/**
+            !_n01b/owned-work/**
+          if-no-files-found: warn
+  replay:
+    needs: [routes, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.1b-ordinary-AMD64
+          path: _replay/AMD64
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.1b-ordinary-ARM64
+          path: _replay/ARM64
+      - run: python -B tests/N01OrdinaryModuleCensus.py replay --out _replay
