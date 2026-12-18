@@ -1,6 +1,7 @@
 // Bounded product use of qualified P5 validators, with the original fallback.
 // GPL-2.0-or-later.
 #include "ImageValidation.h"
+#include "ValidationEvidence.h"
 #include "../native_core/ReadOnlyInput.h"
 #include "../native_codecs/tiff_pages/TiffPages.h"
 #include "../native_codecs/psd/Psd.h"
@@ -262,6 +263,11 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
     } catch (...) {
         Diagnostic(result, codecs::Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "Unclassified native validation failure");
     }
+    // Reject contradictory complete claims without discarding partial evidence,
+    // changing the original verifier, or declaring a recovery input malformed.
+    if (result.complete() && !HasCompletePixelEvidence(result))
+        Diagnostic(result, codecs::Reason::UPSTREAM_REJECTION_UNCLASSIFIED,
+                   "Native complete pixel evidence is inconsistent");
     return Finish(path, value);
 }
 

@@ -1,6 +1,7 @@
 // Actual product validation dispatch, coverage, fallback and process-wide admission.
 // Fixture builders and qualified codec sources remain unchanged. GPL-2.0-or-later.
 #include "../source/native_app/ImageValidation.h"
+#include "../source/native_app/ValidationEvidence.h"
 #include "../source/native_app/NativePaths.h"
 #include "P51Fixtures.h"
 #include "P51Report.h"
@@ -97,6 +98,8 @@ struct Harness {
             name + ": original status boundary changed");
         if (rectangle) Require(native.rectangle_digest == rectangle, name + ": independent rectangle pixels");
         if (canvas) Require(native.canvas_digest == canvas, name + ": independent canvas pixels");
+        if (complete) Require(app::HasCompletePixelEvidence(native),
+            name + ": common complete evidence contract");
         if (complete) Require(native.coverage.frame_count_known &&
             native.coverage.decoded_frames == native.coverage.expected_frames &&
             native.coverage.composited_frames == native.coverage.expected_frames &&
@@ -285,9 +288,65 @@ void ProductFixtures(const fs::path& root) {
     Write(root / "product" / "tiff_padded_complete.bin",PaddedTiff(2048));
     Write(root / "product" / "tiff_padded_limit.bin",PaddedTiff(8192));
 }
+void CompleteEvidenceControls() {
+    using S = codec::Status;
+    using R = codec::Reason;
+    codec::Result good;
+    good.status = S::FULL_DECODE; good.reason = R::NONE;
+    good.format = codec::Format::PNG;
+    good.width = 2; good.height = 2; good.decode_attempted = true;
+    good.decoded_pixel_bytes = good.composited_pixel_bytes = 32;
+    auto& c = good.coverage;
+    c.supplied_bytes = c.container_bytes = 128;
+    c.container_extent_known = true;
+    c.frame_count_known = true;
+    c.expected_frames = c.decoded_frames = c.composited_frames = 2;
+    Require(app::HasCompletePixelEvidence(good), "valid two-frame evidence rejected");
+    auto tiff = good; tiff.format = codec::Format::TIFF;
+    tiff.coverage.container_extent_known = false; tiff.coverage.container_bytes = 0;
+    Require(app::HasCompletePixelEvidence(tiff), "unknown TIFF extent is legitimate");
+    auto psd = good; psd.format = codec::Format::UNKNOWN;
+    psd.coverage.expected_frames = psd.coverage.decoded_frames = psd.coverage.composited_frames = 1;
+    psd.decoded_pixel_bytes = psd.composited_pixel_bytes = 16;
+    Require(app::HasCompletePixelEvidence(psd), "PSD family is carried outside the format enum");
+    auto poster = good; poster.coverage.poster_present = poster.coverage.poster_decoded = true;
+    Require(app::HasCompletePixelEvidence(poster), "complete separate poster rejected");
+    unsigned rejected = 0;
+    const auto reject = [&](const char* name, auto mutate) {
+        auto bad = good; mutate(bad);
+        Require(!app::HasCompletePixelEvidence(bad), std::string("accepted inconsistent evidence: ") + name);
+        ++rejected;
+    };
+    reject("structure-only", [](auto& v){v.status=S::STRUCTURE_ONLY;});
+    reject("unavailable", [](auto& v){v.status=S::CODEC_UNAVAILABLE;});
+    reject("failed", [](auto& v){v.status=S::DECODE_FAILED;});
+    reject("contradictory reason", [](auto& v){v.reason=R::PARTIAL_IMAGE_COVERAGE;});
+    reject("not attempted", [](auto& v){v.decode_attempted=false;});
+    reject("zero width", [](auto& v){v.width=0;});
+    reject("zero height", [](auto& v){v.height=0;});
+    reject("zero supplied bytes", [](auto& v){v.coverage.supplied_bytes=0;});
+    reject("unknown frame count", [](auto& v){v.coverage.frame_count_known=false;});
+    reject("zero declared frames", [](auto& v){v.coverage.expected_frames=0;});
+    reject("missing decoded frame", [](auto& v){--v.coverage.decoded_frames;});
+    reject("extra decoded frame", [](auto& v){++v.coverage.decoded_frames;});
+    reject("missing composited frame", [](auto& v){--v.coverage.composited_frames;});
+    reject("extra composited frame", [](auto& v){++v.coverage.composited_frames;});
+    reject("missing poster", [](auto& v){v.coverage.poster_present=true;});
+    reject("invented poster", [](auto& v){v.coverage.poster_decoded=true;});
+    reject("trailing bytes", [](auto& v){v.coverage.unexamined_trailing_bytes=true;});
+    reject("untraversed graph", [](auto& v){v.coverage.untraversed_image_graph=true;});
+    reject("short known extent", [](auto& v){--v.coverage.container_bytes;});
+    reject("long known extent", [](auto& v){++v.coverage.container_bytes;});
+    reject("no decoded bytes", [](auto& v){v.decoded_pixel_bytes=0;});
+    reject("no composited bytes", [](auto& v){v.composited_pixel_bytes=0;});
+    Require(rejected == 22, "complete evidence negative inventory");
+    std::cout << "N0.2a complete pixel evidence controls PASS: 4 positive, 22 negative\n";
+}
+
 int Main(const fs::path& root) {
     fs::create_directories(root);
     Harness test(root);
+    CompleteEvidenceControls();
     PixelsAndCoverage(test); Fallbacks(test); Concurrency(test); ProductFixtures(root);
     const auto totals = test.service.Statistics();
     Require(totals.maximumNativeConcurrency == 1 && totals.complete && totals.partial &&

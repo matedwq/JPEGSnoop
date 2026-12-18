@@ -64,3 +64,29 @@ claim from sampling. PSD/PSB/JXL, installed optional codecs and additional
 preview/export dynamic routes remain explicit unresolved observations; prior
 source/harness evidence is retained for the corresponding later work.
 Main and production source unchanged.
+
+
+## N0.1b completed — 50282587551
+
+Routes, AMD64, ARM64 and independent replay all PASS. 16 actual ordinary
+product starts per architecture; the same eight fixed fixture groups with
+Repair OFF and ON. All original image identities and occurrence journals
+match within each pair. JPEG retains six original images and four repair
+copies in Repair ON on each architecture. All other fixture groups have
+zero repaired copies in this scoped observation. The module snapshots
+contain windowscodecs.dll and iconcodecservice.dll already at startup; they
+are not proof of a product decoder call. RAW and HEIF Repair ON additionally
+show Media Foundation and Windows media components on both architectures.
+ARM64 RAW ON includes msrawimage_store.dll and HEIF ON msheif_store.dll.
+No libheif module was observed, not proof of impossible or absent short loads.
+Artifact identities:
+- routes 17220570909, SHA256 57ead0584eafc07960412efa84b5c91549961d13fdc61d57952a81f89ae7bdd7
+- AMD64 17219723407, SHA256 e7bba9a10b48737d5a08fafa4633ddec890f7ff920cecaa41e1eb3cdfaa40346
+- ARM64 17220553167, SHA256 cdb3b9e83b3cacf3b6b5e42d56096bfa83bb4eff37f668517505a790b3ca2393
+
+N0.1 scoped census CLOSED PASS; no complete call trace or universal
+installed-codec coverage asserted. PSD/PSB/JXL live module observations,
+optional libheif, rare variants and additional preview/export paths are
+explicitly deferred to N1/N2/N3/N4 coverage gates, not waived. Presence of
+Windows Shell codec DLLs alone is not a dependency of product algorithms.
+Next: N0.2a complete native evidence consistency contract.

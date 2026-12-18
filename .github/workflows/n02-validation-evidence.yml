@@ -1,0 +1,115 @@
+name: N0.2a complete native validation evidence contract
+on:
+  push:
+    branches: ['N0_2_Validation_Contract']
+    paths: ['source/native_app/ValidationEvidence.h','source/native_app/ImageValidation.cpp','tests/NativeApplicationValidationTest.cpp','tests/N02ValidationEvidenceReplay.py','.github/workflows/n02-validation-evidence.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            lane: portable
+            python: x64
+            developer: amd64
+            artifact: 17207906523
+            digest: 0c982942c5d5bda3328de8c031f4ae205dadb09a1dfe22cfc3d901bbb1bf6b19
+          - runner: windows-2025-vs2026
+            lane: x64
+            python: x64
+            developer: amd64
+            artifact: 17211175353
+            digest: fabcb333bebde1643f3300f51b8edab87bce75ef0a83517df90e02aa1b7b7850
+          - runner: windows-11-arm
+            lane: ARM64
+            python: arm64
+            developer: arm64
+            artifact: 17212827161
+            digest: 00b8a704a969dfbadffdebb7fe3d7beefe4b0cdf8a24ebe4165c4b344ac3dfbf
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Bind exact baseline artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ matrix.artifact }}" --jq '.digest')" = "sha256:${{ matrix.digest }}"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ matrix.artifact }}" --jq '.workflow_run.id')" = 50254542254
+          test "$(gh run view 50254542254 --json conclusion --jq .conclusion)" = success
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-application-ownership-${{ matrix.lane }}
+          path: _baseline
+          run-id: 50254542254
+          github-token: ${{ github.token }}
+      - name: Restore unchanged Windows fallback
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./Restore_WebP.ps1 -Platform ${{ matrix.lane }}
+          if ($LASTEXITCODE -ne 0) { throw 'Fallback restore failed' }
+      - name: Build real validation runtime and run unchanged corpus with new proof controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir _n02
+          cmake -G Ninja -S source/native_runtime -B _n02_build -DCMAKE_BUILD_TYPE=Release > _n02/configure.log 2>&1 || { tail -100 _n02/configure.log; exit 1; }
+          cmake --build _n02_build --target NativeApplicationValidationTest --parallel 3 > _n02/build.log 2>&1 || { tail -120 _n02/build.log; exit 1; }
+          exe=_n02_build/NativeApplicationValidationTest
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          "$exe" _n02_fixtures 2>&1 | tee _n02/test.log
+          python -B tests/N02ValidationEvidenceReplay.py collect --lane ${{ matrix.lane }} --root _n02_fixtures --baseline _baseline --out _n02
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: N0.2a-evidence-${{ matrix.lane }}
+          path: _n02/
+          if-no-files-found: warn
+  replay:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2a-evidence-portable
+          path: _replay/portable
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2a-evidence-x64
+          path: _replay/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2a-evidence-ARM64
+          path: _replay/ARM64
+      - run: python -B tests/N02ValidationEvidenceReplay.py replay --out _replay
