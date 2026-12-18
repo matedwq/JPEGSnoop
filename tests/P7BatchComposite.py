@@ -191,7 +191,11 @@ def compare_pair(out, mode, name, reports, captures):
 
 def verify_summary(result):
     """A fresh final report cannot silently lose or reclassify another state."""
-    assert result['comparison'] == 'EXACT_STATIC_DESKTOP_RGB_AND_DYNAMIC_BATCH_COMPOSITES'
+    from P7ShellIconException import POLICY as SHELL_POLICY, verify_records
+    accepted = result.get('owner_accepted_shell_icon_differences', [])
+    count = verify_records(accepted, result.get('arch'), 'primary')
+    assert result['comparison'] == ('STATIC_RGB_WITH_OWNER_SHELL_DISPOSITION_AND_DYNAMIC_BATCH_COMPOSITES'
+                                    if count else 'EXACT_STATIC_DESKTOP_RGB_AND_DYNAMIC_BATCH_COMPOSITES')
     assert result['counts'] == {'scenarios': 18, 'states': 272,
                                 'complete_pixel_pairs': 268, 'dynamic_composite_pairs': 4}
     pairs = result['dynamic_composites']
@@ -201,7 +205,10 @@ def verify_summary(result):
         assert row['cross_process_full_rgb_claimed'] is False
         assert type(row['complete_rgb_equal']) is bool
         assert row['foreground_control_contract'] == row['background_static_controls'] == 'EXACT'
-    return {'policy': POLICY, 'whole_desktop_pairs_retained': 272,
-            'cross_process_exact_rgb_pairs': 268, 'dynamic_composite_pairs': 4,
+    summary = {'policy': POLICY, 'whole_desktop_pairs_retained': 272,
+            'cross_process_exact_rgb_pairs': 268 - count, 'dynamic_composite_pairs': 4,
             'dynamic_foreground_pixel_parity_claimed': False,
             'all_raw_capture_triples_retained': True}
+    if 'owner_accepted_shell_icon_differences' in result:
+        summary.update(owner_shell_policy=SHELL_POLICY, owner_accepted_shell_icon_pairs=count)
+    return summary

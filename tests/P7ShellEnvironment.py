@@ -2003,7 +2003,7 @@ def verify_restore(path, target, expected_before):
     assert events == [{'completed': index} for index in range(1, len(expected) + 1)]
 
 
-def _verify(api, out, phases):
+def _verify(api, out, phases, accepted_shell_icons=None):
     """Independent replay of raw state, cleanup and the fixed second Open."""
     out = Path(out); directory = out / 'shell-environment'
     owner = load(directory / 'owner.json')
@@ -2114,9 +2114,16 @@ def _verify(api, out, phases):
         for name in ('frame-before', 'open-2-initial', 'frame-after'):
             assert api.ui.contract(first[0]['states'][name]['state'], True) == api.ui.contract(second[0]['states'][name]['state'], False), (
                 'fixed preparation A/B complete controls differ', mode, name)
-            assert first[1][name] == second[1][name], ('fixed preparation A/B full RGB differs', mode, name)
-        counts['second_open_exact_pairs'] += 1
-    assert counts == {'roles': 24, 'fixed_open_cancel_cycles': 48, 'second_open_exact_pairs': 12}
+            if first[1][name] != second[1][name]:
+                approve = getattr(api, 'shell_icon_exception', None)
+                approved = (approve(load(out / 'build.json')['arch'], 96, 'preparation', mode, name,
+                            first[1][name], second[1][name], True)
+                            if approve is not None and accepted_shell_icons is not None else None)
+                assert approved is not None, ('fixed preparation A/B full RGB differs', mode, name)
+                accepted_shell_icons.append(approved)
+        counts['second_open_exact_pairs'] += int(first[1]['open-2-initial'] == second[1]['open-2-initial'])
+    assert counts['roles'] == 24 and counts['fixed_open_cancel_cycles'] == 48
+    assert counts['second_open_exact_pairs'] + len(accepted_shell_icons or []) == 12
     return counts
 
 
@@ -2124,7 +2131,9 @@ def verify(api, out, phases):
     result = {'status': 'FAIL', 'schema': SCHEMA, 'scope': 'SHELL_FIXTURE_ONLY',
               'existing_editing_comparisons_unchanged': True}
     try:
-        result['counts'] = _verify(api, Path(out), phases)
+        accepted = []
+        result['counts'] = _verify(api, Path(out), phases, accepted)
+        result['owner_accepted_shell_icon_differences'] = accepted
         result['original_prefixes'] = verify_original_prefixes(api, Path(out), phases)
         result['startup_fixture'] = verify_startup_fixture(api, Path(out), phases)
         assert result['startup_fixture'] == load(Path(out) / 'shell-environment/owner.json')['startup_fixture']

@@ -67,7 +67,14 @@ def ui(folder, selected, arch):
     assert result['status'] == 'PASS' and result['actual_dpi'] == 96
     surfaces = ordinary.batch_composite.verify_summary(result)
     assert info(folder / 'build/native/JPEGsnoop.exe') == wanted['exe']
-    return {'status': 'PASS_ORDINARY_STATIC_RGB_AND_DYNAMIC_BATCH_REPLAY', 'arch': arch, 'commit': revision(),
+    from P7ShellIconException import verify_records
+    primary = result['owner_accepted_shell_icon_differences']
+    shell = load(folder / 'shell-environment/verification.json')
+    preparation = shell['owner_accepted_shell_icon_differences']
+    assert verify_records(primary, arch, 'primary') == surfaces['owner_accepted_shell_icon_pairs']
+    assert shell['counts']['second_open_exact_pairs'] + verify_records(preparation, arch, 'preparation') == 12
+    return {'status': 'PASS_ORDINARY_UI_REPLAY_WITH_OWNER_SHELL_POLICY', 'arch': arch, 'commit': revision(),
+            'owner_shell_differences': {'primary': primary, 'preparation': preparation},
             'exe': wanted['exe'], 'actual_dpi': result['actual_dpi'], 'counts': result['counts'],
             'comparison': info(folder / 'comparison.json'), 'scope': result['scope'], 'surfaces': surfaces}
 
@@ -116,13 +123,19 @@ def aggregate(root, out):
         pgo = load(root / 'profile' / (arch + '.json'))
         gui = load(root / 'ui' / (arch + '.json'))
         assert pgo['status'] == 'PASS_PROFILE_SELECTION_REPLAY'
-        assert gui['status'] == 'PASS_ORDINARY_STATIC_RGB_AND_DYNAMIC_BATCH_REPLAY' and gui['actual_dpi'] == 96
+        assert gui['status'] == 'PASS_ORDINARY_UI_REPLAY_WITH_OWNER_SHELL_POLICY' and gui['actual_dpi'] == 96
         assert gui['counts'] == {'scenarios': 18, 'states': 272,
                                  'complete_pixel_pairs': 268, 'dynamic_composite_pairs': 4}
+        from P7ShellIconException import POLICY as SHELL_POLICY, verify_records
+        accepted = gui['owner_shell_differences']
+        assert set(accepted) == {'primary', 'preparation'}
+        count = verify_records(accepted['primary'], arch, 'primary')
+        verify_records(accepted['preparation'], arch, 'preparation')
         assert gui['surfaces'] == {'policy': ordinary.batch_composite.POLICY,
-            'whole_desktop_pairs_retained': 272, 'cross_process_exact_rgb_pairs': 268,
+            'whole_desktop_pairs_retained': 272, 'cross_process_exact_rgb_pairs': 268 - count,
             'dynamic_composite_pairs': 4, 'dynamic_foreground_pixel_parity_claimed': False,
-            'all_raw_capture_triples_retained': True}
+            'all_raw_capture_triples_retained': True, 'owner_shell_policy': SHELL_POLICY,
+            'owner_accepted_shell_icon_pairs': count}
         assert pgo['commit'] == gui['commit'] == revision()
         assert pgo['arch'] == gui['arch'] == arch
         assert pgo['exe'] == gui['exe'] == batch['executables'][arch] == value['exe']
@@ -130,7 +143,8 @@ def aggregate(root, out):
         assert pgo['selection'] == info(selected / 'candidate-selection.json')
         shutil.copyfile(selected / value['filename'], out / value['filename'])
         products[arch] = {'filename': value['filename'], 'identity': value['exe'],
-                          'optimization': value['mode'], 'ui': gui['counts'], 'ui_surfaces': gui['surfaces']}
+                          'optimization': value['mode'], 'ui': gui['counts'], 'ui_surfaces': gui['surfaces'],
+                          'owner_shell_differences': accepted}
     archive = 'JPEGsnoop-1.8.6.9-source.zip'
     shutil.copyfile(root / 'clean' / archive, out / archive)
     owner_files = {'CheckOwnerDpi.ps1': 'tests/CheckOwnerDpi.ps1',

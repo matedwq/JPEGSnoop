@@ -947,12 +947,16 @@ def verify_desktop(path):
     return desktop
 
 
+shell_icon_exception = None  # Historical P44 comparator remains exact by default.
+
+
 def compare(out, arch):
     from PIL import Image
     build_evidence = verify_build(out, arch)
     differences, counts = [], {'scenarios': 0, 'states': 0, 'complete_pixel_pairs': 0,
                                'dynamic_composite_pairs': 0}
     dynamic_composites = []
+    accepted_shell_icons = []
     environments = [json.loads((out / ('environment-' + phase + '.json')).read_text()) for phase in PHASES]
     assert all(value['arch'] == arch and value['caret_restored'] and not value['failures'] for value in environments)
     assert all(value['caret_set_succeeded'] and value['caret_requested'] == value['caret_during'] == CARET_INTERVAL
@@ -1014,8 +1018,15 @@ def compare(out, arch):
                 assert not is_cold_shell
                 dynamic_composites.append(composite)
             elif captures[0] != captures[1]:
-                state_differences.append({'mode': mode, 'state': name, 'property': 'complete-RGB',
-                                    'original': digest(captures[0]), 'native': digest(captures[1])})
+                approved = None
+                if not is_cold_shell and shell_icon_exception is not None:
+                    approved = shell_icon_exception(arch, environments[0]['expected_dpi'], 'primary', mode, name,
+                        captures[0], captures[1], contract(first['state'], True) == contract(second['state'], False))
+                if approved is not None:
+                    accepted_shell_icons.append(approved)
+                else:
+                    state_differences.append({'mode': mode, 'state': name, 'property': 'complete-RGB',
+                                        'original': digest(captures[0]), 'native': digest(captures[1])})
             if not is_cold_shell:
                 counts['states'] += 1
                 counts['dynamic_composite_pairs' if composite is not None else 'complete_pixel_pairs'] += 1
@@ -1079,6 +1090,10 @@ def compare(out, arch):
                   'controls and complete batch/output validation. No cross-process foreground-pixel parity is '
                   'claimed for those four composites.' if dynamic_composites else
                   'Whole live frames and logs retained; actual scheduling, timings and Stop subset independently validated against real outputs. Static dialogs and completed deterministic output bytes compare exactly.')}
+    if shell_icon_exception is not None:
+        report['owner_accepted_shell_icon_differences'] = accepted_shell_icons
+        if accepted_shell_icons:
+            report['comparison'] = 'STATIC_RGB_WITH_OWNER_SHELL_DISPOSITION_AND_DYNAMIC_BATCH_COMPOSITES'
     save(out / 'comparison.json', report)
     assert not differences, ('actual application parity', len(differences), str(out / 'comparison.json'))
     return report

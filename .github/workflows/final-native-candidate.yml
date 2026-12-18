@@ -52,6 +52,12 @@ jobs:
         run: |
           set -euo pipefail
           python -B tests/P7ShellFixedRefreshPreflight.py --out _final_shell_refresh_preflight 2>&1 | tee _final_shell_refresh_preflight.log
+      - name: Portable Batch start polling and exact owner Shell icon policy guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7BatchStartPollTest.py 2>&1 | tee _final_batch_start_poll.log
+          python -B tests/P7ShellIconExceptionTest.py 2>&1 | tee _final_shell_icon_policy.log
       - name: Portable static and dynamic desktop contract guards
         shell: bash
         run: |
@@ -74,6 +80,8 @@ jobs:
             _final_shell_refresh_preflight.log
             _final_batch_composite_preflight/
             _final_batch_composite_preflight.log
+            _final_batch_start_poll.log
+            _final_shell_icon_policy.log
           if-no-files-found: error
       - uses: actions/download-artifact@v4
         with:

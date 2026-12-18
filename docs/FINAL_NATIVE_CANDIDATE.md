@@ -100,3 +100,30 @@ complete-RGB evidence.
 Only after those results are accepted may the qualified clean source become
 `main`, with the same verified EXEs published as 1.8.6.9 Stable. Development
 history and raw qualification evidence remain in the development archive.
+
+
+## 2026-12-18: owner-authorized Shell icon disposition, eighth full candidate
+
+The owner explicitly waived the remaining tiny system-icon differences and
+requested the next stage. The seventh full run and all subsequent failed
+diagnostics remain FAIL. The reversal (50233948871) and fixed boundary prefix
+(50239541969) moved the same 32 pixels between original and native processes.
+The underlying Windows Shell cause is not established.
+
+The prospective final gate permits only the literal pair of observed 32-pixel
+RGB representations in either direction, at x64/96 DPI in the 1024x768
+desktop, in batch-complete's two primary Open states and second preparation
+Open. It verifies equality of every other RGB byte and complete control
+contracts. There is no generic colour tolerance, crop, deleted capture,
+retry-until-equal or product change. A partial template, any new pixel,
+different RGB tuple, state, DPI or architecture remains a failure. Every
+accepted pair is explicitly reported as unequal with complete capture hashes.
+The exact static pair count is reduced by the number of accepted primary
+pairs; preparation exceptions are reported separately. All 272 observations,
+four dynamic composite contracts, same-role controls, strict within-process
+checks, output, source, performance and owner DPI gates remain.
+
+The ARM64 observer fix from 96b35fbf is integrated unchanged after its
+49-case matrix and independent Linux replay passed (50233533221). The full
+candidate must be rebuilt, reprofiled, tested and independently replayed.
+Neither extra prefix experiments nor modified production C++ are included.

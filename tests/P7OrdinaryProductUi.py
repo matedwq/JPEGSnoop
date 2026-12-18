@@ -25,6 +25,7 @@ import P44ProductBatchDrop as batch_drop
 import P7ShellEnvironment as shell_environment
 import P7CaretEnvironment as caret_environment
 import P7BatchComposite as batch_composite
+from P7ShellIconException import match as shell_icon_exception
 
 ROOT = Path(__file__).resolve().parents[1]
 MAGIC = b'P7DSK001'
@@ -34,7 +35,7 @@ SCHEMA = 'jpeg-snoop-p7-ordinary-desktop-ui-v2'
 SCOPE = 'EXACT_ORDINARY_PRODUCT_WITH_EXTERNAL_FULL_DESKTOP_CAPTURE'
 SUPPORT = tuple(sorted(set(ui.SUPPORT) | {'tests/P7OrdinaryProductUi.py', 'tests/P7ShellEnvironment.py',
                                          'tests/P7CaretEnvironment.py', 'tests/P7BatchComposite.py',
-                                         'tests/P7ShellFixedRefresh.py'}))
+                                         'tests/P7ShellFixedRefresh.py', 'tests/P7ShellIconException.py'}))
 FINAL_PHASES = {
     'startup-shell': ('first-run-decline', 'first-run-accept', 'shell-cold', 'shell-preparation',
                       'shell-control-a', 'shell-control-b'),
@@ -675,6 +676,7 @@ def configure():
     ui.Probe, ui.read_capture, ui.verify_build = ExternalProbe, decode, verify_build
     ui.SCHEMA, ui.SCOPE = SCHEMA, SCOPE
     ui.dynamic_composite_pair = batch_composite.compare_pair
+    ui.shell_icon_exception = shell_icon_exception
     batch.verify_capture_surface = verify_surface
     batch_drop.verify_capture_surface = verify_surface
     if not getattr(ui.observe, '_p7_shell_wrapper', False):

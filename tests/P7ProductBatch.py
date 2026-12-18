@@ -18,6 +18,8 @@ import sys
 import time
 import traceback
 
+from P7BatchStartPoll import poll_batch_start_text
+
 from P7HistoricalContracts import (DIAGNOSTIC_COUNTS, require_fixture,
                                    require_diagnostics, stream_inventory)
 
@@ -214,10 +216,9 @@ def observe(job):
                 if 'setup_closed_seconds' in report and 'start_observed_seconds' not in report:
                     # The real setup may close just before the first log
                     # update. Empty is allowed only during this bounded poll.
-                    views = [h for h in g.collect(g.enumchild, frame) if g.visible(h)
-                             and g.txt(g.klass, h).upper() == 'RICHEDIT50W' and g.controlid(h) == 59648]
-                    assert len(views) <= 1
-                    text = g.full_analysis_text(frame) if views and g.message(views[0], 0xe) else ''
+                    state, text = poll_batch_start_text(g, frame)
+                    counts = report.setdefault('start_poll_counts', {})
+                    counts[state] = counts.get(state, 0) + 1
                     if 'Batch processing started...' in text and 'Batch workers:' in text:
                         report['start_observed_seconds'] = time.perf_counter() - started
                 if time.perf_counter() - started >= 30:
@@ -228,7 +229,7 @@ def observe(job):
                              if g.visible(h) and g.txt(g.klass, h) == 'Static']
                     assert 'Batch processing failed. Check the log.' not in texts, texts
                     if 'Batch Processing Complete!' in texts: completion = handle; break
-                if completion: break
+                if completion and 'start_observed_seconds' in report: break
                 time.sleep(.01)
             assert completion, 'actual Batch completion timeout'
             assert 'start_observed_seconds' in report
