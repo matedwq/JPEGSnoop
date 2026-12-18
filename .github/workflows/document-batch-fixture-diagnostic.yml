@@ -1,9 +1,10 @@
-name: Document-batch metadata correction diagnostic
+name: P7 AMD64 fixed reverse Batch Complete Shell diagnostic
 on:
   push:
-    branches: ['P7_Document_Batch_Metadata_Correction']
+    branches: ['P7_AMD64_Shell_Batch_Order_Diagnostic']
     paths:
       - 'tests/P44ProductBatch.py'
+      - 'tests/P44NativeProductGui.py'
       - 'tests/P7ShellEnvironment.py'
       - 'tests/P7DocumentBatchFixtureDiagnostic.py'
       - '.github/workflows/document-batch-fixture-diagnostic.yml'
@@ -38,7 +39,7 @@ jobs:
           $code = $LASTEXITCODE
           Get-Content _document_batch_fixture_preflight.log
           exit $code
-      - name: Observe the fixed startup and document-batch phases with retained executables
+      - name: Observe fixed phases with native-first complete Batch pair and retained executables
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

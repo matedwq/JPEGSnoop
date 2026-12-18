@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Fixed two-phase x64 fixture-history diagnostic on retained ordinary PEs.
 
-One fresh startup-shell and one document-batch phase, in that order, use the
-unchanged real scenario bodies. Only initial immutable batch-fixture creation
-moves before the existing original prefix. This is diagnostic evidence, never
-an 18-scenario qualification or a retrospective change to the seventh FAIL.
+One fresh startup-shell and one document-batch phase retain real scenario
+bodies and immutable fixture admission. The single prospective factor is
+the native-before-original complete-Batch pair. This is diagnostic evidence,
+never an 18-scenario qualification or a retrospective change to a prior FAIL.
 """
 from __future__ import annotations
 import argparse
@@ -36,18 +36,19 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = 'matedwq/JPEGSnoop'
 SOURCE = '70bb93326670fbe639f9b3d5cf75fdd2317e4775'
 SOURCE_TREE = '531b4f7b56eaf4256d8e01c23d29be6a1c46df10'
-PUBLICATION_PARENT = '9ed3c5718bf1c09f59d930677cec911d42505389'
-PUBLICATION_PARENT_TREE = '44e0f654407b75ac02039a3dd85694613ca1200c'
-BRANCH = 'P7_Document_Batch_Metadata_Correction'
+PUBLICATION_PARENT = '6ae54114e00258231fa85ff1d4e22f345e92adbf'
+PUBLICATION_PARENT_TREE = 'ddafb0b8e990dd9acbbc8d4ff73b4a5bbe0e068f'
+BRANCH = 'P7_AMD64_Shell_Batch_Order_Diagnostic'
 ADDED = ('tests/P7DocumentBatchFixtureDiagnostic.py',
          '.github/workflows/document-batch-fixture-diagnostic.yml',
          'docs/P7_DOCUMENT_BATCH_FIXTURE_DIAGNOSTIC.md')
 MODIFIED = {
  'tests/P44ProductBatch.py': {'bytes': 22953, 'sha256': 'd21cb8e6323d2215e498b67885e23234ee1d646e390acd81d311a9c34b32fdb1'},
- 'tests/P7ShellEnvironment.py': {'bytes': 179700, 'sha256': '2fdcee7888b35bec20bf7fa0b650599b7209e91a957c1e801718df2570ad199b'},
+ 'tests/P7ShellEnvironment.py': {'bytes': 179753, 'sha256': 'a59f709d8f3143a48cbe2b0043e4be610ab414875efe75873b1cfa22acd53f4c'},
+ 'tests/P44NativeProductGui.py': {'bytes': 63499, 'sha256': '6d4b3ab3b886e25689fe89fc3ae2422fc7a46f8b52f922472f31cdb06da7e2f5'},
 }
 SCHEMA = 'p7-document-batch-fixture-diagnostic-v1'
-KIND = 'DIAGNOSTIC_ONLY_TWO_REAL_PHASES_RETAINED_SEVENTH_PE'
+KIND = 'DIAGNOSTIC_ONLY_FIXED_REVERSE_BATCH_COMPLETE_PAIR_RETAINED_SEVENTH_PE'
 PHASE_NAMES = ('startup-shell', 'document-batch')
 DOCUMENT_MODES = ('document', 'batch-complete', 'batch-stop')
 RUNNER_SECONDS, OUTER_SECONDS = 600, 630
@@ -239,13 +240,13 @@ def source_snapshot(hosted=False):
                 'direct changed-source child of the preserved failed diagnostic')
         changes = [line.split('\t') for line in git('diff', '--name-status', SOURCE, head).splitlines()]
         require(sorted(changes) == sorted([['A', name] for name in ADDED] + [['M', name] for name in MODIFIED]),
-                'exact three additions and two fixture-only modifications')
+                'exact three additions and three controller/fixture-only modifications')
         require(set(git('ls-files').splitlines()) == set(current), 'exact 892 tracked diagnostic files')
         require(git('diff', '--name-only', 'HEAD') == '', 'tracked source is clean')
     return {'retained_PE_source': SOURCE, 'retained_PE_source_tree': SOURCE_TREE,
             'publication_parent': PUBLICATION_PARENT, 'publication_parent_tree': PUBLICATION_PARENT_TREE,
             'controller_head': head, 'producer_files': producer, 'files': current,
-            'producer_count': 889, 'unchanged_count': 887, 'modified_support_count': 2, 'added_support_count': 3,
+            'producer_count': 889, 'unchanged_count': 886, 'modified_support_count': 3, 'added_support_count': 3,
             'qualification_status': 'NOT_EVALUATED', 'product_source_changes': 0}
 
 
@@ -286,7 +287,7 @@ def verify_retained_inputs(out):
         producer = subprocess.check_output(['git', '-C', str(ROOT), 'show', SOURCE + ':' + name])
         require(identity(producer) == expected, 'retained producer helper identity')
         require(info(ROOT / name) == (MODIFIED[name] if name in MODIFIED else expected),
-                'only the two declared fixture helpers differ in this controller')
+                'only the three declared controller/fixture helpers differ')
     require(info(out / 'build/original/source-manifest.json') == build['original']['source_manifest']
             and info(out / 'build/original/version-only-source.tar') == build['original']['source_archive'],
             'literal retained original source archive and manifest')
@@ -1570,6 +1571,20 @@ def metadata_preflight(out):
         report['source_before'] = info(out / 'source-before.json')
         report['controller_head'] = source_before['controller_head']
         import P7ShellEnvironment as shell
+        import P44NativeProductGui as ui
+        expected_order = (
+            ('document', 'original'), ('document', 'native'),
+            ('batch-complete', 'native'), ('batch-complete', 'original'),
+            ('batch-stop', 'original'), ('batch-stop', 'native'))
+        observed_order = tuple((mode, role) for mode in DOCUMENT_MODES
+            for role in ui.observation_role_order('document-batch', mode))
+        require(observed_order == shell.DOCUMENT_BATCH_INPUT_ORDER == expected_order,
+                'one fixed prospective pair reversal, exact fixture admission order')
+        require(all(ui.observation_role_order(phase, mode) == ('original', 'native')
+            for phase, modes in ui.PHASES.items() for mode in modes
+            if (phase, mode) != ('document-batch', 'batch-complete')),
+            'all other role orders unchanged')
+        report['prospective_role_order'] = observed_order
         report['validator_source'] = info(Path(shell.__file__))
         require(report['validator_source'] == source_before['files']['tests/P7ShellEnvironment.py'],
                 'actual metadata validator source binding')

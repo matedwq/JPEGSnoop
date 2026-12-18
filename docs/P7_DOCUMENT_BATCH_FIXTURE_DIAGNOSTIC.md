@@ -366,3 +366,42 @@ result. A diagnostic result alone does not qualify 1.8.6.9 Stable. A new
 complete run of the final source and exact selected EXEs, the independent
 replays and the owner's agreed 125%, 150% and 200% reports/visual confirmations
 are still required.
+
+
+## Completed v4 metadata diagnostic and prospective fixed reverse-pair probe
+
+Run 50116944713 at 6ae54114e00258231fa85ff1d4e22f345e92adbf remains FAIL_DIAGNOSTIC_ONLY.
+Independent local read-only validation of compact artifact 17146682422
+(13,324,284 bytes, SHA256
+8f7f80fcdb43ea33550767cf2269e96cf09ebac9c0c9251910a0a6b99585a508)
+verified all 586 archive entries by CRC, all 585 manifest-bound files
+(99,736,114 bytes) by exact byte count and SHA256. The seven actual fixture
+admissions, 21 process starts and 22 fixed F5 receipts completed. Exactly
+three mandatory RGB pairs differ, with 32 pixels / 50 channels / max delta 1,
+at exclusive rectangle [202,141,248,287]. Complete control contracts match.
+
+Independent whole-image decoding confirms the same coordinate and RGB tuples
+in all six comparisons of the original and native complete-Batch processes:
+both pre-F5 and post-F5 images for both Opens, and the two primary Open
+states. Five other later process roles share the same post-F5 image; the
+original complete-Batch role differs. Before and start registry packet
+bytes for those two complete-Batch roles match. All six restored registry
+packets match. This rules out a change visible in those recorded input fields,
+not all possible internal Shell state. No cache writer or cause is asserted.
+
+The next diagnostic is a direct child on P7_AMD64_Shell_Batch_Order_Diagnostic.
+The sole changed experimental factor is the order of the existing two
+complete-Batch processes: native first, original second. Document and
+Batch Stop retain original then native; startup and all other modes retain
+their original order. The exact same 21 real application starts, eleven
+preparations, 22 F5 operations, seven immutable-input admissions, strict RGB
+and control comparisons, dynamic contracts, scenario bodies, cleanup and
+bounds remain. Both roles keep their actual product identities and named
+report folders. The pure preflight checks the fixed schedule against the
+independent admission sequence and preserves the three metadata controls.
+
+This prospective experiment may distinguish a first-in-mode history effect
+from a difference tied to the original process; it cannot by itself prove
+a cache mechanism. A shifted or persisting difference remains a FAIL; no
+pixel tolerance, mask, retry until equal, product change or Stable admission
+is authorized. Prior failed observations remain unchanged.

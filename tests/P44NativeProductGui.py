@@ -783,6 +783,13 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
     return report
 
 
+def observation_role_order(phase, mode):
+    # Diagnostic only: reverse this one predeclared pair, not its comparator.
+    if phase == 'document-batch' and mode == 'batch-complete':
+        return ('native', 'original')
+    return ('original', 'native')
+
+
 def observe_pair(original, native, out, arch, expected_dpi, phase):
     import ctypes as C
     from ctypes import wintypes as W
@@ -818,7 +825,9 @@ def observe_pair(original, native, out, arch, expected_dpi, phase):
                 from P44ProductBatch import create_fixture
                 create_fixture(work / mode, mode == 'batch-stop')
                 for name in ('logs', 'recovered'): (work / mode / name).mkdir(exist_ok=True)
-            for variant, executable in [('original', original), ('native', native)]:
+            executables = {'original': original, 'native': native}
+            for variant in observation_role_order(phase, mode):
+                executable = executables[variant]
                 try: observe(executable, mode, out / variant / mode, work, fixture, expected_dpi)
                 except Exception: failures.append({'mode': mode, 'variant': variant, 'error': traceback.format_exc()})
     finally:

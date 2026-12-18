@@ -1251,12 +1251,14 @@ PREFIX_PHASES = {
 PREFIX_STATES = ('frame-before', 'open-1-initial', 'open-2-initial', 'frame-after')
 
 # This policy owns immutable test inputs, not Shell caches or product outputs.
-# The ordinary scenario calls remain in their original order and validate the
-# same fixtures again. Only their initial creation moves before this prefix.
-DOCUMENT_BATCH_INPUT_POLICY = 'document-batch-immutable-inputs-before-prefix-v2-separate-path-fd-times'
+# The scenario bodies and fixture validation remain unchanged. In this
+# diagnostic only, the predeclared complete-Batch pair runs native then original.
+DOCUMENT_BATCH_INPUT_POLICY = 'document-batch-immutable-inputs-v3-fixed-reverse-complete-pair'
 DOCUMENT_BATCH_INPUT_PHASE = 'document-batch'
-DOCUMENT_BATCH_INPUT_ORDER = tuple((mode, role) for mode in
-    ('document', 'batch-complete', 'batch-stop') for role in ('original', 'native'))
+DOCUMENT_BATCH_INPUT_ORDER = (
+    ('document', 'original'), ('document', 'native'),
+    ('batch-complete', 'native'), ('batch-complete', 'original'),
+    ('batch-stop', 'original'), ('batch-stop', 'native'))
 DOCUMENT_BATCH_DIRECTORIES = ('batch-complete', 'batch-complete/input', 'batch-complete/input/nested',
     'batch-complete/logs', 'batch-complete/recovered', 'batch-stop', 'batch-stop/input',
     'batch-stop/input/nested_Тест', 'batch-stop/input/nested_数据', 'batch-stop/logs', 'batch-stop/recovered')
