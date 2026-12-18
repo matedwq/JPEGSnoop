@@ -1,0 +1,43 @@
+# Full native implementation roadmap after 1.8.6.9
+
+Baseline: qualified 1.8.6.9, aefaaf0913e7ae0c322ed316d038287ba2112039, run 50254542254 (23/23). Owner reports extraction equality with 1.8.6.6 on 500,000 files.
+
+## Definition of completion
+
+Own C++23 application, recovery, repair and supported pixel/metadata paths. Remove external media codec runtime and build restoration dependencies only with coverage proof. Windows Win32/GDI/Shell/COM OS integration and static CRT/STL remain legitimate. WIC, libheif, libwebp and independent codecs may remain test oracles, not hidden runtime fallbacks at the final gate. Preserve applicable licenses and exact provenance for reused Classic-Photo-Viewer-UI implementations. Do not equate native with written from scratch. Structural extraction is not full pixel decode; do not require video transcoding or arbitrary RAW sensor demosaic merely to carve byte ranges. No silent feature loss.
+
+| Stage | Implementation | Required exit |
+| --- | --- | --- |
+| N0.1 | Actual imports, delay imports, linker maps, optional LoadLibrary/COM paths, build inputs and per-family dispatch/fallback census | Complete coverage matrix and pinned references |
+| N0.2 | Typed result taxonomy, immutable bounded I/O, independent conformance/fuzz/sanitizer oracles, memory and Stop budgets | No ambiguous FULL_DECODE, exact baseline manifests |
+| N1.1 | BMP indexed/bitfields/RLE and admitted DIB variants; complete GIF/PNG/APNG accepted color/frame paths | Independent raster/canvas parity and malformed negatives |
+| N1.2 | Native JPEG entropy, pixels, preview and repair validation, preserve both extraction engines; baseline/progressive/restart/CMYK/YCCK and remaining accepted profiles | Exact extracted and established repaired bytes, qualified independent pixels |
+| N1.3 | WebP RIFF, VP8L, alpha, animation blend/dispose/loop and metadata | Complete libwebp/demux oracle parity |
+| N1.4 | WebP VP8 lossy, partitions, prediction/filter, YUV/alpha; qualify scalar then SIMD | Actual dispatcher parity and speed; remove libwebp/demux/sharpyuv and Restore_WebP only after full coverage |
+| N2.1 | TIFF/BigTIFF accepted compression, strip/tile, predictors, endianness, sample layouts, pages and NextIFD/SubIFD | Independent page/graph and pixel proof, padded-tile bounds |
+| N2.2 | DNG/RAW structure, metadata and previews, all existing RAW families | Exact source spans; distinguish optional sensor decode |
+| N2.3 | PSD/PSB merged and required layer/channel/resource validation, RLE/ZIP/predictor | Full composite and declared document coverage |
+| N3.1 | Native HEIF/AVIF ISO BMFF item graph, extents, properties, grids, alpha, transforms | Exact container recovery and item graph fixtures |
+| N3.2 | Import qualified native HEVC viewer core with pinned provenance; expand required Main/Main Still/Main10/RExt, alpha/grid/transform | Independent conformance and pixels on actual accepted profiles |
+| N3.3 | First qualify viewer AV1/AVIF, then adopt reconstruction, color, grids, alpha and required bit depths | Full declared native AVIF coverage; remove libheif/WIC paths only when qualified |
+| N4.1 | JP2/J2K boxes, codestream, entropy, wavelet, progression, precision, components and tiling | Independent JPEG 2000 pixel and extraction conformance |
+| N4.2 | JPEG XL native container, modular/VarDCT, alpha/color and animation required by supported inputs | Independent full declared decode, no installed codec reliance |
+| N4.3 | Audit remaining encoder/export/repair/metadata and media loading paths; preserve native video carving/parts | No remaining required external media path |
+| N5.1 | Weighted process-wide native byte/work admission, bounded per-worker scratch, cancellation | 1–128 workers, no memory multiplication or Stop regression |
+| N5.2 | Scalar hotspots, x64 AVX2 and ARM64 NEON dispatch, tables/buffers, PGO/LTCG holdout | Same-host balanced performance and size gates |
+| N6.1 | Remove final codec dependencies and build-time restoration; audit imports and actual dispatch | Offline clean build and one EXE per arch, no external codec libraries, legal notices |
+| N6.2 | Full fresh qualification, all 49 historical cases plus expanded corpus, both arch, Linux replay, fuzz/sanitizers, sparse >4 GiB, GUI/DPI and owner corpus | All required gates pass; explicit support coverage |
+| N7 | Publish exact qualified EXEs, clean source root, EXE-only ZIPs and checksums; archive evidence | Verified stable publication |
+
+Proposed milestones: 1.8.7.0 inventory/core raster/JPEG, 1.8.7.1 WebP, 1.8.7.2 TIFF/DNG/PSD, 1.8.7.3 HEVC, 1.8.7.4 AV1/AVIF, 1.8.7.5 JPEG 2000, 1.8.7.6 JPEG XL, 1.8.7.7 admission/optimization/dependency removal, 1.8.8.0 full native stable if all gates pass. These are planning labels, not deadlines.
+
+## Mandatory stage invariants
+
+- Pin 1.8.6.6 and 1.8.6.9; exact count, name, size, SHA-256, source offset and public reports for extraction; preserve both JPEG engines, repair and duplicate semantics. No input modification.
+- Native codec unit tests are not product dispatch proof. Measure real fallback reasons and typed FULL_DECODE/STRUCTURE_ONLY/CODEC_UNAVAILABLE/DECODE_FAILED coverage. Preserve acceptance until qualified replacement; no false complete-decode claim.
+- Native AMD64 and ARM64, independent Linux/sanitizer and conformance tests, bounded malformed input, large offsets, memory and Stop. Keep exact established repairs; for lossy pixels use separately declared standard-based independent rounding oracle where justified.
+- Same-host balanced repeat-spread and slowdown limits of 5%; no result selection or blanket waivers. Measure actual full EXE separately from harness. No UPX; justified size growth only for coverage or repeatable benefit.
+- Keep official license notices and provenance. Keep clean production source only in Main; tests/docs/archive elsewhere. No new runtime DLL, PDB, auxiliary executable.
+- Freeze candidate and select PGO/LTCG per architecture using held-out corpus; qualify exact binary, no rebuild after selection.
+
+Immediate next stage N0.1: inventory the actual qualified product, not start a speculative decoder or remove a fallback.

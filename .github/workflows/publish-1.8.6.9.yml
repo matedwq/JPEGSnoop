@@ -1,0 +1,104 @@
+name: JPEGsnoop 1.8.6.9 exact qualified stable publication
+on:
+  push:
+    branches: ['archive/1.8.6.9-development']
+    paths: ['.github/workflows/publish-1.8.6.9.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: jpegsnoop-stable-1.8.6.9-publication
+  cancel-in-progress: false
+env:
+  GH_TOKEN: ${{ github.token }}
+  QUALIFIED_SHA: 'aefaaf0913e7ae0c322ed316d038287ba2112039'
+  OLD_MAIN: '941dc68b7c2b74b283e867c8e57e04f6bca5258a'
+  TAG: v1.8.6.9
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify qualification, lease and pinned artifacts
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = matedwq/JPEGSnoop
+          test "$GITHUB_REF" = refs/heads/archive/1.8.6.9-development
+          git merge-base --is-ancestor "$QUALIFIED_SHA" HEAD
+          test "$(gh run view 50254542254 --json conclusion --jq .conclusion)" = success
+          test "$(gh run view 50254542254 --json headSha --jq .headSha)" = "$QUALIFIED_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50254542254/jobs?per_page=100" --jq '[.jobs[].conclusion]' | python3 -c 'import sys,json; a=json.load(sys.stdin); assert len(a)==23 and set(a)=={"success"}'
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$OLD_MAIN"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo 'Existing release; refusing overwrite'; exit 1; fi
+          test -z "$(git ls-remote origin "refs/tags/$TAG")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17215147653" --jq '[.name,.size_in_bytes,.digest,.workflow_run.id,.expired] | @tsv' | grep -Fx $'JPEGsnoop-1.8.6.9-candidate-for-owner-DPI\t3536101\tsha256:d03b44cb4e7b0785b0d62f3d34d65583f9bfd298c80005ec321381d92e5f7080\t50254542254\tfalse'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17207887258" --jq '[.name,.size_in_bytes,.digest,.workflow_run.id,.expired] | @tsv' | grep -Fx $'final-clean-source\t3019255\tsha256:1045753ab05848413e436e8b156aff658d18fe15fa1303c41ac467fe2c5ef5bb\t50254542254\tfalse'
+      - uses: actions/download-artifact@v4
+        with:
+          name: JPEGsnoop-1.8.6.9-candidate-for-owner-DPI
+          path: _publish_candidate
+          run-id: 50254542254
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-clean-source
+          path: _publish_closure
+          run-id: 50254542254
+          github-token: ${{ github.token }}
+      - name: Verify source closure and EXEs; construct clean root
+        run: |
+          set -euo pipefail
+          git config user.name 'matedwq'
+          git config user.email 'matedwq@users.noreply.github.com'
+          python3 .github/scripts/package-qualified-1.8.6.9.py
+          (cd _publish_dist && sha256sum --check SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JPEGsnoop-1.8.6.9-final-release-assets
+          path: _publish_dist/
+          if-no-files-found: error
+      - name: Create tag and verify uploaded draft bytes before moving Main
+        run: |
+          set -euo pipefail
+          clean=$(cat _publish_proof/clean-commit.txt)
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$OLD_MAIN"
+          test -z "$(git ls-remote origin "refs/tags/$TAG")"
+          git tag "$TAG" "$clean"
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" --verify-tag --draft --title 'JPEGsnoop Modern 1.8.6.9' --notes-file .github/release-1.8.6.9.md
+          gh release upload "$TAG" _publish_dist/*
+          gh release download "$TAG" --dir _publish_verified --pattern '*'
+          (cd _publish_verified && sha256sum --check SHA256SUMS.txt)
+          diff -r _publish_dist _publish_verified
+      - name: Promote clean Main and publish verified stable release
+        run: |
+          set -euo pipefail
+          clean=$(cat _publish_proof/clean-commit.txt)
+          git push --force-with-lease="refs/heads/main:$OLD_MAIN" origin "$clean:refs/heads/main"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$clean"
+          test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "$clean"
+          gh release edit "$TAG" --draft=false --prerelease=false --latest
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)')" = false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > _publish_proof/published-release.json
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          release=json.loads(pathlib.Path('_publish_proof/published-release.json').read_bytes())
+          local={p.name:p.read_bytes() for p in pathlib.Path('_publish_dist').iterdir()}
+          assert not release['draft'] and not release['prerelease'] and release['tag_name']=='v1.8.6.9'
+          assert len(release['assets'])==len(local)==6
+          for asset in release['assets']:
+              body=local[asset['name']]
+              assert asset['size']==len(body)
+              assert asset['digest']=='sha256:'+hashlib.sha256(body).hexdigest()
+          print('PUBLISHED_VERIFIED_STABLE',release['html_url'])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JPEGsnoop-1.8.6.9-publication-proof
+          path: _publish_proof/
+          if-no-files-found: warn
