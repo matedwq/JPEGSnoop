@@ -366,3 +366,47 @@ result. A diagnostic result alone does not qualify 1.8.6.9 Stable. A new
 complete run of the final source and exact selected EXEs, the independent
 replays and the owner's agreed 125%, 150% and 200% reports/visual confirmations
 are still required.
+
+
+## P7.1 ARM64 completed scoped functional qualification
+
+Run 50233533221, controller 96b35fbfae5176eb948d509b5a8550ceaa0226b9:
+portable, native and independent Linux replay all PASS. The native log
+reports PASS_FUNCTIONAL_MATRIX, cases 49; Linux reports PASS, cases 49.
+The retained seventh ARM64 product and controller passed identity checks.
+The new single-enumeration start observer is eligible for final integration,
+not a new full-source release verdict. Historical seventh failure remains.
+
+## P7.2 reversed pair evidence and prospective boundary prefix
+
+Run 50233948871 (c92e0ad4383fcf9d1923cd79c1f8662c0af620be) and its
+independent replay retain FAIL. All 21 starts, 124 primary pairs and seven
+immutable fixture admissions completed. The same three strict comparisons
+failed as in 50116944713. Every one of the 32 coordinate/RGB tuples in the
+two primary states is exactly inverted relative to 50116944713. When the
+original goes first it has the alternate representation; when native goes
+first native has it. The second role and the other four later roles equal
+their respective run's original phase prefix. The complete control records
+match. This supports a first-in-pair environment/history effect; the internal
+Shell writer and mechanism are not established.
+
+This new diagnostic is a direct child of 6ae54114 (original-first order).
+Preserve the original phase prefix and all six primary document/batch roles.
+Add exactly one fixed original-only Open/Cancel preparation after both
+document roles have exited and after the ordinary Batch Complete fixture
+setup, but before admitting the original Batch Complete role. The separate
+boundary report, held-process exit, registry restore, original input/database
+identity, complete desktop captures, F5 readbacks and lifecycle order are
+verified. No retries or selection of a matching screenshot. The observed
+extra prefix may itself differ and is descriptive against the primary pair.
+The original strict comparisons remain mandatory, including both primary
+states and the second preparation Open.
+
+Planned totals: 22 process starts, 12 preparation contexts, 24 F5 operations,
+48 inserted F5 input events, 124 unchanged primary pairs, one additional
+strict frame-return pair and eight additional descriptive prefix-to-role
+pairs. All seven immutable input admissions and both desktop phases remain.
+Only diagnostic controller/fixture sources change. No production source,
+pixel comparison tolerance, PE identity, functional acceptance or release
+gate changes. The existing 600-second phase bound and 60-second individual
+prefix bound remain. A failed added prefix or bound remains FAIL.

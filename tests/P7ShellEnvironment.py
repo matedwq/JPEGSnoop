@@ -1831,7 +1831,7 @@ def _prefix_joined_times(registry, process):
     return result
 
 
-def _run_original_prefix(api, executable, first_mode, out, work, fixture, expected_dpi, owner):
+def _run_original_prefix(api, executable, first_mode, out, work, fixture, expected_dpi, owner, *, batch_boundary=False):
     """One separately retained ordinary original process before a phase's old roles."""
     global _unsafe_role
     import winreg
@@ -1839,7 +1839,9 @@ def _run_original_prefix(api, executable, first_mode, out, work, fixture, expect
     phase = owner['current_phase']
     assert prefix_schedule(api.FINAL_PHASES)[phase][0] == first_mode
     assert _active_role is None and not _unsafe_role
-    directory = out / 'shell-environment/prefixes' / phase
+    assert not batch_boundary or phase == DOCUMENT_BATCH_INPUT_PHASE
+    directory = (out / 'shell-environment/batch-complete-prefix' if batch_boundary
+                 else out / 'shell-environment/prefixes' / phase)
     directory.mkdir(parents=True, exist_ok=False); (directory / 'records').mkdir()
     registry = Registry()
     assert registry.sid == owner['sid']
@@ -1871,6 +1873,8 @@ def _run_original_prefix(api, executable, first_mode, out, work, fixture, expect
         'started_monotonic': started, 'deadline_monotonic': deadline, 'bound_seconds': PREPARATION_SECONDS,
         'fixed_open_cancel_cycles': 2, 'process': None, 'launch_attempted': False,
         'default_directory_before': default_state(), 'profile_entry': api.ui.registry_snapshot()}
+    if batch_boundary:
+        report['batch_boundary'] = 'after-document-pair-before-first-batch-complete'
     if phase == DOCUMENT_BATCH_INPUT_PHASE:
         report['phase_fixture_inputs'] = document_batch_input_reference(out)
         prepared = load(_document_batch_input_directory(out) / 'preparation.json')
@@ -2060,6 +2064,24 @@ def ensure_original_prefix(api, executable, mode, folder, work, fixture, expecte
     verify_original_prefix_record(report, expected)
     assert api.ui.registry_snapshot() is None, 'prefix must leave no application profile before an old role'
     assert not any((work / 'outputs').iterdir())
+    if phase == DOCUMENT_BATCH_INPUT_PHASE and mode == 'batch-complete':
+        boundary_dir = out / 'shell-environment/batch-complete-prefix'
+        ledger = load(_document_batch_input_directory(out) / 'admissions.json')
+        if role == 'original':
+            assert not boundary_dir.exists() and len(ledger['entries']) == 2
+            assert [(row['mode'], row['role']) for row in ledger['entries']] == [
+                ('document', 'original'), ('document', 'native')]
+            for completed_role in ('original', 'native'):
+                completed = load(out / 'shell-environment/roles' / completed_role / 'document/role.json')
+                assert completed['status'] == 'PASS' and completed['cleanup']['exit_code'] == 0
+            _run_original_prefix(api, original, schedule[phase][0], out, work, fixture,
+                                 expected_dpi, owner, batch_boundary=True)
+        else:
+            assert boundary_dir.is_dir() and len(ledger['entries']) == 3
+        boundary = load(boundary_dir / 'report.json')
+        assert boundary['batch_boundary'] == 'after-document-pair-before-first-batch-complete'
+        verify_original_prefix_record(boundary, expected)
+        assert api.ui.registry_snapshot() is None and not any((work / 'outputs').iterdir())
     input_admission = admit_document_batch_inputs(out, work, mode, role) if phase == DOCUMENT_BATCH_INPUT_PHASE else None
     result = {'policy': PREFIX_POLICY, 'phase': phase, 'mode': mode, 'role': role,
         'directory': 'shell-environment/prefixes/' + phase, 'report': file_identity(directory / 'report.json'),

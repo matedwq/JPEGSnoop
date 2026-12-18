@@ -1,7 +1,7 @@
-name: Document-batch metadata correction diagnostic
+name: P7 AMD64 fixed Batch boundary prefix diagnostic
 on:
   push:
-    branches: ['P7_Document_Batch_Metadata_Correction']
+    branches: ['P7_AMD64_Batch_Boundary_Prefix']
     paths:
       - 'tests/P44ProductBatch.py'
       - 'tests/P7ShellEnvironment.py'
@@ -38,7 +38,7 @@ jobs:
           $code = $LASTEXITCODE
           Get-Content _document_batch_fixture_preflight.log
           exit $code
-      - name: Observe the fixed startup and document-batch phases with retained executables
+      - name: Observe retained EXEs with one fixed original prefix before Batch Complete
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

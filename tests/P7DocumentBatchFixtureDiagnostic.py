@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Fixed two-phase x64 fixture-history diagnostic on retained ordinary PEs.
 
-One fresh startup-shell and one document-batch phase, in that order, use the
-unchanged real scenario bodies. Only initial immutable batch-fixture creation
-moves before the existing original prefix. This is diagnostic evidence, never
-an 18-scenario qualification or a retrospective change to the seventh FAIL.
+One fresh startup-shell and one document-batch phase retain the original
+role order, fixture admission and real scenario bodies. A single fixed original
+Open/Cancel prefix is added immediately before the first Batch Complete role.
+This is diagnostic evidence, never an 18-scenario qualification.
 """
 from __future__ import annotations
 import argparse
@@ -36,18 +36,18 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = 'matedwq/JPEGSnoop'
 SOURCE = '70bb93326670fbe639f9b3d5cf75fdd2317e4775'
 SOURCE_TREE = '531b4f7b56eaf4256d8e01c23d29be6a1c46df10'
-PUBLICATION_PARENT = '9ed3c5718bf1c09f59d930677cec911d42505389'
-PUBLICATION_PARENT_TREE = '44e0f654407b75ac02039a3dd85694613ca1200c'
-BRANCH = 'P7_Document_Batch_Metadata_Correction'
+PUBLICATION_PARENT = '6ae54114e00258231fa85ff1d4e22f345e92adbf'
+PUBLICATION_PARENT_TREE = 'ddafb0b8e990dd9acbbc8d4ff73b4a5bbe0e068f'
+BRANCH = 'P7_AMD64_Batch_Boundary_Prefix'
 ADDED = ('tests/P7DocumentBatchFixtureDiagnostic.py',
          '.github/workflows/document-batch-fixture-diagnostic.yml',
          'docs/P7_DOCUMENT_BATCH_FIXTURE_DIAGNOSTIC.md')
 MODIFIED = {
  'tests/P44ProductBatch.py': {'bytes': 22953, 'sha256': 'd21cb8e6323d2215e498b67885e23234ee1d646e390acd81d311a9c34b32fdb1'},
- 'tests/P7ShellEnvironment.py': {'bytes': 179700, 'sha256': '2fdcee7888b35bec20bf7fa0b650599b7209e91a957c1e801718df2570ad199b'},
+ 'tests/P7ShellEnvironment.py': {'bytes': 181281, 'sha256': 'edac42c38cb5b51db1d400b594fa98ab676f48f7454085555f61e686f4be88ea'},
 }
 SCHEMA = 'p7-document-batch-fixture-diagnostic-v1'
-KIND = 'DIAGNOSTIC_ONLY_TWO_REAL_PHASES_RETAINED_SEVENTH_PE'
+KIND = 'DIAGNOSTIC_ONLY_BATCH_BOUNDARY_PREFIX_RETAINED_SEVENTH_PE'
 PHASE_NAMES = ('startup-shell', 'document-batch')
 DOCUMENT_MODES = ('document', 'batch-complete', 'batch-stop')
 RUNNER_SECONDS, OUTER_SECONDS = 600, 630
@@ -622,6 +622,98 @@ def verify_document_prefix(api, out, phases):
     return output
 
 
+def verify_batch_boundary_prefix(api, out):
+    """Independently verify the one extra preparation and its actual ordering."""
+    from P7ShellEnvironment import (COMMON, VIEWS, load, file_identity,
+        validate_packet, verify_original_prefix_record, verify_restore,
+        verify_mouse_caption, verify_captures, assert_input_folder)
+    out = Path(out)
+    root = out / 'shell-environment'
+    folder = root / 'batch-complete-prefix'
+    record = load(folder / 'report.json')
+    owner = load(root / 'owner.json')
+    initial = load(root / 'prefixes/document-batch/report.json')
+    build = load(out / 'build.json')
+    expected = {'phase': 'document-batch', 'first_mode': 'document',
+        'exe': build['original']['exe'], 'canonical': owner['canonical'],
+        'sid': owner['sid'], 'inputs': initial['inputs'],
+        'input_folder': initial['expected_input_folder'],
+        'database': initial['database_before'], 'profile_before': initial['profile_before']}
+    facts = verify_original_prefix_record(record, expected)
+    assert record['batch_boundary'] == 'after-document-pair-before-first-batch-complete'
+    assert record['phase_fixture_inputs'] == initial['phase_fixture_inputs']
+    assert record['schema'] == api.SCHEMA and record['scope'] == api.SCOPE
+    assert record['actual_dpi_required'] == 96 and record['profile_entry'] is None
+    assert record['profile_restored_snapshot'] is None
+    assert record['default_directory_before'] == record['default_directory_after']
+    assert record['caret_end'] == api.caret_environment.INFINITE
+    assert not (folder / 'stdout.log').read_bytes() and not (folder / 'stderr.log').read_bytes()
+    canonical = load(root / 'canonical.json')
+    validate_packet(canonical)
+    assert file_identity(root / 'canonical.json') == owner['canonical']
+    packets = {name: load(folder / (name + '.json')) for name in
+               ('before', 'start', 'after-app', 'restored')}
+    for packet in packets.values():
+        validate_packet(packet)
+        assert packet['sid'] == owner['sid']
+    assert packets['start']['trees'][COMMON] == packets['restored']['trees'][COMMON] == canonical['trees'][COMMON]
+    for a, b in (('before', 'start'), ('after-app', 'restored')):
+        assert all(packets[a]['trees'][key] == packets[b]['trees'][key] for key in VIEWS)
+    verify_restore(folder / 'restore-before.json', canonical['trees'][COMMON], packets['before']['trees'][COMMON])
+    verify_restore(folder / 'restore-after.json', canonical['trees'][COMMON], packets['after-app']['trees'][COMMON])
+    fixed_refresh = api.shell_environment.fixed_refresh
+    assert set(record['common_dialog_readiness']) == set(fixed_refresh.READINESS_NAMES)
+    verify_mouse_caption(record)
+    fixed_refresh.verify_preparation(folder, record, api.decode,
+        {'phase': 'document-batch', 'process': record['process'], 'exe': expected['exe']}, assert_input_folder)
+    images = verify_captures(api, folder, record)
+    assert set(images) == set(PREPARATION_STATES)
+    assert record['states']['frame-before']['state'] == record['states']['frame-after']['state']
+    assert images['frame-before'] == images['frame-after']
+    assert record['readiness_samples'] == sum(map(len, record['common_dialog_readiness'].values()))
+    assert record['sequence_count'] == 12 + record['readiness_samples'] == len(record['desktop_capture_scenes'])
+    desktop = api.ui.verify_desktop(out / 'desktop-document-batch.jsonl')
+    assert record['external_capture']['desktop'] == desktop['created']
+    assert record['external_capture']['backend'] == api.SCOPE
+    assert record['external_capture']['no_product_observer'] is True
+    assert record['external_capture']['no_PrintWindow'] is True
+    assert record['external_capture']['raw_flags'] == api.FLAGS
+    for scene in record['desktop_capture_scenes'].values():
+        for side in ('before', 'after'):
+            assert scene[side]['process_pid'] == record['process']['pid']
+    for index, action in enumerate(record['actions'], 1):
+        state = record['states'][f'open-{index}-initial']
+        assert_input_folder(state['state'], expected['input_folder'])
+        for sample in state['samples']:
+            number = str(int(Path(sample['file']).stem.rsplit('-', 1)[1]))
+            scene = record['desktop_capture_scenes'][number]
+            assert scene['before']['target_hwnd'] == scene['after']['target_hwnd'] == action['hwnd']
+    ledger = load(root / 'phase-inputs/document-batch/admissions.json')
+    assert len(ledger['entries']) == 6
+    assert [(row['mode'], row['role']) for row in ledger['entries'][:4]] == [
+        ('document', 'original'), ('document', 'native'),
+        ('batch-complete', 'original'), ('batch-complete', 'native')]
+    preceding = load(out / 'native/document/shell-preparation/report.json')
+    following = load(root / 'phase-inputs/document-batch/entry-3.json')
+    assert preceding['finished_monotonic'] < record['started_monotonic']
+    assert record['finished_monotonic'] < following['started_monotonic']
+    tokens = {(initial['process']['pid'], initial['process']['creation_filetime'])}
+    for mode in DOCUMENT_MODES:
+        for role in ROLES:
+            value = load(root / 'roles' / role / mode / 'role.json')
+            process = value['process']
+            token = (process['pid'], process['creation_filetime'])
+            assert token not in tokens
+            tokens.add(token)
+            if mode == 'document':
+                assert process['creation_filetime'] < record['process']['creation_filetime']
+            else:
+                assert process['creation_filetime'] > record['joined_process_times']['exit_filetime']
+    assert (record['process']['pid'], record['process']['creation_filetime']) not in tokens
+    return {**facts, 'report': file_identity(folder / 'report.json'),
+            'boundary': record['batch_boundary'], 'before_batch_roles': True}
+
+
 def verify_primary_subset(api, out, arch, result_path=None):
     from PIL import Image
     # Exact explicit subset, never a mutation of ui.MODES/ui.PHASES or fake reports.
@@ -857,6 +949,7 @@ def collect_matrices(api, out):
     # fields yet. Their literal PNGs must still reach the compact handoff.
     fixed_folders = [role + '/' + mode for mode in modes for role in ROLES]
     fixed_folders.append('shell-environment/prefixes/document-batch')
+    fixed_folders.append('shell-environment/batch-complete-prefix')
     for folder in fixed_folders:
         path = out / folder
         if path.is_dir():
@@ -939,7 +1032,8 @@ def collect_matrices(api, out):
                 for mode in DOCUMENT_MODES for role in ROLES]
     contexts += [(role + '/' + mode + '/shell-preparation', role, mode, 'STARTUP_HOT')
                  for mode in ('shell-control-a', 'shell-control-b') for role in ROLES]
-    contexts += [('shell-environment/prefixes/document-batch', 'original', 'document-batch', 'ORIGINAL_PREFIX')]
+    contexts += [('shell-environment/prefixes/document-batch', 'original', 'document-batch', 'ORIGINAL_PREFIX'),
+                 ('shell-environment/batch-complete-prefix', 'original', 'batch-complete', 'ORIGINAL_PREFIX')]
     context_facts = []
     for folder, role, mode, kind in contexts:
         try:
@@ -987,10 +1081,16 @@ def collect_matrices(api, out):
                 pair(('shell-environment/prefixes/document-batch', name, True),
                      (role + '/' + mode + '/shell-preparation', name, role == 'original'),
                      'PREFIX_TO_LATER_DESCRIPTIVE', {'mode': mode, 'role': role, 'state': name})
+    for role in ROLES:
+        for name in PREPARATION_STATES:
+            pair(('shell-environment/batch-complete-prefix', name, True),
+                 (role + '/batch-complete/shell-preparation', name, role == 'original'),
+                 'BOUNDARY_PREFIX_TO_BATCH_DESCRIPTIVE', {'role': role, 'state': name})
     expected_pairs = {'PRIMARY_STATIC_STRICT': 105, 'PRIMARY_DYNAMIC_DESCRIPTIVE_RGB': 3,
         'PRIMARY_COLD_DESCRIPTIVE': 16, 'STARTUP_SAME_ROLE_STRICT': 16,
         'LATER_PREPARATION_AB_STRICT': 9, 'PREPARATION_INTRA_OPEN_STRICT': 10,
-        'PREPARATION_FRAME_RETURN_STRICT': 11, 'STARTUP_SECOND_OPEN_STRICT': 6, 'PREFIX_TO_LATER_DESCRIPTIVE': 24}
+        'PREPARATION_FRAME_RETURN_STRICT': 12, 'STARTUP_SECOND_OPEN_STRICT': 6, 'PREFIX_TO_LATER_DESCRIPTIVE': 24,
+        'BOUNDARY_PREFIX_TO_BATCH_DESCRIPTIVE': 8}
     counts = {name: sum(row['category'] == name for row in rows) for name in expected_pairs}
     primary_expected = {'scenarios': 9, 'retained_pairs': 124, 'mandatory_pairs': 108,
                         'static_pairs': 105, 'dynamic_pairs': 3, 'cold_descriptive_pairs': 16}
@@ -1015,9 +1115,9 @@ def collect_matrices(api, out):
     return {'schema': SCHEMA, 'kind': KIND, 'pairs': rows, 'pair_counts': counts, 'expected_pair_counts': expected_pairs,
             'primary_counts': primary_count, 'expected_primary_counts': primary_expected,
             'report_property_pairs': properties, 'contexts': context_facts, 'primary_initial_processes': primary_starts,
-            'observed_process_starts': starts, 'expected_process_starts': 21,
-            'observed_preparation_contexts': len(context_facts), 'expected_preparation_contexts': 11,
-            'observed_fixed_F5_receipts': operations, 'expected_fixed_F5_receipts': 22,
+            'observed_process_starts': starts, 'expected_process_starts': 22,
+            'observed_preparation_contexts': len(context_facts), 'expected_preparation_contexts': 12,
+            'observed_fixed_F5_receipts': operations, 'expected_fixed_F5_receipts': 24,
             'observed_normal_F5_calls': len(normal_input), 'observed_inserted_F5_events': inserted,
             'static_pair_failure_indexes': strict_failures, 'unavailable': unavailable, 'observation_errors': observations,
             'complete_declared_matrix': counts == expected_pairs and primary_count == primary_expected and not unavailable,
@@ -1131,14 +1231,15 @@ def analyze(out, source, *, native=False):
     check('actual-startup-seed-MRU-and-preparations', startup)
     check('three-later-mode-preparations', lambda: verify_document_roles(ordinary, out, phases))
     check('one-original-prefix-and-all-seven-fixture-admissions', lambda: verify_document_prefix(ordinary, out, phases))
+    check('fixed-extra-batch-boundary-prefix', lambda: verify_batch_boundary_prefix(ordinary, out))
     check('all-primary-scenes-and-dynamic-backgrounds', lambda: verify_primary_scene_scope(ordinary, out, phases))
     check('existing-scenario-output-and-primary-comparison-predicates', lambda: verify_primary_subset(
         ordinary, out, 'x64', out / 'diagnostic-primary-verification.json' if native else None))
     check('all-declared-raw-pair-membership', lambda: require(matrix['complete_declared_matrix']
         and not matrix['observation_errors'] and not matrix['static_pair_failure_indexes']
-        and matrix['observed_process_starts'] == 21 and matrix['observed_preparation_contexts'] == 11
-        and matrix['observed_fixed_F5_receipts'] == matrix['observed_normal_F5_calls'] == 22
-        and matrix['observed_inserted_F5_events'] == 44, 'complete fixed raw comparisons/counts'))
+        and matrix['observed_process_starts'] == 22 and matrix['observed_preparation_contexts'] == 12
+        and matrix['observed_fixed_F5_receipts'] == matrix['observed_normal_F5_calls'] == 24
+        and matrix['observed_inserted_F5_events'] == 48, 'complete fixed raw comparisons/counts'))
     check('source-after-analysis', lambda: check_snapshot(source))
     return {'schema': SCHEMA, 'kind': KIND, 'retained_PE_source': SOURCE,
             'controller_commit': source['controller_head'], 'checks': checks, 'matrix': matrix,
