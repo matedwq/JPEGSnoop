@@ -46,3 +46,32 @@ No new decoder integration or dependency removal. No version field changes.
   corpus/sanitizers) still required before 1.8.6.9.1 milestone qualification.
 
 Status: TESTING. Main and 1.8.6.9 Stable untouched.
+
+
+## N0.2a first run analysis — 50283924567
+
+Portable and ARM64 actual validation harnesses PASS: 44 file cases each,
+four positive and 22 negative common evidence controls, exact same-lane
+baseline JSONL bytes and independent checks. AMD64 did not reach configure,
+compile or tests: the restore script printed "Restored original static x64
+libwebp.lib; no network required." and then the workflow falsely failed on a
+stale PowerShell $LASTEXITCODE. The x64 fast path is .NET gzip only and does
+not launch a native process, so the exit code belongs to an earlier action.
+The script itself throws on restore errors and verifies the decompressed
+archive size. Fix the workflow to verify the actual required library files
+and their known sizes, not stale process state. This is test infrastructure,
+not product or codec failure. Original failed run is retained.
+
+The parallel full native-application integration run 50283924256 is separately
+recorded: portable and both native ownership builds passed; 128-worker and
+primary mixed comparisons passed. ARM64 long mixed confirmation passed.
+AMD64 mixed confirmation had candidate/reference median ratio 0.900597
+(slowdown gate PASS) but same-candidate median repeat spread 1.063215,
+above the fixed 1.05 control gate. No timing threshold is relaxed, no samples
+are discarded and the blocked cross-architecture result is not a PASS.
+This is an unresolved repeatability control, not evidence of an observed
+product slowdown. Preserve the complete raw cohort and address through a
+predeclared future timing-control stage, independently from N0.2a.
+
+N0.2a remains TESTING until fresh AMD64 compile, exact 44-case JSONL replay,
+and three-lane independent replay all PASS.

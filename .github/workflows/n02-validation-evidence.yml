@@ -68,8 +68,20 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          # Restore_WebP.ps1 throws on its own native-tool failures. Do not
+          # inspect LASTEXITCODE here: the x64 fast path uses only .NET gzip
+          # and leaves a previous native-process exit code untouched.
           ./Restore_WebP.ps1 -Platform ${{ matrix.lane }}
-          if ($LASTEXITCODE -ne 0) { throw 'Fallback restore failed' }
+          $libRoot = if ('${{ matrix.lane }}' -eq 'ARM64') { 'third_party/libwebp/lib/ARM64' } else { 'third_party/libwebp/lib' }
+          $required = if ('${{ matrix.lane }}' -eq 'ARM64') { @('libwebp.lib','libwebpdemux.lib','libsharpyuv.lib') } else { @('libwebp.lib','libwebpdemux.lib') }
+          foreach ($name in $required) {
+            $path = Join-Path $libRoot $name
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Fallback archive missing: $path" }
+            if ((Get-Item -LiteralPath $path).Length -le 0) { throw "Fallback archive empty: $path" }
+          }
+          if ('${{ matrix.lane }}' -eq 'x64' -and (Get-Item 'third_party/libwebp/lib/libwebp.lib').Length -ne 1793568) { throw 'Bundled x64 libwebp size mismatch' }
+          if ('${{ matrix.lane }}' -eq 'x64' -and (Get-Item 'third_party/libwebp/lib/libwebpdemux.lib').Length -ne 41852) { throw 'Bundled x64 libwebpdemux size mismatch' }
       - name: Build real validation runtime and run unchanged corpus with new proof controls
         shell: bash
         run: |
