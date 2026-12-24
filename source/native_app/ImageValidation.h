@@ -2,6 +2,7 @@
 // GPL-2.0-or-later.
 #pragma once
 #include "../native_codecs/Validation.h"
+#include "ValidationRoutes.h"
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -10,7 +11,6 @@
 
 namespace jpegsnoop::app {
 
-enum class ValidationFamily { png, webp, tiff, bmp, gif, psd, psb, excluded };
 struct NativeValidation {
     ValidationFamily family = ValidationFamily::excluded;
     // PSD/PSB identity is carried by family: the P5.1 Format enum has no PSD
@@ -36,6 +36,10 @@ struct ImageVerification {
     // fallback is never upgraded to whole-document native coverage.
     std::string status;
     bool usedFallback = false;
+    ValidationRoute route = ValidationRoute::excluded;
+    [[nodiscard]] VerifierPath SelectedVerifier() const noexcept {
+        return usedFallback ? RouteInfo(route).original : VerifierPath::native;
+    }
 };
 
 class ImageValidation final {
@@ -57,8 +61,16 @@ public:
     ImageVerification Verify(const std::wstring& path, ValidationFamily family,
                              OriginalVerifier&& original,
                              unsigned expectedWidth = 0, unsigned expectedHeight = 0) {
+        return Verify(path, DefaultRoute(family), std::forward<OriginalVerifier>(original),
+                      expectedWidth, expectedHeight);
+    }
+    template<class OriginalVerifier>
+    ImageVerification Verify(const std::wstring& path, ValidationRoute route,
+                             OriginalVerifier&& original,
+                             unsigned expectedWidth = 0, unsigned expectedHeight = 0) {
         ImageVerification result;
-        result.native = Validate(path, family, expectedWidth, expectedHeight);
+        result.route = route;
+        result.native = Validate(path, RouteInfo(route).family, expectedWidth, expectedHeight);
         if (result.native.Complete()) result.status = "DECODE_OK";
         else {
             fallbacks_.fetch_add(1, std::memory_order_relaxed);

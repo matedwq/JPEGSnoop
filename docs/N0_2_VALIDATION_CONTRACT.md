@@ -75,3 +75,48 @@ predeclared future timing-control stage, independently from N0.2a.
 
 N0.2a remains TESTING until fresh AMD64 compile, exact 44-case JSONL replay,
 and three-lane independent replay all PASS.
+
+
+## N0.2a closed — 50520732660
+
+All four jobs PASS. Linux AMD64, Windows AMD64 and Windows ARM64 each
+passed 44 historical file cases, four positive and 22 negative consistency
+controls, and the original 46-request service statistics (29 complete,
+5 partial, 11 unavailable, 1 failed, 17 fallbacks, maximum native concurrency 1).
+Exact JSONL matches the same-lane Stable artifact: Linux 29136 bytes SHA256
+83d7017fae221231a6c03a9c8ebc12ea4e167835994763466f6eb4b3d2e705ce;
+Windows AMD64 and ARM64 29182 bytes SHA256
+d84f4f91ce79ab696999a8a8f8d8fbf772e2c717b82532c30ce05838ee3adcb6.
+The independent Linux replay passed. The separate 50283924256 mixed timing
+control remains unresolved; this scoped PASS does not waive it.
+
+## N0.2b1 — typed routes, TESTING
+
+ValidationRoutes.h contains 18 explicit route identities and the preserved
+verifier path, service versus direct-original dispatch classification, and
+stable legacy family IDs (0..7). The actual Batch call sites now select
+PNG/APNG, TIFF/DNG, WebP and the extra-image routes explicitly. The legacy
+Validate and Verify API remains; the typed overload maps to precisely the
+existing legacy admission family. DNG, JP2, J2K and JXL are excluded from
+native decode as before, but no longer lose their individual identity in
+the returned verification record. Unknown extra image names retain the
+generic excluded route. JPEG, camera RAW and HEIC/HEIF/AVIF are classified
+as direct original routes, not rerouted or counted as service executions.
+SelectedVerifier describes the selected preserved call path, not a claim
+that a particular OS codec was executed or that fallback covered every
+frame. The original status string and reason remain unchanged. No new
+public logs, no new decoding, no changes to resource limits, repairs or
+carving. No new production per-family atomic counters.
+
+Separate deterministic test-only routes.jsonl: 18 registry rows, the
+existing 44 file observations linked to the exact old JSONL, and five
+explicit service cases (four excluded routes with successful fallback
+without native coverage, plus complete native APNG). Test-only statistics
+are derived from the raw rows and independently replayed on Linux.
+Three fresh native builds and same-lane exact baseline replay remain
+mandatory. Cross-architecture typed route records must agree.
+The ordinary Batch full integration workflow also triggers on this source
+change and retains its strict output, behavior and performance gates.
+N0.2b2 will bind actual per-format original verifier observations including
+direct JPEG/RAW/HEIF and repair revalidation; N0.2c remains separate.
+No final release qualification claim.

@@ -67,11 +67,25 @@ void Statistics(std::ostream& out, const app::ValidationStatistics& stats) {
 }
 struct Harness {
     fs::path root;
-    std::ofstream evidence;
+    std::ofstream evidence, routeEvidence;
     app::ImageValidation service;
     unsigned count = 0;
-    explicit Harness(const fs::path& directory) : root(directory), evidence(root / "validation.jsonl") {
-        Require(static_cast<bool>(evidence), "evidence output unavailable");
+    explicit Harness(const fs::path& directory) : root(directory), evidence(root / "validation.jsonl"),
+            routeEvidence(root / "routes.jsonl") {
+        Require(static_cast<bool>(evidence) && static_cast<bool>(routeEvidence), "evidence output unavailable");
+    }
+    void RouteRow(const std::string& name, std::string_view group, const app::ImageVerification& result, unsigned calls) {
+        const auto route = app::RouteInfo(result.route);
+        routeEvidence << "{\"case\":"; p51::quoted(routeEvidence,name);
+        routeEvidence << ",\"group\":"; p51::quoted(routeEvidence,group);
+        routeEvidence << ",\"route\":"; p51::quoted(routeEvidence,route.name);
+        routeEvidence << ",\"legacy_family\":" << static_cast<unsigned>(result.native.family);
+        routeEvidence << ",\"verifier\":"; p51::quoted(routeEvidence,app::VerifierName(result.SelectedVerifier()));
+        routeEvidence << ",\"native_status\":"; p51::quoted(routeEvidence,codec::name(result.native.evidence.status));
+        routeEvidence << ",\"reason\":"; p51::quoted(routeEvidence,codec::name(result.native.evidence.reason));
+        routeEvidence << ",\"public_status\":"; p51::quoted(routeEvidence,result.status);
+        routeEvidence << ",\"fallback_calls\":" << calls << ",\"admitted\":" << std::boolalpha << result.native.admitted << "}\n";
+        Require(static_cast<bool>(routeEvidence),"route evidence write failed");
     }
     app::ImageVerification Check(const std::string& name, const Bytes& bytes,
             app::ValidationFamily family, codec::Status status,
@@ -96,6 +110,10 @@ struct Harness {
             name + ": fallback cardinality");
         Require(result.status == (complete ? "DECODE_OK" : "ORIGINAL_VERIFIER_STATUS"),
             name + ": original status boundary changed");
+        Require(result.route == app::DefaultRoute(family), name + ": legacy route mapping changed");
+        Require(result.SelectedVerifier() == (complete ? app::VerifierPath::native : app::RouteInfo(result.route).original),
+            name + ": selected verifier provenance changed");
+        RouteRow(name,"historical",result,calls);
         if (rectangle) Require(native.rectangle_digest == rectangle, name + ": independent rectangle pixels");
         if (canvas) Require(native.canvas_digest == canvas, name + ": independent canvas pixels");
         if (complete) Require(app::HasCompletePixelEvidence(native),
@@ -343,17 +361,86 @@ void CompleteEvidenceControls() {
     std::cout << "N0.2a complete pixel evidence controls PASS: 4 positive, 22 negative\n";
 }
 
+void RouteControls(Harness& test) {
+    using R = app::ValidationRoute; using F = app::ValidationFamily;
+    using V = app::VerifierPath; using D = app::ValidationDispatch;
+    struct Expected { R route; const char* name; F family; V original; D dispatch; };
+    constexpr Expected expected[] = {
+        {R::png,"PNG",F::png,V::original_png,D::service},
+        {R::apng,"APNG",F::png,V::original_png,D::service},
+        {R::webp,"WEBP",F::webp,V::original_webp,D::service},
+        {R::tiff,"TIFF",F::tiff,V::original_tiff,D::service},
+        {R::dng,"DNG",F::excluded,V::original_tiff,D::service},
+        {R::bmp,"BMP",F::bmp,V::original_extra,D::service},
+        {R::gif,"GIF",F::gif,V::original_extra,D::service},
+        {R::psd,"PSD",F::psd,V::original_extra,D::service},
+        {R::psb,"PSB",F::psb,V::original_extra,D::service},
+        {R::jp2,"JP2",F::excluded,V::original_extra,D::service},
+        {R::j2k,"J2K",F::excluded,V::original_extra,D::service},
+        {R::jxl,"JXL",F::excluded,V::original_extra,D::service},
+        {R::jpeg,"JPEG",F::excluded,V::original_jpeg,D::direct_original},
+        {R::camera_raw,"CAMERA_RAW",F::excluded,V::original_raw,D::direct_original},
+        {R::heic,"HEIC",F::excluded,V::original_heif,D::direct_original},
+        {R::heif,"HEIF",F::excluded,V::original_heif,D::direct_original},
+        {R::avif,"AVIF",F::excluded,V::original_heif,D::direct_original},
+        {R::excluded,"EXCLUDED",F::excluded,V::original_unspecified,D::service}
+    };
+    for (const auto& row : expected) {
+        const auto info = app::RouteInfo(row.route);
+        Require(info.name==row.name && info.family==row.family && info.original==row.original &&
+            info.dispatch==row.dispatch, std::string("route registry mismatch: ")+row.name);
+        test.routeEvidence << "{\"registry\":"; p51::quoted(test.routeEvidence,info.name);
+        test.routeEvidence << ",\"legacy_family\":" << static_cast<unsigned>(info.family) << ",\"original\":";
+        p51::quoted(test.routeEvidence,app::VerifierName(info.original));
+        test.routeEvidence << ",\"dispatch\":\"" << (info.dispatch==D::service?"SERVICE":"DIRECT_ORIGINAL") << "\"}\n";
+    }
+    Require(app::PngRoute(false)==R::png && app::PngRoute(true)==R::apng &&
+        app::TiffRoute(false)==R::tiff && app::TiffRoute(true)==R::dng,"typed PNG/TIFF selectors");
+    for (const auto& row : expected) {
+        if (row.original==V::original_extra)
+            Require(app::ExtraImageRoute(row.name)==row.route,"typed extra-image selector");
+    }
+    Require(app::ExtraImageRoute("UNRECOGNIZED")==R::excluded &&
+        app::RouteInfo(static_cast<R>(255)).family==F::excluded,"unknown route must retain original verifier");
+    // Separate service: the original 46-request baseline and JSONL remain intact.
+    app::ImageValidation service;
+    const auto missing = app::Wide((test.root/"n02-nonexistent.bin").c_str());
+    for (const auto route : {R::dng,R::jp2,R::j2k,R::jxl}) {
+        unsigned calls=0;
+        auto result=service.Verify(missing,route,[&]{++calls;return "DECODE_OK";});
+        Require(calls==1 && result.usedFallback && !result.native.admitted &&
+            result.native.family==F::excluded && !result.native.Complete() &&
+            result.native.evidence.reason==codec::Reason::UNSUPPORTED_VARIANT &&
+            result.route==route && result.SelectedVerifier()==app::RouteInfo(route).original &&
+            result.status=="DECODE_OK","excluded route invented native coverage or changed status");
+        test.RouteRow(std::string(app::RouteInfo(route).name),"explicit",result,calls);
+    }
+    const auto path=test.root/"n02-apng.bin";
+    const auto bytes=p51::png(true,true); Write(path,bytes);
+    unsigned calls=0;
+    auto result=service.Verify(app::Wide(path.c_str()),app::PngRoute(true),[&]{++calls;return "UNEXPECTED";});
+    Require(result.native.Complete() && result.route==R::apng && result.SelectedVerifier()==V::native &&
+        !result.usedFallback && calls==0 && Read(path)==bytes,"typed APNG dispatch");
+    test.RouteRow("APNG","explicit",result,calls);
+    const auto stats=service.Statistics();
+    Require(stats.requests==5 && stats.complete==1 && stats.fallbacks==4 && stats.admitted==1,
+        "separate typed route counters");
+    std::cout << "N0.2b1 typed route registry PASS: 18 routes, 5 explicit service checks\n";
+}
+
 int Main(const fs::path& root) {
     fs::create_directories(root);
     Harness test(root);
     CompleteEvidenceControls();
     PixelsAndCoverage(test); Fallbacks(test); Concurrency(test); ProductFixtures(root);
+    RouteControls(test);
     const auto totals = test.service.Statistics();
     Require(totals.maximumNativeConcurrency == 1 && totals.complete && totals.partial &&
         totals.unavailable && totals.failed && totals.fallbacks, "missing typed product coverage");
     test.evidence << "{\"summary\":\"PASS\",\"file_cases\":" << test.count << ",\"statistics\":";
     Statistics(test.evidence,totals); test.evidence << "}\n"; test.evidence.close();
-    Require(static_cast<bool>(test.evidence), "evidence flush failed");
+    test.routeEvidence.close();
+    Require(static_cast<bool>(test.evidence) && static_cast<bool>(test.routeEvidence), "evidence flush failed");
     std::cout << "Native product validation PASS: independent pixels, whole coverage, exact fallback, "
         << "input immutability, two owners and 128 workers; file cases=" << test.count << '\n';
     return 0;

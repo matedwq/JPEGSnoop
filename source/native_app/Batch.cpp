@@ -825,7 +825,7 @@ void InspectAndRepairPng(BatchPool& pool,
 	bool decoded = false;
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.pngIntegrityMs);
-		const auto verified = pool.validation.Verify(image.path, ValidationFamily::png, [&] {
+		const auto verified = pool.validation.Verify(image.path, PngRoute(image.inspection.animated), [&] {
             return modernpng::VerifyDefaultImage(image.path, image.inspection.width,
                 image.inspection.height, decodeDetail) ? "DECODE_OK" : "DECODE_FAILED";
         }, image.inspection.width, image.inspection.height);
@@ -891,7 +891,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 	std::string decoded;
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.webpIntegrityMs);
-		decoded = pool.validation.Verify(image.path, ValidationFamily::webp, [&] {
+		decoded = pool.validation.Verify(image.path, ValidationRoute::webp, [&] {
             return modernwebp::VerifyImage(image.path, image.inspection.width,
                 image.inspection.height, image.inspection.animated, image.inspection.frames);
         }, image.inspection.width, image.inspection.height).status;
@@ -960,7 +960,7 @@ void InspectAndRepairTiffDng(BatchPool& pool,
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.tiffIntegrityMs);
 		decoded = pool.validation.Verify(image.path,
-            image.inspection.dng ? ValidationFamily::excluded : ValidationFamily::tiff, [&] {
+            TiffRoute(image.inspection.dng), [&] {
                 return moderntiff::VerifyImage(image.path, image.inspection.width, image.inspection.height);
             }).status;
 	}
@@ -1154,10 +1154,8 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.extraIntegrityMs);
 		const auto& format = image.inspection.format;
-        const auto family = format == "BMP" ? ValidationFamily::bmp :
-            format == "GIF" ? ValidationFamily::gif : format == "PSD" ? ValidationFamily::psd :
-            format == "PSB" ? ValidationFamily::psb : ValidationFamily::excluded;
-        decoded = pool.validation.Verify(image.path, family, [&] {
+        const auto route = ExtraImageRoute(format);
+        decoded = pool.validation.Verify(image.path, route, [&] {
             return modernextra::VerifyImage(image.path);
         }).status;
 	}
