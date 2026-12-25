@@ -1,0 +1,110 @@
+name: N0.2b2a actual Batch validation call evidence
+on:
+  push:
+    branches: ['N0_2_Validation_Contract']
+    paths: ['source/native_app/Batch.h','source/native_app/Batch.cpp','tests/NativeApplicationBatchCli.cpp','tests/N02ActualCallEvidence.py','.github/workflows/n02-actual-calls.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            lane: x64
+            python: x64
+            developer: amd64
+            artifact: 17781248245
+            digest: f6e7d30b3e6c2bbbb5672e65561101770e088fd92205b5aa0612ee3065f1c989
+          - runner: windows-11-arm
+            lane: ARM64
+            python: arm64
+            developer: arm64
+            artifact: 17783909694
+            digest: 3f01dfc87304ce243750d503bca43015dbb1949daa98cfa44f4c418c9fa38cf8
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Pin fully qualified N0.2b1 producer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ matrix.artifact }}" --jq .digest)" = "sha256:${{ matrix.digest }}"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ matrix.artifact }}" --jq .workflow_run.id)" = 51614633518
+          test "$(gh run view 51614633518 --json headSha,conclusion --jq '.headSha+" "+.conclusion')" = "a450a4ed60198afd828f01e770d999f0862baf49 success"
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-application-ownership-${{ matrix.lane }}
+          run-id: 51614633518
+          github-token: ${{ github.token }}
+          path: _baseline
+      - name: Restore preserved codec fallback
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File ./Restore_WebP.ps1 -Platform ${{ matrix.lane }}
+          if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+      - name: Build actual Batch observer and compare fixed cohort
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -G Ninja -S source/native_runtime -B _n02b2_build -DCMAKE_BUILD_TYPE=Release > configure-n02b2.log 2>&1 || { tail -120 configure-n02b2.log; exit 1; }
+          cmake --build _n02b2_build --target NativeApplicationBatchCli --parallel 3 > build-n02b2.log 2>&1 || { tail -160 build-n02b2.log; exit 1; }
+          python -B tests/N02ActualCallEvidence.py collect --out _n02b2 --baseline _baseline --exe _n02b2_build/NativeApplicationBatchCli.exe --lane ${{ matrix.lane }}
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: N0.2b2a-actual-calls-${{ matrix.lane }}
+          path: |
+            _n02b2/**
+            !_n02b2/fixtures/**
+            !_n02b2/same-output-path/**
+            configure-n02b2.log
+            build-n02b2.log
+          if-no-files-found: warn
+  replay:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2b2a-actual-calls-x64
+          path: _replay/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2b2a-actual-calls-ARM64
+          path: _replay/ARM64
+      - name: Independently replay retained raw evidence
+        run: |
+          mkdir _cases
+          mv _replay/x64/_n02b2 _cases/x64
+          mv _replay/ARM64/_n02b2 _cases/ARM64
+          python -B tests/N02ActualCallEvidence.py replay --out _cases

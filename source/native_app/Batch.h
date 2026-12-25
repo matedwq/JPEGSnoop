@@ -31,10 +31,24 @@ struct BatchProgress {
 // Called synchronously from processing threads. The frontend copies/post its
 // own notice and never touches windows from here. The callback must not throw;
 // it may be called concurrently, and no view/reference escapes its call.
+// Optional synchronous diagnostics at actual verifier/repair return boundaries.
+// Native evidence is borrowed only for service calls; null means no service
+// was called. Backend is the original verifier's own token where available,
+// not an inferred DLL or a complete internal decoder call trace.
+enum class ValidationCallPhase { primary, repair_outcome };
+struct ValidationCall {
+    ValidationCallPhase phase;
+    ValidationRoute route;
+    VerifierPath verifier;
+    std::wstring_view path;
+    std::string_view status, backend;
+    const NativeValidation* native = nullptr;
+};
 struct BatchObserver {
     void* context = nullptr;
     void (*progress)(void*, const BatchProgress&) noexcept = nullptr;
     void (*validation)(void*, std::wstring_view, const NativeValidation&) noexcept = nullptr;
+    void (*validationCall)(void*, const ValidationCall&) noexcept = nullptr;
 };
 
 enum class BatchCompletion { completed, stopped, failed, invalid_request, platform_unavailable };

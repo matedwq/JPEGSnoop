@@ -25,6 +25,7 @@ struct Observer {
     HWND window = nullptr;
     FILE* log = nullptr;
     FILE* validationLog = nullptr;
+    FILE* validationCalls = nullptr;
     std::mutex validationMutex;
     std::atomic<bool> deliveryFailed{false};
     std::atomic<bool>* stop = nullptr;
@@ -65,6 +66,26 @@ void Validation(void* context, std::wstring_view path, const app::NativeValidati
         std::lock_guard lock(o.validationMutex);
         if (std::fwrite(text.data(),1,text.size(),o.validationLog) != text.size()) o.deliveryFailed = true;
     } catch (...) { o.deliveryFailed = true; }
+}
+void ValidationCall(void* context, const app::ValidationCall& value) noexcept {
+    auto& o = *static_cast<Observer*>(context);
+    if (!o.validationCalls) return;
+    try {
+        std::ostringstream line;
+        line << "{\"path\":"; p51::quoted(line,app::ToUtf8(value.path));
+        line << ",\"phase\":"; p51::quoted(line,value.phase==app::ValidationCallPhase::primary?"PRIMARY":"REPAIR_OUTCOME");
+        line << ",\"route\":"; p51::quoted(line,app::RouteInfo(value.route).name);
+        line << ",\"verifier\":"; p51::quoted(line,app::VerifierName(value.verifier));
+        line << ",\"status\":"; p51::quoted(line,value.status);
+        line << ",\"backend\":"; p51::quoted(line,value.backend);
+        line << ",\"native\":";
+        if (value.native) p51::report(line,value.native->evidence);
+        else line << "null";
+        line << "}\n";
+        const auto text=line.str();
+        std::lock_guard lock(o.validationMutex);
+        if (std::fwrite(text.data(),1,text.size(),o.validationCalls)!=text.size()) o.deliveryFailed=true;
+    } catch (...) { o.deliveryFailed=true; }
 }
 LRESULT CALLBACK ObserveWindow(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_NCCREATE) SetWindowLongPtrW(window, GWLP_USERDATA,
@@ -118,6 +139,11 @@ int Probe(int argc, wchar_t** argv) {
     if (GetEnvironmentVariableW(L"JPEGSNOOP_TEST_VALIDATION_EVIDENCE",validationPath,32768)) {
         if (_wfopen_s(&state.validationLog,validationPath,L"wb") || !state.validationLog) return 103;
     }
+    wchar_t callsPath[32768]{};
+    const auto callsLength=GetEnvironmentVariableW(L"JPEGSNOOP_TEST_VALIDATION_CALLS",callsPath,32768);
+    if (callsLength) {
+        if (callsLength>=32768 || _wfopen_s(&state.validationCalls,callsPath,L"wb") || !state.validationCalls) return 105;
+    }
     app::Configuration configuration;
     configuration.bGuiMode = configuration.bInteractive = false;
     configuration.bEulaAccepted = true;
@@ -163,7 +189,7 @@ int Probe(int argc, wchar_t** argv) {
     wchar_t stopValue[8]{};
     const bool stopping = GetEnvironmentVariableW(L"JPEGSNOOP_TEST_ACTIVE_STOP", stopValue, 8) == 1 && stopValue[0] == L'1';
     const auto run = [&] {
-        try { Complete(state, app::RunBatch(request, configuration, signatures, &stop, {&state, Report, Validation})); }
+        try { Complete(state, app::RunBatch(request, configuration, signatures, &stop, {&state, Report, Validation, state.validationCalls ? ValidationCall : nullptr})); }
         catch (const std::exception& error) {
             app::BatchResult failed; failed.completion = app::BatchCompletion::failed;
             failed.error = app::Wide(error.what()); Complete(state, std::move(failed));
@@ -225,6 +251,7 @@ int Probe(int argc, wchar_t** argv) {
                 state.finishedTick - state.stopTick, state.joinedTick - state.stopTick));
     }
     if (state.validationLog && std::fclose(state.validationLog)) state.deliveryFailed = true;
+    if (state.validationCalls && std::fclose(state.validationCalls)) state.deliveryFailed = true;
     const bool closed = std::fclose(state.log) == 0;
     const bool outcome = stopping ? state.stopIssued && state.stopped && !state.success : state.success;
     return state.completed && outcome && terminalOkay && !state.invalidStages && !state.deliveryFailed && closed &&

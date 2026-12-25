@@ -728,11 +728,26 @@ struct BatchPerformanceScope
 	}
 };
 
+void ObserveValidationCall(BatchPool& pool, ValidationCallPhase phase,
+    ValidationRoute route, VerifierPath verifier, std::wstring_view path,
+    std::string_view status, std::string_view backend = {},
+    const NativeValidation* native = nullptr) noexcept {
+    const auto& observer = pool.job.observer;
+    if (observer.validationCall)
+        observer.validationCall(observer.context, {phase, route, verifier, path, status, backend, native});
+}
+void ObserveServiceCall(BatchPool& pool, const std::wstring& path,
+    const ImageVerification& result) noexcept {
+    ObserveValidationCall(pool, ValidationCallPhase::primary, result.route,
+        result.SelectedVerifier(), path, result.status, {}, &result.native);
+}
 modernjpeg::IntegrityResult CheckRecoveredJpeg(BatchPool& pool,
 	const std::wstring& source, const std::wstring& recovered)
 {
 	modernjpeg::IntegrityResult result;
 	modernjpeg::AnalyzeIntegrity(forensic::TextPointer(recovered), result);
+    ObserveValidationCall(pool, ValidationCallPhase::primary, ValidationRoute::jpeg,
+        VerifierPath::original_jpeg, recovered, result.verdict, result.decoder);
 	++pool.integrityChecked;
 	if (result.verdict == "DECODE_OK") ++pool.integrityPassed;
 	if (!pool.integrityReport) return result;
@@ -829,6 +844,7 @@ void InspectAndRepairPng(BatchPool& pool,
             return modernpng::VerifyDefaultImage(image.path, image.inspection.width,
                 image.inspection.height, decodeDetail) ? "DECODE_OK" : "DECODE_FAILED";
         }, image.inspection.width, image.inspection.height);
+        ObserveServiceCall(pool, image.path, verified);
         decoded = verified.status == "DECODE_OK";
         if (!verified.usedFallback) decodeDetail = "Native PNG/APNG complete visual content decoded";
 	}
@@ -891,10 +907,12 @@ void InspectAndRepairWebp(BatchPool& pool,
 	std::string decoded;
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.webpIntegrityMs);
-		decoded = pool.validation.Verify(image.path, ValidationRoute::webp, [&] {
+        auto verified = pool.validation.Verify(image.path, ValidationRoute::webp, [&] {
             return modernwebp::VerifyImage(image.path, image.inspection.width,
                 image.inspection.height, image.inspection.animated, image.inspection.frames);
-        }, image.inspection.width, image.inspection.height).status;
+        }, image.inspection.width, image.inspection.height);
+        ObserveServiceCall(pool, image.path, verified);
+        decoded = std::move(verified.status);
 	}
 	modernwebp::RepairResult repair;
 	if (image.inspection.riffLengthMismatch && image.inspection.containerOk) {
@@ -959,10 +977,12 @@ void InspectAndRepairTiffDng(BatchPool& pool,
 	std::string decoded;
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.tiffIntegrityMs);
-		decoded = pool.validation.Verify(image.path,
+        auto verified = pool.validation.Verify(image.path,
             TiffRoute(image.inspection.dng), [&] {
                 return moderntiff::VerifyImage(image.path, image.inspection.width, image.inspection.height);
-            }).status;
+            });
+        ObserveServiceCall(pool, image.path, verified);
+        decoded = std::move(verified.status);
 	}
 	moderntiff::RepairResult repair;
 	if (image.inspection.invalidNextIfd) {
@@ -1028,6 +1048,8 @@ void InspectAndRepairCameraRaw(BatchPool& pool,
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.rawIntegrityMs);
 		decoded = modernraw::VerifyImage(image.path,
 			image.inspection.width, image.inspection.height);
+        ObserveValidationCall(pool, ValidationCallPhase::primary, ValidationRoute::camera_raw,
+            VerifierPath::original_raw, image.path, decoded);
 	}
 	modernraw::RepairResult repair;
 	if (image.inspection.invalidNextIfd || image.inspection.invalidRafLength) {
@@ -1094,6 +1116,10 @@ void InspectAndRepairHeifAvif(BatchPool& pool,
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.heifIntegrityMs);
 		decoded = modernheif::VerifyImage(image.path, &decodeBackend);
+        const auto route = image.inspection.format == "AVIF" ? ValidationRoute::avif :
+            image.inspection.format == "HEIC" ? ValidationRoute::heic : ValidationRoute::heif;
+        ObserveValidationCall(pool, ValidationCallPhase::primary, route,
+            VerifierPath::original_heif, image.path, decoded, decodeBackend);
 	}
 	modernheif::RepairResult repair;
 	if (image.inspection.brokenLastBoxSize) {
@@ -1155,9 +1181,11 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.extraIntegrityMs);
 		const auto& format = image.inspection.format;
         const auto route = ExtraImageRoute(format);
-        decoded = pool.validation.Verify(image.path, route, [&] {
+        auto verified = pool.validation.Verify(image.path, route, [&] {
             return modernextra::VerifyImage(image.path);
-        }).status;
+        });
+        ObserveServiceCall(pool, image.path, verified);
+        decoded = std::move(verified.status);
 	}
 	modernextra::RepairResult repaired;
 	if (image.inspection.repairable) {
@@ -1210,6 +1238,8 @@ modernjpeg::RepairResult TryAutoRepair(BatchPool& pool,
 	if (repair.status == "SKIPPED_SIZE_LIMIT") ++pool.repairedSizeSkipped;
 	// The recovery report refers to the extracted JPEG, NOT the raw disk
 	// image, so every attempt can be traced to its exact exported bytes.
+    ObserveValidationCall(pool, ValidationCallPhase::repair_outcome, ValidationRoute::jpeg,
+        VerifierPath::original_jpeg, exported, repair.status, repair.after.decoder);
 	RecordRepair(pool, exported, repair);
 	return repair;
 }
@@ -1524,6 +1554,8 @@ unsigned RunBatchChild(void* parameter)
 				if (result.status == "REPAIRED") {
 					++measure.perf.repaired; ++measure.perf.recoveredCopies;
 				}
+                ObserveValidationCall(pool, ValidationCallPhase::repair_outcome, ValidationRoute::jpeg,
+                    VerifierPath::original_jpeg, file, result.status, result.after.decoder);
 				RecordRepair(pool, file, result);
 				const unsigned done = ++pool.finished;
 				PostBatchThrottled(pool, done, file, true);

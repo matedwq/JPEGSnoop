@@ -120,3 +120,45 @@ change and retains its strict output, behavior and performance gates.
 N0.2b2 will bind actual per-format original verifier observations including
 direct JPEG/RAW/HEIF and repair revalidation; N0.2c remains separate.
 No final release qualification claim.
+
+
+## N0.2b1 closed — 51614633643
+
+All 4 typed route jobs passed, 18 registry rows + 44 historical file cases
++ five explicit service cases = 67 semantic records, exact cross replay.
+Repeated N0.2a 51614633458 4/4 PASS. Full native application integration
+51614633518 6/6 PASS, including all JPEG and mixed timing controls,
+independent ownership qualification PASS_NATIVE_APPLICATION_QUALIFICATION.
+Mixed w4 medians AMD64 18.39354405 -> 17.09221760 s (ratio .929250913);
+ARM64 11.73890640 -> 11.17980035 s (ratio .952371539). Same-binary median
+repeat spread AMD64 reference/candidate 1.015113606/1.017891589,
+ARM64 1.021629567/1.036721571. All fixed gates passed. Earlier failed timing
+remains recorded; no threshold or sample exclusion changed. These are
+native application harness results, not a universal speed or final EXE claim.
+
+## N0.2b2a — actual return-boundary evidence, TESTING
+
+Add optional borrowed synchronous BatchObserver validationCall. Emit after
+the actual existing primary service return or direct JPEG/RAW/HEIF verifier
+return, and JPEG auto/standalone repair outcome. Native evidence is present
+only for service calls, including excluded route results; direct-original
+and repair outcome rows never claim native FULL_DECODE. JPEG and HEIF use
+existing reported decoder/backend tokens, not independently inferred
+runtime DLLs. Other original paths leave backend unreported. Repair outcome
+is not a trace of internal revalidation calls. Callback defaults null;
+no new production atomics, public output or eager decoder. Preserve
+original status strings, timers and existing ValidationObserver/counters.
+Test-only harness writes separate JSONL on explicit environment flag.
+
+Compare the freshly built real Batch harness against the exact qualified
+N0.2b1 harness from 51614633518, same paths, fixtures and repair-on settings;
+also candidate Repair OFF must emit zero calls and preserve originals.
+Nine groups incl historical JPEG repair, PNG/APNG, WebP, TIFF/DNG,
+BMP/GIF, nine RAW families, HEIC/HEIF/AVIF, JP2/J2K, four retained PSD/PSB
+fixtures. 27 launches per architecture. Verify output/report identities
+and public semantic counters, source immutability, primary event
+cardinality/path/route, fallback counts, original-verifier status and
+JPEG repair outcomes. Retain raw bytes and independent Linux replay.
+No installed optional codec forced; JXL and internal repair revalidation
+remain N0.2b2b, as do broader standalone observer qualification and
+per-codec backend proof. No product release or timing claim until gates pass.
