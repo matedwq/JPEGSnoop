@@ -4,7 +4,7 @@ on:
     # Final candidate calls this same-source ownership/timing workflow once.
     # The scoped editing branch builds an ordinary product for UI diagnosis;
     # it does not supply or replace an ownership/timing qualification.
-    branches-ignore: ['P7_Final_Candidate', 'P7_Fresh_Editing_Check']
+    branches-ignore: ['P7_Final_Candidate', 'P7_Fresh_Editing_Check', 'RC_1_8_6_9_1']
     paths:
       - 'source/native_app/**'
       - 'source/native_runtime/**'

@@ -323,3 +323,27 @@ Fresh actual compiler closure, PGO selection, ordinary functional and UI
 qualification with explicit version-only comparison policy, complete
 timing/Stop and owner acceptance remain mandatory. This preparation is
 not final source closure qualification or selected release binaries.
+
+
+## Preliminary RC build — 51783060187 PASS
+
+4/4 jobs. Exact 225-file source, native LTCG AMD64 2451968 bytes
+SHA256 00bee8a19d343e0dbddec4a7d0b6efd27639445ba19df4673713a8173401c2bd;
+ARM64 2541568 bytes
+SHA256 204d2cf41af9acdd2f4a430b312342dab67ceeb3b52fec338a0d2da248b12546.
+13 normal imports each, zero delayed imports, text 1.8.6.9.1, fixed
+1.8.6.901, exact ZIP replay. Not selected release binaries.
+
+51783060061 blocked on both native lanes by the CLI observer's
+four-component VERSION_STR regex before CLI comparison. Other seven
+behavioral gates passed. Shared N02VersionPolicy handles the public
+text/fixed PE mapping in the CLI and GUI oracle, preserves the exact
+version-only alignment and all comparison thresholds, historical
+four-part behavior, and AMD64 selection naming. No production changes.
+Fresh RC workflow reuses the qualified P7 gates: 225-file source,
+actual compiler closure, PGO/LTCG selection, 49-case functional and
+ordinary UI, R5 and same-run native ownership including Stop/timing.
+Do not duplicate native ownership on RC pushes; use reusable workflow.
+Historical final aggregate is not invoked for new release; final
+owner kit, DPI, direct Stable 1.8.6.9 comparison and publication
+remain pending. No release readiness claim.

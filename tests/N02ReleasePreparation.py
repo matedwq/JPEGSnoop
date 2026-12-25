@@ -40,7 +40,7 @@ def prepare(out):
             raw=git('show','HEAD:'+name)
             if name not in CHANGED|EXTRA:assert raw==git('show',STABLE+':'+name),name
         dest=source/name;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
-        files[name]=info(raw)
+        files[name]={**info(raw),'reasons':['clean release build documentation' if name in ('README.md','.gitignore') else 'retained stable closure or explicit reviewed N0 source change']}
     assert len(files)==225
     defs=(source/'source/native_forensic/Definitions.h').read_text()
     assert re.findall(r'^#define\s+VERSION_STR\s+L"([^"]+)"$',defs,re.M)==[VERSION]
@@ -72,7 +72,7 @@ def verify_source(root):
     with zipfile.ZipFile(zpath) as z:
         assert z.testzip() is None and len(z.namelist())==225 and set(z.namelist())==set(m['files'])
         for name,expected in m['files'].items():
-            raw=z.read(name);assert info(raw)==expected
+            raw=z.read(name);assert info(raw)=={k:expected[k] for k in ('bytes','sha256')}
             if (root/'source').exists():assert (root/'source'/name).read_bytes()==raw
     return m
 def inspect(exe,arch):

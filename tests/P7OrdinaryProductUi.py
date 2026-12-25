@@ -26,6 +26,7 @@ import P7ShellEnvironment as shell_environment
 import P7CaretEnvironment as caret_environment
 import P7BatchComposite as batch_composite
 from P7ShellIconException import match as shell_icon_exception
+from N02VersionPolicy import numeric_version, numeric_csv
 
 ROOT = Path(__file__).resolve().parents[1]
 MAGIC = b'P7DSK001'
@@ -35,7 +36,7 @@ SCHEMA = 'jpeg-snoop-p7-ordinary-desktop-ui-v2'
 SCOPE = 'EXACT_ORDINARY_PRODUCT_WITH_EXTERNAL_FULL_DESKTOP_CAPTURE'
 SUPPORT = tuple(sorted(set(ui.SUPPORT) | {'tests/P7OrdinaryProductUi.py', 'tests/P7ShellEnvironment.py',
                                          'tests/P7CaretEnvironment.py', 'tests/P7BatchComposite.py',
-                                         'tests/P7ShellFixedRefresh.py', 'tests/P7ShellIconException.py'}))
+                                         'tests/P7ShellFixedRefresh.py', 'tests/P7ShellIconException.py', 'tests/N02VersionPolicy.py'}))
 FINAL_PHASES = {
     'startup-shell': ('first-run-decline', 'first-run-accept', 'shell-cold', 'shell-preparation',
                       'shell-control-a', 'shell-control-b'),
@@ -491,8 +492,9 @@ class ExternalProbe(ui.Probe):
 
 def version_of_source():
     text = (ROOT / 'source/native_forensic/Definitions.h').read_text(encoding='utf-8-sig')
-    values = re.findall(r'^#define\s+VERSION_STR\s+L"(\d+\.\d+\.\d+\.\d+)"$', text, re.M)
+    values = re.findall(r'^#define\s+VERSION_STR\s+L"(\d+(?:\.\d+){3,4})"$', text, re.M)
     assert len(values) == 1
+    numeric_version(values[0])
     return values[0]
 
 
@@ -500,7 +502,7 @@ def patch_version(folder, version):
     before_version = '1.8.6.8'
     replacements = {'source/snoop.h': [(b'#define VERSION_STR _T("1.8.6.8")',
         ('#define VERSION_STR _T("' + version + '")').encode(), 1)],
-        'source/JPEGsnoop.rc': [(b'1,8,6,8', version.replace('.', ',').encode(), 2),
+        'source/JPEGsnoop.rc': [(b'1,8,6,8', numeric_csv(version).encode(), 2),
                               (b'1.8.6.8', version.encode(), 6)]}
     result = {}
     for name, rules in replacements.items():
@@ -559,7 +561,7 @@ def verify_version(exe, version):
     root = version_tree(versions[0])
     fixed = struct.unpack('<13I', root['value'])
     assert fixed[:2] == (0xfeef04bd, 0x10000)
-    parts = list(map(int, version.split('.')))
+    parts = numeric_version(version)
     assert len(parts) == 4 and all(0 <= part <= 0xffff for part in parts)
     a, b, c, d = parts
     assert fixed[2:6] == ((a << 16) | b, (c << 16) | d, (a << 16) | b, (c << 16) | d)
@@ -623,7 +625,7 @@ def verify_build(out, arch):
         if name == 'source/snoop.h':
             raw = raw.replace(b'#define VERSION_STR _T("1.8.6.8")', ('#define VERSION_STR _T("' + version + '")').encode())
         elif name == 'source/JPEGsnoop.rc':
-            raw = raw.replace(b'1,8,6,8', version.replace('.', ',').encode()).replace(b'1.8.6.8', version.encode())
+            raw = raw.replace(b'1,8,6,8', numeric_csv(version).encode()).replace(b'1.8.6.8', version.encode())
         assert actual[name] == raw, ('oracle change outside version declaration', name)
     for role, exe in (('original', original / 'product/JPEGsnoop.exe'), ('native', out / 'build/native/JPEGsnoop.exe')):
         assert ui.info(exe) == evidence[role]['exe']

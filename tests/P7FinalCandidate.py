@@ -11,6 +11,7 @@ import tempfile
 from P6NativeProductPgo import ROOT, info, load, save
 from P7SelectCandidate import select
 import P7OrdinaryProductUi as ordinary
+from N02VersionPolicy import filename as public_filename
 
 ARCHES = ('x64', 'ARM64')
 CLOSURE_INPUTS = {
@@ -34,8 +35,8 @@ def chosen(folder, arch):
     value = load(folder / 'candidate-selection.json')
     assert value['status'] == 'SELECTED_PENDING_FINAL_QUALIFICATION' and not value['release_ready']
     assert value['commit'] == revision() and value['arch'] == arch
-    assert value['version'] == ordinary.version_of_source() == '1.8.6.9'
-    assert value['filename'] == f'JPEGsnoop-1.8.6.9-{arch}.exe'
+    assert value['version'] == ordinary.version_of_source()
+    assert value['filename'] == public_filename(value['version'], arch)
     assert info(folder / value['filename']) == value['exe']
     ordinary.verify_version(folder / value['filename'], value['version'])
     return value

@@ -9,6 +9,7 @@ import subprocess
 
 from P6NativeProductPgo import ROOT, info, load, save, replay, optimization_verdict
 from P7OrdinaryProductUi import version_of_source, verify_version
+from N02VersionPolicy import filename as public_filename
 
 
 def select(profile, out):
@@ -32,7 +33,7 @@ def select(profile, out):
     assert report['commit'] == subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     version = version_of_source(); verify_version(exe, version)
     out.mkdir(parents=True, exist_ok=False)
-    filename = f'JPEGsnoop-{version}-{report["arch"]}.exe'
+    filename = public_filename(version, report['arch'])
     shutil.copyfile(exe, out / filename)
     assert info(out / filename) == identity
     selection = {'status': 'SELECTED_PENDING_FINAL_QUALIFICATION', 'release_ready': False,

@@ -1,0 +1,405 @@
+name: 1.8.6.9.1 exact candidate profile and ordinary qualification
+on:
+  push:
+    branches: ['RC_1_8_6_9_1']
+  workflow_dispatch:
+concurrency:
+  group: jpegsnoop-final-native-candidate-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  prepare_clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install the pinned portable timing prerequisite
+        run: python -m pip install Pillow==11.3.0
+      - name: Portable fixed JPEG confirmation protocol guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/NativeApplicationTiming.py --preflight 2>&1 | tee _final_jpeg_confirmation_preflight.log
+      - name: Portable caret owner failure-path guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7CaretEnvironmentGuards.py --report _final_caret_owner_preflight.json 2>&1 | tee _final_caret_owner_preflight.log
+      - name: Portable ordinary caret cohort guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7OrdinaryProductUiPreflight.py --caret-cohort-only --report _final_ordinary_caret_preflight.json 2>&1 | tee _final_ordinary_caret_preflight.log
+      - name: Portable Shell fixture guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7ShellEnvironmentPreflight.py --out _final_shell_preflight 2>&1 | tee _final_shell_preflight.log
+      - name: Portable fixed Shell refresh input and evidence guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7ShellFixedRefreshPreflight.py --out _final_shell_refresh_preflight 2>&1 | tee _final_shell_refresh_preflight.log
+      - name: Portable Batch start polling and exact owner Shell icon policy guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7BatchStartPollTest.py 2>&1 | tee _final_batch_start_poll.log
+          python -B tests/P7ShellIconExceptionTest.py 2>&1 | tee _final_shell_icon_policy.log
+      - name: Portable static and dynamic desktop contract guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tests/P7BatchCompositePreflight.py --out _final_batch_composite_preflight 2>&1 | tee _final_batch_composite_preflight.log
+      - name: Retain portable UI prerequisite evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-portable-ui-preflight
+          path: |
+            _final_jpeg_confirmation_preflight.log
+            _final_caret_owner_preflight.json
+            _final_caret_owner_preflight.log
+            _final_ordinary_caret_preflight.json
+            _final_ordinary_caret_preflight.log
+            _final_shell_preflight/
+            _final_shell_preflight.log
+            _final_shell_refresh_preflight/
+            _final_shell_refresh_preflight.log
+            _final_batch_composite_preflight/
+            _final_batch_composite_preflight.log
+            _final_batch_start_poll.log
+            _final_shell_icon_policy.log
+          if-no-files-found: error
+      - name: Prepare reviewed exact source and verify version policy
+        run: |
+          python -B tests/N02VersionPolicy.py
+          python -B tests/N02ReleasePreparation.py prepare --out _final_clean
+          python -B tests/P8CleanSource.py --verify _final_clean
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-clean-source
+          path: _final_clean/
+          if-no-files-found: error
+          include-hidden-files: true
+  native_r5:
+    needs: prepare_clean
+    uses: ./.github/workflows/native-r5-module-qualification.yml
+    permissions:
+      contents: read
+      actions: read
+  native_ownership:
+    needs: prepare_clean
+    uses: ./.github/workflows/native-application-integration.yml
+    permissions:
+      contents: read
+      actions: read
+  profile:
+    needs: prepare_clean
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            developer: amd64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            developer: arm64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-clean-source
+          path: _final_clean
+      - name: Parse the owner checker and compile its read-only Win32 declarations
+        shell: pwsh
+        run: |
+          $ownerTokens = $null
+          $ownerErrors = $null
+          $ownerAst = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tests/CheckOwnerDpi.ps1).Path, [ref]$ownerTokens, [ref]$ownerErrors)
+          if ($ownerErrors.Count -ne 0) { throw ($ownerErrors | Out-String) }
+          $ownerCode = $ownerAst.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value.StartsWith("using System;`n") }, $true)
+          if ($null -eq $ownerCode) { throw 'Owner readback declarations missing' }
+          Add-Type -TypeDefinition $ownerCode.Value -ErrorAction Stop
+      - name: Build from the exact clean tree and qualify a fresh profile
+        shell: pwsh
+        run: |
+          python tests/P6NativeProductPgo.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Profile preflight failed' }
+          python tests/P6NativeProductPgo.py --out _final_p6 --arch ${{ matrix.arch }} --clean-source _final_clean
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh profile or ordinary-product experiment failed' }
+          python tests/P7SelectCandidate.py --profile _final_p6 --out _final_selected
+          if ($LASTEXITCODE -ne 0) { throw 'No final product can be selected' }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Qualification changed tracked source' }
+      - name: Build the separate bounded ordinary desktop controller
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force _final_controller | Out-Null
+          cl /nologo /std:c++latest /EHsc /MT /W4 /WX /utf-8 /permissive- tests/NativeUiDesktopRunner.cpp user32.lib /Fo_final_controller/desktop.obj /Fe_final_controller/NativeUiDesktopRunner.exe /link /SUBSYSTEM:CONSOLE *> _final_controller/build.log
+          if ($LASTEXITCODE -ne 0) { throw 'External desktop controller build failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-selected-${{ matrix.arch }}
+          path: _final_selected/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-controller-${{ matrix.arch }}
+          path: |
+            _final_controller/NativeUiDesktopRunner.exe
+            _final_controller/build.log
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-profile-${{ matrix.arch }}
+          path: |
+            _final_p6/**
+            !_final_p6/build/**
+            !_final_p6/owned-work/**
+            !_final_p6/desktop.obj
+          if-no-files-found: error
+  ordinary_functional:
+    needs: profile
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-selected-${{ matrix.arch }}
+          path: _selected
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-controller-${{ matrix.arch }}
+          path: _controller
+      - name: Retrieve actual published reference products
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force _assets | Out-Null
+          foreach ($version in @('1.8.6.6', '1.8.6.8')) {
+            gh release download "v$version" --repo $env:GITHUB_REPOSITORY --pattern "JPEGsnoop-$version-${{ matrix.arch }}.exe" --dir _assets
+            if ($LASTEXITCODE -ne 0) { throw 'Published reference retrieval failed' }
+          }
+      - name: Run the full 49-case matrix with the exact selected EXE
+        shell: pwsh
+        run: |
+          python tests/P7ThreeWayProduct.py --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen corpus plan failed' }
+          python tests/P7ThreeWayProduct.py --assets _assets --candidate _selected/JPEGsnoop-1.8.6.9.1-${{ matrix.arch == 'x64' && 'AMD64' || 'ARM64' }}.exe --runner _controller/NativeUiDesktopRunner.exe --out _final_functional --arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Full ordinary-product comparison failed' }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Qualification changed tracked source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-functional-${{ matrix.arch }}
+          path: |
+            _final_functional/**
+            !_final_functional/owned-work/**
+            !_final_functional/inputs/**
+          if-no-files-found: error
+  ordinary_ui:
+    needs: profile
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            developer: amd64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            developer: arm64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-selected-${{ matrix.arch }}
+          path: _selected
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-controller-${{ matrix.arch }}
+          path: _controller
+      - name: Compare the exact ordinary EXE and version-only frozen UI oracle
+        shell: pwsh
+        run: |
+          python tests/P7OrdinaryProductUi.py --native ${{ matrix.arch }} --candidate _selected/JPEGsnoop-1.8.6.9.1-${{ matrix.arch == 'x64' && 'AMD64' || 'ARM64' }}.exe --runner _controller/NativeUiDesktopRunner.exe --selection _selected/candidate-selection.json --out _final_ui
+          if ($LASTEXITCODE -ne 0) { throw 'Exact ordinary-product UI qualification failed' }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'UI qualification changed tracked source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-ui-${{ matrix.arch }}
+          path: |
+            _final_ui/**
+            !_final_ui/workspace/**
+            !_final_ui/build/original/source/**
+            !_final_ui/build/original/objects/**
+          if-no-files-found: error
+  replay_profile:
+    needs: profile
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-profile-${{ matrix.arch }}
+          path: _profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-selected-${{ matrix.arch }}
+          path: _selected
+      - run: python tests/P7FinalCandidate.py profile --folder _profile --selected _selected --arch ${{ matrix.arch }} --report _replay/${{ matrix.arch }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-profile-replay-${{ matrix.arch }}
+          path: _replay/
+          if-no-files-found: error
+  replay_ui:
+    needs: ordinary_ui
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-ui-${{ matrix.arch }}
+          path: _ui
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-selected-${{ matrix.arch }}
+          path: _selected
+      - run: python tests/P7FinalCandidate.py ui --folder _ui --selected _selected --arch ${{ matrix.arch }} --report _replay/${{ matrix.arch }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-ui-replay-${{ matrix.arch }}
+          path: _replay/
+          if-no-files-found: error
+  replay_functional:
+    needs: ordinary_functional
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-functional-x64
+          path: _functional/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-functional-ARM64
+          path: _functional/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-selected-x64
+          path: _selected/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-selected-ARM64
+          path: _selected/ARM64
+      - run: python tests/P7FinalCandidate.py functional --folder _functional --selected _selected --report _replay/functional.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-functional-cross
+          path: _replay/
+          if-no-files-found: error

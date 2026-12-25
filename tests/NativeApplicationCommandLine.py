@@ -11,6 +11,7 @@ import subprocess
 import traceback
 
 from NativeApplicationIntegration import ROOT, run, save, sha
+from N02VersionPolicy import numeric_version
 
 
 @contextmanager
@@ -25,9 +26,10 @@ def aligned_reference_version(reference_directory, out):
     assert identity(before) == frozen_manifest()['source/snoop.h'], 'CLI header differs from frozen source'
     definition = rb'(?m)^[ \t]*#[ \t]*define[ \t]+VERSION_STR\b'
     assert len(re.findall(definition, before)) == len(re.findall(definition, native)) == 1
-    matches = re.findall(rb'(?m)^#define VERSION_STR L"([0-9]+(?:\.[0-9]+){3})"\r?$', native)
-    assert len(matches) == 1 and all(0 <= int(part) <= 65535 for part in matches[0].split(b'.'))
+    matches = re.findall(rb'(?m)^#define VERSION_STR L"([0-9]+(?:\.[0-9]+){3,4})"\r?$', native)
+    assert len(matches) == 1
     version = matches[0].decode('ascii')
+    numeric_version(version)
     old = b'#define VERSION_STR _T("1.8.6.8")'
     new = b'#define VERSION_STR _T("' + matches[0] + b'")'
     assert before.count(old) == 1
