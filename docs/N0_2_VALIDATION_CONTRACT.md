@@ -198,3 +198,50 @@ candidate rechecks per architecture planned; 32 launches per architecture.
 Independent Linux replay. Structural HEIC/JXL are not codec conformance.
 Additional APNG/RAF and installed codec variants remain later gates.
 Full ownership/timing regression remains mandatory. Main/release unchanged.
+
+
+## N0.2b2b results — 51737874380
+
+Scoped repair validation 3/3 PASS, route regression 51737874333 4/4
+PASS, prior actual-call regression 51737874417 3/3 PASS. Each architecture
+completed 32 launches, 11 fixture groups, 4 standalone source and 15
+candidate checks; all output/report identities matched the pinned previous
+harness. JPEG 4 auto and 3 standalone repairs; PNG/WebP/TIFF/DNG/NEF/HEIC/
+BMP/GIF each one repaired copy. NEF status CODEC_UNAVAILABLE AMD64 vs
+DECODE_OK ARM64; HEIC DECODE_FAILED on both, structural repair preserved.
+JXL structural original preserved, no repair. No new codec coverage claim.
+
+Full qualification 51737874328 BLOCKED: AMD64 reference-w128-repair0
+requested Stop at reported 24/512 but completed 512/512 (strict subset
+gate). Other reference Stop cases passed. All four AMD64 candidate and
+all eight ARM64 Stop cases passed, full fresh replay both roles 2048
+files each and exact parity. Failure is in frozen historical reference
+observation, not a demonstrated candidate regression. Cause of late
+completion not established. No test threshold/fixture/reference/Stop
+driver change, no waiver, no discarded samples. Preserve failed run and
+perform one fresh full qualification with the same Stop contract in
+parallel with the next test-only stage; release remains blocked until
+the complete fresh gate passes. Do not claim historical failure solved.
+
+## N0.2c1 — TESTING, bounded input and deterministic mutation corpus
+
+Opt-in test-only --resource-stress mode of actual NativeApplicationValidationTest;
+production source unchanged and existing JSONL/corpus untouched. Nine
+known complete seeds, each one valid, 32 truncations, 64 deterministic
+single-bit mutations, eight trailing-byte cases = 945; add exact 8 MiB,
+8 MiB+1 and missing input = 948 cases per lane. 64 range combinations
+including uint64 max, exact EOF, rejected destination immutability and
+successful byte reads. Require exact read counts, source immutability,
+one fallback iff incomplete, status/counter conservation, no inconsistent
+FULL_DECODE, resource rejection before read. Linux sparse >4 GiB read and
+zero-read oversize validation. Windows AMD64/ARM64 fresh native builds;
+Linux actual linked runtime instrumented with nonrecovering ASan+UBSan
+(scalar), retain compile commands, linked sanitizer libraries and peak RSS.
+Independent Linux replay reconstructs each mutation, checks raw evidence,
+seed identity, limits and actual binary identities. Mutation statuses
+are observations, not an oracle declaring every modified byte invalid.
+This is a fixed mutation corpus, not exhaustive or coverage-guided fuzzing.
+No Windows ASan claim or total process memory ceiling inferred.
+New full ownership/timing qualification triggered by test source change;
+no new product behavior or release change. Further N0.2c coverage and
+final 1.8.6.9.1 ordinary product qualification remain pending.

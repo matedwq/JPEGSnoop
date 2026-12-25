@@ -1,0 +1,119 @@
+name: N0.2c1 bounded resource and deterministic mutation stress
+on:
+  push:
+    branches: ['N0_2_Validation_Contract']
+    paths: ['tests/N02ResourceStress.inl','tests/N02ResourceStressReplay.py','.github/workflows/n02-resource-stress.yml']
+permissions:
+  contents: read
+jobs:
+  stress:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            lane: linux-asan-ubsan
+            python: x64
+            developer: amd64
+            arch: x64
+          - runner: windows-2025-vs2026
+            lane: x64
+            python: x64
+            developer: amd64
+            arch: x64
+          - runner: windows-11-arm
+            lane: ARM64
+            python: arm64
+            developer: arm64
+            arch: ARM64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      ASAN_OPTIONS: 'halt_on_error=1:detect_leaks=1:abort_on_error=1'
+      UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Restore unchanged Windows fallback
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'Fallback restore failed' }
+      - name: Fresh build and execute actual validation service
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir _stress_evidence
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cmake -G Ninja -S source/native_runtime -B _stress_build -DCMAKE_BUILD_TYPE=Debug -DJPEGSNOOP_CODEC_AVX2=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON '-DCMAKE_CXX_FLAGS_DEBUG=-O1 -g1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie' '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined -no-pie' > _stress_evidence/configure.log 2>&1
+            exe=_stress_build/NativeApplicationValidationTest
+          else
+            cmake -G Ninja -S source/native_runtime -B _stress_build -DCMAKE_BUILD_TYPE=Release > _stress_evidence/configure.log 2>&1
+            exe=_stress_build/NativeApplicationValidationTest.exe
+          fi
+          cmake --build _stress_build --target NativeApplicationValidationTest --parallel 3 > _stress_evidence/build.log 2>&1 || { tail -120 _stress_evidence/build.log; exit 1; }
+          cp "$exe" _stress_evidence/validator
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            ldd "$exe" > _stress_evidence/linked-sanitizers.txt
+            grep -q 'libasan.so' _stress_evidence/linked-sanitizers.txt
+            grep -q 'libubsan.so' _stress_evidence/linked-sanitizers.txt
+            cp _stress_build/compile_commands.json _stress_evidence/
+            /usr/bin/time -v -o _stress_evidence/memory.txt "$exe" --resource-stress _stress_work 2>&1 | tee _stress_evidence/test.log
+          else
+            "$exe" --resource-stress _stress_work 2>&1 | tee _stress_evidence/test.log
+          fi
+          cp _stress_work/stress.jsonl _stress_evidence/
+          python -B tests/N02ResourceStressReplay.py collect --lane ${{ matrix.lane }} --out _stress_evidence
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: N0.2c1-resource-${{ matrix.lane }}
+          path: |
+            _stress_evidence/**
+            _stress_work/stress.jsonl
+          if-no-files-found: warn
+  replay:
+    needs: stress
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2c1-resource-linux-asan-ubsan
+          path: _incoming/linux-asan-ubsan
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2c1-resource-x64
+          path: _incoming/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2c1-resource-ARM64
+          path: _incoming/ARM64
+      - run: |
+          mkdir _replay
+          for lane in linux-asan-ubsan x64 ARM64; do
+            mv "_incoming/$lane/_stress_evidence" "_replay/$lane"
+          done
+          python -B tests/N02ResourceStressReplay.py replay --out _replay

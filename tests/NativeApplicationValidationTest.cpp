@@ -3,6 +3,8 @@
 #include "../source/native_app/ImageValidation.h"
 #include "../source/native_app/ValidationEvidence.h"
 #include "../source/native_app/NativePaths.h"
+#include "../source/native_core/ReadOnlyInput.h"
+#include <limits>
 #include "P51Fixtures.h"
 #include "P51Report.h"
 #include "P52TiffFixtures.h"
@@ -428,6 +430,8 @@ void RouteControls(Harness& test) {
     std::cout << "N0.2b1 typed route registry PASS: 18 routes, 5 explicit service checks\n";
 }
 
+#include "N02ResourceStress.inl"
+
 int Main(const fs::path& root) {
     fs::create_directories(root);
     Harness test(root);
@@ -448,10 +452,16 @@ int Main(const fs::path& root) {
 }
 #ifdef _WIN32
 int wmain(int argc,wchar_t** argv) {
-    try { Require(argc == 2,"expected fixture directory"); return Main(fs::path(argv[1])); }
+    try {
+        if (argc == 3 && std::wstring_view(argv[1]) == L"--resource-stress") return ResourceStress(fs::path(argv[2]));
+        Require(argc == 2,"expected fixture directory"); return Main(fs::path(argv[1]));
+    }
 #else
 int main(int argc,char** argv) {
-    try { Require(argc == 2,"expected fixture directory"); return Main(fs::path(argv[1])); }
+    try {
+        if (argc == 3 && std::string_view(argv[1]) == "--resource-stress") return ResourceStress(fs::path(argv[2]));
+        Require(argc == 2,"expected fixture directory"); return Main(fs::path(argv[1]));
+    }
 #endif
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }
