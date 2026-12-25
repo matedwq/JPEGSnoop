@@ -393,3 +393,54 @@ history is available for all source/ancestry and replay requirements.
 Require non-shallow preparation explicitly. Keep pinned tag fetch,
 exact ZIP SHA256 and all original test gates. No change to production
 source, no threshold change, no release. Prior failed runs retained.
+
+
+## RC exact ordinary qualification — 51798518529
+
+18 PASS, 2 FAIL, 1 SKIP. Clean source, R5 (4/4), profile experiments and
+selection (both architectures), independent profile replay, 49-case
+ordinary functional matrix and cross replay, 18 GUI scenarios / 272
+states per architecture and independent UI replay all passed.
+Both profile experiments completed but performance_pass=false,
+size_pass=true, decision RETAIN_LTCG_OR_REVIEW. The exact selected
+products are LTCG, not newly rebuilt: AMD64 2452480 bytes
+565b2f1f9f6519796990c2cf4b35a981325d6d94c4350c8cc232d2e65c0e34f7;
+ARM64 2539008 bytes
+12d281779a4a9ecf69ce922a450c5cdccd61ea0b450a54ca075408f6f4464b8e.
+GUI at 96 DPI: AMD64 254 exact RGB, 14 previously allowed literal Shell
+icon differences, ARM64 268 exact, four dynamic composites each.
+No additional UI tolerance or static parity claim for dynamic foreground.
+
+Native ownership AMD64 blocked by frozen reference-w128-repair0,
+request 24/512, completed 512/512, identical historical failure pattern.
+Candidate 24/512 ->136/512 PASS; all candidate Stop cases passed, full
+fresh replay both roles 2048 exact files. Other native/portable jobs passed.
+Timing confirmation skipped because strict Stop failed. This is not a
+final qualification PASS. Do not repeat until a convenient PASS or
+change the historical strict gate. Root cause of late Stop remains unproven.
+
+## Exact selected RC vs published Stable — TESTING
+
+Separate verification branch preserves original selected commit and
+artifacts; source scope restricts changes to new test scripts, workflow
+and documentation. Pin selected EXE hashes, original artifact digests,
+producer identity and successful profile/functional/UI replay receipts.
+Pin published Stable tag and actual released EXE hashes. Fresh two-role
+49-case ordinary Batch runs (plus historical standalone repeat checks)
+on AMD64 and ARM64, exact inventory including source offsets, output
+and repair bytes, logical video journal aliases and per-input reports,
+independent pixel truth and diagnostics, raw retained evidence replay.
+Two representative ordinary GUI timing modes (jpeg-128, mixed-repair-4)
+use the unchanged P6 balanced eight-block, two-repeat plan plus warmup
+and strict 5% gates. Preserve all samples, report failure rather than
+waive. This timing trial is not all possible workloads.
+
+Separately run fixed 4 paired trials of the exact retained reference and
+candidate AMD64 ownership harnesses at 128 workers / Repair OFF. Keep
+original failing report, each raw Stop status, completed-file byte proof
+and periodic diagnostic samples of output count and marker visibility.
+Samples are not atomic and cannot establish cause on their own.
+Historical strict Stop oracle remains unchanged; any all-complete
+trial fails, even if all outputs match. This diagnostic is not a replacement
+for a full same-source ownership and timing qualification. No release
+or owner acceptance claim. Main and the exact selected EXEs remain unchanged.

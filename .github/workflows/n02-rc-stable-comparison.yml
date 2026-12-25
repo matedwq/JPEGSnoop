@@ -1,0 +1,150 @@
+name: 1.8.6.9.1 pinned Stable comparison and Stop diagnosis
+on:
+  push:
+    branches: ['RC_1_8_6_9_1_Verification']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  ordinary:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+        mode: [functional, timing]
+        include:
+          - arch: x64
+            runner: windows-2025-vs2026
+            python: x64
+            selected: 17854595345
+            selected_digest: 08dd9987e22bdf3415befd30e36be2a89a09ba1597cd5a038686e34813a45c44
+            controller: 17853249078
+            controller_digest: a178883023272c7fad5cbaafd352339acd55885b719bce32027259040e53ba9c
+            profile: 17854317025
+            profile_digest: 9097c331f13b633fc8bd8c25c4506d6e185861898b7f3ceb89038fe9daf42212
+            ui: 17856594550
+            ui_digest: d9969e0a5b4dc01bdc40341104b6ab45579cd0d56c117889d13a853b78087598
+          - arch: ARM64
+            runner: windows-11-arm
+            python: arm64
+            selected: 17854012130
+            selected_digest: 0bdfef9010719c13f988f30c32fd871e7c3b77d77e62587c5a4707be23c3acf7
+            controller: 17853199408
+            controller_digest: e4b80e933db51fd1e7ac24494dec4bba565a091742466297d6e3e969c818d220
+            profile: 17853549368
+            profile_digest: 38477d2ea3078c47adea5b49a1cd5fa1f71084fa2aa9dabeb11e07b9a12a15ce
+            ui: 17857147191
+            ui_digest: 71b5e5db891a08e0f885bf2e198a4137549d2f1975d4cb50e050b9419b099b61
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Bind original selected and tested EXEs without rebuilding
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 51798518529 --json headSha --jq .headSha)" = "d06e3a6039c9fdce2895457e8292f2cb11f2c98d"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.8.6.9" --jq .object.sha)" = 096c322f3175d8be074957f931da4e60eca3453f
+          check() {
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" --jq .digest)" = "sha256:$2"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" --jq .workflow_run.id)" = 51798518529
+            gh run download 51798518529 --name "$3" --dir "_assets/$4"
+          }
+          check ${{ matrix.selected }} ${{ matrix.selected_digest }} final-selected-${{ matrix.arch }} selected
+          check ${{ matrix.controller }} ${{ matrix.controller_digest }} final-controller-${{ matrix.arch }} controller
+          check ${{ matrix.profile }} ${{ matrix.profile_digest }} final-profile-replay-${{ matrix.arch }} profile
+          check ${{ matrix.ui }} ${{ matrix.ui_digest }} final-ui-replay-${{ matrix.arch }} ui
+          check 17854901885 c69f585df17c0e9e4b5156bf26175fb0b4e504db09c58cafaa7ff3949e193499 final-functional-cross functional
+          mkdir -p _assets/stable
+          gh release download v1.8.6.9 --repo "$GITHUB_REPOSITORY" --pattern "JPEGsnoop-1.8.6.9-${{ matrix.arch }}.exe" --dir _assets/stable
+      - name: Compare exact ordinary products
+        shell: pwsh
+        run: |
+          python -B tests/N02StableComparison.py ${{ matrix.mode }} --arch ${{ matrix.arch }} --assets _assets --out _stable
+          if ($LASTEXITCODE -ne 0) { throw 'Direct Stable comparison blocked' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: direct-stable-${{ matrix.mode }}-${{ matrix.arch }}
+          path: |
+            _stable/**
+            !_stable/inputs/**
+            !_stable/owned-work/**
+          if-no-files-found: warn
+  replay:
+    needs: ordinary
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+        mode: [functional, timing]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: direct-stable-${{ matrix.mode }}-${{ matrix.arch }}
+          path: _stable
+      - run: python -B tests/N02StableComparison.py replay-${{ matrix.mode }} --arch ${{ matrix.arch }} --out _stable
+  stop_diagnosis:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - run: python -m pip install Pillow==11.3.0
+      - name: Pin failed ownership producer and exact retained test binaries
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17854235910" --jq .digest)" = "sha256:201b2e56c64c7871eace65873da78b201fe69777e48c9e56209ec0aa4d3cd0e8"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17854235910" --jq .workflow_run.id)" = 51798518529
+          gh run download 51798518529 --name native-application-ownership-x64 --dir _prior
+      - name: Fixed four-pair Stop diagnostic using original strict oracle
+        shell: pwsh
+        run: |
+          python -B tests/N02StopDiagnosis.py --prior _prior --out _stop
+          if ($LASTEXITCODE -ne 0) { throw 'Strict Stop diagnostic remains blocked' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: active-stop-fixed-diagnosis
+          path: |
+            _stop/**
+            !_stop/inputs/**
+            !_stop/work/**
+          if-no-files-found: warn
