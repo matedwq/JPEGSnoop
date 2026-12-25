@@ -907,7 +907,7 @@ std::string VerifyImage(const std::wstring& path)
 
 bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
     RepairResult& result, std::uint64_t maxExportBytes,
-    std::uint64_t minExportBytes)
+    std::uint64_t minExportBytes, modernrepair::Observer verification)
 {
     result = RepairResult();
     if (!input.inspection.repairable) return true;
@@ -973,6 +973,7 @@ bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
         return true;
     }
     const std::string decoded = VerifyImage(actual);
+    verification.Emit(input.inspection.format.c_str(), modernrepair::Phase::candidate, input.path, actual, decoded.c_str());
     if (decoded == "DECODE_FAILED") {
         Delete(actual);
         result.status = "UNVERIFIED";

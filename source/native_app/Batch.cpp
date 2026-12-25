@@ -858,7 +858,7 @@ void InspectAndRepairPng(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernpng::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
 				MarkBatchFileError(perf, L"PNG repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -924,7 +924,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernwebp::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
 				MarkBatchFileError(perf, L"WebP repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -995,7 +995,7 @@ void InspectAndRepairTiffDng(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!moderntiff::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
 				MarkBatchFileError(perf, L"TIFF/DNG repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1062,7 +1062,7 @@ void InspectAndRepairCameraRaw(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernraw::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
 				MarkBatchFileError(perf, L"RAW repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1132,7 +1132,7 @@ void InspectAndRepairHeifAvif(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernheif::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
 				MarkBatchFileError(perf, L"HEIF/AVIF repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1198,7 +1198,7 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernextra::AttemptRepair(image, forensic::TextPointer(stem), repaired,
-				ExportLimitBytes(pool), ExportMinBytes(pool))) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
 				MarkBatchFileError(perf, L"Extra image repair", Wide(repaired.detail.c_str()));
 				++pool.failures;
 			}
@@ -1233,7 +1233,7 @@ modernjpeg::RepairResult TryAutoRepair(BatchPool& pool,
 	BuildBatchDirectoryPath(stem + L".jpg");
 	modernjpeg::RepairResult repair;
 	if (!modernjpeg::RepairExistingJpeg(forensic::TextPointer(exported), forensic::TextPointer(stem),
-		repair, &inspection, ExportLimitBytes(pool), ExportMinBytes(pool)))
+		repair, &inspection, ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification))
 		++pool.failures;
 	if (repair.status == "SKIPPED_SIZE_LIMIT") ++pool.repairedSizeSkipped;
 	// The recovery report refers to the extracted JPEG, NOT the raw disk
@@ -1541,7 +1541,8 @@ unsigned RunBatchChild(void* parameter)
 				modernjpeg::RepairResult result;
 				{
 					modernjpeg::ScopedMilliseconds timer(measure.perf.repairMs);
-					if (!modernjpeg::RepairExistingJpeg(forensic::TextPointer(file), forensic::TextPointer(stem), result)) {
+					if (!modernjpeg::RepairExistingJpeg(forensic::TextPointer(file), forensic::TextPointer(stem), result,
+                        nullptr, 0, 0, pool.job.observer.repairVerification)) {
 						MarkBatchFileError(measure.perf, L"Standalone JPEG repair",
 							Wide(result.detail.c_str()));
 						++pool.failures;

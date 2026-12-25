@@ -1,6 +1,7 @@
 // JPEGsnoop Modern 1.8.6.4.6.3 - independent camera RAW forensic carver.
 // GPL-2.0-or-later; JPEG/PNG/WebP/TIFF/DNG decoder sources are unchanged.
 #pragma once
+#include "RepairVerification.h"
 #include "UnifiedSignatureScanner.h"
 
 #include <cstdint>
@@ -105,6 +106,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width, unsigned heigh
 // length in a separate, revalidated copy. Never synthesize missing pixels.
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
     RepairResult& result, std::uint64_t maxExportBytes = 0,
-    std::uint64_t minExportBytes = 0);
+    std::uint64_t minExportBytes = 0,
+    modernrepair::Observer verification = {});
 
 } // namespace modernraw

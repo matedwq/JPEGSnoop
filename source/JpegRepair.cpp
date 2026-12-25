@@ -173,7 +173,7 @@ bool PublishCandidate(const std::wstring& temporary, const std::wstring& preferr
 bool RepairExistingJpeg(const std::wstring& source,
 	const std::wstring& desiredStem, RepairResult& result,
 	const IntegrityResult* priorIntegrity, std::uint64_t maxExportBytes,
-	std::uint64_t minExportBytes)
+	std::uint64_t minExportBytes, modernrepair::Observer verification)
 {
 	result = RepairResult();
 	ScopedMilliseconds totalTimer(result.totalMs);
@@ -181,6 +181,9 @@ bool RepairExistingJpeg(const std::wstring& source,
 	const bool sourceAnalyzed = priorIntegrity ?
 		(result.before = *priorIntegrity, result.before.verdict != "IO_ERROR") :
 		AnalyzeIntegrity(source, result.before);
+    if (!priorIntegrity)
+        verification.Emit("JPEG", modernrepair::Phase::source, source, source,
+            result.before.verdict.c_str(), result.before.decoder.c_str());
 	if (!sourceAnalyzed) {
 		result.status = "IO_ERROR";
 		result.detail = result.before.detail;
@@ -285,6 +288,8 @@ bool RepairExistingJpeg(const std::wstring& source,
 	}
 
 	const bool analyzed = AnalyzeIntegrity(candidate, result.after);
+    verification.Emit("JPEG", modernrepair::Phase::candidate, source, candidate,
+        result.after.verdict.c_str(), result.after.decoder.c_str());
 	const bool structureBetter = analyzed && result.after.structureComplete &&
 		result.after.width == result.before.width &&
 		result.after.height == result.before.height &&

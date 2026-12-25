@@ -2,6 +2,7 @@
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
 // This module does not call or modify either JPEG decoder.
 #pragma once
+#include "RepairVerification.h"
 #include "UnifiedSignatureScanner.h"
 
 #include <cstdint>
@@ -87,6 +88,7 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 // Never modify source files; verify a new candidate before keeping it.
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes = 0,
-	std::uint64_t minExportBytes = 0);
+	std::uint64_t minExportBytes = 0,
+    modernrepair::Observer verification = {});
 
 } // namespace modernpng

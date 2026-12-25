@@ -850,7 +850,7 @@ std::string VerifyImage(const std::wstring& path, std::string* backend)
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
                    RepairResult& result, std::uint64_t maxExportBytes,
-                   std::uint64_t minExportBytes)
+                   std::uint64_t minExportBytes, modernrepair::Observer verification)
 {
     result = RepairResult();
     const Inspection& info = original.inspection;
@@ -916,7 +916,9 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
         result.detail = "Rewritten final mdat size failed structural recheck";
         return true;
     }
-    const std::string decoded = VerifyImage(saved);
+    std::string backend;
+    const std::string decoded = VerifyImage(saved, verification.callback ? &backend : nullptr);
+    verification.Emit(info.format.c_str(), modernrepair::Phase::candidate, original.path, saved, decoded.c_str(), backend.c_str());
     // Do not silently lose a structurally repaired candidate merely because
     // an available HEVC/AV1 decoder rejects damaged compressed pixels.
     // Retain it explicitly as STRUCTURE_ONLY, never as a pixel-level repair.

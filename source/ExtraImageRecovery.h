@@ -1,6 +1,7 @@
 // Independent JPEG XL, JPEG 2000, GIF, BMP and Photoshop recovery.
 // JPEGsnoop Modern 1.8.6.4.6.6, GPL-2.0-or-later.
 #pragma once
+#include "RepairVerification.h"
 #include "UnifiedSignatureScanner.h"
 
 #include <cstdint>
@@ -64,6 +65,7 @@ std::string VerifyImage(const std::wstring& path);
 // The original is always kept, and the copy must pass a structural recheck.
 bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
     RepairResult& result, std::uint64_t maxExportBytes = 0,
-    std::uint64_t minExportBytes = 0);
+    std::uint64_t minExportBytes = 0,
+    modernrepair::Observer verification = {});
 
 } // namespace modernextra

@@ -2,6 +2,7 @@
 // GPL-2.0-or-later. Originals are opened read-only; repaired copies use
 // exclusive creation; unverified but structurally improved copies are marked separately.
 #pragma once
+#include "RepairVerification.h"
 
 #include "JpegIntegrity.h"
 #include <string>
@@ -31,6 +32,7 @@ bool RepairExistingJpeg(const std::wstring& source,
 	const std::wstring& desiredStem, RepairResult& report,
 	const IntegrityResult* priorIntegrity = nullptr,
 	std::uint64_t maxExportBytes = 0,
-	std::uint64_t minExportBytes = 0);
+	std::uint64_t minExportBytes = 0,
+    modernrepair::Observer verification = {});
 
 } // namespace modernjpeg

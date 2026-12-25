@@ -1,6 +1,7 @@
 // JPEGsnoop Modern - independent TIFF, BigTIFF and DNG forensic carving.
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
 #pragma once
+#include "RepairVerification.h"
 #include "UnifiedSignatureScanner.h"
 
 #include <cstdint>
@@ -73,6 +74,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 // separate copy, structurally reparse, then optionally decode pixels.
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes = 0,
-	std::uint64_t minExportBytes = 0);
+	std::uint64_t minExportBytes = 0,
+    modernrepair::Observer verification = {});
 
 } // namespace moderntiff

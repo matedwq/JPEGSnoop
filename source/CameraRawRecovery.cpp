@@ -1231,7 +1231,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width, unsigned heigh
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
                    RepairResult& repair, std::uint64_t maxExportBytes,
-                   std::uint64_t minExportBytes)
+                   std::uint64_t minExportBytes, modernrepair::Observer verification)
 {
     repair = RepairResult();
     const Inspection& info = original.inspection;
@@ -1302,6 +1302,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
             return true;
         }
         const std::string decoded = VerifyImage(saved, after.width, after.height);
+        verification.Emit(info.format.c_str(), modernrepair::Phase::candidate, original.path, saved, decoded.c_str());
         repair.status = decoded == "DECODE_OK" ?
             "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";
         repair.method = "TRIM_RAF_LENGTH_TO_SURVIVING_DATA";
@@ -1365,6 +1366,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
         return true;
     }
     const std::string check = VerifyImage(saved, after.width, after.height);
+    verification.Emit(info.format.c_str(), modernrepair::Phase::candidate, original.path, saved, check.c_str());
     // WIC codec availability and sensor-data support vary with Windows.
     // The validated IFD correction is useful even without decoded pixels.
     repair.status = check == "DECODE_OK" ? "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";

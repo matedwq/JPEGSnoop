@@ -1,0 +1,110 @@
+name: N0.2b2b actual repair revalidation evidence
+on:
+  push:
+    branches: ['N0_2_Validation_Contract']
+    paths: ['source/RepairVerification.h','tests/N02RepairRevalidation.py','.github/workflows/n02-repair-revalidation.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            lane: x64
+            python: x64
+            developer: amd64
+            artifact: 17825872524
+            digest: 21dde9c1b8b5d1d4874796d80ea22278c1416e1041fe374e39d5891257398338
+          - runner: windows-11-arm
+            lane: ARM64
+            python: arm64
+            developer: arm64
+            artifact: 17827907712
+            digest: 8ba277c3f538a2cdf6835686120ae827a00b81ffa5ee8c745449eb95ce99db46
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Pin fully qualified N0.2b2a producer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ matrix.artifact }}" --jq .digest)" = "sha256:${{ matrix.digest }}"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ matrix.artifact }}" --jq .workflow_run.id)" = 51723234764
+          test "$(gh run view 51723234764 --json headSha,conclusion --jq '.headSha+" "+.conclusion')" = "6d525d871fe5772d3d49db4e6c0f2512e0302aab success"
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-application-ownership-${{ matrix.lane }}
+          run-id: 51723234764
+          github-token: ${{ github.token }}
+          path: _baseline
+      - name: Restore preserved codec fallback
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File ./Restore_WebP.ps1 -Platform ${{ matrix.lane }}
+          if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+      - name: Build actual Batch observer and compare fixed cohort
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -G Ninja -S source/native_runtime -B _n02repair_build -DCMAKE_BUILD_TYPE=Release > configure-n02repair.log 2>&1 || { tail -120 configure-n02repair.log; exit 1; }
+          cmake --build _n02repair_build --target NativeApplicationBatchCli --parallel 3 > build-n02repair.log 2>&1 || { tail -160 build-n02repair.log; exit 1; }
+          python -B tests/N02RepairRevalidation.py collect --out _n02repair --baseline _baseline --exe _n02repair_build/NativeApplicationBatchCli.exe --lane ${{ matrix.lane }}
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: N0.2b2b-repair-checks-${{ matrix.lane }}
+          path: |
+            _n02repair/**
+            !_n02repair/fixtures/**
+            !_n02repair/same-output-path/**
+            configure-n02repair.log
+            build-n02repair.log
+          if-no-files-found: warn
+  replay:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2b2b-repair-checks-x64
+          path: _replay/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2b2b-repair-checks-ARM64
+          path: _replay/ARM64
+      - name: Independently replay retained raw evidence
+        run: |
+          mkdir _cases
+          mv _replay/x64/_n02repair _cases/x64
+          mv _replay/ARM64/_n02repair _cases/ARM64
+          python -B tests/N02RepairRevalidation.py replay --out _cases

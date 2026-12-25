@@ -162,3 +162,39 @@ JPEG repair outcomes. Retain raw bytes and independent Linux replay.
 No installed optional codec forced; JXL and internal repair revalidation
 remain N0.2b2b, as do broader standalone observer qualification and
 per-codec backend proof. No product release or timing claim until gates pass.
+
+
+## N0.2b2a closed — 51723234872
+
+3/3 actual-call jobs, 4/4 route regression (51723234771), 6/6 native
+ownership and timing qualification (51723234764): all PASS. 27 launches
+per architecture, 32 primary events (14 service, 5 fallback, 18 direct
+original), six JPEG repair outcomes with four repaired copies. JPEG
+reported WIC_OK four and NOT_RUN two; HEIC/HEIF/AVIF reported WIC, not a
+successful pixel proof. Exact outputs and public reports passed. Mixed
+w4 median seconds AMD64 27.9767132 -> 26.6732628 (ratio .953409452),
+ARM64 18.4683612 -> 17.45607595 (ratio .945188139). Candidate median
+spread 1.025808103 and 1.018042321. All fixed gates passed.
+
+## N0.2b2b — TESTING
+
+Explicit optional modernrepair::Observer at seven repair API boundaries,
+no ambient observer, allocation in callback dispatch, or additional
+verification. Record actual return from JPEG standalone source integrity
+(never when prior integrity is reused) and candidate integrity, PNG
+default-image verification, WebP, TIFF/DNG, both RAW branches, HEIF and
+extra image revalidation. Separate test-only JSONL, null by default,
+borrowed synchronous data. PNG portable structural success is explicitly
+STRUCTURE_ONLY. Backend only when the original verifier reports it.
+Candidate paths may subsequently be published or deleted. No public log,
+output, policy, repair or limit changes.
+
+Fixed 11-group Windows trial against exact N0.2b2a harness from
+51723234764: automatic and standalone JPEG, damaged PNG, WebP, TIFF/DNG,
+NEF, HEIC, BMP/GIF and boxed structural JXL. Exact baseline output/report
+and summary parity, original bytes, known repaired payload when
+published, zero events Repair OFF, 4 standalone source checks and 15
+candidate rechecks per architecture planned; 32 launches per architecture.
+Independent Linux replay. Structural HEIC/JXL are not codec conformance.
+Additional APNG/RAF and installed codec variants remain later gates.
+Full ownership/timing regression remains mandatory. Main/release unchanged.

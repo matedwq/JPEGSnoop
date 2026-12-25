@@ -1,6 +1,7 @@
 // Independent ISO BMFF HEIC/HEIF/AVIF forensic extraction.
 // JPEGsnoop Modern 1.8.6.4.6.5; GPL-2.0-or-later.
 #pragma once
+#include "RepairVerification.h"
 #include "UnifiedSignatureScanner.h"
 
 #include <cstdint>
@@ -100,6 +101,7 @@ std::string VerifyImage(const std::wstring& path, std::string* backend = nullptr
 // revalidate the reconstructed container and optionally decode with WIC.
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
     RepairResult& result, std::uint64_t maxExportBytes = 0,
-    std::uint64_t minExportBytes = 0);
+    std::uint64_t minExportBytes = 0,
+    modernrepair::Observer verification = {});
 
 } // namespace modernheif

@@ -667,7 +667,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 
 bool AttemptRepair(const Recovered& original,
 	const std::wstring& outputPrefix, RepairResult& result,
-	std::uint64_t maxExportBytes, std::uint64_t minExportBytes)
+	std::uint64_t maxExportBytes, std::uint64_t minExportBytes, modernrepair::Observer verification)
 {
 	result = RepairResult();
 	const Inspection& info = original.inspection;
@@ -725,6 +725,7 @@ bool AttemptRepair(const Recovered& original,
 		return true;
 	}
 	const std::string decode = VerifyImage(candidatePath, after.width, after.height);
+    verification.Emit(info.dng ? "DNG" : "TIFF", modernrepair::Phase::candidate, original.path, candidatePath, decode.c_str());
 	if (decode == "DECODE_FAILED") {
 		Remove(candidatePath);
 		result.status = "UNVERIFIED";

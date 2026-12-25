@@ -26,6 +26,7 @@ struct Observer {
     FILE* log = nullptr;
     FILE* validationLog = nullptr;
     FILE* validationCalls = nullptr;
+    FILE* repairChecks = nullptr;
     std::mutex validationMutex;
     std::atomic<bool> deliveryFailed{false};
     std::atomic<bool>* stop = nullptr;
@@ -87,6 +88,23 @@ void ValidationCall(void* context, const app::ValidationCall& value) noexcept {
         if (std::fwrite(text.data(),1,text.size(),o.validationCalls)!=text.size()) o.deliveryFailed=true;
     } catch (...) { o.deliveryFailed=true; }
 }
+void RepairCheck(void* context, const modernrepair::Verification& value) noexcept {
+    auto& o = *static_cast<Observer*>(context);
+    if (!o.repairChecks) return;
+    try {
+        std::ostringstream line;
+        line << "{\"family\":"; p51::quoted(line,value.family);
+        line << ",\"phase\":"; p51::quoted(line,value.phase==modernrepair::Phase::source?"SOURCE":"CANDIDATE");
+        line << ",\"original\":"; p51::quoted(line,app::ToUtf8(value.original));
+        line << ",\"checked\":"; p51::quoted(line,app::ToUtf8(value.checked));
+        line << ",\"status\":"; p51::quoted(line,value.status);
+        line << ",\"backend\":"; p51::quoted(line,value.backend);
+        line << "}\n";
+        const auto text=line.str();
+        std::lock_guard lock(o.validationMutex);
+        if (std::fwrite(text.data(),1,text.size(),o.repairChecks)!=text.size()) o.deliveryFailed=true;
+    } catch (...) { o.deliveryFailed=true; }
+}
 LRESULT CALLBACK ObserveWindow(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_NCCREATE) SetWindowLongPtrW(window, GWLP_USERDATA,
         reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
@@ -144,6 +162,11 @@ int Probe(int argc, wchar_t** argv) {
     if (callsLength) {
         if (callsLength>=32768 || _wfopen_s(&state.validationCalls,callsPath,L"wb") || !state.validationCalls) return 105;
     }
+    wchar_t repairChecksPath[32768]{};
+    const auto repairChecksLength=GetEnvironmentVariableW(L"JPEGSNOOP_TEST_REPAIR_CHECKS",repairChecksPath,32768);
+    if (repairChecksLength) {
+        if (repairChecksLength>=32768 || _wfopen_s(&state.repairChecks,repairChecksPath,L"wb") || !state.repairChecks) return 106;
+    }
     app::Configuration configuration;
     configuration.bGuiMode = configuration.bInteractive = false;
     configuration.bEulaAccepted = true;
@@ -189,7 +212,8 @@ int Probe(int argc, wchar_t** argv) {
     wchar_t stopValue[8]{};
     const bool stopping = GetEnvironmentVariableW(L"JPEGSNOOP_TEST_ACTIVE_STOP", stopValue, 8) == 1 && stopValue[0] == L'1';
     const auto run = [&] {
-        try { Complete(state, app::RunBatch(request, configuration, signatures, &stop, {&state, Report, Validation, state.validationCalls ? ValidationCall : nullptr})); }
+        try { Complete(state, app::RunBatch(request, configuration, signatures, &stop, {&state, Report, Validation, state.validationCalls ? ValidationCall : nullptr,
+            {&state, state.repairChecks ? RepairCheck : nullptr}})); }
         catch (const std::exception& error) {
             app::BatchResult failed; failed.completion = app::BatchCompletion::failed;
             failed.error = app::Wide(error.what()); Complete(state, std::move(failed));
@@ -252,6 +276,7 @@ int Probe(int argc, wchar_t** argv) {
     }
     if (state.validationLog && std::fclose(state.validationLog)) state.deliveryFailed = true;
     if (state.validationCalls && std::fclose(state.validationCalls)) state.deliveryFailed = true;
+    if (state.repairChecks && std::fclose(state.repairChecks)) state.deliveryFailed = true;
     const bool closed = std::fclose(state.log) == 0;
     const bool outcome = stopping ? state.stopIssued && state.stopped && !state.success : state.success;
     return state.completed && outcome && terminalOkay && !state.invalidStages && !state.deliveryFailed && closed &&

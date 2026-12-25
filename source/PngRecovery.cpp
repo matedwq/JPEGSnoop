@@ -614,7 +614,7 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes,
-	std::uint64_t minExportBytes)
+	std::uint64_t minExportBytes, modernrepair::Observer verification)
 {
 	result = RepairResult();
 	const Inspection& initial = original.inspection;
@@ -708,7 +708,15 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		return true;
 	}
 	std::string decode;
-	if (!VerifyDefaultImage(candidatePath, initial.width, initial.height, decode)) {
+	const bool accepted = VerifyDefaultImage(candidatePath, initial.width, initial.height, decode);
+#ifdef _WIN32
+    verification.Emit(initial.animated ? "APNG" : "PNG", modernrepair::Phase::candidate, original.path,
+        candidatePath, accepted ? "DECODE_OK" : "DECODE_FAILED");
+#else
+    verification.Emit(initial.animated ? "APNG" : "PNG", modernrepair::Phase::candidate, original.path,
+        candidatePath, "STRUCTURE_ONLY");
+#endif
+	if (!accepted) {
 		DeleteCandidate(candidatePath);
 		result.status = "UNVERIFIED";
 		result.detail = decode;

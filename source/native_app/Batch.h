@@ -2,6 +2,7 @@
 #pragma once
 #include "Configuration.h"
 #include "ImageValidation.h"
+#include "../RepairVerification.h"
 #include "../native_forensic/SignatureDatabase.h"
 #include "../VideoRecovery.h"
 #include <atomic>
@@ -49,6 +50,7 @@ struct BatchObserver {
     void (*progress)(void*, const BatchProgress&) noexcept = nullptr;
     void (*validation)(void*, std::wstring_view, const NativeValidation&) noexcept = nullptr;
     void (*validationCall)(void*, const ValidationCall&) noexcept = nullptr;
+    modernrepair::Observer repairVerification{};
 };
 
 enum class BatchCompletion { completed, stopped, failed, invalid_request, platform_unavailable };

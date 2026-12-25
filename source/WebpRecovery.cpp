@@ -560,7 +560,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes,
-	std::uint64_t minExportBytes)
+	std::uint64_t minExportBytes, modernrepair::Observer verification)
 {
 	result = RepairResult();
 	const Inspection& info = original.inspection;
@@ -626,6 +626,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	}
 	const std::string decode = VerifyImage(candidatePath, after.width,
 		after.height, after.animated, after.frames);
+    verification.Emit("WEBP", modernrepair::Phase::candidate, original.path, candidatePath, decode.c_str());
 	if (decode == "DECODE_FAILED") {
 		Remove(candidatePath);
 		result.status = "UNVERIFIED";
