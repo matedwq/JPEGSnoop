@@ -245,3 +245,50 @@ No Windows ASan claim or total process memory ceiling inferred.
 New full ownership/timing qualification triggered by test source change;
 no new product behavior or release change. Further N0.2c coverage and
 final 1.8.6.9.1 ordinary product qualification remain pending.
+
+
+## N0.2c1 closed — 51767460396
+
+All four jobs passed. Linux actual runtime ASan/UBSan, Windows AMD64 and
+ARM64 each passed 948 deterministic cases and 64 input range controls.
+Identical counts each lane: 202 FULL_DECODE, 24 STRUCTURE_ONLY, 214
+CODEC_UNAVAILABLE, 508 DECODE_FAILED, 746 fallback calls, 8,475,004 input
+bytes read and maximum concurrent native decode 1. No sanitizer finding
+in this fixed Linux corpus. Sparse >4GiB passed on Linux. Windows raw
+evidence SHA256 identical. The existing replay compared seed identities
+and per-lane invariants; N0.2c2 also requires per-record semantic equality
+after excluding the Linux-only sparse row, without changing any outcomes.
+
+Repeated contract and route regressions 51767460283 / 51767460286 4/4
+each. Full ownership 51767460628: all native/portable jobs, including all
+Active Stop and exact fresh replay, passed. ARM64 mixed confirmation passed
+(11.2235748 -> 10.42171265 s, ratio .928555548). AMD64 long mixed w4
+18.99495665 -> 17.95339310 s, ratio .945166311, slowdown PASS, candidate
+median spread 1.050322919 > 1.05 by 0.000322919. Strict repeatability gate
+BLOCKED, downstream cross blocked. No assertion of regression-free final
+product, no rounding-based waiver or altered threshold. Previous Stop
+failure remains historical evidence; its cause is not established.
+
+## N0.2c2 — TESTING, coverage-guided fuzzing
+
+Test-only Clang libFuzzer target links the actual ImageValidation runtime,
+read-only input boundary, native PNG/APNG/BMP/GIF/WebP/TIFF/PSD/PSB codecs,
+scalar build, ASan and nonrecovering UBSan. Fixed 8 routes, 8192 execution
+units each, 65536 total, nine exact prior seeds, fixed seeds 186901..186908,
+16 KiB input envelope, 10s individual timeout, 300s route wall bound,
+1536 MiB fuzzer RSS limit, 128 MiB allocation limit. Every fuzz unit uses
+an owned temporary input, real service and one sentinel original verifier,
+checks source bytes, route and admission counters, fallback cardinality,
+status conservation, complete coverage consistency. No external decoder
+execution claimed by the sentinel. Preserve generated corpora, raw logs,
+binary, instrumented compile commands, symbol evidence and any crash
+artifacts. Independently replay original corpus and results. This is a
+bounded coverage-guided trial, not exhaustive codec conformance, Windows
+sanitizer proof or an application-wide memory ceiling.
+
+No production source change. New full ownership/timing qualification
+triggers via tests/NativeApplicationFuzz.cpp; same unmodified timing and
+Stop gates. Release qualification remains blocked until the fresh complete
+gate passes. Next after scoped fuzz success and outstanding full gate:
+close N0.2 and build the exact ordinary 1.8.6.9.1 candidate, preserving
+AMD64/ARM64 packaging and the final 1.8.7 target.

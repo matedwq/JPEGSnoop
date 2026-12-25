@@ -1,0 +1,89 @@
+name: N0.2c2 coverage-guided native validation fuzzing
+on:
+  push:
+    branches: ['N0_2_Validation_Contract']
+    paths: ['tests/NativeApplicationFuzz.cpp','tests/N02Fuzz/**','tests/N02FuzzEvidence.py','.github/workflows/n02-coverage-fuzz.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      ASAN_OPTIONS: halt_on_error=1:detect_leaks=1:abort_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Pin exact N0.2c1 results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 51767460396 --json headSha,conclusion --jq '.headSha+" "+.conclusion')" = "ef64a59a46be6cb7abd5ffa0411e0b31a614a832 success"
+          check() {
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" --jq .digest)" = "sha256:$2"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" --jq .workflow_run.id)" = 51767460396
+            gh run download 51767460396 --name "N0.2c1-resource-$3" --dir "_prior/$3"
+          }
+          check 17841975065 cfa3d2debda06355d336e90bdd0e0355441f0655c22569893be4ef3451ff439b linux-asan-ubsan
+          check 17841027324 3d878ddd82dbd2a585e948d0bc2eca6dfc6b4f825a827e782ec797b97c72d0a1 x64
+          check 17841731957 dca3601bfff78922063b0393709959ee87047fe4c463f2cac4f60e43137cdfad ARM64
+          python -B tests/N02FuzzEvidence.py prepare --incoming _prior --out _fuzz
+      - name: Instrument the actual runtime and native codecs
+        run: |
+          set -euo pipefail
+          clang++ --version > _fuzz/compiler.txt
+          cmake -G Ninja -S tests/N02Fuzz -B _fuzz_build -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON '-DCMAKE_CXX_FLAGS_DEBUG=-O1 -g1 -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' > _fuzz/configure.log 2>&1 || { tail -120 _fuzz/configure.log; exit 1; }
+          cmake --build _fuzz_build --target N02NativeValidationFuzz --parallel 3 > _fuzz/build.log 2>&1 || { tail -160 _fuzz/build.log; exit 1; }
+          cp _fuzz_build/N02NativeValidationFuzz _fuzz/fuzzer
+          cp _fuzz_build/compile_commands.json _fuzz/
+          nm _fuzz/fuzzer | grep -E 'LLVMFuzzerTestOneInput|__asan_init|__ubsan_handle_type_mismatch_v1|__sanitizer_cov_(trace_pc_guard|8bit_counters_init)' > _fuzz/symbols.txt
+      - name: Fixed independent per-route coverage-guided trials
+        run: |
+          set -euo pipefail
+          seed=186901
+          for route in PNG APNG BMP GIF WEBP TIFF PSD PSB; do
+            echo "Starting $route fixed 8192 units"
+            N02_FUZZ_ROUTE="$route" timeout 300 _fuzz/fuzzer "_fuzz/$route/corpus" -runs=8192 -seed="$seed" -max_len=16384 -timeout=10 -rss_limit_mb=1536 -malloc_limit_mb=128 -print_final_stats=1 -artifact_prefix="_fuzz/$route/crashes/" > "_fuzz/$route/fuzz.log" 2>&1 || { tail -100 "_fuzz/$route/fuzz.log"; exit 1; }
+            tail -12 "_fuzz/$route/fuzz.log"
+            seed=$((seed+1))
+          done
+          python -B tests/N02FuzzEvidence.py collect --out _fuzz
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: N0.2c2-fuzz-evidence
+          path: _fuzz/
+          if-no-files-found: error
+  replay:
+    needs: fuzz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: N0.2c2-fuzz-evidence
+          path: _replay
+      - name: Replay prior per-record parity, seed identities and all fuzz logs
+        run: |
+          # Empty crash directories are not retained by the artifact service.
+          for route in PNG APNG BMP GIF WEBP TIFF PSD PSB; do mkdir -p "_replay/$route/crashes"; done
+          python -B tests/N02FuzzEvidence.py replay --out _replay
