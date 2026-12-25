@@ -444,3 +444,50 @@ Historical strict Stop oracle remains unchanged; any all-complete
 trial fails, even if all outputs match. This diagnostic is not a replacement
 for a full same-source ownership and timing qualification. No release
 or owner acceptance claim. Main and the exact selected EXEs remain unchanged.
+
+
+## Direct Stable comparison — 51808412879
+
+Functional 49/49 PASS each native architecture, exact retained output
+inventories, reports, independent truth and diagnostic contract.
+Stop diagnostic eight strict trials PASS (reference completed
+155/147/249/297; candidate 166/95/128/107). Most samples could not
+observe the marker before process exit; root cause not established.
+The full original ownership gate remains blocked.
+
+Direct ordinary timing AMD64: JPEG128 1.8311699 ->2.01868165 s
+ratio 1.102399974, median block ratio 1.104447341; mixed4
+.4148176 ->.4781899 s ratio 1.152771483, block ratio 1.151090989.
+Both control gates PASS, slowdown gates FAIL. Actual measured regression
+relative to published Stable, not merely a timing repeatability failure.
+ARM64 JPEG128 ratio .998276238 PASS; mixed4 .992621375 slowdown PASS,
+control FAIL (reference/candidate repeat spread 1.066904244/1.057863468).
+All historical evidence retained. Do not publish either candidate.
+
+## Performance isolation — TESTING
+
+No production changes or EXE selection change. Separate branch, bind
+exact published Stable, selected LTCG RC and previously built PGO RC
+from pinned original profile artifacts, check profile report hash and
+selection. PGO remains previously rejected; it is diagnostic only.
+Re-run independent replay of all four prior direct comparison artifacts
+at their original checkout, including blocked results; successful replay
+does not change blocked timing verdict.
+
+Fixed longer same-host experiment: 1024 JPEG inputs and 64 images in
+each of eight mixed formats, plus previous negative/empty controls,
+same P6 generator/holdout seed. Two workloads JPEG128 and mixed4 Repair
+ON. Six palindromic blocks using every permutation of three roles,
+two observations per binary per block, one fixed warmup block, 42
+timed/warmup invocations plus three held-out checks per workload.
+Require identical output and public report inventories for every
+role and repeat, independently check retained observations. Strict 5%
+median and block-ratio slowdown and same-binary repeatability gates,
+minimum Stable median 8s for this longer experiment. A short duration
+or control failure is explicit nonqualification, never rounded away.
+Report both LTCG and PGO comparisons regardless of outcome, not select
+a convenient winner. If PGO explains the slowdown, next step is a
+fresh controlled training/qualification plan and full exact candidate
+qualification; if not, investigate actual runtime hot paths. The long
+diagnostic does not erase the earlier slowdown or replace required
+complete ownership and owner acceptance. Main/release unchanged.
