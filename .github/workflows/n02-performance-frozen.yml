@@ -1,0 +1,184 @@
+name: 1.8.6.9.1 frozen corpus and fixed-duration performance isolation
+on:
+  push:
+    branches: ['RC_1_8_6_9_1_Performance_V2']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  freeze:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - run: python -m pip install Pillow==11.3.0
+      - run: python -B tests/N02PerformanceFrozen.py freeze --out _canonical
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frozen-performance-inputs
+          path: _canonical/
+          if-no-files-found: error
+  prior_audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            kind: short
+            run: 51808412879
+            id: 17857307744
+            digest: bb945fff8db0d68c16b44c51896d9d29c4289c23fc747604bed5dcabd8d94324
+            artifact: direct-stable-timing-x64
+          - arch: ARM64
+            kind: short
+            run: 51808412879
+            id: 17858180439
+            digest: 0a0c75169cd2d5426382f614ae86bc3243cdf94db140225699213dc9463deef5
+            artifact: direct-stable-timing-ARM64
+          - arch: x64
+            kind: long
+            run: 51812396464
+            id: 17859601083
+            digest: 4e42e6170bf137302048f27c234c91fdb6f4f71f80a26c210f51867f3107a775
+            artifact: long-performance-isolation-x64
+          - arch: ARM64
+            kind: long
+            run: 51812396464
+            id: 17858553653
+            digest: 2e5ae1e5d3add4eda003d909c793814846999c47cc5e536350926f92c627b390
+            artifact: long-performance-isolation-ARM64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Audit retained timing data without pretending to recover absent input bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ matrix.id }}" --jq .digest)" = "sha256:${{ matrix.digest }}"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${{ matrix.id }}" --jq .workflow_run.id)" = ${{ matrix.run }}
+          gh run download ${{ matrix.run }} --name ${{ matrix.artifact }} --dir _prior
+          python -B tests/N02PerformanceFrozen.py prior --prior-kind ${{ matrix.kind }} --arch ${{ matrix.arch }} --out _prior | tee prior-audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-timing-audit-${{ matrix.kind }}-${{ matrix.arch }}
+          path: prior-audit.json
+          if-no-files-found: error
+  measure:
+    needs: freeze
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025-vs2026
+            python: x64
+            profile: 17853029558
+            profile_digest: 2f449e34f4178e2bb2d4a7d61bc5bc17def1f847bf235822e5efc865f1f9249d
+            selected: 17854595345
+            selected_digest: 08dd9987e22bdf3415befd30e36be2a89a09ba1597cd5a038686e34813a45c44
+            controller: 17853249078
+            controller_digest: a178883023272c7fad5cbaafd352339acd55885b719bce32027259040e53ba9c
+          - arch: ARM64
+            runner: windows-11-arm
+            python: arm64
+            profile: 17853994960
+            profile_digest: 64c5cccfca082b33f97a470cbef8a15b7c48a4af1a013033e0e1a9d7dbcdff85
+            selected: 17854012130
+            selected_digest: 0bdfef9010719c13f988f30c32fd871e7c3b77d77e62587c5a4707be23c3acf7
+            controller: 17853199408
+            controller_digest: e4b80e933db51fd1e7ac24494dec4bba565a091742466297d6e3e969c818d220
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Pin actual historical optimization experiment and Stable
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 51798518529 --json headSha --jq .headSha)" = d06e3a6039c9fdce2895457e8292f2cb11f2c98d
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.8.6.9" --jq .object.sha)" = 096c322f3175d8be074957f931da4e60eca3453f
+          check() {
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" --jq .digest)" = "sha256:$2"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" --jq .workflow_run.id)" = 51798518529
+            gh run download 51798518529 --name "$3" --dir "_assets/$4"
+          }
+          check ${{ matrix.profile }} ${{ matrix.profile_digest }} final-profile-${{ matrix.arch }} profile
+          check ${{ matrix.selected }} ${{ matrix.selected_digest }} final-selected-${{ matrix.arch }} selected
+          check ${{ matrix.controller }} ${{ matrix.controller_digest }} final-controller-${{ matrix.arch }} controller
+          mkdir -p _assets/stable
+          gh release download v1.8.6.9 --repo "$GITHUB_REPOSITORY" --pattern "JPEGsnoop-1.8.6.9-${{ matrix.arch }}.exe" --dir _assets/stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-performance-inputs
+          path: _canonical
+      - name: Fixed longer comparison of actual products, no new selection
+        shell: pwsh
+        run: |
+          python -B tests/N02PerformanceFrozen.py collect --arch ${{ matrix.arch }} --assets _assets --corpus _canonical --out _isolation
+          if ($LASTEXITCODE -ne 0) { throw 'Performance isolation incomplete' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-performance-isolation-${{ matrix.arch }}
+          path: |
+            _isolation/**
+            !_isolation/inputs/**
+            !_isolation/owned-work/**
+          if-no-files-found: warn
+  replay:
+    needs: measure
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-performance-isolation-${{ matrix.arch }}
+          path: _isolation
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-performance-inputs
+          path: _canonical
+      - run: python -B tests/N02PerformanceFrozen.py replay --arch ${{ matrix.arch }} --out _isolation --corpus _canonical
