@@ -1,0 +1,114 @@
+name: 1.8.6.9.1 preliminary ordinary build and PE packaging
+on:
+  push:
+    branches: ['RC_1_8_6_9_1']
+    paths: ['source/native_forensic/Definitions.h','source/NativeJPEGsnoop.rc','tests/N02ReleasePreparation.py','.github/workflows/n02-release-preparation.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - run: python -B tests/N02ReleasePreparation.py prepare --out _prepared
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 1.8.6.9.1-preliminary-source
+          path: _prepared/
+          include-hidden-files: true
+          if-no-files-found: error
+  build:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025-vs2026
+            arch: x64
+            public: AMD64
+            developer: amd64
+            python: x64
+          - runner: windows-11-arm
+            arch: ARM64
+            public: ARM64
+            developer: arm64
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1.8.6.9.1-preliminary-source
+          path: _prepared
+      - name: Build ordinary EXE from exact candidate source ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force _logs | Out-Null
+          pwsh -NoProfile -File _prepared/source/Restore_WebP.ps1 -Platform ${{ matrix.arch }} *> _logs/restore.log
+          if ($LASTEXITCODE -ne 0) { Get-Content _logs/restore.log -Tail 100; throw 'Restore failed' }
+          pwsh -NoProfile -File _prepared/source/BuildNativeProduct.ps1 -Platform ${{ matrix.arch }} -BuildDirectory "$PWD/_ordinary_build" -OutputDirectory "$PWD/_ordinary_out" *> _logs/build.log
+          if ($LASTEXITCODE -ne 0) { Get-Content _logs/build.log -Tail 150; throw 'Ordinary build failed' }
+          python -B tests/N02ReleasePreparation.py package --exe _ordinary_out/JPEGsnoop.exe --arch ${{ matrix.public }} --source _prepared --out _package
+          if ($LASTEXITCODE -ne 0) { throw 'PE or source package check failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 1.8.6.9.1-preliminary-${{ matrix.public }}
+          path: _package/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: 1.8.6.9.1-preliminary-logs-${{ matrix.public }}
+          path: _logs/
+          if-no-files-found: warn
+  replay:
+    needs: [source, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1.8.6.9.1-preliminary-source
+          path: _prepared
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1.8.6.9.1-preliminary-AMD64
+          path: _replay/AMD64
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1.8.6.9.1-preliminary-ARM64
+          path: _replay/ARM64
+      - run: python -B tests/N02ReleasePreparation.py replay --out _replay --source _prepared

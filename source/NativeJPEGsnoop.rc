@@ -6,8 +6,8 @@
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,8,6,9
- PRODUCTVERSION 1,8,6,9
+ FILEVERSION 1,8,6,901
+ PRODUCTVERSION 1,8,6,901
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -26,22 +26,22 @@ BEGIN
 #ifdef JPEGSNOOP_ARM64
             VALUE "FileDescription", "JPEGsnoop Modern ARM64"
 #else
-            VALUE "FileDescription", "JPEGsnoop Modern x64"
+            VALUE "FileDescription", "JPEGsnoop Modern AMD64"
 #endif
-            VALUE "FileVersion", "1.8.6.9"
+            VALUE "FileVersion", "1.8.6.9.1"
 #ifdef JPEGSNOOP_ARM64
-            VALUE "InternalName", "JPEGsnoop-1.8.6.9-ARM64.exe"
+            VALUE "InternalName", "JPEGsnoop-1.8.6.9.1-ARM64.exe"
 #else
-            VALUE "InternalName", "JPEGsnoop-1.8.6.9.exe"
+            VALUE "InternalName", "JPEGsnoop-1.8.6.9.1-AMD64.exe"
 #endif
             VALUE "LegalCopyright", "(c) 2017 Calvin Hass.  All rights reserved."
 #ifdef JPEGSNOOP_ARM64
-            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.9-ARM64.exe"
+            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.9.1-ARM64.exe"
 #else
-            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.9.exe"
+            VALUE "OriginalFilename", "JPEGsnoop-1.8.6.9.1-AMD64.exe"
 #endif
             VALUE "ProductName", "JPEGsnoop"
-            VALUE "ProductVersion", "1.8.6.9"
+            VALUE "ProductVersion", "1.8.6.9.1"
         END
     END
     BLOCK "VarFileInfo"

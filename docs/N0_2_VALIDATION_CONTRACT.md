@@ -292,3 +292,34 @@ Stop gates. Release qualification remains blocked until the fresh complete
 gate passes. Next after scoped fuzz success and outstanding full gate:
 close N0.2 and build the exact ordinary 1.8.6.9.1 candidate, preserving
 AMD64/ARM64 packaging and the final 1.8.7 target.
+
+
+## N0.2c2 scoped closure — 51781567529
+
+2/2 PASS, all 65536 execution units (8192 per route), no registered
+sanitizer or contract failure, independent evidence replay. Prior 948
+case stress records agree semantically across all three platforms.
+Final generated corpus files by route PNG/APNG/BMP/GIF/WebP/TIFF/PSD/PSB:
+44/46/41/55/88/119/37/43 (473 total). Retained artifact 17847521032,
+SHA256 ee5462b446895aff8560fb982cc94b8618291dae1b3f553344197986b73df6b7.
+Full integration 51781567401 still running at decision time. Scoped
+N0.2c2 PASS; full N0.2 release gate not waived or marked passed.
+
+## RC preparation — separate branch, preliminary only
+
+Public textual version 1.8.6.9.1; fixed Windows numeric resource
+1.8.6.901, mapping the 9.1 suffix as 9*100+1, leaving .902 etc. up to
+.999 and reserving 1.8.7.0 for final 1.8.7. This mapping is a proposed
+implementation decision, not a five-field numeric version or a change
+to public release numbering. AMD64 and ARM64 in PE strings and package
+filenames. About already uses AMD64/ARM64. Exact previous source closure
+222 files plus three new headers; enforce all 21 existing source changes
+(including two version files) and three new headers, preserve all other
+Stable closure bytes, regenerate clean README only. Build both native
+ordinary LTCG EXEs from the prepared 225-file source, inspect PE machine,
+fixed and text version resources, normal/delayed imports, single-EXE
+archives, replay. No publication; Main and historical assets unchanged.
+Fresh actual compiler closure, PGO selection, ordinary functional and UI
+qualification with explicit version-only comparison policy, complete
+timing/Stop and owner acceptance remain mandatory. This preparation is
+not final source closure qualification or selected release binaries.
