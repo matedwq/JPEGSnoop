@@ -83,11 +83,27 @@ jobs:
             _final_batch_start_poll.log
             _final_shell_icon_policy.log
           if-no-files-found: error
+      - name: Bind the separate published Stable root explicitly
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git --hostname github.com
+          git fetch --no-tags origin refs/tags/v1.8.6.9
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = 096c322f3175d8be074957f931da4e60eca3453f
+          test "$(git rev-parse 'FETCH_HEAD^{tree}')" = a1aabeb098b54f5fd6a9af9785d2a705f48ab370
+          test "$(git cat-file -t 096c322f3175d8be074957f931da4e60eca3453f)" = commit
+          git merge-base --is-ancestor aefaaf0913e7ae0c322ed316d038287ba2112039 HEAD
+          git merge-base --is-ancestor e2b2cbb558aeaf6e7a6defcccc5532e36246eb68 HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Prepare reviewed exact source and verify version policy
         run: |
           python -B tests/N02VersionPolicy.py
           python -B tests/N02ReleasePreparation.py prepare --out _final_clean
           python -B tests/P8CleanSource.py --verify _final_clean
+          # The successful preliminary build used these exact source bytes.
+          echo "be5e0a4fce6a9efdbe1a2b7efa808bf872c2c3a2db9f7d305c7b080c60217113  _final_clean/JPEGsnoop-1.8.6.9.1-source.zip" | sha256sum -c -
           git diff --exit-code
       - uses: actions/upload-artifact@v4
         with:

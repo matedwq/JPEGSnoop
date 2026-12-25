@@ -347,3 +347,24 @@ Do not duplicate native ownership on RC pushes; use reusable workflow.
 Historical final aggregate is not invoked for new release; final
 owner kit, DPI, direct Stable 1.8.6.9 comparison and publication
 remain pending. No release readiness claim.
+
+
+## RC qualification preparation correction — 51786800334
+
+The second preliminary run 51786800301 passed all four jobs and retained
+the exact same 225-file source ZIP SHA256
+be5e0a4fce6a9efdbe1a2b7efa808bf872c2c3a2db9f7d305c7b080c60217113.
+The final preparation passed the portable UI/Stop protocol guards and
+explicit version policy, then failed before source packaging:
+git ls-tree on the separately rooted published Stable commit returned
+"fatal: not a tree object". Downstream final jobs were skipped, not
+failed product tests. Stable tag v1.8.6.9 and Main independently verified
+to point at 096c322f3175d8be074957f931da4e60eca3453f; tree
+a1aabeb098b54f5fd6a9af9785d2a705f48ab370. Explicitly fetch the pinned
+published tag into the local CI object store before both preparation
+paths and verify the fetched commit and tree, producer/parent ancestry
+and unchanged checked-out HEAD. No checkout of Stable or substitution
+of mutable Main. Final preparation also requires exact source ZIP
+identity against the successful preliminary build. Preserve all old
+evidence and all previous acceptance gates. No production C++ changes,
+no public release, Main unchanged. Fresh full RC qualification required.
