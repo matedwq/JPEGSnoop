@@ -368,3 +368,28 @@ of mutable Main. Final preparation also requires exact source ZIP
 identity against the successful preliminary build. Preserve all old
 evidence and all previous acceptance gates. No production C++ changes,
 no public release, Main unchanged. Fresh full RC qualification required.
+
+
+## N0 final core qualification — 51781567401
+
+All 6 jobs PASS at e2b2cbb558aeaf6e7a6defcccc5532e36246eb68.
+Independent PASS_NATIVE_APPLICATION_QUALIFICATION, errors empty.
+Mixed w4 long medians AMD64 18.2543300 -> 17.2270075 s
+(ratio .943721709, candidate repeat spread 1.024045840);
+ARM64 11.71525485 -> 10.99590860 s (ratio .938597473,
+candidate repeat spread 1.024379269). Both fixed control and slowdown
+gates passed. Full native ownership, Stop and timing now qualified
+at the N0 parent, not yet at the versioned RC.
+
+RC preliminary 51788414806 4/4 PASS, unchanged source ZIP.
+RC qualification 51788414814 failed at ancestry proof after successfully
+fetching the exact published Stable tag and checking its commit/tree:
+"fatal: Not a valid commit name aefaaf0913e7ae0c322ed316d038287ba2112039".
+The final workflow inherited default shallow checkout in prepare_clean;
+the preliminary workflow already used fetch-depth: 0. Correct all four
+remaining shallow checkouts in the RC workflow (prepare_clean,
+ordinary_functional, ordinary_ui, replay_functional) so the complete
+history is available for all source/ancestry and replay requirements.
+Require non-shallow preparation explicitly. Keep pinned tag fetch,
+exact ZIP SHA256 and all original test gates. No change to production
+source, no threshold change, no release. Prior failed runs retained.
