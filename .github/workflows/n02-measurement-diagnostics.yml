@@ -1,0 +1,434 @@
+name: 1.8.6.9.1 retained product functional and storage diagnostics
+'on':
+  push:
+    branches:
+    - RC_1_8_6_9_1_Measurement_Diagnostics
+  workflow_dispatch: null
+concurrency:
+  group: jpegsnoop-measurement-diagnostics-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install Pillow==11.3.0
+    - name: Check the new diagnostic scope and unchanged exact functional oracles
+      run: |
+        set -euo pipefail
+        python -B tests/N02MeasurementDiagnostics.py preflight --report _guards/measurement.json
+        python -B tests/N02DiagnosticRetention.py preflight --report _guards/retention.json
+        python -B tests/N02RetainedFunctional.py preflight --report _guards/functional.json
+        python -B tests/N02MeasurementDiagnostics.py scope --report _guards/scope.json
+        git diff --exit-code HEAD --
+    - name: Pin original profile provenance and the actual frozen corpus
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        mkdir -p _upstream
+        for id in 17910362542 17910234399 17910577447 17911460236 17861226284; do
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "_upstream/artifact-$id.json"
+        done
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/51944090409" > _upstream/profile-run.json
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/51817382662" > _upstream/corpus-run.json
+        gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.8.6.9" > _upstream/stable-tag.json
+        python - <<'CHECK'
+        import json
+        from pathlib import Path
+        root=Path('_upstream')
+        load=lambda name:json.loads((root/name).read_text())
+        producer='8ba09e9c6951db70f2061725c38dda0dabf25e48'
+        run=load('profile-run.json')
+        assert run['id']==51944090409 and run['head_sha']==producer and run['run_attempt']==1
+        assert run['status']=='completed' and run['conclusion']=='failure'
+        assert load('stable-tag.json')['object']['sha']=='096c322f3175d8be074957f931da4e60eca3453f'
+        corpus_run=load('corpus-run.json')
+        assert corpus_run['id']==51817382662 and corpus_run['head_sha']=='96dfbfe42aadb9d67331f27754fc84942ce2aa38'
+        corpus=load('artifact-17861226284.json')
+        assert corpus['name']=='frozen-performance-inputs' and corpus['expired'] is False
+        assert corpus['workflow_run']['id']==51817382662
+        assert corpus['workflow_run']['head_sha']=='96dfbfe42aadb9d67331f27754fc84942ce2aa38'
+        assert corpus['size_in_bytes']==654120247
+        assert corpus['digest']=='sha256:f16506aac27713ed087bceb595703ed61dc107dee6a734ee63ece046b8a6e9b4'
+        records={
+        'x64':[(17910362542,'fresh-profile-x64',186266608,'f4b61dc836852254cf2d33cfa562aed1e833500b169a2714c1cc55b990796d6d','profile'),(17910577447,'fresh-profile-replay-x64',1026,'674595e77f13e70f007899c1916771f1096037520e9420a60b81d98193a4d250','profile-replay')],
+        'ARM64':[(17910234399,'fresh-profile-ARM64',186259654,'b9f3b7403bfc372242f0377e1e71e47e269991cdb204415c43db4abce0332175','profile'),(17911460236,'fresh-profile-replay-ARM64',1027,'5c7b7cfc37dab139642bb710e78be68a6d2d57d8c19714001bfa8b1b53d3fecb','profile-replay')]}
+        for arch,expected in records.items():
+            rows=[]
+            for identifier,name,size,digest,relative in expected:
+                value=load(f'artifact-{identifier}.json')
+                assert value['id']==identifier and value['name']==name and value['expired'] is False
+                assert value['size_in_bytes']==size and value['digest']=='sha256:'+digest
+                assert value['workflow_run']['id']==51944090409 and value['workflow_run']['head_sha']==producer
+                rows.append({'id':identifier,'name':name,'digest':value['digest'],'size_in_bytes':size,'relative_path':relative,'workflow_run_id':51944090409,'head_sha':producer,'expired':False})
+            metadata={'schema':'N02-RETAINED-PROFILE-INPUTS-1','producer':{'repository':'matedwq/JPEGSnoop','commit':producer,'run_id':51944090409,'run_attempt':1},'arch':arch,'artifacts':rows,'stable_commit':'096c322f3175d8be074957f931da4e60eca3453f','stable_tag':'v1.8.6.9'}
+            folder=Path('_assets')/arch
+            folder.mkdir(parents=True)
+            (folder/'artifact-metadata.json').write_text(json.dumps(metadata,indent=2)+'\n')
+        CHECK
+        gh run download 51817382662 --repo "$GITHUB_REPOSITORY" --name frozen-performance-inputs --dir _canonical
+        python -B -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); import N02RuntimeQualification as q; q.corpus(Path('_canonical')); print('Original frozen bytes verified')"
+        for arch in x64 ARM64; do
+          mkdir -p "_assets/$arch/stable"
+          gh release download v1.8.6.9 --repo "$GITHUB_REPOSITORY" --pattern "JPEGsnoop-1.8.6.9-$arch.exe" --dir "_assets/$arch/stable"
+        done
+    - uses: actions/download-artifact@v4
+      with:
+        name: fresh-profile-x64
+        path: _assets/x64/profile
+        run-id: 51944090409
+        github-token: ${{ github.token }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: fresh-profile-replay-x64
+        path: _assets/x64/profile-replay
+        run-id: 51944090409
+        github-token: ${{ github.token }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: fresh-profile-ARM64
+        path: _assets/ARM64/profile
+        run-id: 51944090409
+        github-token: ${{ github.token }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: fresh-profile-replay-ARM64
+        path: _assets/ARM64/profile-replay
+        run-id: 51944090409
+        github-token: ${{ github.token }}
+    - name: Rehash all retained profile bytes and bind the original Linux receipts
+      run: |
+        set -euo pipefail
+        python -B tests/N02MeasurementDiagnostics.py verify-assets --assets _assets/x64 --arch x64 --report _guards/assets-x64.json
+        python -B tests/N02MeasurementDiagnostics.py verify-assets --assets _assets/ARM64 --arch ARM64 --report _guards/assets-ARM64.json
+    - uses: actions/upload-artifact@v4
+      with:
+        name: diagnostic-retained-assets-x64
+        path: _assets/x64/
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      with:
+        name: diagnostic-retained-assets-ARM64
+        path: _assets/ARM64/
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      with:
+        name: diagnostic-frozen-inputs
+        path: _canonical/
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: measurement-diagnostic-preflight
+        path: |
+          _guards/
+          _upstream/
+        if-no-files-found: warn
+  storage_diagnostic:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+        - arch: x64
+          runner: windows-2025-vs2026
+          python: x64
+        - arch: ARM64
+          runner: windows-11-arm
+          python: arm64
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 240
+    env:
+      JPEGSNOOP_DIAGNOSTIC_ROOT: C:/jps-storage-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+        architecture: ${{ matrix.target.python }}
+    - run: python -m pip install Pillow==11.3.0
+    - name: Create an independent exact-source checkout on C
+      shell: pwsh
+      run: |
+        if (Test-Path -LiteralPath $env:JPEGSNOOP_DIAGNOSTIC_ROOT) { throw 'Diagnostic source root must be fresh' }
+        git clone --no-hardlinks --no-checkout -- $env:GITHUB_WORKSPACE $env:JPEGSNOOP_DIAGNOSTIC_ROOT
+        if ($LASTEXITCODE -ne 0) { throw 'Independent diagnostic clone failed' }
+        if (Test-Path -LiteralPath "$env:JPEGSNOOP_DIAGNOSTIC_ROOT/.git/objects/info/alternates") { throw 'Clone must own its objects' }
+        $shallow = git -C $env:JPEGSNOOP_DIAGNOSTIC_ROOT rev-parse --is-shallow-repository
+        if ($LASTEXITCODE -ne 0 -or $shallow -ne 'false') { throw 'Full source history is required' }
+        git -C $env:JPEGSNOOP_DIAGNOSTIC_ROOT checkout --detach $env:GITHUB_SHA
+        if ($LASTEXITCODE -ne 0) { throw 'Exact diagnostic checkout failed' }
+        $actual = git -C $env:JPEGSNOOP_DIAGNOSTIC_ROOT rev-parse HEAD
+        if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Wrong diagnostic source commit' }
+        git -C $env:JPEGSNOOP_DIAGNOSTIC_ROOT diff --exit-code HEAD --
+        if ($LASTEXITCODE -ne 0) { throw 'Tracked source changed' }
+    - uses: actions/download-artifact@v4
+      with:
+        name: diagnostic-retained-assets-${{ matrix.target.arch }}
+        path: ${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}/_assets
+    - uses: actions/download-artifact@v4
+      with:
+        name: diagnostic-frozen-inputs
+        path: ${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}/_canonical
+    - name: Measure fixed C and D cohorts with separate product and evidence clocks
+      shell: pwsh
+      working-directory: ${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}
+      run: |
+        python -B tests/N02MeasurementDiagnostics.py collect --assets _assets --corpus _canonical --arch ${{ matrix.target.arch }} --out _diagnostic --drive-root D:/jps-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target.arch }}
+        if ($LASTEXITCODE -ne 0) { throw 'Diagnostic evidence incomplete; preserve the original failure' }
+        git diff --exit-code HEAD --
+        if ($LASTEXITCODE -ne 0) { throw 'Diagnostics changed tracked inputs' }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: measurement-diagnostic-${{ matrix.target.arch }}
+        path: |
+          ${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}/_diagnostic/**
+          !${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}/_diagnostic/owned-work/**
+          !${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}/_diagnostic/input-copies/**
+        if-no-files-found: warn
+  ordinary_functional:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+        - arch: x64
+          runner: windows-2025-vs2026
+          python: x64
+        - arch: ARM64
+          runner: windows-11-arm
+          python: arm64
+        product:
+        - ltcg
+        - pgo
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 180
+    env:
+      JPEGSNOOP_DIAGNOSTIC_ROOT: C:/jps-functional-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.product
+        }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+        architecture: ${{ matrix.target.python }}
+    - run: python -m pip install Pillow==11.3.0
+    - name: Create an independent exact-source checkout on C
+      shell: pwsh
+      run: |
+        if (Test-Path -LiteralPath $env:JPEGSNOOP_DIAGNOSTIC_ROOT) { throw 'Diagnostic source root must be fresh' }
+        git clone --no-hardlinks --no-checkout -- $env:GITHUB_WORKSPACE $env:JPEGSNOOP_DIAGNOSTIC_ROOT
+        if ($LASTEXITCODE -ne 0) { throw 'Independent diagnostic clone failed' }
+        if (Test-Path -LiteralPath "$env:JPEGSNOOP_DIAGNOSTIC_ROOT/.git/objects/info/alternates") { throw 'Clone must own its objects' }
+        $shallow = git -C $env:JPEGSNOOP_DIAGNOSTIC_ROOT rev-parse --is-shallow-repository
+        if ($LASTEXITCODE -ne 0 -or $shallow -ne 'false') { throw 'Full source history is required' }
+        git -C $env:JPEGSNOOP_DIAGNOSTIC_ROOT checkout --detach $env:GITHUB_SHA
+        if ($LASTEXITCODE -ne 0) { throw 'Exact diagnostic checkout failed' }
+        $actual = git -C $env:JPEGSNOOP_DIAGNOSTIC_ROOT rev-parse HEAD
+        if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Wrong diagnostic source commit' }
+        git -C $env:JPEGSNOOP_DIAGNOSTIC_ROOT diff --exit-code HEAD --
+        if ($LASTEXITCODE -ne 0) { throw 'Tracked source changed' }
+    - uses: actions/download-artifact@v4
+      with:
+        name: diagnostic-retained-assets-${{ matrix.target.arch }}
+        path: ${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}/_assets
+    - name: Check all 49 ordinary Stable comparisons for these exact retained bytes
+      shell: pwsh
+      working-directory: ${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}
+      run: |
+        python -B tests/N02RetainedFunctional.py collect --assets _assets --arch ${{ matrix.target.arch }} --product ${{ matrix.product }} --out _functional --report _functional/collection-replay.json
+        if ($LASTEXITCODE -ne 0) { throw 'Retained ordinary functional matrix failed; no selection or release' }
+        git diff --exit-code HEAD --
+        if ($LASTEXITCODE -ne 0) { throw 'Functional observer changed tracked inputs' }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: retained-functional-${{ matrix.target.arch }}-${{ matrix.product }}
+        path: |
+          ${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}/_functional/**
+          !${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}/_functional/owned-work/**
+          !${{ env.JPEGSNOOP_DIAGNOSTIC_ROOT }}/_functional/inputs/**
+        if-no-files-found: warn
+  storage_replay:
+    needs: storage_diagnostic
+    if: ${{ always() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+        - x64
+        - ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install Pillow==11.3.0
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: diagnostic-retained-assets-${{ matrix.arch }}
+        path: _assets
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: diagnostic-frozen-inputs
+        path: _canonical
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: measurement-diagnostic-${{ matrix.arch }}
+        path: _diagnostic
+    - name: Independently reconstruct every diagnostic observation and phase receipt
+      if: ${{ always() && !cancelled() }}
+      run: python -B tests/N02MeasurementDiagnostics.py replay --assets _assets --corpus _canonical --arch ${{ matrix.arch
+        }} --out _diagnostic --report _replayed/diagnostic.json
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: measurement-diagnostic-replay-${{ matrix.arch }}
+        path: _replayed/
+        if-no-files-found: warn
+  functional_replay:
+    needs: ordinary_functional
+    if: ${{ always() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+        - x64
+        - ARM64
+        product:
+        - ltcg
+        - pgo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install Pillow==11.3.0
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: diagnostic-retained-assets-${{ matrix.arch }}
+        path: _assets
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: retained-functional-${{ matrix.arch }}-${{ matrix.product }}
+        path: _functional
+    - name: Independently replay the unchanged exact outputs, repair truth and worker comparisons
+      if: ${{ always() && !cancelled() }}
+      run: python -B tests/N02RetainedFunctional.py replay --assets _assets --arch ${{ matrix.arch }} --product
+        ${{ matrix.product }} --out _functional --report _functional/functional-replay.json
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: retained-functional-replay-${{ matrix.arch }}-${{ matrix.product }}
+        path: _functional/functional-replay.json
+        if-no-files-found: warn
+  functional_cross:
+    needs: functional_replay
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install Pillow==11.3.0
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: diagnostic-retained-assets-x64
+        path: _assets/x64
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: retained-functional-x64-ltcg
+        path: _functional/x64/ltcg
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: retained-functional-replay-x64-ltcg
+        path: _functional/x64/ltcg
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: retained-functional-x64-pgo
+        path: _functional/x64/pgo
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: retained-functional-replay-x64-pgo
+        path: _functional/x64/pgo
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: diagnostic-retained-assets-ARM64
+        path: _assets/ARM64
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: retained-functional-ARM64-ltcg
+        path: _functional/ARM64/ltcg
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: retained-functional-replay-ARM64-ltcg
+        path: _functional/ARM64/ltcg
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: retained-functional-ARM64-pgo
+        path: _functional/ARM64/pgo
+    - uses: actions/download-artifact@v4
+      if: ${{ always() && !cancelled() }}
+      with:
+        name: retained-functional-replay-ARM64-pgo
+        path: _functional/ARM64/pgo
+    - name: Require all four functional matrices and cross-architecture output identity
+      if: ${{ always() && !cancelled() }}
+      run: python -B tests/N02RetainedFunctional.py cross --assets _assets --out _functional --report _functional-cross.json
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: retained-functional-cross-architecture
+        path: _functional-cross.json
+        if-no-files-found: warn

@@ -912,3 +912,221 @@ The historical Stop queue-state question and ARM64 Shell Home/Gallery highlight
 difference remain separate unresolved investigations. Fresh PGO/runtime
 qualification does not waive either. Main, Stable and published release assets
 are unchanged by this diagnostic branch.
+
+## Completed fresh runtime: diagnosis before another admission attempt
+
+### What run 51944090409 established
+
+[Fresh runtime run 51944090409](https://github.com/matedwq/JPEGSnoop/actions/runs/51944090409),
+attempt 1 at `8ba09e9c6951db70f2061725c38dda0dabf25e48`, completed with failure.
+Both native profile producers and both independent Linux profile replays passed.
+Their original producer result remains `PASS_FEASIBILITY`: four instrumented
+training observations and eight ordinary holdout observations per architecture
+are not the large four-mode runtime qualification.
+
+| Architecture | LTCG bytes | PGO bytes | PGO size change |
+| --- | ---: | ---: | ---: |
+| AMD64 | 2,457,600 | 2,330,624 | -126,976 bytes (-5.17%) |
+| ARM64 | 2,545,152 | 2,366,976 | -178,176 bytes (-7.00%) |
+
+The exact new binary SHA256 identities are:
+
+| Architecture/product | SHA256 |
+| --- | --- |
+| AMD64 LTCG | `02e19c7adf698d32b3f37fed7fb009553d226958df32ed79b68cce04d0a9f8e2` |
+| AMD64 PGO | `2a0484f0e4f5827f548c7480ccf41f927e49d7c73ad2067cd036e01b4d016765` |
+| ARM64 LTCG | `154cce51b5de8794b773e2132cc8faaccc4141d066698dcd7e6f7e86faf44031` |
+| ARM64 PGO | `74dc9188ea84bb85e0fe5f1a5ffa7214198db673a6b222708429cfc50e145a55` |
+
+Only 426 of the required 768 observations per architecture belong to fully
+completed modes with independent Linux replay. The following ratios give the
+median ratio and median paired-block ratio, respectively; all comparisons
+within a row use the same native job and the original fixed observations.
+
+| Architecture/mode | Observations | LTCG/Stable | PGO/Stable | PGO/LTCG | Original result |
+| --- | ---: | --- | --- | --- | --- |
+| AMD64 jpeg-128 | 171 | 1.034922 / 1.036176 | 0.994706 / 0.996276 | 0.961141 / 0.964579 | PASS |
+| AMD64 mixed-repair-4 | 255 | 1.010652 / 1.053988 | 1.038456 / 1.060585 | 1.027511 / 1.070588 | REVIEW_CONTROL_BIAS |
+| ARM64 jpeg-repair-4 | 171 | 1.010832 / 1.005302 | 0.997421 / 0.998144 | 0.986733 / 0.988482 | PASS |
+| ARM64 mixed-repair-4 | 255 | 1.001542 / 1.005510 | 0.996223 / 0.990512 | 0.994689 / 0.989516 | PASS |
+
+AMD64 mixed repair has same-EXE control spreads of 1.102423, 1.097157 and
+1.172888 for Stable, LTCG and PGO. All three exceed the unchanged 1.05 control
+bound; the paired-block slowdown ratios also exceed 1.05. This does not isolate
+a product regression from the unstable controls, and it does not admit any
+product. Completing the missing modes cannot turn that saved REVIEW into PASS.
+
+### Published Stable failed one ARM64 export
+
+ARM64 jpeg-128 job 160603738766 failed on the first measured observation,
+`timing/b0-p0-s0`, after 27 successful baseline/warmup observations. The failing
+image was the unchanged published Stable ARM64 executable, 2,534,912 bytes,
+SHA256 `60d078b38364e327c5a8f6c1db71a4136b110b1daa1ee6077c779583caf56bb4`.
+Its report states `359-jpeg.bin: Modern JPEG: Cannot write recovered JPEG`.
+All 1,025 nonempty inputs were processed; the modern path produced 2,046 of
+2,048 expected JPEGs, while the legacy path produced all 2,048. The retained
+partial output contains 4,095 files and 1,025 reports. Exactly these two JPEGs
+are missing relative to that role's successful baseline:
+
+* `JPG/00000383_359-jpeg.bin.carver.export.000001.jpg`
+* `JPG/00000383_359-jpeg.bin.carver.export.000002.jpg`
+
+Each expected missing payload is 191,920 bytes with SHA256
+`6bfeb80dde73b7a13d270707432a7bb9134bcbfd5920508c237767bea0d05563`.
+All other retained output identities match. The process completed in about
+28.96 seconds, with 128 workers and 351,055,872 peak private bytes, below the
+unchanged time and memory limits. Source/database identities, input profile
+restoration, cleanup exit 0 and zero remaining owned processes were recorded.
+The old Stable report does not preserve an OS error or errno. Its old
+four-stream export path is consistent with the independently demonstrated
+resource limitation; this occurrence itself does not prove `EMFILE`.
+
+### Incomplete jobs and the actual wall budget
+
+Three jobs stopped after approximately 100 minutes, matching their configured
+job budget. Their logs show `KeyboardInterrupt` in the parent wait followed by
+operation cancellation; no per-process 300-second or 768 MiB violation was
+reported. The accessible records do not provide a separate server cancellation
+reason, so the timing agreement supports a job-budget explanation without
+claiming an unavailable annotation.
+
+| Job/mode | Saved successful observations | Complete measured blocks | Interrupted next observation |
+| --- | ---: | ---: | --- |
+| 160603738783 / AMD64 jpeg-repair-4 | 162 | 5 of 6 | b5-p3-s3 |
+| 160603738812 / AMD64 jpeg-1 | 120 | 3 of 6 | b3-p5-s1 |
+| 160603738818 / ARM64 jpeg-1 | 120 | 3 of 6 | b3-p5-s1 |
+
+These prefixes cannot be combined with another machine's samples or promoted
+to full-mode evidence. Each interrupted next call retained some sidecars and
+unattributed output but no final `observation.json`. The desktop receipt ends
+before observer exit/input restoration; cleanup is therefore unproven. The old
+mode report still says RUNNING because its `Exception` handler did not catch
+`KeyboardInterrupt`; this is not a successful or reusable timing completion.
+
+For AMD64 jpeg-1, 171 times the observed median product duration alone is about
+117 minutes. Complete measured-block cadence was about 19.1-19.8 minutes per
+24 calls, implying roughly 140-145 minutes for a whole mode before final
+verification/upload. These estimates explain why a 100-minute outer budget
+cannot cover the schedule; they are not replacement benchmark observations.
+
+The ARM64 jpeg-128 artifact also exposes substantial work outside the product
+timer. Its 27 successful calls span approximately 1,198 seconds by retained ZIP
+timestamps, while product elapsed values sum to 749.25 seconds. The remaining
+448.75 seconds (37.46%) include controller lifecycle, hashing, verification and
+retention, and cannot be attributed solely to one operation. ZIP timestamps
+have two-second granularity. Each call has 393,026,946 source bytes and
+786,010,884 export bytes. Existing checks read/hash at least
+`2 * source + 3 * exports = 3,144,086,544` logical bytes outside the product
+timer. Logical reads may be served by cache; no physical disk-traffic claim is
+made. There are 4,096 export names but only 1,024 distinct payloads, so verifying
+each target blob once per retention invocation avoids redundant target reads
+while still hashing every actual source output and preserving every filename.
+
+### Ownership continuation
+
+[Ownership run 51944090319](https://github.com/matedwq/JPEGSnoop/actions/runs/51944090319)
+at the same source retained both pre-timing checkpoints and both final native
+artifacts. The independent C: clones and early uploads preserved the available
+evidence; this run contains no repeated disappearance of D:. Both architectures
+passed their saved behavior/recovery checks, all 16 strict Stop trials and the
+four fresh 2,048-export replays under the unchanged oracle. This does not erase
+the separate historical Stop failure.
+
+AMD64 completed all 2,160 JPEG timing processes. Three reference control
+spreads remained REVIEW: worker 1/24 longer (1.064187), worker 1/96 primary
+(1.051811), and worker 4/24 longer (1.058628); their slowdown checks passed.
+ARM64 reached its approximately 120-minute outer budget during the final
+longer case: the last sealed timing report contains 2,144 of 2,160 processes.
+Console evidence for later work cannot replace the missing sealed observations.
+An earlier ARM64 worker-4/24 repaired reference control was already REVIEW
+(1.057804). Mandatory mixed confirmations were skipped after the lane failures,
+and cross-architecture admission consequently failed. Longer timeouts alone
+would not satisfy these control or confirmation gates.
+
+## Prospective retained-product diagnostics
+
+The `RC_1_8_6_9_1_Measurement_Diagnostics` stage starts from the exact producer
+commit `8ba09e9c6951db70f2061725c38dda0dabf25e48`. It adds diagnostic drivers and
+workflows plus this contract. Production, every existing workflow, measurement
+controller and admission oracle remain byte-identical to that parent. Version,
+Main and published release assets remain unchanged. No timing selection or
+release eligibility is claimed by any new diagnostic receipt.
+
+### Original producer and new measurement provenance
+
+The original profile artifacts, their exact `fresh-profile.json` receipts and
+their independent Linux approval bytes are pinned separately for each native
+architecture. Every retained profile file is rehashed against the original
+inventory. The producer's full tracked-source snapshot is checked against Git
+blobs at its original commit, while the current diagnostic source has its own
+strict allowlist. Stable identities, ordinary controller identity, PE machines
+and version resources are checked again. Producer run 51944090409/attempt 1 is
+never replaced by the new measurement run in a copied receipt. The new driver
+does not invoke, bypass or edit the old same-run/same-source eligibility guard.
+Artifact service metadata and actual decompressed file identities are both
+bound; the new CI receipt explicitly does not claim to rehash original ZIP
+transport bytes when Actions downloaded and extracted them.
+
+### Paired C:/D: and retention cost observation
+
+Each native job runs `jpeg-1` and `mixed-repair-4` on the immutable corpus, with
+six conditions: C:/D: input/work placement crossed with Stable/LTCG/PGO.
+Executables, controllers, code, reports and retained blobs remain on C:.
+Each mode has six warmup observations followed by two fixed, opposite
+palindromic blocks of twelve observations: 30 calls per mode, 60 per native
+architecture. Both paths are exercised on the same machine. This diagnostic
+schedule is not a shortened substitute for any of the four mandatory runtime
+modes. D: absence is an observed failure, not permission to change the plan.
+
+Product timing retains the existing controller, 300-second completion and
+768 MiB memory limits. Additional wall clocks measure invocation, validation,
+and both retention implementations outside the product interval. The old
+retention and new invocation-local unique-blob retention use separate C:
+stores and a fixed alternating order. Both must produce the same complete
+filename/size/SHA map. The new helper reads every actual output, copies missing
+payloads, and verifies every distinct target blob once per call. Its cache is
+never shared across observations; a later changed or corrupt blob is rechecked.
+Independent Linux replay rehashes retained bytes again. Changed cache effects
+are precisely why these observations remain diagnostic.
+
+The fixed schedule may continue after a contained product error only when the
+original receipts prove restoration, successful cleanup and zero remaining
+owned processes. The error stays in the report and does not count as a valid
+speed sample. Missing or uncertain lifecycle evidence stops the job. Interrupted
+and unattributed files are retained with explicit types; catching interruption
+does not manufacture an observation or cleanup result.
+
+### Full ordinary functional matrix for both retained products
+
+Four separate native jobs exercise AMD64/ARM64 crossed with LTCG/PGO. Each
+compares the exact retained product against published Stable using all 49
+ordinary functional cases and 62 worker comparisons from the unchanged
+qualified-candidate oracle. Actual input/output bytes, reports, repeated-call
+behavior, restoration and cleanup remain mandatory. Pinned Pillow 11.3.0
+preserves fixture identities. Each bundle is independently replayed on Linux;
+a final four-way replay checks shared fixture identities and output equality.
+These results establish only ordinary functional behavior for these exact
+products. They do not choose a product, satisfy the performance policy or close
+UI, owner-DPI, ownership or historical Stop investigations.
+
+### Live Stop pool mechanism diagnostic
+
+A separate generated-only experiment adds pool lifetime registration and
+snapshots around the actual Stop store. A counter increments immediately after
+the worker's existing second Stop check, recording accepted work; live `next`,
+`finished` and total counters are read before and after Stop. Registration is
+protected against pool destruction. Individual atomic reads are not described
+as a simultaneous snapshot. No production source or original strict Stop
+oracle changes.
+
+Natural trials follow the fixed reference/candidate/candidate/reference plan.
+A separately declared control holds the final accepted item, waits for all
+512 items to have been admitted while work remains unfinished, then dispatches
+the queued progress request, stores Stop and releases that hold. This can show
+how delivered progress differs from the pool's actual admission state. The
+control's final count of 512 must retain the original strict FAIL verdict; it
+is evidence of a deliberately constructed negative case, never an ownership
+PASS. Actual reports, outputs, generated diffs, event ordering and cleanup are
+retained for independent replay. Neither a successful control nor later
+natural passes establish the cause of the old run, which lacked live pool
+state. The ARM64 Shell Home/Gallery issue remains a separate open gate.

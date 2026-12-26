@@ -1,0 +1,198 @@
+name: N02 generated Stop pool diagnostic
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [RC_1_8_6_9_1_Measurement_Diagnostics]
+    paths:
+      - 'tests/N02StopPoolDiagnostics.py'
+      - 'tests/N02DiagnosticRetention.py'
+      - '.github/workflows/n02-stop-pool-diagnostics.yml'
+      - 'docs/N0_2_VALIDATION_CONTRACT.md'
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+concurrency:
+  group: n02-stop-pool-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Compile lifetime, late admission and bounded release guards
+        run: python -B tests/N02StopPoolDiagnostics.py preflight --out _guards
+      - name: Pin and retain the original failed Stop evidence without relabeling it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 51798518529 --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)" = d06e3a6039c9fdce2895457e8292f2cb11f2c98d
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17854235910" > _historical-artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17854235910/zip" > _historical.zip
+          python - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          meta = json.loads(Path('_historical-artifact.json').read_text())
+          digest = '201b2e56c64c7871eace65873da78b201fe69777e48c9e56209ec0aa4d3cd0e8'
+          assert meta['id'] == 17854235910 and meta['name'] == 'native-application-ownership-x64'
+          assert meta['workflow_run']['id'] == 51798518529 and not meta['expired']
+          assert meta['workflow_run']['head_sha'] == 'd06e3a6039c9fdce2895457e8292f2cb11f2c98d'
+          assert meta['digest'] == 'sha256:' + digest
+          assert Path('_historical.zip').stat().st_size == meta['size_in_bytes']
+          with Path('_historical.zip').open('rb') as stream:
+              assert hashlib.file_digest(stream, 'sha256').hexdigest() == digest
+          with zipfile.ZipFile('_historical.zip') as archive:
+              archive.extractall('_prior')
+          PY
+          python -B tests/N02StopPoolDiagnostics.py original --prior _prior --out _original
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stop-pool-original-failure-unwaived
+          path: _original/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stop-pool-portable-guards
+          path: |
+            _guards/
+            _historical-artifact.json
+          if-no-files-found: warn
+
+  native:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025-vs2026
+            python: x64
+            developer: amd64
+          - arch: ARM64
+            runner: windows-11-arm
+            python: arm64
+            developer: arm64
+    runs-on: ${{ matrix.runner }}
+    # Outer collection budget only. Each original process/Stop limit remains 300s.
+    timeout-minutes: 180
+    env:
+      JPEGSNOOP_STOP_POOL_ROOT: C:/jps-stop-pool-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Create independent exact-source work and Git objects on C
+        shell: pwsh
+        run: |
+          if (Test-Path $env:JPEGSNOOP_STOP_POOL_ROOT) { throw 'Refuse an existing Stop diagnostic work root' }
+          git clone --no-hardlinks --no-checkout $env:GITHUB_WORKSPACE $env:JPEGSNOOP_STOP_POOL_ROOT
+          if ($LASTEXITCODE -ne 0) { throw 'Independent source clone failed' }
+          git -C $env:JPEGSNOOP_STOP_POOL_ROOT checkout --detach $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Exact source checkout failed' }
+          if ((git -C $env:JPEGSNOOP_STOP_POOL_ROOT rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Source SHA mismatch' }
+          if ((git -C $env:JPEGSNOOP_STOP_POOL_ROOT rev-parse --is-shallow-repository).Trim() -ne 'false') { throw 'Incomplete source history' }
+          if (Test-Path "$env:JPEGSNOOP_STOP_POOL_ROOT/.git/objects/info/alternates") { throw 'Git objects still depend on another work volume' }
+          git -C $env:JPEGSNOOP_STOP_POOL_ROOT diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Initial source tree is not clean' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: stop-pool-original-failure-unwaived
+          path: ${{ env.JPEGSNOOP_STOP_POOL_ROOT }}/_original
+      - name: Restore the current static fallback before the diagnostic build
+        shell: pwsh
+        working-directory: ${{ env.JPEGSNOOP_STOP_POOL_ROOT }}
+        run: |
+          New-Item -ItemType Directory -Force _restore | Out-Null
+          pwsh -NoProfile -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }} *> _restore/restore.log
+          if ($LASTEXITCODE -ne 0) { Get-Content _restore/restore.log -Tail 100; throw 'Preserved fallback restore failed' }
+      - name: Collect fixed natural trials, declared negative controls and exact full replays
+        shell: pwsh
+        working-directory: ${{ env.JPEGSNOOP_STOP_POOL_ROOT }}
+        run: |
+          python -B tests/N02StopPoolDiagnostics.py run --arch ${{ matrix.arch }} --original _original --out _pool
+          if ($LASTEXITCODE -ne 0) { throw 'Stop diagnostic evidence incomplete; preserve original and new failure evidence' }
+      - name: Verify clean source after collection or failure
+        if: ${{ always() && !cancelled() }}
+        shell: pwsh
+        run: |
+          if (!(Test-Path "$env:JPEGSNOOP_STOP_POOL_ROOT/.git")) { throw 'Independent source clone is missing' }
+          git -C $env:JPEGSNOOP_STOP_POOL_ROOT diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Stop diagnostic changed tracked source' }
+      - name: Retain generated source, EXEs, pool traces, reports and actual output bytes
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stop-pool-diagnostic-${{ matrix.arch }}
+          path: |
+            ${{ env.JPEGSNOOP_STOP_POOL_ROOT }}/_pool/**
+            !${{ env.JPEGSNOOP_STOP_POOL_ROOT }}/_pool/reference-build/source/**
+            !${{ env.JPEGSNOOP_STOP_POOL_ROOT }}/_pool/reference-build/build/**
+            !${{ env.JPEGSNOOP_STOP_POOL_ROOT }}/_pool/candidate-build/**
+            !${{ env.JPEGSNOOP_STOP_POOL_ROOT }}/_pool/inputs/**
+          # A failed retention operation leaves owned-work intact for this upload.
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stop-pool-restore-${{ matrix.arch }}
+          path: ${{ env.JPEGSNOOP_STOP_POOL_ROOT }}/_restore/restore.log
+          if-no-files-found: warn
+
+  independent_replay:
+    needs: native
+    if: ${{ always() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: stop-pool-diagnostic-${{ matrix.arch }}
+          path: _pool
+      - name: Read-only replay of exact bytes, generated hooks and unchanged strict Stop verdicts
+        run: python -B tests/N02StopPoolDiagnostics.py replay --arch ${{ matrix.arch }} --out _pool --report _pool-replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stop-pool-independent-replay-${{ matrix.arch }}
+          path: _pool-replay.json
+          if-no-files-found: warn
