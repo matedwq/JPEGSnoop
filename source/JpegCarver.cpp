@@ -371,10 +371,11 @@ std::size_t FindNextFF(const unsigned char* data, std::size_t size,
 }
 
 bool CopyRange(FILE* source, const std::wstring& output,
-	std::uint64_t begin, std::uint64_t end, std::wstring& actualOutput)
+	std::uint64_t begin, std::uint64_t end, std::wstring& actualOutput,
+	safeexport::Failure& failure)
 {
 	return end > begin && safeexport::CopyRange(source, begin,
-		end - begin, output, actualOutput);
+		end - begin, output, actualOutput, &failure);
 }
 
 } // namespace
@@ -401,16 +402,19 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 {
 	stats = Statistics();
 	ScopedMilliseconds totalTimer(stats.totalMs);
-	File scan = OpenFile(source, L"rb");
 	File probe = OpenFile(source, L"rb");
-	if (!scan || !probe) {
+	if (!probe) {
 		stats.error = L"Cannot open source for recovery";
 		return false;
 	}
-	if (!FileSize(scan.get(), stats.inputBytes)) {
+	if (!FileSize(probe.get(), stats.inputBytes)) {
 		stats.error = L"Cannot determine 64-bit source length";
 		return false;
 	}
+	// Scanning, parser refills, and export copying each seek explicitly.
+	// Their independent memory buffers do not require independent FILEs.
+	// One input + report + temporary export stays below the default CRT
+	// stream limit with all 128 batch workers active (3 * 128, not 4 * 128).
 	if (signatures && signatures->inputBytes != stats.inputBytes)
 		signatures = nullptr; // The source changed; preserve exhaustive behavior.
 	RecoveryReport report(reportFile, stats);
@@ -434,19 +438,26 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 		std::swprintf(suffix, sizeof(suffix)/sizeof(suffix[0]),
 			L".%06u.partial.bounded.jpg", number);
 		std::wstring actualDestination;
+		safeexport::Failure failure;
 		bool copied = false;
 		{
 			ScopedMilliseconds copyTimer(stats.copyMs);
 			copied = CopyRange(probe.get(), outputPrefix + suffix,
-				offset, image.boundedEnd, actualDestination);
+				offset, image.boundedEnd, actualDestination, failure);
 		}
 		if (!copied) {
 			++stats.boundedFailed;
-			stats.error = L"Cannot write additional bounded JPEG; search continued";
+			stats.error = L"Cannot write additional bounded JPEG; search continued: " +
+				safeexport::DescribeFailure(failure);
 			report.Write("BOUNDED_WRITE_FAILED start=%llu end=%llu bytes=%llu\n",
 				static_cast<unsigned long long>(offset),
 				static_cast<unsigned long long>(image.boundedEnd),
 				static_cast<unsigned long long>(bytes));
+			report.Write("EXPORT_IO_FAILURE stage=%s errno=%d dos_error=%lu win32_error=%lu offset=%llu requested=%llu actual=%llu\n",
+				failure.stage.c_str(), failure.error, failure.dosError, failure.win32Error,
+				static_cast<unsigned long long>(failure.offset),
+				static_cast<unsigned long long>(failure.requested),
+				static_cast<unsigned long long>(failure.actual));
 			return true;
 		}
 		++stats.bounded;
@@ -500,13 +511,19 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 #endif
 			const std::wstring dest = outputPrefix + suffix;
 			std::wstring actualDestination;
+			safeexport::Failure failure;
 			bool copied = false;
 			{
 				ScopedMilliseconds copyTimer(stats.copyMs);
-				copied = CopyRange(probe.get(), dest, offset, image.end, actualDestination);
+				copied = CopyRange(probe.get(), dest, offset, image.end, actualDestination, failure);
 			}
 			if (!copied) {
-				stats.error = L"Cannot write recovered JPEG";
+				stats.error = L"Cannot write recovered JPEG: " + safeexport::DescribeFailure(failure);
+				report.Write("EXPORT_IO_FAILURE stage=%s errno=%d dos_error=%lu win32_error=%lu offset=%llu requested=%llu actual=%llu\n",
+					failure.stage.c_str(), failure.error, failure.dosError, failure.win32Error,
+					static_cast<unsigned long long>(failure.offset),
+					static_cast<unsigned long long>(failure.requested),
+					static_cast<unsigned long long>(failure.actual));
 				return false;
 			}
 			stats.exportedBytes += image.end - offset;
@@ -547,8 +564,8 @@ bool RecoverFile(const std::wstring& source, const std::wstring& outputPrefix,
 		bool readOk = false;
 		{
 			ScopedMilliseconds readTimer(stats.readMs);
-			readOk = SeekTo(scan.get(), base) &&
-				std::fread(buffer.data(), 1, amount, scan.get()) == amount;
+			readOk = SeekTo(probe.get(), base) &&
+				std::fread(buffer.data(), 1, amount, probe.get()) == amount;
 		}
 		if (!readOk) {
 			stats.error = L"Read error in input stream";

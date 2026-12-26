@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cwchar>
 #include <cstring>
 #include <limits>
@@ -30,8 +31,78 @@
 #endif
 
 namespace safeexport {
+
+// Optional diagnostics describe the first terminal failure of one CopyRange
+// call. Read/write counts belong to the failing chunk at its source offset;
+// other stages describe the whole range and bytes accepted by the writer.
+struct Failure {
+    std::string stage;
+    int error = 0;
+    unsigned long dosError = 0;
+    unsigned long win32Error = 0;
+    std::uint64_t offset = 0, requested = 0, actual = 0;
+};
+
+inline std::wstring DescribeFailure(const Failure& failure)
+{
+    if (failure.stage.empty()) return {};
+    // The public structure may be supplied by callers: keep its stage bounded
+    // and single-line without truncating any numeric diagnostic value.
+    std::wstring stage;
+    const std::size_t count = (std::min)(failure.stage.size(), std::size_t(48));
+    stage.reserve(count + 3);
+    for (std::size_t i = 0; i < count; ++i) {
+        const unsigned char c = static_cast<unsigned char>(failure.stage[i]);
+        stage += ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '_') ? static_cast<wchar_t>(c) : L'?';
+    }
+    if (count != failure.stage.size()) stage += L"...";
+    return L"stage=" + stage + L" errno=" + std::to_wstring(failure.error) +
+        L" dos=" + std::to_wstring(failure.dosError) +
+        L" Win32=" + std::to_wstring(failure.win32Error) +
+        L" offset=" + std::to_wstring(failure.offset) +
+        L" requested=" + std::to_wstring(failure.requested) +
+        L" actual=" + std::to_wstring(failure.actual);
+}
+
 namespace detail {
 using File = std::unique_ptr<FILE, int(*)(FILE*)>;
+
+struct ErrorCodes {
+    int error = 0;
+    unsigned long dosError = 0, win32Error = 0;
+};
+
+inline void ClearCrtError() noexcept
+{
+#ifdef _WIN32
+    _set_doserrno(0);
+#endif
+    errno = 0;
+}
+
+inline ErrorCodes CrtError(int error) noexcept
+{
+    ErrorCodes result;
+    result.error = error;
+#ifdef _WIN32
+    _get_doserrno(&result.dosError);
+#endif
+    return result;
+}
+
+inline void RecordFailure(Failure* failure, const char* stage, const ErrorCodes& codes,
+    std::uint64_t offset, std::uint64_t requested, std::uint64_t actual)
+{
+    if (!failure || !failure->stage.empty()) return;
+    failure->error = codes.error;
+    failure->dosError = codes.dosError;
+    failure->win32Error = codes.win32Error;
+    failure->offset = offset;
+    failure->requested = requested;
+    failure->actual = actual;
+    failure->stage = stage;
+}
 
 #ifdef _WIN32
 inline bool HasWindowsNamespace(const std::wstring& path)
@@ -72,16 +143,20 @@ inline std::wstring NativePath(const std::wstring& path)
 inline const std::wstring& NativePath(const std::wstring& path) { return path; }
 #endif
 
-inline File OpenNew(const std::wstring& path, int& error)
+inline File OpenNew(const std::wstring& path, int& error, ErrorCodes* codes = nullptr)
 {
 	FILE* handle = nullptr;
 #ifdef _WIN32
 	const std::wstring native = NativePath(path);
+	if (codes) ClearCrtError();
 	error = static_cast<int>(_wfopen_s(&handle, native.c_str(), L"wbx"));
+	if (!handle && codes) *codes = CrtError(error);
 #else
 	const std::string narrow(path.begin(), path.end());
+	if (codes) ClearCrtError();
 	handle = std::fopen(narrow.c_str(), "wbx");
 	error = handle ? 0 : errno;
+	if (!handle && codes) *codes = CrtError(error);
 #endif
 	return File(handle, &std::fclose);
 }
@@ -215,14 +290,16 @@ inline bool Size(FILE* file, std::uint64_t& bytes)
 }
 
 inline bool Publish(const std::wstring& temporary, const std::wstring& finalName,
-	bool& alreadyExists)
+	bool& alreadyExists, ErrorCodes* codes = nullptr)
 {
 #ifdef _WIN32
 	const std::wstring nativeTemporary = NativePath(temporary);
 	const std::wstring nativeFinal = NativePath(finalName);
+	if (codes) ::SetLastError(ERROR_SUCCESS);
 	if (::MoveFileExW(nativeTemporary.c_str(), nativeFinal.c_str(), MOVEFILE_WRITE_THROUGH))
 		return true;
 	const DWORD error = ::GetLastError();
+	if (codes) { *codes = ErrorCodes{}; codes->win32Error = error; }
 	// When a previous result is open for reading, Windows may return
 	// ACCESS_DENIED rather than ALREADY_EXISTS for the same collision.
 	alreadyExists = error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS ||
@@ -232,21 +309,36 @@ inline bool Publish(const std::wstring& temporary, const std::wstring& finalName
 #else
 	const std::string from(temporary.begin(), temporary.end());
 	const std::string to(finalName.begin(), finalName.end());
+	if (codes) ClearCrtError();
 	if (::link(from.c_str(), to.c_str()) == 0) {
 		::unlink(from.c_str());
 		return true;
 	}
-	alreadyExists = errno == EEXIST;
+	const int error = errno;
+	if (codes) *codes = CrtError(error);
+	alreadyExists = error == EEXIST;
 	return false;
 #endif
 }
 } // namespace detail
 
 inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
-	const std::wstring& wanted, std::wstring& written)
+	const std::wstring& wanted, std::wstring& written, Failure* failure = nullptr)
 {
 	written.clear();
-	if (!source || !bytes || !detail::Seek(source, start)) return false;
+	if (failure) *failure = Failure{};
+	if (!source || !bytes) {
+		detail::RecordFailure(failure, "invalid_arguments", {}, start, bytes, 0);
+		return false;
+	}
+	if (failure) detail::ClearCrtError();
+	if (!detail::Seek(source, start)) {
+		const auto codes = failure ? detail::CrtError(errno) : detail::ErrorCodes{};
+		detail::RecordFailure(failure, "seek", codes, start, bytes, 0);
+		return false;
+	}
+	const std::uint64_t requested = bytes;
+	std::uint64_t copied = 0;
 	// Temporary files are in the SAME directory and have no image extension.
 	// Even if the process crashes, an unfinished .writing file cannot be
 	// mistaken for a complete .jpg/.webp/.dng/etc.
@@ -254,40 +346,73 @@ inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
 	std::wstring temporary;
 	detail::TemporaryCleanup cleanup(temporary);
 	detail::File output(nullptr, &std::fclose);
+	detail::ErrorCodes createError;
 	for (unsigned n = 0; n < 1000000; ++n) {
 		temporary = detail::NativePath(detail::ShortTemporaryName(target, n));
 		int error = 0;
-		output = detail::OpenNew(temporary, error);
+		output = detail::OpenNew(temporary, error, failure ? &createError : nullptr);
 		if (output) { cleanup.owned = true; break; }
-		if (error != EEXIST) return false;
+		if (error != EEXIST) {
+			detail::RecordFailure(failure, "create_temp", createError, start, requested, 0);
+			return false;
+		}
 	}
-	if (!output) return false;
+	if (!output) {
+		detail::RecordFailure(failure, "create_temp", createError, start, requested, 0);
+		return false;
+	}
 	std::vector<unsigned char>& buffer = detail::CopyScratch();
 	bool okay = true;
 	while (bytes) {
 		const std::size_t take = static_cast<std::size_t>(
 			std::min<std::uint64_t>(bytes, buffer.size()));
-		if (std::fread(buffer.data(), 1, take, source) != take ||
-			std::fwrite(buffer.data(), 1, take, output.get()) != take) {
+		if (failure) detail::ClearCrtError();
+		const std::size_t read = std::fread(buffer.data(), 1, take, source);
+		if (read != take) {
+			const auto codes = failure ? detail::CrtError(errno) : detail::ErrorCodes{};
+			detail::RecordFailure(failure, "read", codes, start + copied, take, read);
+			okay = false;
+			break;
+		}
+		if (failure) detail::ClearCrtError();
+		const std::size_t wrote = std::fwrite(buffer.data(), 1, take, output.get());
+		if (wrote != take) {
+			const auto codes = failure ? detail::CrtError(errno) : detail::ErrorCodes{};
+			detail::RecordFailure(failure, "write", codes, start + copied, take, wrote);
 			okay = false;
 			break;
 		}
 		bytes -= take;
+		copied += take;
 	}
-	if (okay) okay = std::fflush(output.get()) == 0;
+	if (okay) {
+		if (failure) detail::ClearCrtError();
+		okay = std::fflush(output.get()) == 0;
+		if (!okay) {
+			const auto codes = failure ? detail::CrtError(errno) : detail::ErrorCodes{};
+			detail::RecordFailure(failure, "flush", codes, start + copied, requested, copied);
+		}
+	}
 	FILE* handle = output.release();
-	if (std::fclose(handle) != 0) okay = false;
+	if (failure) detail::ClearCrtError();
+	if (std::fclose(handle) != 0) {
+		const auto codes = failure ? detail::CrtError(errno) : detail::ErrorCodes{};
+		detail::RecordFailure(failure, "close", codes, start + copied, requested, copied);
+		okay = false;
+	}
 	if (!okay) return false;
+	detail::ErrorCodes publishError;
 	for (unsigned n = 0; n < 1000000; ++n) {
 		const std::wstring candidate = detail::CandidateName(target, n);
 		bool exists = false;
-		if (detail::Publish(temporary, candidate, exists)) {
+		if (detail::Publish(temporary, candidate, exists, failure ? &publishError : nullptr)) {
 			cleanup.owned = false;
 			written = candidate;
 			return true;
 		}
 		if (!exists) break;
 	}
+	detail::RecordFailure(failure, "publish", publishError, start + copied, requested, copied);
 	return false;
 }
 

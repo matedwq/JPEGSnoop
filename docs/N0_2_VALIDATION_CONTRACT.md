@@ -655,3 +655,150 @@ reports are retained and independently replayed. Telemetry must also retain
 late queue delivery after supervisor join; its diagnostic completion status
 must not turn such a strict Stop failure into a pass. Observer launch ticks
 are not identical workload-start boundaries across the two harnesses.
+
+## 2026-12-26: completed runtime evidence and export-resource investigation
+
+Run [51898830064](https://github.com/matedwq/JPEGSnoop/actions/runs/51898830064)
+at `f699eb94926bea73873c94bffeaba0fbd0c8c8e1` finished with five successful
+jobs, two failed jobs and four skipped jobs. The AMD64 measurement failed
+during an actual Batch export, and its independent replay correctly rejected
+the incomplete report. This is not a four-mode timing-threshold rejection.
+
+### ARM64: retained PGO runtime admission, separate remaining product gates
+
+All four ARM64 modes, same-binary controls, duration bounds and original
+PGO size/benefit rules passed; the independent replay checked 768 observations.
+The new provisional selection prefers the existing PGO EXE:
+`b3c9e1be377b31a9874838ce504f8a2f0fa3201981c57b490eee3d6d0bb5f7c2`,
+2,362,368 bytes, 6.9570% smaller than the retained ARM64 LTCG EXE.
+The original producer's rejected experiment and LTCG selection remain intact.
+
+| Mode | PGO / published Stable median time | Verdict |
+| --- | ---: | --- |
+| JPEG, 1 worker | 1.005144692 | PASS |
+| JPEG, 128 workers | 0.995289338 | PASS |
+| JPEG + repair, 4 workers | 0.998090612 | PASS |
+| Mixed + repair, 4 workers | 1.019799760 | PASS |
+
+These results do not establish a general ARM64 speed improvement. The prior
+shared matrix dependency skipped ARM64's functional/UI jobs solely because
+AMD64 failed. The separate continuation on
+`RC_1_8_6_9_1_ARM64_Continuation`, commit
+`3139552238dd22df55fc0a1bc7f83238e786c565`, run
+[51932986627](https://github.com/matedwq/JPEGSnoop/actions/runs/51932986627),
+checks out the original `f699...` policy revision for every gate and reuses
+the exact selected EXE. It replays the actual runtime artifact and selection,
+then independently runs and replays the full 49-case functional and 96-DPI UI
+gates. It neither remeasures runtime nor rebuilds the candidate. Its receipt
+distinguishes workflow commit from qualification commit and keeps release,
+original Stop, owner DPI and cross-architecture gates explicit.
+
+### AMD64: missing modern exports, exact low-level cause not retained
+
+The only complete mode was `jpeg-1`: LTCG / Stable was 1.106131847
+(median block ratio 1.113769089, controls passed), while PGO / Stable was
+0.989861609 (median block ratio 0.994798241, PASS). No timing conclusion is
+made for the incomplete modes.
+
+The first PGO `jpeg-128` warmup, `b-1-p2-s0`, finished all 1,025 nonempty
+inputs but reported one input error. The report for `031-jpeg.bin` contained
+only its 78-byte header and `Modern JPEG: Cannot write recovered JPEG`
+appeared in the Batch log. Both modern exports were absent; both legacy
+exports were present and byte-exact. Each expected payload was 191,995 bytes,
+SHA256 `fdd1c4f91ba1803c8b2fe418676ffe9dc626e547f02d1e3e7674118b95a9052d`.
+The inventory had 4,094 JPEGs plus `recovery_issues.tsv`, no temporary file,
+and preserved input/database bytes. The measured peak was 327,041,024 bytes,
+within the unchanged 768 MiB bound. The original observation artifact
+`17895320320` is retained with ZIP SHA256
+`2b19f7dca892baec273b7a24d4a433ab0f796b250120d66b617aaea6270df343`.
+
+`SafeExport::CopyRange` returned only a Boolean. Consequently the old evidence
+does not identify whether creation, reading, writing, flushing, closing or
+publication failed, and does not prove a specific historical errno.
+
+Source review found an independently actionable resource bound: the modern
+carver held two input `FILE*` streams and a report, then opened a fourth stream
+for its temporary output. At 128 workers that permits 512 worker streams,
+before standard/process streams. Microsoft's
+[`_setmaxstdio` documentation](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/setmaxstdio)
+specifies a default ceiling of 512. Signature scanning and the previous legacy
+operation close their per-input streams before the modern carver runs. This
+is a real capacity defect; its relationship to the missing historical errno
+remains a hypothesis, even after a controlled reproducer passes.
+
+### New source and diagnostic scope
+
+The next investigation changes exactly `source/JpegCarver.cpp` and
+`source/SafeExport.h` in production. Scanning, parser cache refills and export
+copying already seek explicitly, so one owned input stream serves all three
+operations. Peak modern-carver demand becomes three streams per worker.
+The worker limit and CRT limit stay unchanged. Normal output/report bytes,
+candidate enumeration, corruption handling and atomic no-overwrite publication
+remain the acceptance contract.
+
+The optional export failure receipt captures the first failing operation,
+CRT errno, associated Windows CRT/Win32 error, source offset and requested/actual
+byte counts before cleanup can replace the error. EOF does not invent an OS
+error. Both primary and bounded JPEG failure paths retain those facts in the
+public error and recovery report; successful reports remain byte-exact.
+
+The new standalone harness compiles against both the pinned original source
+and changed source. On native Windows AMD64 and ARM64, with `/MT` and the
+unchanged default CRT limit, it must show:
+
+1. Original source with exactly three free streams fails its first export and
+   preserves only the report header.
+2. Corrected source with three free streams produces both exact JPEGs and the
+   complete unchanged report.
+3. Corrected source with two free streams still fails, and records
+   `create_temp / EMFILE` in both its public error and report.
+
+The same harness compares nine fixtures through full scan, exact index and
+saturated index: 27 routes, 426 exports, exact filenames/reports, and a separate
+128-thread synchronized run. Existing entropy-cache, bounded-export, atomic
+publication, exact-reuse and read/allocation-failure regressions remain active.
+Linux explicitly reports Windows CRT pressure as unavailable; it cannot pass
+the required Windows capacity gate.
+
+### Fresh diagnostic product: functional qualification only
+
+`N02ExportInvestigation.py` and `n02-export-investigation.yml` bind the exact
+new source, build commands, link inputs, static imports/resources and new LTCG
+EXE. Existing observers/oracles are unchanged. The new product runs all 49
+direct published-Stable scenarios, then four modes on the actual frozen input
+artifact `17861226284`, whose manifest remains
+`3da3c6576d32f2db8a66510ad8d6e32cb9a368dc4b8b3c3e0d77827039bc51c4`.
+The fixed output-check plan contains one Stable/candidate pair for `jpeg-1`,
+`jpeg-repair-4` and `mixed-repair-4`, and four alternating pairs for `jpeg-128`:
+14 observations total. The existing 300-second completion, 768 MiB memory,
+exact-worker, desktop-cleanup and successful-Batch requirements remain intact.
+
+Retain actual exports as deduplicated blobs before the next observation clears
+its owned output directory, including partial exports when an observation
+fails. Linux independently checks those bytes, input identities, reports,
+completion/worker logs, full 49-case truth and the fixed observation order.
+Do not retry, drop observations, normalize failed operations into passes or
+make speed claims from this short functional plan.
+
+The new product is diagnostic LTCG at the existing version resource; it is
+identified by its new source/EXE hashes. Old PGO/runtime admission cannot be
+transferred to rebuilt bytes. A passing resource investigation still requires
+fresh profiling/runtime admission, exact UI on the new binary, full remaining
+release gates and cross-architecture qualification. Main, the Stable tag and
+published release assets are unchanged by these workflows.
+
+### Stop telemetry result remains separate
+
+All four new instrumented strict Stop trials and both full replay operations
+passed, followed by independent Linux replay. They do not erase the original
+`reference-w128-repair0` failure. The retained original status has
+`stopped=1`, `completed=1`, `success=0`, request progress 24 and final count 512;
+Stop preceded finish/join by 2,297 ms. It was not a Stop after supervisor join.
+
+New telemetry confirms that displayed progress can be stale: in reference
+trial R03 the Stop associated with delivered progress 17 occurred after a
+progress-48 message had already been posted. Four observed queue ages were
+78, 0, 62 and 187 ms; no pre-Stop logging cost was measurable at the captured
+millisecond resolution. These facts do not locate the original queue claim
+state or prove its cause. The original full ownership/Stop gate remains open;
+this export-resource change does not claim to fix it.

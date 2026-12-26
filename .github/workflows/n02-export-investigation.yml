@@ -1,0 +1,201 @@
+name: 1.8.6.9.1 JPEG export resource investigation
+on:
+  push:
+    branches: ['RC_1_8_6_9_1_Export_Investigation']
+  workflow_dispatch:
+concurrency:
+  group: jpegsnoop-export-investigation-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  portable_and_inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Verify the exact source change and before/after module behavior
+        run: python -B tests/N02ExportInvestigation.py module-tests --arch x64 --out _modules
+      - name: Retrieve and verify the same actual frozen inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 51817382662 --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)" = 96dfbfe42aadb9d67331f27754fc84942ce2aa38
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17861226284" > _corpus-artifact.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          value = json.loads(Path('_corpus-artifact.json').read_text())
+          assert value['id'] == 17861226284 and value['name'] == 'frozen-performance-inputs'
+          assert value['digest'] == 'sha256:f16506aac27713ed087bceb595703ed61dc107dee6a734ee63ece046b8a6e9b4'
+          assert value['expired'] is False and value['workflow_run']['id'] == 51817382662
+          assert value['workflow_run']['head_sha'] == '96dfbfe42aadb9d67331f27754fc84942ce2aa38'
+          PY
+          gh run download 51817382662 --repo "$GITHUB_REPOSITORY" --name frozen-performance-inputs --dir _canonical
+          python -B -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); import N02RuntimeQualification as q; q.corpus(Path('_canonical')); print('Pinned original input bytes PASS')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: export-investigation-frozen-inputs
+          path: _canonical/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: export-investigation-portable-modules
+          path: |
+            _modules/**
+            !_modules/before-source/**
+            !_modules/before-source.tar
+            _corpus-artifact.json
+          if-no-files-found: warn
+  windows_arm64_modules:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Before/after CRT capacity and exact module regression on native ARM64
+        shell: pwsh
+        run: |
+          python -B tests/N02ExportInvestigation.py module-tests --arch ARM64 --out _modules
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64 resource regression failed; preserve original and corrected evidence' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: export-investigation-ARM64-modules
+          path: |
+            _modules/**
+            !_modules/before-source/**
+            !_modules/before-source.tar
+            !_modules/bin/**/*.obj
+          if-no-files-found: warn
+  windows_amd64_product:
+    needs: portable_and_inputs
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Reproduce the original stream defect and verify corrected AMD64 modules
+        shell: pwsh
+        run: |
+          python -B tests/N02ExportInvestigation.py module-tests --arch x64 --out _modules
+          if ($LASTEXITCODE -ne 0) { throw 'AMD64 resource regression failed; do not build an admitted candidate' }
+      - name: Build a new diagnostic LTCG product from the exact changed source
+        shell: pwsh
+        run: |
+          python -B tests/N02ExportInvestigation.py build --arch x64 --out _build
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic native product build or resource admission failed' }
+      - name: Retrieve the exact published Stable reference
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.8.6.9" --jq .object.sha)" = 096c322f3175d8be074957f931da4e60eca3453f
+          gh release download v1.8.6.9 --repo "$GITHUB_REPOSITORY" --pattern JPEGsnoop-1.8.6.9-x64.exe --dir _stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: export-investigation-frozen-inputs
+          path: _canonical
+      - name: Full 49-case functional comparison and fixed four-mode output checks
+        shell: pwsh
+        run: |
+          python -B tests/N02ExportInvestigation.py collect --arch x64 --build _build --reference _stable/JPEGsnoop-1.8.6.9-x64.exe --corpus _canonical --out _product --report _product/collected-replay.json
+          if ($LASTEXITCODE -ne 0) { throw 'Resource-fix ordinary product gate failed; no runtime admission or release' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Investigation modified tracked source after build' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: export-investigation-AMD64-modules
+          path: |
+            _modules/**
+            !_modules/before-source/**
+            !_modules/before-source.tar
+            !_modules/bin/**/*.obj
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: export-investigation-AMD64-build
+          path: |
+            _build/*.json
+            _build/*.log
+            _build/*.txt
+            _build/*.map
+            _build/*.exe
+            _build/build/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: export-investigation-AMD64-product
+          path: |
+            _product/**
+            !_product/inputs/**
+            !_product/owned-work/**
+          if-no-files-found: warn
+  replay_amd64_product:
+    needs: windows_amd64_product
+    if: ${{ always() && !cancelled() && needs.windows_amd64_product.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: export-investigation-frozen-inputs
+          path: _canonical
+      - uses: actions/download-artifact@v4
+        with:
+          name: export-investigation-AMD64-product
+          path: _product
+      - name: Reconstruct functional and frozen-output verdicts from actual retained bytes
+        run: python -B tests/N02ExportInvestigation.py replay --arch x64 --corpus _canonical --out _product --report _replay/functional.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: export-investigation-independent-replay
+          path: _replay/functional.json
+          if-no-files-found: warn
