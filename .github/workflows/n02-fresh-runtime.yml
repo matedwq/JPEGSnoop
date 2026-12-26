@@ -1,0 +1,330 @@
+name: 1.8.6.9.1 fresh corrected-source PGO and four-mode runtime
+on:
+  push:
+    branches: ['RC_1_8_6_9_1_Fresh_Runtime']
+  workflow_dispatch:
+concurrency:
+  group: jpegsnoop-fresh-runtime-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Fetch the separately published Stable source root
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git --hostname github.com
+          git fetch --no-tags origin refs/tags/v1.8.6.9
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = 096c322f3175d8be074957f931da4e60eca3453f
+          test "$(git rev-parse 'FETCH_HEAD^{tree}')" = a1aabeb098b54f5fd6a9af9785d2a705f48ab370
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Validate policy guards and prepare the exact corrected clean tree
+        run: |
+          set -euo pipefail
+          python -B tests/N02FreshRuntime.py preflight --report _guards/fresh-runtime.json
+          python -B tests/P6NativeProductPgo.py --preflight
+          python -B tests/N02FreshRuntime.py prepare --out _clean
+          git diff --exit-code HEAD --
+      - name: Retrieve the actual original frozen inputs without regeneration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 51817382662 --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)" = 96dfbfe42aadb9d67331f27754fc84942ce2aa38
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17861226284" > _corpus-artifact.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          value = json.loads(Path('_corpus-artifact.json').read_text())
+          assert value['id'] == 17861226284 and value['name'] == 'frozen-performance-inputs'
+          assert value['digest'] == 'sha256:f16506aac27713ed087bceb595703ed61dc107dee6a734ee63ece046b8a6e9b4'
+          assert value['expired'] is False and value['workflow_run']['id'] == 51817382662
+          assert value['workflow_run']['head_sha'] == '96dfbfe42aadb9d67331f27754fc84942ce2aa38'
+          PY
+          gh run download 51817382662 --repo "$GITHUB_REPOSITORY" --name frozen-performance-inputs --dir _canonical
+          python -B -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); import N02RuntimeQualification as q; q.corpus(Path('_canonical')); print('Pinned original input bytes PASS')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fresh-runtime-clean-source
+          path: _clean/
+          include-hidden-files: true
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fresh-runtime-frozen-inputs
+          path: _canonical/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-runtime-policy-guards
+          path: |
+            _guards/
+            _corpus-artifact.json
+          if-no-files-found: warn
+  profile:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025-vs2026
+            python: x64
+            developer: amd64
+          - arch: ARM64
+            runner: windows-11-arm
+            python: arm64
+            developer: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    env:
+      JPEGSNOOP_FRESH_ROOT: C:/jps-profile-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - name: Copy exact source and Git objects independently to C
+        shell: pwsh
+        run: |
+          if (Test-Path $env:JPEGSNOOP_FRESH_ROOT) { throw 'Refuse an existing profiling work root' }
+          git clone --no-hardlinks --no-checkout $env:GITHUB_WORKSPACE $env:JPEGSNOOP_FRESH_ROOT
+          if ($LASTEXITCODE -ne 0) { throw 'Independent source clone failed' }
+          git -C $env:JPEGSNOOP_FRESH_ROOT checkout --detach $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Exact source checkout failed' }
+          if ((git -C $env:JPEGSNOOP_FRESH_ROOT rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Source SHA mismatch' }
+          if ((git -C $env:JPEGSNOOP_FRESH_ROOT rev-parse --is-shallow-repository).Trim() -ne 'false') { throw 'Source history is incomplete' }
+          if (Test-Path "$env:JPEGSNOOP_FRESH_ROOT/.git/objects/info/alternates") { throw 'Git objects still depend on another volume' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: fresh-runtime-clean-source
+          path: ${{ env.JPEGSNOOP_FRESH_ROOT }}/_clean
+      - name: Fresh OFF, instrumentation, training and USE profile on the corrected source
+        shell: pwsh
+        working-directory: ${{ env.JPEGSNOOP_FRESH_ROOT }}
+        run: |
+          python -B tests/N02FreshRuntime.py profile --arch ${{ matrix.arch }} --source _clean --out _profile
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh source/profile provenance failed; no runtime candidate is admitted' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Profiling changed tracked source' }
+      - name: Preserve profiles and exact products before any long timing jobs
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-profile-${{ matrix.arch }}
+          path: |
+            ${{ env.JPEGSNOOP_FRESH_ROOT }}/_profile/**
+            !${{ env.JPEGSNOOP_FRESH_ROOT }}/_profile/build/**
+            !${{ env.JPEGSNOOP_FRESH_ROOT }}/_profile/owned-work/**
+            !${{ env.JPEGSNOOP_FRESH_ROOT }}/_profile/desktop.obj
+            !${{ env.JPEGSNOOP_FRESH_ROOT }}/_profile/controller.obj
+          if-no-files-found: error
+  replay_profile:
+    needs: profile
+    if: ${{ always() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: fresh-profile-${{ matrix.arch }}
+          path: _profile
+      - name: Independently verify actual source, EXEs, training, profile data and USE link
+        run: python -B tests/N02FreshRuntime.py replay-profile --arch ${{ matrix.arch }} --out _profile --report _profile-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fresh-profile-replay-${{ matrix.arch }}
+          path: _profile-replay.json
+          if-no-files-found: error
+  measure_mode:
+    needs: [prepare, replay_profile]
+    # Each architecture still requires its own successful independent profile receipt.
+    # A failed other lane never supplies a substitute or cancels available evidence.
+    if: ${{ always() && !cancelled() && needs.prepare.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - arch: x64
+            runner: windows-2025-vs2026
+            python: x64
+          - arch: ARM64
+            runner: windows-11-arm
+            python: arm64
+        mode: [jpeg-1, jpeg-128, jpeg-repair-4, mixed-repair-4]
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 100
+    env:
+      JPEGSNOOP_FRESH_ROOT: C:/jps-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.target.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Copy exact runtime observer source independently to C
+        shell: pwsh
+        run: |
+          if (Test-Path $env:JPEGSNOOP_FRESH_ROOT) { throw 'Refuse an existing runtime work root' }
+          git clone --no-hardlinks --no-checkout $env:GITHUB_WORKSPACE $env:JPEGSNOOP_FRESH_ROOT
+          if ($LASTEXITCODE -ne 0) { throw 'Independent source clone failed' }
+          git -C $env:JPEGSNOOP_FRESH_ROOT checkout --detach $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Exact source checkout failed' }
+          if ((git -C $env:JPEGSNOOP_FRESH_ROOT rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Source SHA mismatch' }
+          if ((git -C $env:JPEGSNOOP_FRESH_ROOT rev-parse --is-shallow-repository).Trim() -ne 'false') { throw 'Source history is incomplete' }
+          if (Test-Path "$env:JPEGSNOOP_FRESH_ROOT/.git/objects/info/alternates") { throw 'Git objects still depend on another volume' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: fresh-profile-${{ matrix.target.arch }}
+          path: ${{ env.JPEGSNOOP_FRESH_ROOT }}/_profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: fresh-profile-replay-${{ matrix.target.arch }}
+          path: ${{ env.JPEGSNOOP_FRESH_ROOT }}/_profile-approval
+      - uses: actions/download-artifact@v4
+        with:
+          name: fresh-runtime-frozen-inputs
+          path: ${{ env.JPEGSNOOP_FRESH_ROOT }}/_canonical
+      - name: Retrieve the exact published Stable product
+        shell: bash
+        working-directory: ${{ env.JPEGSNOOP_FRESH_ROOT }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.8.6.9" --jq .object.sha)" = 096c322f3175d8be074957f931da4e60eca3453f
+          gh release download v1.8.6.9 --repo "$GITHUB_REPOSITORY" --pattern "JPEGsnoop-1.8.6.9-${{ matrix.target.arch }}.exe" --dir _stable
+      - name: Fixed paired mode on one runner with unchanged gates and actual export retention
+        shell: pwsh
+        working-directory: ${{ env.JPEGSNOOP_FRESH_ROOT }}
+        run: |
+          python -B tests/N02FreshRuntime.py collect-mode --arch ${{ matrix.target.arch }} --mode ${{ matrix.mode }} --profile _profile --profile-replay _profile-approval/_profile-replay.json --stable _stable/JPEGsnoop-1.8.6.9-${{ matrix.target.arch }}.exe --corpus _canonical --out _mode
+          if ($LASTEXITCODE -ne 0) { throw 'Mode incomplete or evidence invalid; preserve the original failure' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime observation changed tracked source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-runtime-${{ matrix.target.arch }}-${{ matrix.mode }}
+          path: |
+            ${{ env.JPEGSNOOP_FRESH_ROOT }}/_mode/**
+            !${{ env.JPEGSNOOP_FRESH_ROOT }}/_mode/owned-work/**
+          if-no-files-found: warn
+  replay_and_select:
+    needs: measure_mode
+    if: ${{ always() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        if: ${{ always() && !cancelled() }}
+        with:
+          name: fresh-profile-${{ matrix.arch }}
+          path: _profile
+      - uses: actions/download-artifact@v4
+        if: ${{ always() && !cancelled() }}
+        with:
+          name: fresh-runtime-frozen-inputs
+          path: _canonical
+      - uses: actions/download-artifact@v4
+        if: ${{ always() && !cancelled() }}
+        with:
+          name: fresh-runtime-${{ matrix.arch }}-jpeg-1
+          path: _modes/jpeg-1
+      - uses: actions/download-artifact@v4
+        if: ${{ always() && !cancelled() }}
+        with:
+          name: fresh-runtime-${{ matrix.arch }}-jpeg-128
+          path: _modes/jpeg-128
+      - uses: actions/download-artifact@v4
+        if: ${{ always() && !cancelled() }}
+        with:
+          name: fresh-runtime-${{ matrix.arch }}-jpeg-repair-4
+          path: _modes/jpeg-repair-4
+      - uses: actions/download-artifact@v4
+        if: ${{ always() && !cancelled() }}
+        with:
+          name: fresh-runtime-${{ matrix.arch }}-mixed-repair-4
+          path: _modes/mixed-repair-4
+      - name: Independently replay every jpeg-1 byte and observation
+        if: ${{ always() && !cancelled() }}
+        run: python -B tests/N02FreshRuntime.py replay-mode --arch ${{ matrix.arch }} --mode jpeg-1 --profile _profile --corpus _canonical --out _modes/jpeg-1 --report _modes/jpeg-1/mode-replay.json
+      - name: Independently replay every jpeg-128 byte and observation
+        if: ${{ always() && !cancelled() }}
+        run: python -B tests/N02FreshRuntime.py replay-mode --arch ${{ matrix.arch }} --mode jpeg-128 --profile _profile --corpus _canonical --out _modes/jpeg-128 --report _modes/jpeg-128/mode-replay.json
+      - name: Independently replay every jpeg-repair-4 byte and observation
+        if: ${{ always() && !cancelled() }}
+        run: python -B tests/N02FreshRuntime.py replay-mode --arch ${{ matrix.arch }} --mode jpeg-repair-4 --profile _profile --corpus _canonical --out _modes/jpeg-repair-4 --report _modes/jpeg-repair-4/mode-replay.json
+      - name: Independently replay every mixed-repair-4 byte and observation
+        if: ${{ always() && !cancelled() }}
+        run: python -B tests/N02FreshRuntime.py replay-mode --arch ${{ matrix.arch }} --mode mixed-repair-4 --profile _profile --corpus _canonical --out _modes/mixed-repair-4 --report _modes/mixed-repair-4/mode-replay.json
+      - name: Require all independent receipts and apply the complete four-mode policy
+        if: ${{ always() && !cancelled() }}
+        run: python -B tests/N02FreshRuntime.py select --arch ${{ matrix.arch }} --profile _profile --corpus _canonical --modes _modes --out _selected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-runtime-mode-replay-${{ matrix.arch }}
+          path: _modes/*/mode-replay.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-runtime-selection-evidence-${{ matrix.arch }}
+          path: _selected/
+          if-no-files-found: warn

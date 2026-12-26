@@ -802,3 +802,113 @@ progress-48 message had already been posted. Four observed queue ages were
 millisecond resolution. These facts do not locate the original queue claim
 state or prove its cause. The original full ownership/Stop gate remains open;
 this export-resource change does not claim to fix it.
+
+## Corrected source: fresh PGO and independent four-mode jobs
+
+### Completed export-resource evidence
+
+[Run 51934231238](https://github.com/matedwq/JPEGSnoop/actions/runs/51934231238),
+attempt 1 at `c42c5efd4790ff64fdcee828ca3e43dbc62d27e1`, completed all four jobs.
+The new AMD64 LTCG product is 2,457,600 bytes, SHA256
+`dd89fb1b853d55141caf232809286a795203fe4841df82fdf37219f529a3c440`,
+with text version `1.8.6.9.1`, static runtime, and the 127 preserved resource
+templates. All 49 direct Stable cases, 62 worker comparisons and 14 fixed
+frozen-corpus observations passed independent Linux replay. Both native
+architectures reproduced the original four-stream limit, verified the fixed
+three-stream route, and retained the expected `EMFILE` failure with only two
+streams available. This is functional and resource evidence, not a four-mode
+speed admission and not proof of the historical missing OS error.
+
+The separate ownership run
+[51934231135](https://github.com/matedwq/JPEGSnoop/actions/runs/51934231135)
+remains unqualified. The AMD64 observer exited 93 while writing its diagnostic
+status log during the worker-4, 96-input longer confirmation. Its code defines
+93 as a failed status-log `fwrite`, `fputc` or `fflush`; it is not a product
+SafeExport result. The runner subsequently reported that its `D:` device did
+not exist and could not read action manifests or save-state files. These are
+direct storage-failure observations; no disk-full error was recorded. The
+relationship between the observer failure and the disappearing device is an
+inference because the former did not retain its exact errno. Earlier successful
+ownership/recovery/Stop logs and incomplete timing do not create a qualified
+AMD64 receipt. ARM64 evidence was sealed, but the mixed confirmation and overall
+ownership qualification did not complete.
+
+### Source and profile boundary
+
+`N02FreshRuntime.py` starts at the corrected source commit above. This stage
+changes only orchestration, new qualification code and this contract; production
+and the established measurement/controller/oracle sources remain exact. The
+version stays `1.8.6.9.1`. New build/source/EXE/profile identities distinguish the
+candidate; neither old retained PGO binary nor old profile data is eligible.
+
+The clean source package uses the 222 published Stable paths plus the three
+previously reviewed N0 headers, with current committed file bytes. A new manifest
+and deterministic archive bind all 225 files to this commit. The five-part text
+version and numeric Windows version `1,8,6,901` are checked explicitly. The
+existing clean-tree verifier checks the archive and extracted source, then the
+fresh native compiler/header evidence must fit that declared closure.
+
+Each architecture executes one fresh `P6NativeProductPgo.pipeline` with
+`feasibility=True`: actual OFF, instrumentation and USE links, unchanged compile
+commands/input objects, all four training modes, fresh PGD/PGC evidence, the
+real profile-use link and eight small holdout observations. Feasibility omits
+the older short timing schedule; it is not PGO eligibility. The new driver
+retains actual training/holdout input and export bytes, including failure
+partials, and separately builds the unchanged ordinary desktop controller.
+Linux independently checks the complete retained profile provenance before
+runtime jobs may start. Training payloads must also be disjoint from the actual
+large frozen input corpus.
+
+### Fixed runtime policy, separate evidence lifetimes
+
+The original frozen input artifact `17861226284`, its originating run and its
+manifest identity remain pinned. No inputs are regenerated for final timing.
+The four modes are `jpeg-1`, `jpeg-128`, `jpeg-repair-4`, and `mixed-repair-4`.
+Each mode runs on a separate fresh native machine. Within that machine all
+three roles are paired: published Stable, new same-source LTCG, and new
+same-source PGO. Ratios use the original observations of that one paired job;
+absolute elapsed times from different machines are never divided together.
+
+Every mode retains its three functional baselines, the same six-role warmup,
+and all six palindromic permutations. Each cell contains four process
+observations for JPEG modes and six for mixed repair. This remains 171
+observations per JPEG mode, 255 for mixed repair, and 768 per architecture.
+The eight-second reference aggregate minimum, 1.05 speed/control bounds,
+300-second per-process completion and 768 MiB memory limit are unchanged.
+All filenames, export/report bytes, successful completion, worker counts,
+source input identities and desktop cleanup remain required.
+
+Actual exports are retained outside measured intervals as deduplicated blobs
+before the owned work directory can be cleared. Mode receipts bind their
+source commit, profile evidence, executable hashes, corpus and fixed plan.
+Independent selection replays all four complete mode bundles; a missing or
+mismatched profile, mode, observation or byte blob blocks selection. The
+unchanged original same-source PGO size/benefit rule and direct Stable parity
+must both pass. A provisional selected product still has
+`release_ready=false`; it requires its own exact ordinary functional/UI,
+cross-architecture, ownership and owner-DPI gates.
+
+### Storage incident mitigation
+
+Native profiling/runtime jobs and ownership jobs use independent full Git
+copies on `C:`, checked out at the exact workflow SHA, without hardlinks,
+alternates or linked worktrees. This reduces dependence of source, outputs and
+measurement logs on the previously unavailable `D:` workspace. Runner action
+manifests and runner file commands may still depend on `D:`; this does not
+guarantee immunity to another runner-device failure.
+
+Profile evidence is uploaded before long timing begins. Each runtime mode has
+its own artifact. The ownership workflow additionally uploads a distinct,
+explicitly non-qualifying checkpoint after behavior/recovery/Stop and mixed
+primary evidence, before the long JPEG schedule. It cannot substitute for the
+mandatory final ownership artifact. Read-only storage snapshots record drive
+availability and free bytes without redefining an incomplete benchmark as a
+pass. Cross-architecture downloads are attempted independently so one missing
+lane does not suppress evidence that exists for the others; mandatory missing
+artifacts remain failures. No old failed run or REVIEW result is overwritten,
+and no adaptive retries or sample removal are introduced.
+
+The historical Stop queue-state question and ARM64 Shell Home/Gallery highlight
+difference remain separate unresolved investigations. Fresh PGO/runtime
+qualification does not waive either. Main, Stable and published release assets
+are unchanged by this diagnostic branch.
