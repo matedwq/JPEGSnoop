@@ -536,3 +536,122 @@ reports, independent arithmetic and preserved verdict only; explicitly
 do not claim historical input-byte replay. All earlier evidence
 retained. PGO benefits are promising but not sufficient to replace
 selected EXE until full controlled qualification. Production unchanged.
+
+## Frozen diagnostic 51817382662 — complete, 2026-12-26 review
+
+Commit `96dfbfe42aadb9d67331f27754fc84942ce2aa38`; all nine jobs passed:
+one byte freeze, four historical arithmetic/observation audits, two native
+measurements and two independent Linux replays. The historical audits still
+declare `original_input_bytes_verified=false`; they do not repair or promote
+the earlier blocked runs. The new corpus is genuinely retained and shared.
+Its 520600-byte `fixtures.json` SHA256 is
+`3da3c6576d32f2db8a66510ad8d6e32cb9a368dc4b8b3c3e0d77827039bc51c4`.
+
+All 852 ordinary product invocations completed with the existing exact output
+and report checks. Both architectures independently reproduced their results
+from the original frozen input bytes. Every new aggregate cell duration and
+same-binary repeatability control passed. Times below are sums of four JPEG
+Batch operations or six mixed Batch operations, not a single long process.
+
+| Architecture / workload | Stable median, s | LTCG median, s | PGO median, s | LTCG / Stable | PGO / Stable |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AMD64 JPEG128 | 12.66237915 | 14.15335695 | 12.79822635 | 1.117748630 | 1.010728410 |
+| AMD64 mixed4 repair | 10.66392980 | 12.06313800 | 10.95074525 | 1.131209435 | 1.026895849 |
+| ARM64 JPEG128 | 12.75576245 | 12.84548690 | 12.80277550 | 1.007034033 | 1.003685632 |
+| ARM64 mixed4 repair | 12.57791235 | 12.53174045 | 12.82688720 | 0.996329128 | 1.019794608 |
+
+AMD64 LTCG fails the unchanged 5% slowdown requirement on both workloads.
+PGO passes both diagnostic comparisons on both architectures. This run does
+not establish the earlier hypothesized ARM64 acceleration. Relative to LTCG,
+the pinned PGO EXEs are 124416 bytes smaller on AMD64 (5.0731%) and 176640
+bytes smaller on ARM64 (6.9570%); runtime admission still requires all four
+workloads and a direct same-source comparison.
+
+Evidence: [complete run](https://github.com/matedwq/JPEGSnoop/actions/runs/51817382662),
+[AMD64 independent replay](https://github.com/matedwq/JPEGSnoop/actions/runs/51817382662/job/160222548942),
+[ARM64 independent replay](https://github.com/matedwq/JPEGSnoop/actions/runs/51817382662/job/160222548894).
+The historical selection remains LTCG and the historical profile decision
+remains `RETAIN_LTCG_OR_REVIEW`. No old receipt is rewritten.
+
+## Four-mode runtime admission and exact selected-product gates — protocol
+
+Use the existing exact EXEs from producer
+`d06e3a6039c9fdce2895457e8292f2cb11f2c98d`, not a rebuild or new profile.
+The original fresh profile provenance is already retained; the new question
+is runtime eligibility of those exact bytes under complete, reproducible
+measurement. This explicitly replaces the earlier proposed additional
+training step with qualification of the retained products. It does not
+retroactively change the original experiment's verdict.
+
+Reuse the actual frozen corpus artifact `17861226284` from run `51817382662`,
+ZIP SHA256 `f16506aac27713ed087bceb595703ed61dc107dee6a734ee63ece046b8a6e9b4`.
+Verify the artifact producer/digest, pinned manifest and all actual inputs.
+No encoded-byte regeneration, adaptive retries, sample removal, threshold
+changes or product changes. The four predeclared modes are `jpeg-1`,
+`jpeg-128`, `jpeg-repair-4`, and `mixed-repair-4`. Every JPEG cell sums four
+complete measured Batch operations; every mixed cell sums six. Retain the
+six balanced palindromic permutations, one fixed warmup and three independent
+held-out product checks per mode: 768 invocations per architecture, 1536 total.
+
+For every mode, calculate LTCG/Stable, PGO/Stable and PGO/LTCG directly from
+the original cell and block times. Require reference aggregate median >=8s,
+both median and median-block ratio <=1.05, and same-binary median spread
+<=1.05. Preserve exact output/report equality, 300-second per-operation
+completion limit and the existing 768 MiB memory bound. Preserve the original
+four-mode PGO size budget and smaller-or-at-least-5%-faster benefit rule;
+PGO must additionally pass all four comparisons against published Stable.
+LTCG is an eligible fallback only when all four Stable comparisons pass.
+
+Retain the complete observations even if no product qualifies. Independent
+Linux replay reconstructs every observation, pairing, bound and verdict.
+The new runtime receipt separates producer commit from qualification commit,
+retains original profile/selection identities and explicitly has
+`release_ready=false`, `selection_changed=false`. A green evidence replay
+alone is not runtime admission: an empty eligible list blocks selection.
+
+Only after that independent replay may a new provisional selection receipt
+choose an eligible exact EXE. The immutable original selection remains in
+its historical artifact. The provisional receipt is explicitly bound to the
+new qualification commit and unchanged production source, original producer,
+new runtime evidence, original profile decision and exact EXE identity.
+No EXE is relinked. The same workflow then runs the full 49-case direct
+published-Stable functional comparison and ordinary UI at 96 DPI, followed
+by independent evidence replays. Existing output/source-offset/repair truth,
+standalone repeats, diagnostics, worker parity, 18 UI scenarios, 272 states,
+268 complete static pairs, four dynamic composites and the already accepted
+Shell icon policy remain unchanged. These tests must use the newly selected
+bytes; old LTCG functional/UI passes cannot qualify a different PGO binary.
+
+Successful runtime, functional and 96-DPI UI gates still do not authorize a
+release: the historical full native ownership/Stop blocker, remaining full
+release gates and owner 120/144/192-DPI checks remain explicit. Main, Stable
+tag `v1.8.6.9`, release assets and production version are not changed here.
+
+### Stop investigation: evidence gap, not an established product defect
+
+The original strict `reference-w128-repair0` failure at request 24 / completed
+512 remains open. The reference observer records `notice->current` delivered
+through an asynchronous Windows message. It is not a current worker-pool
+snapshot when Stop is actually set. Both historical and native workers check
+the atomic Stop flag before and after obtaining their next work index; already
+started work may finish. Existing evidence cannot distinguish late message
+delivery, synchronous status logging delay or another cause. The earlier
+external monitor also maps `PermissionError` to an empty status sample, so
+absence of a marker in those samples does not locate the actual Stop event.
+
+Further Stop evidence must use a separately named diagnostic observer with
+queue age, dispatch/Stop/finished/join timing and nonblocking supervisor state
+at Stop. Buffer the additional telemetry and write it after join. Retain the
+original failed report and original executable identities; instrumented
+observers are neither release candidates nor substitutes for the original
+qualification. Do not repeat unchanged trials until they happen to pass, and
+do not relax `completed < total` or infer a product fix without new evidence.
+
+This stage adds four predeclared AMD64 diagnostic trials (reference,
+candidate, candidate, reference) and a full exact replay for each observer.
+The generated observer sources, separately named binaries, buffered raw
+telemetry, exact export inventories, original failed receipts and per-input
+reports are retained and independently replayed. Telemetry must also retain
+late queue delivery after supervisor join; its diagnostic completion status
+must not turn such a strict Stop failure into a pass. Observer launch ticks
+are not identical workload-start boundaries across the two harnesses.

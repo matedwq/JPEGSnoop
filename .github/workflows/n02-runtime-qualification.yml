@@ -1,0 +1,419 @@
+name: 1.8.6.9.1 four-mode runtime and exact selected product qualification
+on:
+  push:
+    branches: ['RC_1_8_6_9_1_Runtime_Qualification']
+  workflow_dispatch:
+concurrency:
+  group: jpegsnoop-runtime-qualification-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Validate fixed policy and fail-closed evidence guards
+        run: |
+          python -B tests/N02RuntimeQualification.py preflight --report _guards/runtime.json
+          python -B tests/N02QualifiedCandidate.py preflight --report _guards/selection.json
+          python -B tests/N02StopObservation.py preflight --out _stop_preflight
+          git diff --exit-code HEAD --
+      - name: Retrieve the actual previously frozen corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 51817382662 --json headSha --jq .headSha)" = 96dfbfe42aadb9d67331f27754fc84942ce2aa38
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17861226284" --jq .digest)" = sha256:f16506aac27713ed087bceb595703ed61dc107dee6a734ee63ece046b8a6e9b4
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17861226284" --jq .workflow_run.id)" = 51817382662
+          gh run download 51817382662 --name frozen-performance-inputs --dir _canonical
+          python -B -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); import N02RuntimeQualification as q; print(q.scope()); q.corpus(Path('_canonical')); print('Pinned original corpus bytes PASS')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualified-frozen-inputs
+          path: _canonical/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-selection-policy-guards
+          path: |
+            _guards/
+            _stop_preflight/
+          if-no-files-found: error
+  measure:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025-vs2026
+            python: x64
+            profile: 17853029558
+            profile_digest: 2f449e34f4178e2bb2d4a7d61bc5bc17def1f847bf235822e5efc865f1f9249d
+            selected: 17854595345
+            selected_digest: 08dd9987e22bdf3415befd30e36be2a89a09ba1597cd5a038686e34813a45c44
+            controller: 17853249078
+            controller_digest: a178883023272c7fad5cbaafd352339acd55885b719bce32027259040e53ba9c
+          - arch: ARM64
+            runner: windows-11-arm
+            python: arm64
+            profile: 17853994960
+            profile_digest: 64c5cccfca082b33f97a470cbef8a15b7c48a4af1a013033e0e1a9d7dbcdff85
+            selected: 17854012130
+            selected_digest: 0bdfef9010719c13f988f30c32fd871e7c3b77d77e62587c5a4707be23c3acf7
+            controller: 17853199408
+            controller_digest: e4b80e933db51fd1e7ac24494dec4bba565a091742466297d6e3e969c818d220
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - name: Pin actual historical optimization experiment and Stable
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 51798518529 --json headSha --jq .headSha)" = d06e3a6039c9fdce2895457e8292f2cb11f2c98d
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.8.6.9" --jq .object.sha)" = 096c322f3175d8be074957f931da4e60eca3453f
+          check() {
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" --jq .digest)" = "sha256:$2"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" --jq .workflow_run.id)" = 51798518529
+            gh run download 51798518529 --name "$3" --dir "_assets/$4"
+          }
+          check ${{ matrix.profile }} ${{ matrix.profile_digest }} final-profile-${{ matrix.arch }} profile
+          check ${{ matrix.selected }} ${{ matrix.selected_digest }} final-selected-${{ matrix.arch }} selected
+          check ${{ matrix.controller }} ${{ matrix.controller_digest }} final-controller-${{ matrix.arch }} controller
+          mkdir -p _assets/stable
+          gh release download v1.8.6.9 --repo "$GITHUB_REPOSITORY" --pattern "JPEGsnoop-1.8.6.9-${{ matrix.arch }}.exe" --dir _assets/stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: qualified-frozen-inputs
+          path: _canonical
+      - name: Four-mode runtime admission of exact retained products
+        shell: pwsh
+        run: |
+          python -B tests/N02RuntimeQualification.py collect --arch ${{ matrix.arch }} --assets _assets --corpus _canonical --out _runtime
+          if ($LASTEXITCODE -ne 0) { throw 'Four-mode runtime qualification blocked; retained evidence must be reviewed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-observations-${{ matrix.arch }}
+          path: |
+            _runtime/**
+            !_runtime/inputs/**
+            !_runtime/owned-work/**
+          if-no-files-found: warn
+  replay_and_select:
+    needs: measure
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-observations-${{ matrix.arch }}
+          path: _runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: qualified-frozen-inputs
+          path: _canonical
+      - name: Independently replay every observation before provisional selection
+        run: python -B tests/N02QualifiedCandidate.py select --runtime _runtime --corpus _canonical --arch ${{ matrix.arch }} --out _selected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-independent-replay-${{ matrix.arch }}
+          path: _selected/runtime-replay.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-selected-${{ matrix.arch }}
+          path: _selected/
+          if-no-files-found: error
+  ordinary_functional:
+    needs: replay_and_select
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025-vs2026
+            python: x64
+          - arch: ARM64
+            runner: windows-11-arm
+            python: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-selected-${{ matrix.arch }}
+          path: _selected
+      - name: Full 49-case direct published-Stable comparison of selected bytes
+        shell: pwsh
+        run: |
+          python -B tests/N02QualifiedCandidate.py functional --selected _selected --arch ${{ matrix.arch }} --out _functional
+          if ($LASTEXITCODE -ne 0) { throw 'Selected ordinary functional gate failed' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Functional verification changed tracked files' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-functional-${{ matrix.arch }}
+          path: |
+            _functional/**
+            !_functional/owned-work/**
+            !_functional/inputs/**
+          if-no-files-found: error
+  ordinary_ui:
+    needs: replay_and_select
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025-vs2026
+            python: x64
+            developer: amd64
+          - arch: ARM64
+            runner: windows-11-arm
+            python: arm64
+            developer: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-selected-${{ matrix.arch }}
+          path: _selected
+      - name: Exact selected ordinary UI against the unchanged version-aligned oracle
+        shell: pwsh
+        run: |
+          python -B tests/P7OrdinaryProductUi.py --native ${{ matrix.arch }} --candidate _selected/JPEGsnoop-1.8.6.9.1-${{ matrix.arch == 'x64' && 'AMD64' || 'ARM64' }}.exe --runner _selected/binding/controller.exe --selection _selected/candidate-selection.json --out _ui
+          if ($LASTEXITCODE -ne 0) { throw 'Selected ordinary UI gate failed' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'UI verification changed tracked files' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-ui-${{ matrix.arch }}
+          path: |
+            _ui/**
+            !_ui/workspace/**
+            !_ui/build/original/source/**
+            !_ui/build/original/objects/**
+          if-no-files-found: error
+  replay_candidate:
+    needs: [ordinary_functional, ordinary_ui]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-selected-${{ matrix.arch }}
+          path: _selected
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-functional-${{ matrix.arch }}
+          path: _functional
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-ui-${{ matrix.arch }}
+          path: _ui
+      - name: Independently verify selected binary functional and UI evidence
+        run: |
+          python -B tests/N02QualifiedCandidate.py replay-functional --selected _selected --arch ${{ matrix.arch }} --out _functional --report _replay/functional.json
+          python -B tests/N02QualifiedCandidate.py replay-ui --selected _selected --arch ${{ matrix.arch }} --out _ui --report _replay/ui.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-selected-replay-${{ matrix.arch }}
+          path: _replay/
+          if-no-files-found: error
+  cross_functional:
+    needs: replay_candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-selected-x64
+          path: _selected/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-selected-ARM64
+          path: _selected/ARM64
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-functional-x64
+          path: _functional/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-functional-ARM64
+          path: _functional/ARM64
+      - name: Cross-check complete selected-product functional inventories
+        run: python -B tests/N02QualifiedCandidate.py cross --selected _selected --out _functional --report _replay/cross.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-selected-cross-functional
+          path: _replay/
+          if-no-files-found: error
+  stop_observation:
+    needs: prepare
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - run: python -m pip install Pillow==11.3.0
+      - name: Retain the original failed ownership evidence and exact harness identities
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 51798518529 --json headSha --jq .headSha)" = d06e3a6039c9fdce2895457e8292f2cb11f2c98d
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17854235910" --jq .digest)" = sha256:201b2e56c64c7871eace65873da78b201fe69777e48c9e56209ec0aa4d3cd0e8
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17854235910" --jq .workflow_run.id)" = 51798518529
+          gh run download 51798518529 --name native-application-ownership-x64 --dir _stop_prior
+      - name: Restore the unchanged static codec fallback
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force _stop_restore | Out-Null
+          pwsh -NoProfile -File ./Restore_WebP.ps1 -Platform x64 *> _stop_restore/restore.log
+          if ($LASTEXITCODE -ne 0) { Get-Content _stop_restore/restore.log -Tail 100; throw 'Preserved fallback restore failed' }
+      - name: Separate buffered Stop observer diagnosis, no qualification substitution
+        shell: pwsh
+        run: |
+          python -B tests/N02StopObservation.py run --arch x64 --prior _stop_prior --out _stop_observation
+          if ($LASTEXITCODE -ne 0) { throw 'Stop diagnostic evidence collection failed' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Stop diagnosis changed tracked files' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stop-observation-AMD64
+          path: |
+            _stop_observation/**
+            !_stop_observation/reference-build/source/**
+            !_stop_observation/reference-build/build/**
+            !_stop_observation/candidate-build/**
+            !_stop_observation/inputs/**
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stop-observation-restore
+          path: _stop_restore/restore.log
+          if-no-files-found: warn
+  replay_stop_observation:
+    needs: stop_observation
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: stop-observation-AMD64
+          path: _stop_observation
+      - name: Replay diagnostic observations while retaining the original ownership blocker
+        run: python -B tests/N02StopObservation.py replay --out _stop_observation --report _stop_replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stop-observation-independent-replay
+          path: _stop_replay.json
+          if-no-files-found: warn
