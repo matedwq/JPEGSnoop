@@ -1,0 +1,307 @@
+name: 1.8.6.9.1 retained ARM64 selected-product qualification
+on:
+  push:
+    branches: ['RC_1_8_6_9_1_ARM64_Continuation']
+  workflow_dispatch:
+concurrency:
+  group: jpegsnoop-arm64-selected-qualification-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+# The workflow lives on the investigation branch, but every gate executes the
+# immutable source revision that produced the retained ARM64 selection.
+# This continuation replays runtime evidence and reuses the selected EXE bytes.
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f699eb94926bea73873c94bffeaba0fbd0c8c8e1
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Retrieve the exact completed ARM64 runtime evidence and selection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = f699eb94926bea73873c94bffeaba0fbd0c8c8e1
+          test "$(gh run view 51898830064 --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)" = f699eb94926bea73873c94bffeaba0fbd0c8c8e1
+          mkdir -p _retrieval
+          download_pinned() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" > "_retrieval/$1.json"
+            python - "$1" "$2" "$3" <<'PY'
+          import json, sys
+          from pathlib import Path
+          artifact_id, digest, name = sys.argv[1:]
+          value = json.loads((Path('_retrieval') / (artifact_id + '.json')).read_text())
+          assert value['id'] == int(artifact_id) and value['name'] == name
+          assert value['digest'] == 'sha256:' + digest and value['expired'] is False
+          assert value['workflow_run']['id'] == 51898830064
+          assert value['workflow_run']['head_sha'] == 'f699eb94926bea73873c94bffeaba0fbd0c8c8e1'
+          if name == 'runtime-selected-ARM64':
+              assert value['size_in_bytes'] == 6086888
+          print('Pinned retained artifact', artifact_id, name)
+          PY
+            gh run download 51898830064 --repo "$GITHUB_REPOSITORY" --name "$3" --dir "$4"
+          }
+          download_pinned 17900462618 280be0439c1fc3262fc6910d5cde7f3f02962a44db406c7deee63fb0a8dd0d57 runtime-selected-ARM64 _selected
+          download_pinned 17900442527 1e76857a127c544f870f033d5e8518cdd23804e05d32ff7d74fc6a16ef0f2711 runtime-observations-ARM64 _runtime
+          download_pinned 17892424068 959a24b6a9fa080be27a24a09bc22b10a87a8b87b750c9d551f96e77e778d2e4 qualified-frozen-inputs _canonical
+      - name: Independently replay retained observations and the exact ARM64 selection
+        run: |
+          python -B tests/N02QualifiedCandidate.py replay-selection --runtime _runtime --corpus _canonical --selected _selected --arch ARM64 --report _proof.json
+          git diff --exit-code HEAD --
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm64-continuation-selected
+          path: _selected/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm64-continuation-runtime-proof
+          path: |
+            _proof.json
+            _retrieval/
+          if-no-files-found: error
+  ordinary_functional:
+    needs: prepare
+    runs-on: windows-11-arm
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f699eb94926bea73873c94bffeaba0fbd0c8c8e1
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-continuation-selected
+          path: _selected
+      - name: Full 49-case direct Stable comparison of the retained selected ARM64 EXE
+        shell: pwsh
+        run: |
+          python -B tests/N02QualifiedCandidate.py functional --selected _selected --arch ARM64 --out _functional
+          if ($LASTEXITCODE -ne 0) { throw 'Retained ARM64 selected-product functional gate failed' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Functional verification changed the pinned source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm64-continuation-functional
+          path: |
+            _functional/**
+            !_functional/owned-work/**
+            !_functional/inputs/**
+          if-no-files-found: error
+  ordinary_ui:
+    needs: prepare
+    runs-on: windows-11-arm
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f699eb94926bea73873c94bffeaba0fbd0c8c8e1
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - run: python -m pip install Pillow==11.3.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-continuation-selected
+          path: _selected
+      - name: Retained selected ARM64 UI against the unchanged version-aligned oracle
+        shell: pwsh
+        run: |
+          python -B tests/P7OrdinaryProductUi.py --native ARM64 --candidate _selected/JPEGsnoop-1.8.6.9.1-ARM64.exe --runner _selected/binding/controller.exe --selection _selected/candidate-selection.json --out _ui
+          if ($LASTEXITCODE -ne 0) { throw 'Retained ARM64 selected-product UI gate failed' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'UI verification changed the pinned source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm64-continuation-ui
+          path: |
+            _ui/**
+            !_ui/workspace/**
+            !_ui/build/original/source/**
+            !_ui/build/original/objects/**
+          if-no-files-found: error
+  replay_functional:
+    needs: ordinary_functional
+    if: ${{ always() && !cancelled() && needs.ordinary_functional.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f699eb94926bea73873c94bffeaba0fbd0c8c8e1
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-continuation-selected
+          path: _selected
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-continuation-functional
+          path: _functional
+      - name: Replay retained ARM64 functional evidence independently
+        run: python -B tests/N02QualifiedCandidate.py replay-functional --selected _selected --arch ARM64 --out _functional --report _replay/functional.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm64-continuation-functional-replay
+          path: _replay/functional.json
+          if-no-files-found: warn
+  replay_ui:
+    needs: ordinary_ui
+    if: ${{ always() && !cancelled() && needs.ordinary_ui.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f699eb94926bea73873c94bffeaba0fbd0c8c8e1
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-continuation-selected
+          path: _selected
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-continuation-ui
+          path: _ui
+      - name: Replay retained ARM64 ordinary UI captures independently
+        run: python -B tests/N02QualifiedCandidate.py replay-ui --selected _selected --arch ARM64 --out _ui --report _replay/ui.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm64-continuation-ui-replay
+          path: _replay/ui.json
+          if-no-files-found: warn
+  receipt:
+    needs: [prepare, ordinary_functional, ordinary_ui, replay_functional, replay_ui]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f699eb94926bea73873c94bffeaba0fbd0c8c8e1
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-continuation-selected
+          path: _selected
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-continuation-runtime-proof
+          path: _proof
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-continuation-functional-replay
+          path: _functional_replay
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-continuation-ui-replay
+          path: _ui_replay
+      - name: Bind completed ARM64 gates while retaining the remaining release blockers
+        run: |
+          python -B - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'tests')
+          import N02QualifiedCandidate as candidate
+          from P7ProductBatch import info, manifest, save
+          source = 'f699eb94926bea73873c94bffeaba0fbd0c8c8e1'
+          assert candidate.runtime.revision() == source
+          selected = candidate.verify_selected(Path('_selected'), 'ARM64')
+          runtime = candidate.load(Path('_proof/_proof.json'))
+          functional = candidate.load(Path('_functional_replay/functional.json'))
+          ui = candidate.load(Path('_ui_replay/ui.json'))
+          assert runtime['status'] == 'PASS_RUNTIME_SELECTED_CANDIDATE_REPLAY'
+          assert functional['status'] == 'PASS_RUNTIME_SELECTED_DIRECT_STABLE_FUNCTIONAL_REPLAY'
+          assert ui['status'] == 'PASS_RUNTIME_SELECTED_ORDINARY_UI_REPLAY'
+          selection_identity = info(Path('_selected/candidate-selection.json'))
+          for value in (runtime, functional, ui):
+              assert value['arch'] == 'ARM64' and value['commit'] == source
+              assert value['producer'] == selected['producer_commit']
+              assert value['selection'] == selection_identity and value['release_ready'] is False
+          assert runtime['runtime_replay'] == candidate.load(Path('_selected/runtime-replay.json'))
+          assert runtime['mode'] == selected['mode']
+          assert runtime['exe'] == functional['executables']['candidate'] == ui['ui']['exe'] == selected['exe']
+          assert functional['executables']['reference'] == selected['published_stable']['exe']
+          assert functional['cases'] == 49
+          assert ui['ui']['counts'] == candidate.UI_COUNTS and ui['ui']['actual_dpi'] == 96
+          assert ui['owner_dpi'] == 'PENDING_120_144_192' and ui['native_ownership'] == 'SEPARATE_GATE'
+          metadata = manifest(Path('_proof/_retrieval'))
+          assert set(metadata) == {'17900462618.json', '17900442527.json', '17892424068.json'}
+          result = {
+              'status': 'PASS_ARM64_SELECTED_FUNCTIONAL_AND_UI_PENDING_RELEASE_GATES',
+              'arch': 'ARM64', 'version': selected['version'],
+              'qualification_commit': source, 'workflow_commit': os.environ['GITHUB_SHA'],
+              'workflow_run': int(os.environ['GITHUB_RUN_ID']),
+              'workflow_attempt': int(os.environ['GITHUB_RUN_ATTEMPT']),
+              'producer_commit': selected['producer_commit'], 'producer_run': selected['producer_run'],
+              'retained_runtime_run': 51898830064, 'exe': selected['exe'], 'mode': selected['mode'],
+              'selection': selection_identity, 'selected_files': manifest(Path('_selected')),
+              'functional': functional, 'ui': ui,
+              'evidence': {
+                  'runtime_replay': info(Path('_proof/_proof.json')),
+                  'functional_replay': info(Path('_functional_replay/functional.json')),
+                  'ui_replay': info(Path('_ui_replay/ui.json')),
+                  'artifact_metadata': metadata,
+              },
+              'native_ownership': {
+                  'status': 'BLOCKED_PREVIOUS_REFERENCE_STOP', 'original_run': 51798518529,
+                  'original_case': 'reference-w128-repair0', 'closed_by_this_workflow': False,
+              },
+              'owner_dpi': {'status': 'PENDING_OWNER', 'required_dpi': [120, 144, 192]},
+              'cross_architecture_qualification': 'PENDING_AMD64',
+              'release_ready': False, 'candidate_rebuilt': False, 'publication_performed': False,
+          }
+          save(Path('_receipt/arm64-selected-qualification.json'), result)
+          print(json.dumps(result))
+          PY
+          git diff --exit-code HEAD --
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm64-selected-qualification-receipt
+          path: _receipt/arm64-selected-qualification.json
+          if-no-files-found: error
