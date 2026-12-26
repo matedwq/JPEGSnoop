@@ -1130,3 +1130,208 @@ PASS. Actual reports, outputs, generated diffs, event ordering and cleanup are
 retained for independent replay. Neither a successful control nor later
 natural passes establish the cause of the old run, which lacked live pool
 state. The ARM64 Shell Home/Gallery issue remains a separate open gate.
+
+## Completed retained-product diagnostics at 935b6a8
+
+[Functional/storage run 51968605446](https://github.com/matedwq/JPEGSnoop/actions/runs/51968605446)
+and [Stop pool run 51968605380](https://github.com/matedwq/JPEGSnoop/actions/runs/51968605380)
+both completed successfully on attempt 1 at
+`935b6a85c43d0bd74350500defd25af8c2f493b8`: fourteen functional/storage jobs and
+five Stop jobs. Their scopes remain distinct. A successful diagnostic workflow
+does not promote the older failed timing or Stop observations to admission.
+
+### Full ordinary functional coverage is established for all four products
+
+All four native functional matrices and their independent Linux replays passed,
+as did the final four-way replay. Each matrix has 49 cases, 62 worker
+comparisons and 104 actual ordinary GUI observations: 98 primary observations
+plus six standalone repair repeats. The totals are 196 case comparisons,
+248 worker comparisons and 416 ordinary observations. All preserved actual
+inputs, outputs and reports satisfy the existing functional, repair and
+completion oracles. Source/profile/default-directory restoration, input
+desktop restoration, successful cleanup and zero remaining owned processes
+were checked by the original verifiers. Output inventories agree across the
+two products and two architectures. These remain the exact four 8ba-produced
+EXE identities listed above; no candidate was rebuilt or selected.
+
+The four native bundles, four Linux receipts and final cross receipt were also
+downloaded and verified locally by ZIP size, SHA256 and CRC. A complete local
+read-only replay with pinned Pillow 11.3.0 reproduced all five Linux receipts
+exactly. The resulting functional coverage can be attributed to these precise
+binary identities, but does not establish UI, performance, ownership or owner
+DPI admission.
+
+### Paired storage and retention diagnostics
+
+Both architectures completed all 60 prescribed observations with no failed
+observations or unattributed blobs. The independent Linux replay rehashed and
+verified their complete retained evidence. Local analysis additionally matched
+all 120 native log rows to the fixed schedule and the 24 independently replayed
+summary groups. The approximately 700 MB native diagnostic ZIPs were not
+available through the local artifact-download connector; this local analysis
+therefore does not claim another complete byte replay of those large bundles.
+
+The following are product-time medians in seconds, from four measured calls
+per condition. C and D conditions for an architecture used the same native
+machine and the same executable. They are descriptive diagnostic observations,
+not the six-block runtime admission schedule.
+
+| Architecture/mode | Stable C / D | LTCG C / D | PGO C / D |
+| --- | --- | --- | --- |
+| AMD64 jpeg-1 | 27.6634 / 6.6751 | 27.8311 / 7.3425 | 26.7521 / 6.6908 |
+| AMD64 mixed-repair-4 | 6.8799 / 1.8430 | 6.9975 / 2.1902 | 6.9775 / 1.8025 |
+| ARM64 jpeg-1 | 39.0141 / 12.6120 | 39.1742 / 12.6622 | 38.8269 / 12.3893 |
+| ARM64 mixed-repair-4 | 7.8485 / 2.1621 | 7.7081 / 2.1480 | 7.7646 / 2.1798 |
+
+The C/D median ratios range from 3.79-4.14 for AMD64 JPEG, 3.19-3.87 for AMD64
+mixed repair, 3.09-3.13 for ARM64 JPEG and 3.56-3.63 for ARM64 mixed repair.
+These observations support using D for prospective input/work placement while
+keeping source, executables and evidence on C. They do not identify a particular
+physical device, prove a general hardware speed ratio or guarantee that D will
+remain available in a later job. The earlier D-device incident is preserved.
+
+Unique-target retention also reduced the measured retention phase under both
+fixed orders. Comparing sums of paired measured observations, old-first versus
+unique-first orders gave these reductions:
+
+| Architecture/mode | Old-first reduction | Unique-first reduction |
+| --- | ---: | ---: |
+| AMD64 jpeg-1 | 32.15% | 30.74% |
+| AMD64 mixed-repair-4 | 22.08% | 20.06% |
+| ARM64 jpeg-1 | 35.83% | 35.68% |
+| ARM64 mixed-repair-4 | 25.51% | 25.05% |
+
+This is a reduction in evidence-retention wall time, not a change to the
+product's execution time or a physical-I/O measurement. Every output filename,
+multiplicity and content hash remains checked. Blob verification is local to
+one call; the next call rechecks actual files.
+
+Faster placement does not automatically admit LTCG. On D, diagnostic AMD64
+LTCG/Stable median ratios were 1.099982 for jpeg-1 and 1.188388 for mixed repair.
+PGO/Stable was 1.002339 and 0.978026 respectively. These four-call summaries
+suggest a possible product difference that the full unchanged policy must
+evaluate. No favorable subset, placement ratio or diagnostic observation is
+carried into qualification as a timing sample.
+
+### Stop observations and their actual boundary
+
+Both native Stop bundles and both independent Linux receipts were downloaded
+and verified by ZIP size, SHA256 and CRC. Local execution of the unchanged
+read-only replay reproduced both Linux receipts exactly. All four complete
+2048-export/512-report inventories also agree across architectures and roles.
+
+All eight natural trials passed the original strict Stop oracle. At the Stop
+request, each had delivered progress 1/512, `next=129`, `finished=1` and
+`admitted=129`; the same values were observed immediately after the Stop store.
+The final accepted/completed count was 129, with 516 exports and 129 reports.
+There were therefore 383 unaccepted inputs and 128 accepted, unfinished inputs
+at the observed boundary. No later increase in the accepted count was observed.
+
+All four declared queue-exhausted controls retained the expected strict FAIL.
+They delivered progress 1/512 while the live pool had accepted all 512 inputs,
+finished 384 and still had 128 active. The supervisor had not joined. Recorded
+message ages were 6844/8968 ms for AMD64 reference/candidate and 15453/14812 ms
+for ARM64 reference/candidate. After the original Stop store and release of the
+declared hold, all 512 inputs completed with 2048 exports and 512 reports.
+
+This constructed mechanism agrees with the existing production contract: Stop
+prevents new inputs from starting and allows active inputs to finish safely.
+It does not establish the missing pool state in the historical failure. There
+is no observed basis here for changing production to interrupt an active input,
+which would change preservation and repair semantics. Any future acceptance
+test that requires `completed < total` must establish actual unaccepted work at
+the Stop boundary; displayed progress alone does not establish that condition.
+The original strict oracle and failed receipt remain unwaived, and instrumented
+control evidence does not qualify the ordinary product.
+
+## Prospective complete runtime and exact ordinary UI
+
+`RC_1_8_6_9_1_Retained_Qualification` starts from exact parent 935b6a8 and changes
+only `N02RetainedEvidence.py`, `N02RetainedRuntime.py`, `N02RetainedUi.py`, its new
+workflow and this contract. All prior controllers, admission predicates,
+production sources and existing workflows remain unchanged. The retained
+products keep version `1.8.6.9.1`; Main and releases are not changed by this stage.
+
+### Exact historical verification without changing its scope
+
+The new common helper uses the two complete retained-asset bundles from run
+51968605446. The workflow checks their exact artifact IDs, names, digest,
+sizes, original run/attempt and commit through GitHub metadata before writing
+the new transport metadata. The original profile producer remains commit 8ba,
+run 51944090409 / attempt 1. The transport bundle's 935 source/run is a separate
+identity, as is the new observation source/run.
+
+The old asset verifier runs as a real subprocess inside a separate full
+checkout of exact commit 935 and tree
+`3c8a46ab631edd83566bda9082d272b830517a08`. The checkout has independent Git
+objects, no alternates, no linked worktree or shared hardlinks, a clean tracked
+and untracked state and exact immutable dependency bytes. Its existing scope
+and full asset verifier execute without modification. The environment is not
+rewritten to impersonate a previous workflow run. The returned original proof
+is preserved alongside explicit checker identity and current-stage binding.
+The current source independently has an exact five-file change allowlist from
+935. Original ZIP transport bytes are not claimed to have been rehashed when
+Actions downloaded/extracted them; actual profile file bytes are rehashed by
+the unchanged verifier.
+
+### New full four-mode measurements
+
+Eight native jobs run all four modes separately for AMD64 and ARM64. Each uses
+D for actual frozen inputs and owned work, with source, products, controller,
+reports and retained blobs on an independent C checkout. All three roles are
+paired on that job. The complete original schedule remains: three functional
+baselines, the full fixed warmup, six palindromic permutations and the existing
+four/six observations per cell. That is 171 observations for each JPEG mode,
+255 for mixed repair and 768 per architecture. The frozen corpus, eight-second
+reference aggregate, 1.05 control/speed bounds, 300-second process limit and
+768 MiB private-memory limit remain unchanged. Repetitions never adapt to a
+measured result; a short reference duration remains ineligible.
+
+Retention now uses the independently checked invocation-local unique-target
+helper. All raw per-input outputs/reports, completion, source/database identity
+and desktop cleanup still pass the old oracle. The new placement and retention
+are declared before this full schedule; no old C/D diagnostic rows, failed
+controls or incomplete mode prefixes are substituted. A failed observation
+stops its mode with the failure and partial bytes preserved. Uncertain cleanup
+cannot create a valid observation. D disappearance remains a failure, while
+the available C evidence is retained. The 240-minute outer job budget is a
+collection budget, not a relaxed product completion limit.
+
+Every mode receives independent Linux replay. Per-architecture aggregation
+requires all four complete bundles and exact independent receipts with the
+same new run, attempt, source, executable/profile identities and immutable
+corpus. It applies the unchanged pairwise arithmetic and original PGO
+size/benefit rule. The result can state runtime eligibility and exact eligible
+hashes, but creates no selected EXE or release. It preserves the actual 8ba
+`PASS_FEASIBILITY` provenance rather than importing an unrelated older LTCG
+selection decision.
+
+### Exact UI for both possible products
+
+Four additional native jobs perform the existing ordinary UI gate for both
+LTCG/PGO on both architectures, before either product is selected. The old
+technical `candidate-selection.json` interface contains an explicitly
+`RETAINED_UNSELECTED_UI_INPUT` identity receipt, with selection, runtime and
+release claims false. The comparison reference is the established frozen MFC
+application with only declared version strings/numeric resources aligned.
+The candidate is the unchanged retained EXE; its producer identity is separate
+from the current UI observation commit.
+
+All 18 scenarios, eight cohorts, 272 states, 268 complete static pixel pairs,
+four declared dynamic composites, raw capture triples and existing restoration
+checks remain required. The existing narrow AMD64 Shell icon disposition is
+unchanged. ARM64 keeps full RGB and strict Open repeatability, including the
+previously observed Home/Gallery distinction if it recurs. No extra Open retry,
+new mask or adaptive preparation is introduced.
+
+Linux executes the unchanged comparator on a separate replay view so generated
+JSON line endings cannot alter the original Windows receipt bytes. Original
+capture/receipt inventories remain exact; recomputed derived JSON values must
+match their original parsed contents. Failed native UI evidence can receive
+only a partial file-identity replay, with `ui_qualified=false` and a failing
+CLI result. Missing captures or semantic differences remain failures.
+
+The owner 120/144/192-DPI gate remains pending. The existing owner script is
+bound to the older qualified 1.8.6.9 package and cannot be presented as a ready
+1.8.6.9.1 owner kit. Native ownership, the unwaived historical Stop result and
+remaining release requirements stay separate from runtime/UI evidence.
