@@ -1,6 +1,7 @@
 """Own a fixed Shell environment on disposable RC UI runners."""
 import argparse
 from contextlib import ExitStack
+from itertools import product
 import tempfile
 import json
 import os
@@ -11,25 +12,28 @@ import N02RetainedUi as ui
 from P7ProductBatch import info, save
 
 KEY = r'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-OPTIONS = ('NavPaneShowAllFolders', 'NavPaneExpandToCurrentFolder')
-POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-4'
+POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-5'
 
 
 def configuration(arch):
     # A fixed per-image configuration for both original and native processes.
     assert arch in ui.ARCHES
-    return {'NavPaneShowAllFolders': int(arch == 'ARM64'), 'NavPaneExpandToCurrentFolder': 0}
+    config = {'NavPaneShowAllFolders': 0, 'NavPaneExpandToCurrentFolder': 0}
+    if arch == 'ARM64':
+        config['UseCompactMode'] = 1
+    return config
 
 
-def checked(values):
-    assert set(values) == set(OPTIONS)
+def checked(values, config):
+    assert set(values) == set(config)
     assert all(v is None or (type(v) is int and v in (0, 1)) for v in values.values())
     return dict(values)
 
 
 class Explorer:
     """The runner's prior values can be absent. Never create or delete a key."""
-    def __init__(self):
+    def __init__(self, arch):
+        self.config = configuration(arch)
         assert os.name == 'nt' and os.environ.get('GITHUB_ACTIONS') == 'true'
         assert os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
         import winreg
@@ -39,7 +43,7 @@ class Explorer:
         reg = self.reg
         result = {}
         with reg.OpenKey(reg.HKEY_CURRENT_USER, KEY, 0, reg.KEY_QUERY_VALUE | reg.KEY_WOW64_64KEY) as key:
-            for name in OPTIONS:
+            for name in self.config:
                 try:
                     value, kind = reg.QueryValueEx(key, name)
                 except FileNotFoundError:
@@ -47,13 +51,13 @@ class Explorer:
                 else:
                     assert kind == reg.REG_DWORD, (name, kind)
                 result[name] = value
-        return checked(result)
+        return checked(result, self.config)
 
     def apply(self, values):
         reg = self.reg
         before = self.read()
         with reg.OpenKey(reg.HKEY_CURRENT_USER, KEY, 0, reg.KEY_SET_VALUE | reg.KEY_WOW64_64KEY) as key:
-            for name, value in checked(values).items():
+            for name, value in checked(values, self.config).items():
                 if value == before[name]:
                     continue
                 if value is None:
@@ -128,18 +132,18 @@ def verify_icons(receipt):
 
 def run_owned(settings, operation, receipt, config):
     """One fixed configuration before either product, with no dialog interaction."""
-    receipt['before'] = checked(settings.read())
+    receipt['before'] = checked(settings.read(), config)
     try:
         settings.apply(config)
-        receipt['applied'] = checked(settings.read())
+        receipt['applied'] = checked(settings.read(), config)
         assert receipt['applied'] == config
         return operation()
     finally:
         try:
-            receipt['after'] = checked(settings.read())
+            receipt['after'] = checked(settings.read(), config)
         finally:
             settings.apply(receipt['before'])
-            receipt['restored'] = checked(settings.read())
+            receipt['restored'] = checked(settings.read(), config)
             assert receipt['before'] == receipt['restored'], 'Shell navigation restore failed'
         assert receipt['after'] == config, 'Shell environment drifted during UI capture'
 
@@ -195,13 +199,13 @@ def verify(value, replay):
         'icon_inputs': value['icon_inputs'], 'system_icons': value['system_icons'], 'icons_released': True,
         'policy': POLICY, 'script': info(Path(__file__)), 'key': KEY,
         'run': replay['run'], 'arch': replay['arch'], 'product': replay['product'],
-        'before': checked(value['before']), 'applied': config, 'after': config,
-        'restored': checked(value['before']), 'report': replay['report'],
+        'before': checked(value['before'], config), 'applied': config, 'after': config,
+        'restored': checked(value['before'], config), 'report': replay['report'],
         'selection_indexes': value['selection_indexes'],
     }, 'invalid or unbound Shell navigation receipt'
     assert sum(value['selection_indexes'].values()) == 324
     for name in ('applied', 'after', 'restored'):
-        checked(value[name])
+        checked(value[name], config)
     return value
 
 
@@ -222,7 +226,7 @@ def collect(out, arch, product):
             receipt['icons_released'] = True
             return result
 
-        result = run_owned(Explorer(), prepared, receipt, configuration(arch))
+        result = run_owned(Explorer(arch), prepared, receipt, configuration(arch))
         save(out / 'collection-replay.json', result)
         receipt['report'] = info(out / 'report.json')
         if result['status'] != ui.REPLAY_COMPLETE:
@@ -315,7 +319,7 @@ def preflight():
         check_restore(Fake, configuration(arch))
     if os.name == 'nt':
         arch = {'X64': 'x64', 'ARM64': 'ARM64'}[os.environ['RUNNER_ARCH'].upper()]
-        actual = Explorer()
+        actual = Explorer(arch)
         before = actual.read()
         receipt = {}
         config = configuration(arch)
@@ -327,33 +331,32 @@ def preflight():
 
 
 def check_restore(Fake, config):
-    for first in (None, 0, 1):
-        for second in (None, 0, 1):
-            before = dict(zip(OPTIONS, (first, second)))
-            settings = Fake(before)
-            receipt = {}
-            assert run_owned(settings, settings.read, receipt, config) == config
-            assert settings.read() == before == receipt['restored']
-            for name in OPTIONS:
-                drift = {**config, name: 1 - config[name]}
-                try:
-                    run_owned(settings, lambda: settings.apply(drift), {}, config)
-                except AssertionError as error:
-                    assert 'drifted' in str(error)
-                else:
-                    raise AssertionError(('navigation drift accepted', name))
-                assert settings.read() == before
-
-            def interrupted():
-                raise InterruptedError('expected failure')
-
+    for previous in product((None, 0, 1), repeat=len(config)):
+        before = dict(zip(config, previous, strict=True))
+        settings = Fake(before)
+        receipt = {}
+        assert run_owned(settings, settings.read, receipt, config) == config
+        assert settings.read() == before == receipt['restored']
+        for name in config:
+            drift = {**config, name: 1 - config[name]}
             try:
-                run_owned(settings, interrupted, {}, config)
-            except InterruptedError:
-                pass
+                run_owned(settings, lambda: settings.apply(drift), {}, config)
+            except AssertionError as error:
+                assert 'drifted' in str(error)
             else:
-                raise AssertionError('capture failure suppressed')
+                raise AssertionError(('navigation drift accepted', name))
             assert settings.read() == before
+
+        def interrupted():
+            raise InterruptedError('expected failure')
+
+        try:
+            run_owned(settings, interrupted, {}, config)
+        except InterruptedError:
+            pass
+        else:
+            raise AssertionError('capture failure suppressed')
+        assert settings.read() == before
 
 
 if __name__ == '__main__':

@@ -1724,3 +1724,23 @@ showed one folder variant and all 39 subsequent processes showed the other.
 This is a diagnostic observation only. The fixed cold and hot startup roles
 and all their comparisons remain mandatory. No automatic retries, comparison
 changes, icon substitutions or extra product launches are allowed.
+
+### Fixed ordinary navigation root and ARM64 compact spacing
+
+[Run 52157505638](https://github.com/matedwq/JPEGSnoop/actions/runs/52157505638)
+showed the remaining effect of scrolling. In the original ARM64 PGO
+preparation both selected rows were at index 10 of 14. The top row moved
+from 4 to 0 between Opens and 10,545 pixels differed at x=58..204,
+y=216..481. On ARM64 LTCG the native startup repeats also selected index
+10 but had different top rows, 4 and 0. Both comparisons failed.
+
+In the [ARM64 spacing diagnostic](https://github.com/matedwq/JPEGSnoop/actions/runs/52159237553)
+24-pixel rows alone left two possible scroll positions with the full tree.
+The ordinary tree with the same compact spacing and no automatic expansion
+had top row 0 and selection 1 for all 12 Opens and 12 Saves. Use those
+fixed Explorer settings on ARM64 for the entire cohort. Keep the ordinary
+AMD64 pane without changing its spacing. Verify each configuration and
+restore every value, including prior absence. Test all 27 initial ARM64
+states and each individual setting drift. No node is forced, scrolled,
+hidden by the controller or chosen from observations. The original full
+desktop and same-input comparisons still decide every outcome.
