@@ -5,8 +5,8 @@ name: 1.8.6.9.1 Shell readiness and exact retained UI
     - RC_1_8_6_9_1_Shell_Readiness
   workflow_dispatch: null
 concurrency:
-  group: jpegsnoop-shell-readiness-${{ github.ref }}
-  cancel-in-progress: true
+  group: jpegsnoop-shell-readiness-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
 permissions:
   contents: read
   actions: read
@@ -34,6 +34,7 @@ jobs:
         python -B tests/N02RetainedRuntime.py preflight --report _checks/runtime.json
         python -B tests/N02RetainedUi.py preflight --report _checks/ui.json
         python -B tests/P7DialogReadinessTest.py
+        python -B tests/P44BatchFixtureTest.py
         python -B tests/P7ShellEnvironmentPreflight.py --out _checks/shell
         python -B tests/P7ShellFixedRefreshPreflight.py --out _checks/refresh
         python -B tests/P7ShellIconExceptionTest.py
@@ -133,6 +134,8 @@ jobs:
     - run: python -m pip install Pillow==11.3.0
     - name: Exercise real Win32 child destruction and strict failure paths
       run: python -B tests/P7DialogReadinessTest.py
+    - name: Verify the historical Batch fixtures and all 512 file reads
+      run: python -B tests/P44BatchFixtureTest.py
   ui_native:
     needs: prepare
     strategy:
@@ -205,7 +208,7 @@ jobs:
         $logs = "$env:JPEGSNOOP_QUALIFICATION_ROOT/_ui_evidence/ui"
         if (Test-Path $logs) {
           Get-ChildItem $logs -Filter 'observe-*.log' | ForEach-Object {
-            Select-String -LiteralPath $_.FullName -Pattern 'Traceback|Error:|AssertionError' -Context 0,18
+            Select-String -LiteralPath $_.FullName -Pattern 'Traceback|Error:|AssertionError|FAIL native UI' -Context 0,18
           }
         }
     - uses: actions/upload-artifact@v4
@@ -225,6 +228,8 @@ jobs:
           ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/report.json
           ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*.log
           ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*.json
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/desktop-*.jsonl
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/shell-environment/owner.json
           ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/**/report.json
         if-no-files-found: warn
       if: always()

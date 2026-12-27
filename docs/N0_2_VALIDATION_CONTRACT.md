@@ -1381,3 +1381,24 @@ state comparisons and verifies the new traces against desktop evidence.
 The AMD64 icon policy remains narrowly scoped. ARM64 has no RGB exception.
 No performance measurement, binary selection, Stop waiver, owner DPI result
 or release is created by this workflow.
+
+### Bounded Batch fixture work after the first Shell observation
+
+In [ARM64 PGO job 161008996141](https://github.com/matedwq/JPEGSnoop/actions/runs/52071994155/job/161008996141)
+the first reference Open changed from 47 to 50 children. Five handles went
+away and eight appeared. All four Shell modes for both roles completed.
+A different failure then stopped the 600-second `document-batch` phase.
+Both Stop records show 8 inputs before Stop and 11 completed out of 512.
+The last saved native state was the reopened dialog. The deadline expired
+before all final evidence was available. This remains an incomplete run.
+
+The phase constructs the Stop fixture three times. Previously each call
+hashed the same immutable two-JPEG buffer and JPEG payload separately for
+every expected path. Compute the expected identities once per call and
+copy them into independent entries. This avoids hashing 6,770,407,173
+redundant in-memory bytes across the phase. There is no cache of file
+observations. The original manifest and output checks, all 512 actual
+paths, the strict Stop transition and the 60/600/630-second bounds remain
+unchanged. Regression tests pin both serialized fixture dictionaries from
+0bf7cb9, check all file reads on creation and reuse, and reject a same-size
+substitution at one path. Each workflow revision retains its own results.

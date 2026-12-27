@@ -72,13 +72,17 @@ def create_fixture(root, stop, count=None):
             backing = root / 'two-jpeg-streams.bin'
             if backing.exists(): assert backing.read_bytes() == joined
             else: backing.write_bytes(joined)
+            # Only the expected bytes are shared. The manifest below still
+            # opens and hashes every actual input path independently.
+            stream_id = fingerprint(joined)
+            jpeg_id = payloads[filename.name]
             for number in range(total):
                 relative = ('nested_Тест' if number % 2 else 'nested_数据') + f'/stop{number:04d}.bin'
                 target = inputs / relative
                 target.parent.mkdir(exist_ok=True)
                 if not target.exists(): os.link(backing, target)
                 assert target.stat().st_size == len(joined)
-                expected[relative] = {'input': fingerprint(joined), 'jpeg': fingerprint(raw), 'images': 2,
+                expected[relative] = {'input': stream_id.copy(), 'jpeg': jpeg_id.copy(), 'images': 2,
                                       'width': size[0], 'height': size[1]}
         else:
             relative = ('root.jpg', 'nested/child.jpg')[index]

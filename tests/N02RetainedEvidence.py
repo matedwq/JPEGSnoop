@@ -34,6 +34,8 @@ UI_BASE = '0bf7cb913f091963f504fb8c2f32739c74933c73'
 ALLOWED = {
     'tests/N02RetainedEvidence.py': 'M',
     'tests/P44NativeProductGui.py': 'M',
+    'tests/P44ProductBatch.py': 'M',
+    'tests/P44BatchFixtureTest.py': 'A',
     'tests/P7DialogReadinessTest.py': 'A',
     '.github/workflows/n02-shell-readiness.yml': 'A',
     'docs/N0_2_VALIDATION_CONTRACT.md': 'M',
@@ -103,10 +105,17 @@ def scope():
         prior[prior.index(start):prior.index(b'    def settle_common_dialog(')], 'state or capture changed'
     start = b'    def choose('
     assert current[current.index(start):] == prior[prior.index(start):], 'scenario or comparator changed'
+    fixture = 'tests/P44ProductBatch.py'
+    baseline = subprocess.check_output(['git', 'show', UI_BASE + ':' + fixture], cwd=ROOT)
+    updated = (ROOT / fixture).read_bytes()
+    prefix = baseline[:baseline.index(b'            for number in range(total):')]
+    suffix = baseline[baseline.index(b'        else:\n            relative = ('):]
+    assert updated.startswith(prefix) and updated.endswith(suffix), 'Batch manifest, scenario or verification changed'
     return {
         'parent': UI_BASE, 'commit': revision(), 'changes': changes,
         'production_sources_unchanged': True, 'dialog_readiness_controller': raw_info(current),
         'capture_and_comparison_unchanged': True,
+        'batch_fixture_controller': raw_info(updated), 'batch_manifest_and_verification_unchanged': True,
         'immutable_helpers': identities,
     }
 
