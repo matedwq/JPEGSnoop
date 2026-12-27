@@ -1,4 +1,4 @@
-name: Inspect the Shell navigation pane setting on disposable Windows runners
+name: Inspect ordinary folder selection in Quick Access on disposable Windows runners
 'on':
   push:
     branches: [RC_1_8_6_9_1_Final_Inspection]
@@ -80,16 +80,28 @@ jobs:
             if (!$p.WaitForExit(10000)) { throw 'Dialog still running' }
           }
         }
+        $sh = New-Object -ComObject Shell.Application
+        $home = $sh.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}')
+        function Read-Pins {
+          @($home.Items() | Where-Object { $_.Path -ieq $env:TEST_DIR })
+        }
+        if (@(Read-Pins).Count) { throw 'Unexpected existing item' }
         try {
-          Write-Host "Prior $before"
           Inspect-Dialog 'original'
+          $sh.Namespace($env:TEST_DIR).Self.InvokeVerb('pintohome')
+          Start-Sleep -Seconds 2
+          Write-Host "Home readback count $(@(Read-Pins).Count)"
+          Inspect-Dialog 'pinned'
+          Inspect-Dialog 'pinned2'
           New-ItemProperty $path $name -Value 1 -PropertyType DWord -Force | Out-Null
           Inspect-Dialog 'expanded'
-          Inspect-Dialog 'expanded2'
         } finally {
+          foreach ($item in (Read-Pins)) { $item.InvokeVerb('unpinfromhome') }
           if ($null -eq $before) { Remove-ItemProperty $path $name -ErrorAction SilentlyContinue }
           else { Set-ItemProperty $path $name -Value $before }
           if (((Get-Item $path).GetValue($name)) -ne $before) { throw 'Restore failed' }
+          Start-Sleep -Seconds 2
+          Write-Host "Final readback count $(@(Read-Pins).Count)"
         }
     - uses: actions/upload-artifact@v4
       if: always()
