@@ -24,7 +24,7 @@ jobs:
         Add-Type -AssemblyName System.Drawing
         $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
         $name = 'NavPaneExpandToCurrentFolder'
-        $before = Get-ItemPropertyValue $path $name -ErrorAction SilentlyContinue
+        $before = (Get-Item $path).GetValue($name)
         $env:TEST_DIR = "C:\jps-test-$env:GITHUB_RUN_ID\_ui_evidence\ui\workspace\inputs"
         New-Item -ItemType Directory -Path $env:TEST_DIR | Out-Null
         New-Item -ItemType Directory captures | Out-Null
@@ -38,7 +38,7 @@ jobs:
         '@
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($dialog))
         function Inspect-Dialog($index) {
-          $p = Start-Process pwsh -ArgumentList @('-NoProfile','-STA','-EncodedCommand',$encoded) -PassThru
+          $p = Start-Process pwsh -WindowStyle Hidden -ArgumentList @('-NoProfile','-STA','-EncodedCommand',$encoded) -PassThru
           try {
             $watch = [Diagnostics.Stopwatch]::StartNew()
             do {
@@ -77,7 +77,7 @@ jobs:
         } finally {
           if ($null -eq $before) { Remove-ItemProperty $path $name -ErrorAction SilentlyContinue }
           else { Set-ItemProperty $path $name -Value $before }
-          if ((Get-ItemPropertyValue $path $name -ErrorAction SilentlyContinue) -ne $before) { throw 'Restore failed' }
+          if (((Get-Item $path).GetValue($name)) -ne $before) { throw 'Restore failed' }
         }
     - uses: actions/upload-artifact@v4
       if: always()
