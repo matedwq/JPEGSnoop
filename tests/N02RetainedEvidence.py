@@ -28,11 +28,14 @@ CHECKER_TREE = '3c8a46ab631edd83566bda9082d272b830517a08'
 BUNDLE_RUN = 51968605446
 PRODUCER = dict(historical.PRODUCER)
 ARCHES = ('x64', 'ARM64')
+# PARENT remains the historical asset verifier. The UI controller change
+# has its own exact base, independently of the assets and their producer.
+UI_BASE = '0bf7cb913f091963f504fb8c2f32739c74933c73'
 ALLOWED = {
-    'tests/N02RetainedEvidence.py': 'A',
-    'tests/N02RetainedRuntime.py': 'A',
-    'tests/N02RetainedUi.py': 'A',
-    '.github/workflows/n02-retained-qualification.yml': 'A',
+    'tests/N02RetainedEvidence.py': 'M',
+    'tests/P44NativeProductGui.py': 'M',
+    'tests/P7DialogReadinessTest.py': 'A',
+    '.github/workflows/n02-shell-readiness.yml': 'A',
     'docs/N0_2_VALIDATION_CONTRACT.md': 'M',
 }
 BUNDLES = {
@@ -81,8 +84,10 @@ def git_info(name):
 
 def scope():
     assert git('rev-parse', PARENT + '^{tree}') == CHECKER_TREE
+    assert git('rev-parse', UI_BASE + '^{tree}') == '402f80caee02a6c7af612d2c28ea025e028bd466'
+    subprocess.run(['git', 'merge-base', '--is-ancestor', UI_BASE, 'HEAD'], cwd=ROOT, check=True)
     changes = {}
-    for line in git('diff', '--name-status', PARENT, 'HEAD').splitlines():
+    for line in git('diff', '--name-status', UI_BASE, 'HEAD').splitlines():
         status, name = line.split('\t')
         assert name in ALLOWED and status == ALLOWED[name], ('unreviewed stage change', line)
         changes[name] = status
@@ -90,9 +95,18 @@ def scope():
     subprocess.run(['git', 'diff', '--exit-code', 'HEAD', '--'], cwd=ROOT, check=True)
     identities = {name: git_info(name) for name in IMMUTABLE}
     assert all(batch.info(ROOT / name) == value for name, value in identities.items()), 'changed oracle bytes'
+    controller = 'tests/P44NativeProductGui.py'
+    prior = subprocess.check_output(['git', 'show', UI_BASE + ':' + controller], cwd=ROOT)
+    current = (ROOT / controller).read_bytes()
+    start = b'    def alive(self):'
+    assert current[current.index(start):current.index(b'    def first_dialog_state(')] == \
+        prior[prior.index(start):prior.index(b'    def settle_common_dialog(')], 'state or capture changed'
+    start = b'    def choose('
+    assert current[current.index(start):] == prior[prior.index(start):], 'scenario or comparator changed'
     return {
-        'parent': PARENT, 'commit': revision(), 'changes': changes,
-        'production_sources_unchanged': True, 'historical_controllers_and_oracles_unchanged': True,
+        'parent': UI_BASE, 'commit': revision(), 'changes': changes,
+        'production_sources_unchanged': True, 'dialog_readiness_controller': raw_info(current),
+        'capture_and_comparison_unchanged': True,
         'immutable_helpers': identities,
     }
 

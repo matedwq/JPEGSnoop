@@ -1335,3 +1335,49 @@ The owner 120/144/192-DPI gate remains pending. The existing owner script is
 bound to the older qualified 1.8.6.9 package and cannot be presented as a ready
 1.8.6.9.1 owner kit. Native ownership, the unwaived historical Stop result and
 remaining release requirements stay separate from runtime/UI evidence.
+
+## Retained UI follow-up after 0bf7cb9
+
+Run [51978113504](https://github.com/matedwq/JPEGSnoop/actions/runs/51978113504)
+finished with 25 of 27 jobs passing. All eight native timing jobs, their
+independent replays and both aggregates passed. The owner excludes AMD64
+LTCG from release consideration for 1.8.6.9.1 after its 11.86% to 20.33%
+regression against Stable. Keep its historical measurements and its role in
+the timing controls. The 5% regression limit and PGO benefit rules stand.
+
+The ARM64 PGO pair stopped in the version-aligned MFC reference during
+`original/shell-cold`, before the first `control-load-initial` readiness
+image. The failure was in the child ownership assertion after enumeration.
+The old assertion did not record the Win32 error, HWND, TID or returned PID.
+The independent replay correctly rejected incomplete evidence. Neither this
+failure nor the earlier Home/Gallery observation receives a waiver.
+
+### Common dialog lifetime and evidence
+
+The Shell can destroy a control between EnumChildWindows and the inspection
+of its saved HWND. The controller now validates two consecutive ordered child
+lists and checks the list once more after reading the state. Only before
+the first RGB read of a readiness trace can a provisional tree be discarded.
+A failed owner lookup requires all of the following to establish destruction.
+
+* The child was previously checked against the same live process and dialog.
+* GetWindowThreadProcessId returned zero with no PID and Win32 error 1400.
+* IsWindow reports the handle gone before and after a fresh owned child
+  enumeration that excludes the handle.
+
+Foreign owners, lost dialogs, unknown errors, unverified handles and any
+ownership failure from the first capture onward still fail the observation.
+Record the ordered HWND lists, errors and capture sequence in the report.
+The original 15-second bound includes the initial checks. Retain every RGB
+read, the first stable triple, the separate capture triple and all fixed
+Open and F5 operations. Never restart a scenario or select a later triple.
+
+The Shell readiness workflow tests deterministic failure paths and destroys
+a real Win32 child during state inspection on both architectures. It uses
+the same 935b6a8 asset verifier and retained products for ARM64 PGO, ARM64
+LTCG and AMD64 PGO. Each pair still requires the full 18 scenarios, eight
+cohorts and 272 states at 96 DPI. Linux replays the unchanged pixel and
+state comparisons and verifies the new traces against desktop evidence.
+The AMD64 icon policy remains narrowly scoped. ARM64 has no RGB exception.
+No performance measurement, binary selection, Stop waiver, owner DPI result
+or release is created by this workflow.

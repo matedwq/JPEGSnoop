@@ -1,0 +1,276 @@
+name: 1.8.6.9.1 Shell readiness and exact retained UI
+'on':
+  push:
+    branches:
+    - RC_1_8_6_9_1_Shell_Readiness
+  workflow_dispatch: null
+concurrency:
+  group: jpegsnoop-shell-readiness-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install Pillow==11.3.0
+    - name: Check prospective scope and unchanged full qualification rules
+      run: |
+        set -euo pipefail
+        python -B tests/N02RetainedEvidence.py preflight --report _checks/evidence.json
+        python -B tests/N02RetainedRuntime.py preflight --report _checks/runtime.json
+        python -B tests/N02RetainedUi.py preflight --report _checks/ui.json
+        python -B tests/P7DialogReadinessTest.py
+        python -B tests/P7ShellEnvironmentPreflight.py --out _checks/shell
+        python -B tests/P7ShellFixedRefreshPreflight.py --out _checks/refresh
+        python -B tests/P7ShellIconExceptionTest.py
+        python -B tests/P7BatchCompositePreflight.py --out _checks/composite
+        python -B tests/N02RetainedEvidence.py scope --report _checks/source.json
+        git diff --exit-code HEAD --
+    - name: Verify exact previous asset bundles, original producer and stable tag
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        mkdir -p _upstream
+        for id in 17919104047 17919916587; do
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "_upstream/artifact-$id.json"
+        done
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/51968605446" > _upstream/bundle-run.json
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/51944090409" > _upstream/producer-run.json
+        gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.8.6.9" > _upstream/stable-tag.json
+        python - <<'CHECK'
+        import json, sys
+        from pathlib import Path
+        sys.path.insert(0,'tests')
+        import N02RetainedEvidence as evidence
+        load=lambda name:json.loads((Path('_upstream')/name).read_text())
+        run=load('bundle-run.json')
+        assert run['id']==evidence.BUNDLE_RUN and run['head_sha']==evidence.PARENT and run['run_attempt']==1
+        assert run['repository']['full_name']=='matedwq/JPEGSnoop'
+        assert run['status']=='completed' and run['conclusion']=='success'
+        producer=load('producer-run.json')
+        assert producer['id']==evidence.PRODUCER['run_id'] and producer['head_sha']==evidence.PRODUCER['commit']
+        assert producer['run_attempt']==1 and producer['status']=='completed' and producer['conclusion']=='failure'
+        assert load('stable-tag.json')['object']['sha']=='096c322f3175d8be074957f931da4e60eca3453f'
+        for arch,pin in evidence.BUNDLES.items():
+            value=load(f"artifact-{pin['id']}.json")
+            assert all(value[key]==item for key,item in pin.items())
+            assert value['expired'] is False
+            assert value['workflow_run']['id']==evidence.BUNDLE_RUN and value['workflow_run']['head_sha']==evidence.PARENT
+        CHECK
+        for arch in x64 ARM64; do
+          python -B tests/N02RetainedEvidence.py bundle-metadata --arch "$arch" --report "_assets/$arch/bundle-metadata.json"
+        done
+    - uses: actions/download-artifact@v4
+      with:
+        name: diagnostic-retained-assets-x64
+        path: _assets/x64
+        run-id: 51968605446
+        github-token: ${{ github.token }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: diagnostic-retained-assets-ARM64
+        path: _assets/ARM64
+        run-id: 51968605446
+        github-token: ${{ github.token }}
+    - name: Execute the unchanged historical verifier in its exact independent checkout
+      run: |
+        set -euo pipefail
+        python -B tests/N02RetainedEvidence.py prepare-verifier --verifier _verifier-935 --report _checks/verifier.json
+        python -B tests/N02RetainedEvidence.py verify-assets --assets _assets/x64 --arch x64 --verifier _verifier-935 --report _checks/assets-x64.json
+        python -B tests/N02RetainedEvidence.py verify-assets --assets _assets/ARM64 --arch ARM64 --verifier _verifier-935 --report _checks/assets-ARM64.json
+    - uses: actions/upload-artifact@v4
+      with:
+        name: retained-qualification-assets-x64
+        path: _assets/x64/
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      with:
+        name: retained-qualification-assets-ARM64
+        path: _assets/ARM64/
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      with:
+        name: retained-qualification-preflight
+        path: |
+          _checks/
+          _upstream/
+        if-no-files-found: warn
+      if: always()
+  child_lifetime:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - runner: windows-11-arm
+          python: arm64
+        - runner: windows-2025-vs2026
+          python: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+        architecture: ${{ matrix.python }}
+    - run: python -m pip install Pillow==11.3.0
+    - name: Exercise real Win32 child destruction and strict failure paths
+      run: python -B tests/P7DialogReadinessTest.py
+  ui_native:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: ARM64
+          product: pgo
+          runner: windows-11-arm
+          python: arm64
+          developer: arm64
+        - arch: ARM64
+          product: ltcg
+          runner: windows-11-arm
+          python: arm64
+          developer: arm64
+        - arch: x64
+          product: pgo
+          runner: windows-2025-vs2026
+          python: x64
+          developer: amd64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    env:
+      JPEGSNOOP_QUALIFICATION_ROOT: C:/jps-uiq-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}-${{ matrix.product }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+        architecture: ${{ matrix.python }}
+    - run: python -m pip install Pillow==11.3.0
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: ${{ matrix.developer }}
+    - name: Create independent exact-source UI checkout on C
+      shell: pwsh
+      run: |
+        if (Test-Path -LiteralPath $env:JPEGSNOOP_QUALIFICATION_ROOT) { throw 'Qualification source root must be fresh' }
+        git clone --no-hardlinks --no-checkout -- $env:GITHUB_WORKSPACE $env:JPEGSNOOP_QUALIFICATION_ROOT
+        if ($LASTEXITCODE -ne 0) { throw 'Independent qualification clone failed' }
+        if (Test-Path -LiteralPath "$env:JPEGSNOOP_QUALIFICATION_ROOT/.git/objects/info/alternates") { throw 'Clone must own its objects' }
+        $shallow = git -C $env:JPEGSNOOP_QUALIFICATION_ROOT rev-parse --is-shallow-repository
+        if ($LASTEXITCODE -ne 0 -or $shallow -ne 'false') { throw 'Full source history is required' }
+        git -C $env:JPEGSNOOP_QUALIFICATION_ROOT checkout --detach $env:GITHUB_SHA
+        if ($LASTEXITCODE -ne 0) { throw 'Exact qualification checkout failed' }
+        $actual = git -C $env:JPEGSNOOP_QUALIFICATION_ROOT rev-parse HEAD
+        if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Wrong qualification source commit' }
+        git -C $env:JPEGSNOOP_QUALIFICATION_ROOT diff --exit-code HEAD --
+        if ($LASTEXITCODE -ne 0) { throw 'Tracked source changed' }
+    - uses: actions/download-artifact@v4
+      with:
+        name: retained-qualification-assets-${{ matrix.arch }}
+        path: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_assets
+    - name: Compare every existing ordinary UI state for this exact unselected product
+      shell: pwsh
+      working-directory: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}
+      run: |
+        python -B tests/N02RetainedUi.py collect --assets _assets --verifier _verifier-935 --arch ${{ matrix.arch }} --product ${{ matrix.product }} --out _ui_evidence --report _ui_evidence/collection-replay.json
+        if ($LASTEXITCODE -ne 0) { throw 'Exact ordinary UI failed or is incomplete; preserve all raw captures' }
+        git diff --exit-code HEAD --
+        if ($LASTEXITCODE -ne 0) { throw 'UI collection changed tracked source' }
+    - name: Show the failing observer and Win32 ownership details
+      if: failure()
+      shell: pwsh
+      run: |
+        $logs = "$env:JPEGSNOOP_QUALIFICATION_ROOT/_ui_evidence/ui"
+        if (Test-Path $logs) {
+          Get-ChildItem $logs -Filter 'observe-*.log' | ForEach-Object {
+            Select-String -LiteralPath $_.FullName -Pattern 'Traceback|Error:|AssertionError' -Context 0,18
+          }
+        }
+    - uses: actions/upload-artifact@v4
+      with:
+        name: retained-ui-${{ matrix.arch }}-${{ matrix.product }}
+        path: |
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/**
+          !${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/workspace/**
+          !${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/build/original/source/**
+          !${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/build/original/objects/**
+        if-no-files-found: warn
+      if: always()
+    - uses: actions/upload-artifact@v4
+      with:
+        name: shell-diagnostics-${{ matrix.arch }}-${{ matrix.product }}
+        path: |
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/report.json
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*.log
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*.json
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/**/report.json
+        if-no-files-found: warn
+      if: always()
+  ui_replay:
+    needs: ui_native
+    if: ${{ always() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: ARM64
+          product: pgo
+        - arch: ARM64
+          product: ltcg
+        - arch: x64
+          product: pgo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install Pillow==11.3.0
+    - uses: actions/download-artifact@v4
+      with:
+        name: retained-qualification-assets-${{ matrix.arch }}
+        path: _assets
+      if: ${{ always() && !cancelled() }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: retained-ui-${{ matrix.arch }}-${{ matrix.product }}
+        path: _ui_evidence
+      if: ${{ always() && !cancelled() }}
+    - name: Replay unchanged complete UI and Shell pixel rules on Linux
+      if: ${{ always() && !cancelled() }}
+      run: python -B tests/N02RetainedUi.py replay --assets _assets --verifier _verifier-935 --arch ${{ matrix.arch }} --product ${{ matrix.product }} --out _ui_evidence --report _ui-replay.json
+    - name: Verify child censuses against the actual desktop captures
+      if: ${{ always() && !cancelled() }}
+      run: python -B tests/P7DialogReadinessTest.py --verify _ui_evidence/ui
+    - uses: actions/upload-artifact@v4
+      with:
+        name: retained-ui-replay-${{ matrix.arch }}-${{ matrix.product }}
+        path: _ui-replay.json
+        if-no-files-found: warn
+      if: always()

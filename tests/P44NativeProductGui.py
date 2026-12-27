@@ -212,6 +212,13 @@ def registry_snapshot():
     except FileNotFoundError: return None
 
 
+class WindowOwnershipError(AssertionError):
+    """Keep the original Win32 result before any diagnostic call can replace it."""
+    def __init__(self, hwnd, expected, pid, thread, error):
+        self.details = dict(hwnd=hwnd, expected_pid=expected, pid=pid, thread=thread, error=error)
+        super().__init__('window ownership check failed', self.details)
+
+
 class Probe:
     def __init__(self, process, folder, report, dpi):
         import ctypes as C
@@ -228,8 +235,12 @@ class Probe:
         self.next_tab = g.api(g.U, 'GetNextDlgTabItem', W.HWND, W.HWND, W.HWND, W.BOOL)
 
     def own(self, window):
+        assert window, 'null window handle'
         pid = self.W.DWORD()
-        assert window and self.g.pidof(window, self.C.byref(pid)) and pid.value == self.process.pid
+        self.C.set_last_error(0)
+        thread = self.g.pidof(window, self.C.byref(pid))
+        if not thread or pid.value != self.process.pid:
+            raise WindowOwnershipError(window, self.process.pid, pid.value, thread, self.C.get_last_error())
         return window
 
     def alive(self):
@@ -417,6 +428,63 @@ class Probe:
         assert all(sample['before'] == sample['after'] == state for sample in samples), ('unstable state', name)
         assert len({sample['raw']['sha256'] for sample in samples}) == 1, ('unstable complete RGB', name)
 
+    def first_dialog_state(self, window, name, deadline):
+        """Wait for one coherent child list before starting any RGB observation.
+
+        EnumChildWindows gives us handles, not a lease on those controls.
+        The Shell can replace a control while state() walks the tab order.
+        Never keep part of a tree or revisit a completed capture.
+        """
+        trace = self.report.setdefault('common_dialog_topology', {})
+        assert name not in trace
+        attempts = trace[name] = []
+
+        def children():
+            self.alive()
+            handles = self.g.collect(self.g.enumchild, self.own(window))
+            assert len(handles) == len(set(handles)), 'duplicate dialog child'
+            for child in handles:
+                self.own(child)
+            return handles
+
+        previous = children()
+        while time.monotonic() < deadline:
+            time.sleep(.25)
+            assert time.monotonic() < deadline, ('dialog topology timeout', name)
+            current = children()
+            row = {'pid': self.process.pid, 'dialog': window, 'sequence': self.sequence,
+                   'previous': previous, 'current': current, 'checked_at': time.monotonic()}
+            attempts.append(row)
+            if not current or current != previous:
+                row['status'] = 'CHANGING'
+                previous = current
+                continue
+            try:
+                state = self.state(window)
+            except WindowOwnershipError as failure:
+                detail = row['failure'] = failure.details
+                child = detail['hwnd']
+                # Only an already owned child destroyed before the first RGB
+                # read can invalidate this census. A foreign PID always fails.
+                if (child == window or child not in current or detail['thread'] or detail['pid']
+                        or detail['error'] != 1400 or self.g.iswindow(child)):
+                    raise
+                remaining = children()
+                if child in remaining or self.g.iswindow(child):
+                    raise
+                row.update(status='CHILD_DESTROYED', index=current.index(child), after=remaining,
+                           detected_at=time.monotonic())
+                previous = remaining
+                continue
+            previous = row['after'] = children()
+            if previous != current:
+                row['status'] = 'CHANGING_DURING_READ'
+                continue
+            assert len(state['children']) == len(current), 'incomplete dialog tree'
+            row['status'] = 'READY'
+            return state
+        raise AssertionError(('Shell dialog child hierarchy did not settle', name, len(attempts)))
+
     def settle_common_dialog(self, window, name):
         """Wait for the real Shell's asynchronous folder presentation.
 
@@ -431,8 +499,12 @@ class Probe:
         deadline = time.monotonic() + 15
         self.report.setdefault('common_dialog_readiness', {})[name] = observations
         while time.monotonic() < deadline:
-            time.sleep(.25)
-            before = self.state(window)
+            if observations:
+                time.sleep(.25)
+                before = self.state(window)
+            else:
+                before = self.first_dialog_state(window, name, deadline)
+            assert time.monotonic() < deadline, ('Shell dialog readiness timeout', name)
             self.prepare_capture(window)
             path, raw = self.read_raw_capture(window)
             self.decode_capture(raw)
@@ -445,6 +517,7 @@ class Probe:
             same = same + 1 if before == after and value == previous else 1 if before == after else 0
             previous = value if before == after else None
             save(self.folder / 'report.json', self.report)
+            assert time.monotonic() < deadline, ('Shell dialog readiness timeout', name)
             if same >= 3: return
         raise AssertionError(('Shell dialog did not become exactly stable', name, len(observations)))
 
