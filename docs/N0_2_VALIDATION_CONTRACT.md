@@ -1633,3 +1633,29 @@ unchanged 768 MiB private/peak pagefile ceiling. An absent signal, failed
 sample, early exit or budget violation blocks qualification. The original
 wall timer includes the handshake. There are no excluded launches, retries
 or substitutions. This protocol lives only in the two test harnesses.
+
+### Observe the navigation items before the first pixel
+
+[Run 52142220368](https://github.com/matedwq/JPEGSnoop/actions/runs/52142220368)
+retains the AMD64 PGO failure in the second Batch Complete preparation Open.
+The root stayed selected within each process. Showing the extra Desktop
+root also introduced 36 additional different icon pixels beyond the existing
+32-pixel disposition. The old result remains a failure. No new coordinates,
+RGB variants or relative icon positions are accepted.
+
+The final prospective environment uses the ordinary navigation pane with
+`NavPaneShowAllFolders=0` and `NavPaneExpandToCurrentFolder=1`. It keeps
+both Home and Gallery visible. Both options are read back and restored as
+above. An [independent native observation](https://github.com/matedwq/JPEGSnoop/actions/runs/52148531203)
+found a live tree HWND with only a hidden root, no visible items and no
+selection before the populated tree appeared on both architectures.
+
+Extend the existing HWND census inside the original 15-second deadline.
+Read the item count, visible handles, caret and selected flags through
+read-only tree messages. Require the first two identical populated readings
+with a unique selected item at the caret. No particular row is requested.
+Check the control hierarchy again after the census. Preserve every reading
+and independently verify the first qualifying pair on Linux across all
+324 readiness traces per product. The existing three readiness images and
+the separate capture triple still follow. All comparison, retry, drawing,
+input and cleanup rules retain the original code and bounds.

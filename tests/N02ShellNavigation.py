@@ -10,8 +10,8 @@ from P7ProductBatch import info, save
 
 KEY = r'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
 OPTIONS = ('NavPaneShowAllFolders', 'NavPaneExpandToCurrentFolder')
-EXPANDED = dict.fromkeys(OPTIONS, 1)
-POLICY = 'N02-FULL-SHELL-NAVIGATION-TREE-1'
+EXPANDED = {'NavPaneShowAllFolders': 0, 'NavPaneExpandToCurrentFolder': 1}
+POLICY = 'N02-POPULATED-SHELL-NAVIGATION-TREE-2'
 
 
 def checked(values):
@@ -73,6 +73,47 @@ def run_owned(settings, operation, receipt):
         assert receipt['after'] == EXPANDED, 'Shell environment drifted during UI capture'
 
 
+def verify_trace(row, children):
+    assert row['status'] == 'READY'
+    readings = row['navigation']
+    assert 2 <= len(readings) <= 151
+    previous = None
+    last = row['checked_at']
+    for i, reading in enumerate(readings):
+        stamp, value = reading['time'], reading['value']
+        assert last <= stamp < row['checked_at'] + 15
+        assert i == 0 or last < stamp
+        last = stamp
+        idx = value['index']
+        assert 0 <= idx < len(children) and row['current'][idx] == value['tree']
+        assert children[idx]['class'] == 'SysTreeView32' and children[idx]['visible']
+        items, active = value['visible'], value['caret']
+        assert len(items) == len(set(items)) <= 1024 and all(type(x) is int and x > 0 for x in items)
+        assert type(value['count']) is int and value['count'] >= 0
+        assert all(x in items for x in value['selected'])
+        ready = (value['count'] >= len(items) >= 2 and active in items
+                 and value['selected'] == [active] and previous == value)
+        assert ready == (i == len(readings) - 1), 'not the first complete navigation pair'
+        previous = value
+    return items.index(active)
+
+
+def verify_trees(folder):
+    count = 0
+    indexes = {}
+    for path in sorted(folder.rglob('report.json')):
+        if ui.excluded(path.relative_to(folder).parts):
+            continue
+        report = evidence.load(path)
+        for name, trace in report.get('common_dialog_topology', {}).items():
+            children = report['common_dialog_readiness'][name][0]['before']['children']
+            index = str(verify_trace(trace[-1], children))
+            indexes[index] = indexes.get(index, 0) + 1
+            count += 1
+    assert count == 324, ('missing or extra navigation traces', count)
+    return indexes
+
+
 def verify(value, replay):
     assert replay['status'] == ui.REPLAY_COMPLETE and replay['ui_qualified'] is True
     assert value == {
@@ -80,7 +121,9 @@ def verify(value, replay):
         'run': replay['run'], 'arch': replay['arch'], 'product': replay['product'],
         'before': checked(value['before']), 'applied': EXPANDED, 'after': EXPANDED,
         'restored': checked(value['before']), 'report': replay['report'],
+        'selection_indexes': value['selection_indexes'],
     }, 'invalid or unbound Shell navigation receipt'
+    assert sum(value['selection_indexes'].values()) == 324
     for name in ('applied', 'after', 'restored'):
         checked(value[name])
     return value
@@ -101,6 +144,9 @@ def collect(out, arch, product):
         result = run_owned(Explorer(), ordinary, receipt)
         save(out / 'collection-replay.json', result)
         receipt['report'] = info(out / 'report.json')
+        if result['status'] != ui.REPLAY_COMPLETE:
+            raise AssertionError(result['preserved_failure'])
+        receipt['selection_indexes'] = verify_trees(out / 'ui')
         verify(receipt, result)
         return result
     finally:
@@ -108,6 +154,51 @@ def collect(out, arch, product):
 
 
 def preflight():
+    # A hidden root, no selection or changing selection cannot qualify.
+    def sample(t, choice):
+        return {'time': t, 'value': {'tree': 123, 'index': 0, 'count': 3 if choice else 1,
+                'visible': [10, 11] if choice else [], 'caret': choice, 'selected': [choice] if choice else []}}
+
+    def replay(choices):
+        trace = [sample(i + 1, choice) for i, choice in enumerate(choices)]
+        row = {'status': 'READY', 'current': [123], 'checked_at': 1, 'navigation': trace}
+        return verify_trace(row, [{'class': 'SysTreeView32', 'visible': True}])
+
+    assert replay([0, 0, 10, 11, 11]) == 1 and replay([10, 10]) == 0
+    for choices in ([0, 0], [11, 10], [11, 11, 10, 10], [10, 10, 10]):
+        try:
+            replay(choices)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('incomplete or later navigation pair accepted')
+
+    # Exercise the exact read-only controller on a hidden root followed
+    # by a changing selection. It must stop at the first coherent pair.
+    import time
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from P44NativeProductGui import Probe
+    sequence = iter([0, 10, 11, 11])
+    active = None
+
+    def message(tree, code, w=0, l=0):
+        nonlocal active
+        assert tree == 123
+        if code == 0x1105:
+            active = next(sequence)
+            return 3 if active else 1
+        if code == 0x110A:
+            return {9: active, 5: 10 if active else 0, 6: 11 if l == 10 else 0}[w]
+        assert code == 0x1127 and l == 2
+        return 2 if w == active else 0
+
+    probe = SimpleNamespace(alive=lambda: None, own=lambda h: h, g=SimpleNamespace(message=message))
+    row = {'status': 'READY', 'current': [123], 'checked_at': time.monotonic()}
+    with patch('P44NativeProductGui.time.sleep'):
+        Probe.wait_for_navigation(probe, 123, 0, row, row['checked_at'] + 15)
+    assert len(row['navigation']) == 4 and row['navigation'][-1]['value']['caret'] == 11
+
     class Fake:
         def __init__(self, before):
             self.values = dict(before)
@@ -165,4 +256,5 @@ if __name__ == '__main__':
         result = collect(folder, args.arch, args.product)
     else:
         result = verify(evidence.load(folder / 'navigation.json'), evidence.load('_ui-replay.json'))
+        assert result['selection_indexes'] == verify_trees(folder / 'ui')
     print(json.dumps(result), flush=True)

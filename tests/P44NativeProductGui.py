@@ -461,6 +461,13 @@ class Probe:
                 continue
             try:
                 state = self.state(window)
+                trees = [i for i, child in enumerate(state['children'])
+                         if child.get('class') == 'SysTreeView32' and child.get('visible')]
+                if trees and len(state['children']) == len(current):
+                    assert len(trees) == 1
+                    index = trees[0]
+                    self.wait_for_navigation(current[index], index, row, deadline)
+                    state = self.state(window)
             except WindowOwnershipError as failure:
                 detail = row['failure'] = failure.details
                 child = detail['hwnd']
@@ -484,6 +491,41 @@ class Probe:
             row['status'] = 'READY'
             return state
         raise AssertionError(('Shell dialog child hierarchy did not settle', name, len(attempts)))
+
+    def wait_for_navigation(self, tree, index, row, deadline):
+        """A stable HWND can still contain only the Shell's hidden root.
+
+        Observe the real tree by value. No TVM_SET*, input, focus, selection
+        or image-dependent decision. Retain the first stable populated pair.
+        """
+        observations = row['navigation'] = []
+        previous = None
+        while time.monotonic() < deadline:
+            self.alive()
+            message = self.g.message
+            self.own(tree)
+            count = message(tree, 0x1105)  # TVM_GETCOUNT
+            caret = message(tree, 0x110A, 9)  # TVM_GETNEXTITEM, TVGN_CARET
+            item = message(tree, 0x110A, 5)  # TVGN_FIRSTVISIBLE
+            visible, selected = [], []
+            while item:
+                assert item not in visible and len(visible) < 1024, 'invalid navigation enumeration'
+                visible.append(item)
+                if message(tree, 0x1127, item, 2) & 2:  # TVM_GETITEMSTATE, TVIS_SELECTED
+                    selected.append(item)
+                item = message(tree, 0x110A, 6, item)  # TVGN_NEXTVISIBLE
+            self.own(tree)
+            value = {'tree': tree, 'index': index, 'count': count, 'visible': visible,
+                     'caret': caret, 'selected': selected}
+            now = time.monotonic()
+            observations.append({'time': now, 'value': value})
+            assert now < deadline, 'navigation enumeration exceeded original deadline'
+            populated = count >= len(visible) >= 2 and caret in visible and selected == [caret]
+            if populated and previous == value:
+                return
+            previous = value
+            time.sleep(.1)
+        raise AssertionError('Shell navigation tree did not become ready')
 
     def settle_common_dialog(self, window, name):
         """Wait for the real Shell's asynchronous folder presentation.

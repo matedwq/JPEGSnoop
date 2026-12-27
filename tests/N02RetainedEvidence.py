@@ -48,6 +48,7 @@ FINAL_CHANGES = {
     'README.md': 'M', 'VERSION.txt': 'M',
     'docs/N0_2_VALIDATION_CONTRACT.md': 'M', 'docs/OWNER_DPI_CHECK_RU.md': 'M',
     'tests/CheckOwnerDpi.ps1': 'M', 'tests/N02FinalCandidate.py': 'A',
+    'tests/P44NativeProductGui.py': 'M',
     'tests/N02ShellNavigation.py': 'A', 'tests/N02MemoryHandshakeTest.py': 'A',
     '.github/workflows/native-application-integration.yml': 'M',
     'tests/NativeApplicationBatchCli.cpp': 'M', 'tests/WindowsNativeBatchDriver.inl': 'M',
@@ -140,6 +141,13 @@ def scope():
     start = b'    def alive(self):'
     assert current[current.index(start):current.index(b'    def first_dialog_state(')] == \
         prior[prior.index(start):prior.index(b'    def settle_common_dialog(')], 'state or capture changed'
+    # Only the pre-capture census may change. The entire subsequent
+    # readiness, capture, scenario and comparator implementation remains pinned.
+    base = subprocess.check_output(['git', 'show', INTEGRATION + ':' + controller], cwd=ROOT)
+    start = b'    def settle_common_dialog('
+    assert current[current.index(start):] == base[base.index(start):]
+    start = b'    def first_dialog_state('
+    assert current[:current.index(start)] == base[:base.index(start)]
     start = b'    def choose('
     assert current[current.index(start):] == prior[prior.index(start):], 'scenario or comparator changed'
     fixture = 'tests/P44ProductBatch.py'
