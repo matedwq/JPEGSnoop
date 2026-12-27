@@ -193,7 +193,7 @@ jobs:
       with:
         name: retained-qualification-assets-${{ matrix.arch }}
         path: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_assets
-    - name: Compare every existing ordinary UI state for this exact unselected product
+    - name: Reserve a single local date and compare every ordinary UI state
       shell: pwsh
       working-directory: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}
       run: |
@@ -231,6 +231,8 @@ jobs:
           ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/desktop-*.jsonl
           ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/shell-environment/owner.json
           ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/**/report.json
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*/document/*.png
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*/document/shell-preparation/*.png
         if-no-files-found: warn
       if: always()
   ui_replay:

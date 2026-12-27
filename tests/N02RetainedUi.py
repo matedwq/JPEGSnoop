@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import copy
 from contextlib import contextmanager
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import traceback
 
 import N02RetainedEvidence as evidence
@@ -229,6 +231,48 @@ def exact_ui(folder, binding, arch, product, captured):
     }
 
 
+# The two products independently initialize an absent UpdateLastChk from
+# local time. Reserve one calendar day for all eight phases before launching
+# either product. Never delay a running phase or retry an observation.
+DAY_RESERVE = 90 * 60
+
+
+def local_time(seconds):
+    return datetime.fromtimestamp(seconds).astimezone()
+
+
+def reserve_local_day(clock=time.time, local=local_time, wait=time.sleep, timer=time.monotonic):
+    start = timer()
+    while True:
+        now = clock()
+        current, horizon = local(now), local(now + DAY_RESERVE)
+        elapsed = timer() - start
+        assert 0 <= elapsed < DAY_RESERVE + 60, 'local calendar admission timed out'
+        if current.date() == horizon.date():
+            return {'start': current.isoformat(), 'horizon': horizon.isoformat(), 'wait_seconds': elapsed}
+        if elapsed < 1 and clock is time.time:
+            print('Waiting for local midnight before any UI product starts', current.isoformat(), flush=True)
+        wait(30)
+
+
+def verify_profile_date(profile, day):
+    def values(side):
+        return [v for v in profile[side]['keys']['General']['values'] if v['name'] == 'UpdateLastChk']
+    assert values('profile_before') == [], 'UpdateLastChk must start absent'
+    assert values('profile_after') == [{'name': 'UpdateLastChk', 'type': 1, 'value': day}], 'wrong local date'
+
+
+def verify_local_day(folder, receipt):
+    start, horizon, finish = [datetime.fromisoformat(receipt[k]) for k in ('start', 'horizon', 'finish')]
+    assert all(v.utcoffset() is not None for v in (start, horizon, finish))
+    assert 0 <= receipt['wait_seconds'] < DAY_RESERVE + 60
+    assert (horizon - start).total_seconds() == DAY_RESERVE
+    assert start <= finish and start.date() == horizon.date() == finish.date(), 'UI crossed local midnight'
+    for role in ('original', 'native'):
+        for mode in ordinary.ui.MODES:
+            verify_profile_date(load(folder / role / mode / 'report.json'), start.strftime('%Y%m%d'))
+
+
 def collect(out, assets, verifier, arch, product):
     assert os.name == 'nt' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
     assert os.environ.get('RUNNER_ARCH', '').upper() == arch.upper()
@@ -256,8 +300,12 @@ def collect(out, assets, verifier, arch, product):
     batch.save(out / 'report.json', report)
     try:
         ordinary.configure()
+        report['local_day'] = reserve_local_day()
+        batch.save(out / 'report.json', report)
         result = ordinary.native(out / 'ui', arch, out / 'binding' / (product + '.exe'),
                                  out / 'binding/controller.exe', out / 'ui-input.json')
+        report['local_day']['finish'] = local_time(time.time()).isoformat()
+        verify_local_day(out / 'ui', report['local_day'])
         assert result['status'] == 'PASS' and result['counts'] == UI_COUNTS
         assert result['actual_dpi'] == 96
         report['status'] = COMPLETE
@@ -321,6 +369,7 @@ def replay(out, assets, verifier, arch, product):
         assert legacy_input.is_file()
         assert not any(key in report for key in ('error', 'evidence_error', 'inventory_error'))
         ui = exact_ui(out / 'ui', binding, arch, product, captured)
+        verify_local_day(out / 'ui', report['local_day'])
     else:
         assert report.get('error') or report.get('evidence_error') or report.get('inventory_error')
     return {
@@ -329,6 +378,7 @@ def replay(out, assets, verifier, arch, product):
         'producer_commit': PRODUCER_COMMIT, 'producer_run': PRODUCER_RUN, 'producer_attempt': 1,
         'binding': binding, 'ui_input': report['ui_input'], 'report': batch.info(out / 'report.json'),
         'ui': ui, 'ui_qualified': complete, 'capture_completeness': report['capture_completeness'],
+        'local_day': report.get('local_day'),
         'replay_scope': 'COMPLETE_UNCHANGED_ORDINARY_UI_ORACLE' if complete else
                         'RETAINED_FILE_IDENTITIES_ONLY_NO_EQUIVALENCE_CLAIM',
         'preserved_failure': None if complete else {
@@ -419,6 +469,40 @@ def preflight():
             assert load(view / 'comparison.json') == load(comparison) == semantic
             assert (view / 'comparison.json').read_bytes() != original_raw
         assert comparison.read_bytes() == original_raw and ui_inventory(folder) == captured
+    # Exercise the local date boundary without changing the host clock.
+    midnight = datetime.fromisoformat('2026-12-27T00:00:00-08:00')
+    stamp = midnight.timestamp()
+    elapsed = 0
+    def wait(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+    def simulate(start):
+        return reserve_local_day(lambda: stamp + start + elapsed,
+                                 lambda t: datetime.fromtimestamp(t, midnight.tzinfo),
+                                 wait, lambda: elapsed)
+    assert simulate(-DAY_RESERVE - 1)['wait_seconds'] == 0
+    day = simulate(-60)
+    assert day['wait_seconds'] == 60 and day['start'] == midnight.isoformat()
+    day['finish'] = day['horizon']
+    profile = {'profile_before': {'keys': {'General': {'values': []}}},
+               'profile_after': {'keys': {'General': {'values': [
+                   {'name': 'UpdateLastChk', 'type': 1, 'value': '20261227'}]}}}}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for role in ('original', 'native'):
+            for mode in ordinary.ui.MODES:
+                batch.save(root / role / mode / 'report.json', profile)
+        verify_local_day(root, day)
+        reject('crossed-midnight', lambda: verify_local_day(root, {**day, 'finish': '2026-12-28T00:00:00-08:00'}))
+        reject('unreserved-day', lambda: verify_local_day(root, {**day, 'horizon': day['start']}))
+        prior = copy.deepcopy(profile)
+        prior['profile_after']['keys']['General']['values'][0]['value'] = '20261226'
+        batch.save(root / 'original/file-drop/report.json', prior)
+        reject('different-real-date', lambda: verify_local_day(root, day))
+        batch.save(root / 'native/file-drop/report.json', prior)
+        reject('both-wrong-date', lambda: verify_local_day(root, day))
+        seeded = {**profile, 'profile_before': profile['profile_after']}
+        reject('preseeded-update-date', lambda: verify_profile_date(seeded, '20261227'))
     assert sum(len(values) for values in ordinary.FINAL_PHASES.values()) == 18
     assert ordinary.ui.PHASES == ordinary.FINAL_PHASES
     return {

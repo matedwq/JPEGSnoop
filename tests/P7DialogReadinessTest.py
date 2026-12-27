@@ -223,6 +223,17 @@ class DialogReadiness(unittest.TestCase):
                          [ui.digest(b) for b in self.p.raw[:5]])
 
 
+class AbsoluteShellPolicy(unittest.TestCase):
+    def test_translated_document_icons_still_fail(self):
+        from P7ShellIconException import VARIANTS, match
+        from P7ShellIconExceptionTest import frames
+        for size in (18, 32):
+            translated = [(x + 110, y + 44, a, b) for x, y, a, b in VARIANTS[:size]]
+            original, native = frames(translated)
+            for scope, state in [('primary', 'open-jpeg-initial'), ('preparation', 'open-2-initial')]:
+                self.assertIsNone(match('x64', 96, scope, 'document', state, original, native, True, True))
+
+
 if os.name == 'nt':
     class NativeChildLifetime(unittest.TestCase):
         def test_real_window_destroyed_between_enumeration_and_facts(self):

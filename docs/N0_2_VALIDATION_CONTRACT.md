@@ -1402,3 +1402,38 @@ paths, the strict Stop transition and the 60/600/630-second bounds remain
 unchanged. Regression tests pin both serialized fixture dictionaries from
 0bf7cb9, check all file reads on creation and reuse, and reject a same-size
 substitution at one path. Each workflow revision retains its own results.
+
+### Local calendar admission and unchanged absolute RGB rule
+
+[Run 52075108724](https://github.com/matedwq/JPEGSnoop/actions/runs/52075108724)
+completed the eight Windows phases of ARM64 PGO, including the bounded
+Batch phase and all 36 reports. All 268 static RGB pairs were identical.
+The only comparison difference was the `file-drop` post-exit profile.
+The first 27 profiles recorded 20261226 and the last nine recorded
+20261227. Local midnight fell between the reference and candidate launches.
+Both applications initialize the absent `General/UpdateLastChk` to the local
+calendar date at configuration load. The reference uses CTime and the
+candidate uses localtime_s. The comparison correctly failed.
+
+Reserve a 90-minute interval within one Windows local day before starting
+the full collection. This covers eight 630-second outer phase budgets plus
+six minutes. Near midnight wait before the first application launch only.
+Keep the existing job and phase limits and fail if the observed start and
+finish span days. Record local timestamps with UTC offsets. Require every
+one of the 36 profiles to start with the date absent and finish with the
+exact observed local date and REG_SZ type, both natively and on Linux.
+The original profile comparison remains mandatory. No date seeding,
+system time, timezone or profile normalization is used.
+
+AMD64 PGO in the same run failed the second fixed Document preparation
+Open. [Read-only archive inspection](https://github.com/matedwq/JPEGSnoop/actions/runs/52080281817)
+recovered the original PNGs from archive 17963619144. The two application
+roles used the same rectangle [158,135,783,615]. This is offset by (110,44)
+from [48,91,673,571] in the preceding run. All 16 differing Document pairs,
+including both preparation Opens, had matching controls. Ten pairs showed
+32 differing pixels and six showed 18. The literal colors and relative
+positions correspond to the known Shell glyphs, but the absolute desktop
+coordinates differ. The existing V2 policy rejects these observations.
+They remain failures, with an explicit negative test for both translated
+templates. No window is moved to fit a template, and no matching rule or
+ARM64 requirement changes.
