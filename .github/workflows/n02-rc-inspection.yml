@@ -22,6 +22,15 @@ jobs:
         Add-Type -AssemblyName UIAutomationTypes
         Add-Type -AssemblyName System.Windows.Forms
         Add-Type -AssemblyName System.Drawing
+        Add-Type @'
+        using System;
+        using System.Runtime.InteropServices;
+        public static class WindowReadback {
+          [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string title);
+          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+          [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
+        }
+        '@
         $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
         $name = 'NavPaneExpandToCurrentFolder'
         $before = (Get-Item $path).GetValue($name)
@@ -39,13 +48,16 @@ jobs:
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($dialog))
         function Inspect-Dialog($index) {
           $p = Start-Process pwsh -WindowStyle Hidden -ArgumentList @('-NoProfile','-STA','-EncodedCommand',$encoded) -PassThru
+          $h=[IntPtr]::Zero
           try {
             $watch = [Diagnostics.Stopwatch]::StartNew()
             do {
               Start-Sleep -Milliseconds 200
               $p.Refresh()
-            } while (!$p.HasExited -and $p.MainWindowTitle -ne "Observe Shell $($p.Id)" -and $watch.Elapsed.TotalSeconds -lt 15)
-            if ($p.HasExited) { throw 'No dialog' }
+              $h=[WindowReadback]::FindWindow('#32770',"Observe Shell $($p.Id)")
+            } while (!$p.HasExited -and $h -eq [IntPtr]::Zero -and $watch.Elapsed.TotalSeconds -lt 15)
+            [uint32]$owner = 0
+            if ($p.HasExited -or !$h -or ![WindowReadback]::GetWindowThreadProcessId($h,[ref]$owner) -or $owner -ne $p.Id) { throw 'No dialog' }
             Write-Host "$index $($p.MainWindowTitle)"
             Start-Sleep -Seconds 2
             $bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -55,7 +67,7 @@ jobs:
               $g.CopyFromScreen(0,0,0,0,$bounds.Size)
               $bmp.Save("$PWD\captures\$index.png",[Drawing.Imaging.ImageFormat]::Png)
             } finally { $g.Dispose();$bmp.Dispose() }
-            $element=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+            $element=[Windows.Automation.AutomationElement]::FromHandle($h)
             $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TreeItem)
             foreach ($item in $element.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)) {
               $pattern=$null
@@ -64,7 +76,7 @@ jobs:
               }
             }
           } finally {
-            if (!$p.HasExited) { [void]$p.CloseMainWindow() }
+            if (!$p.HasExited -and $h -and $owner -eq $p.Id) { [void][WindowReadback]::PostMessage($h,16,0,0) }
             if (!$p.WaitForExit(10000)) { throw 'Dialog still running' }
           }
         }
