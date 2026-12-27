@@ -1,0 +1,55 @@
+name: Inspect retained AMD64 document captures from 52075108724
+'on':
+  push:
+    branches: [RC_1_8_6_9_1_Shell_RGB_Diagnostic]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Verify the exact failed archive and export unchanged diagnostic files
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17963619144/zip" > retained.zip
+        echo '4eb579a2ddc1e5e16247b24345f77a1fc3917192a54b15b7639ab330fd1158ce  retained.zip' | sha256sum -c -
+        python - <<'PY'
+        from pathlib import Path, PurePosixPath
+        from zipfile import ZipFile
+        import hashlib, json
+        with ZipFile('retained.zip') as z:
+            report=json.loads(z.read('report.json'))
+            assert report['run']['run_id']==52075108724 and report['run']['run_attempt']==1
+            assert report['commit']=='cdc57430615d77af6e42bf7115df80a070ca600d'
+            assert report['arch']=='x64' and report['product']=='pgo' and report['ui_qualified'] is False
+            assert 'fixed preparation A/B full RGB differs' in report['error']
+            count=0
+            for key, meta in report['captured_ui_files'].items():
+                path=PurePosixPath(key)
+                assert not path.is_absolute() and '..' not in path.parts
+                if path.suffix not in ('.json','.jsonl','.png','.log'): continue
+                if path.parts[0] in ('original','native'):
+                    if path.parts[1] not in ('document','shell-cold','shell-preparation','shell-control-a','batch-complete'): continue
+                elif path.parts[0]=='shell-environment':
+                    if not (path.name in ('owner.json','verification.json') or 'document-batch' in path.parts): continue
+                else: continue
+                raw=z.read('ui/'+key)
+                assert meta=={'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+                dest=Path('diagnostic')/path
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                with dest.open('xb') as f: f.write(raw)
+                count+=1
+            print('Extracted and rehashed',count,'diagnostic files. Original UI outcome remains FAIL.')
+        PY
+    - uses: actions/upload-artifact@v4
+      with:
+        name: retained-52075108724-document-inspection
+        path: diagnostic/
+        if-no-files-found: error
