@@ -139,6 +139,7 @@ def reanalyze_case(case, repeats, outputs, *, expected_blocks=timing.BLOCKS):
             calls = row['invocations']
             assert len(calls) == repeats and row['seconds'] == sum(one['seconds'] for one in calls)
             for one in calls:
+                timing.native.verify_memory(one['memory'], timing.LIMIT, one['process_seconds'])
                 assert one['exact_outputs_checked'] is True and one['outputs'] == outputs
                 assert all(math.isfinite(one[key]) and one[key] > 0 for key in ('seconds', 'process_seconds'))
     actual = timing.analyze(case['blocks'], expected_blocks=expected_blocks)
@@ -227,6 +228,9 @@ def preflight_jpeg():
                     end = start + seconds
                     calls.append({'start': start, 'end': end, 'repetition': repetition,
                         'seconds': end - start, 'process_seconds': seconds * 0.9,
+                        'memory': {'samples': 1, 'terminal_sample': True, 'elapsed_seconds': seconds * 0.9,
+                                   'private_limit_bytes': timing.LIMIT, 'peak_private_bytes': 1024,
+                                   'peak_pagefile_bytes': 1024, 'peak_working_set_bytes': 1024},
                         'outputs': size * 4, 'exact_outputs_checked': True, 'report_identity': identity})
                 rows.append({'role': role, 'position': position, 'invocations': calls,
                     'seconds': sum(one['seconds'] for one in calls),
@@ -258,6 +262,10 @@ def preflight_jpeg():
             rejected.append(label)
         else:
             raise AssertionError(('JPEG preflight accepted invalid evidence', label))
+    for field, value in (('samples', 0), ('terminal_sample', False), ('peak_pagefile_bytes', timing.LIMIT + 1)):
+        bad = deepcopy(good)
+        bad['cases'][added]['warmup'][0]['invocations'][0]['memory'][field] = value
+        reject('invalid memory ' + field, bad)
     for noisy in (False, True):
         bad = deepcopy(good); bad['cases'][added] = case(added, 1, slow=True, noisy=noisy)
         reject('primary slowdown veto noisy=' + str(noisy), finish(bad))
@@ -314,8 +322,8 @@ def preflight_jpeg():
         bad = deepcopy(good); bad['cases'][direct_case] = case(direct_case, 1, **options)
         assert finish(bad)['qualification'][direct_case] == 'REVIEW'
         reject('direct ' + label + ' failure', bad)
-    assert len(rejected) == 25
-    print('JPEG V6 collector preflight PASS (2 positive, 25 rejection controls, synthetic raw only)')
+    assert len(rejected) == 28
+    print('JPEG V6 collector preflight PASS (2 positive, 28 rejection controls, synthetic raw only)')
 
 
 def mixed_analysis(report):

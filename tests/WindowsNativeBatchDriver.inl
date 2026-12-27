@@ -1,6 +1,7 @@
 // Appended to the real JPEGsnoopDoc.cpp translation unit in the generated
 // harness project. This calls its actual anonymous-namespace worker.
 #include "WindowsNativeBatchStop.h"
+#include "WindowsNativeBatchMemory.h"
 namespace {
 struct NativeBatchNotices {
     batch_test::StopBoundary boundary;
@@ -214,5 +215,6 @@ int RunNativeBatchHarness(int argc, wchar_t** argv)
     const bool flushed = std::fflush(state.log) == 0;
     const bool closed = std::fclose(state.log) == 0;
     const bool expectedOutcome = stopProbe ? state.stopIssued && state.wasStopped && !state.success : state.success;
-    return state.completed && expectedOutcome && !state.invalidStageNotices && flushed && closed ? 0 : 97;
+    if (!(state.completed && expectedOutcome && !state.invalidStageNotices && flushed && closed)) return 97;
+    return batch_test::FinishMemoryObservation() ? 0 : 104;
 }

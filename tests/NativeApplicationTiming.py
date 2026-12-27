@@ -185,7 +185,7 @@ def main():
                     metrics={}
                     start=time.perf_counter()
                     out,logs,status=native.invoke(tools[role],source,dest,formats='JPG',
-                        workers=workers,auto_repair=repair,timeout=300,memory_metrics=metrics,private_limit=LIMIT)
+                        workers=workers,auto_repair=repair,timeout=300,memory_metrics=metrics,private_limit=LIMIT,final_sample=True)
                     end=time.perf_counter()
                     seconds=end-start
                     assert f'Batch workers: requested {workers}, started {workers}, input files {len(expected)}' in status

@@ -116,6 +116,7 @@ def analyze_report(report):
                 assert report['policy']['schedule'][seen] == {'block': block, 'position': row['position'], 'role': row['role'], 'repetition': repetition}
                 assert one['exact_outputs_checked'] is True and one['outputs'] == 216
                 assert all(math.isfinite(one[key]) and one[key] > 0 for key in ('seconds', 'process_seconds'))
+                mixed.batch.verify_memory(one['memory'], mixed.MEMORY_LIMIT, one['process_seconds'])
                 assert one['memory']['elapsed_seconds'] == one['process_seconds']
                 assert one['memory']['samples'] > 0 and one['memory']['private_limit_bytes'] == mixed.MEMORY_LIMIT
                 assert max(one['memory']['peak_private_bytes'], one['memory']['peak_pagefile_bytes']) <= mixed.MEMORY_LIMIT

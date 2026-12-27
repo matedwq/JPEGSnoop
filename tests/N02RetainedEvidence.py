@@ -48,6 +48,13 @@ FINAL_CHANGES = {
     'README.md': 'M', 'VERSION.txt': 'M',
     'docs/N0_2_VALIDATION_CONTRACT.md': 'M', 'docs/OWNER_DPI_CHECK_RU.md': 'M',
     'tests/CheckOwnerDpi.ps1': 'M', 'tests/N02FinalCandidate.py': 'A',
+    'tests/N02ShellNavigation.py': 'A', 'tests/N02MemoryHandshakeTest.py': 'A',
+    '.github/workflows/native-application-integration.yml': 'M',
+    'tests/NativeApplicationBatchCli.cpp': 'M', 'tests/WindowsNativeBatchDriver.inl': 'M',
+    'tests/P34NativeForensic.py': 'M', 'tests/WindowsNativeBatchMemory.h': 'A',
+    'tests/WindowsNativeBatchRegression.py': 'M', 'tests/NativeApplicationTiming.py': 'M',
+    'tests/NativeApplicationValidationTiming.py': 'M', 'tests/NativeApplicationQualification.py': 'M',
+    'tests/NativeApplicationMixedConfirmation.py': 'M', 'tests/NativeApplicationMixedConfirmationGuards.py': 'M',
     'tests/N02RetainedEvidence.py': 'M', 'tests/N02RetainedFunctional.py': 'M',
 }
 BUNDLES = {
@@ -113,6 +120,13 @@ def scope():
     assert git('rev-parse', INTEGRATION + '^{tree}') == '44944b7e457632cc6f8487bea658773155909f42'
     subprocess.run(['git', 'merge-base', '--is-ancestor', UI_COMMIT, INTEGRATION], cwd=ROOT, check=True)
     changes = reviewed_changes(INTEGRATION, 'HEAD', FINAL_CHANGES)
+    # Timing launchers may request the terminal sample, but the entire
+    # fixed schedule, thresholds, commands and arithmetic must stay intact.
+    for name in ('tests/NativeApplicationTiming.py', 'tests/NativeApplicationValidationTiming.py'):
+        prior = subprocess.check_output(['git', 'show', INTEGRATION + ':' + name], cwd=ROOT)
+        current = (ROOT / name).read_bytes()
+        assert current.count(b',final_sample=True') == 1
+        assert current.replace(b',final_sample=True', b'') == prior
     # The producer and RC have exactly the same application, dependencies and build files.
     assert not git('diff', '--name-only', PRODUCER['commit'], 'HEAD', '--', '.',
                    ':(exclude)tests', ':(exclude)docs', ':(exclude).github',

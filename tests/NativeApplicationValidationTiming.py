@@ -64,7 +64,7 @@ def run_invocation(exe,source,destination,evidence,fixture,role,workers):
     metrics={}
     started=time.perf_counter()
     out,logs,status=batch.invoke(exe,source,destination,formats='*',workers=workers,auto_repair=True,
-        timeout=300,memory_metrics=metrics,private_limit=MEMORY_LIMIT)
+        timeout=300,memory_metrics=metrics,private_limit=MEMORY_LIMIT,final_sample=True)
     seconds=time.perf_counter()-started
     files=exact_outputs(out,source,fixture)
     assert input_manifest(source)==fixture['inputs']

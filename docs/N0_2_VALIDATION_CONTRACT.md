@@ -1596,3 +1596,40 @@ Both the successful automated decision and the delivered qualification
 record leave `release_ready` false. [Owner review](OWNER_DPI_CHECK_RU.md)
 requires actual 120, 144 and 192 DPI and separate visual results before
 publication. All earlier failed or incomplete runs retain their outcomes.
+
+### Full navigation tree and final live memory sample
+
+[Run 52133867081](https://github.com/matedwq/JPEGSnoop/actions/runs/52133867081)
+remains blocked. In AMD64 LTCG Batch Stop preparation the two fixed Opens
+showed the same input path, filename focus and controls. All three frames
+within each Open matched. Between Opens exactly 8,385 pixels differed in
+the navigation tree at x=58..194, y=214..277. The Windows highlight moved
+from Home to Gallery. None matched the narrow accepted icon variants.
+[Raw evidence](https://github.com/matedwq/JPEGSnoop/actions/runs/52140365938)
+preserves the original triples. The two PGO UI runs passed independently.
+
+A [disposable Windows observation](https://github.com/matedwq/JPEGSnoop/actions/runs/52141252007)
+showed that the full namespace tree puts both entries below the Desktop
+root on AMD64. Set both Explorer options `NavPaneShowAllFolders` and
+`NavPaneExpandToCurrentFolder` to 1 on the isolated hosted UI runner before
+any phase. Use the same settings for the entire original and candidate
+cohort. Read back their types and values before, during and after collection.
+Restore the two prior values, including prior absence, even on failure.
+Verify the receipt against each replay on Linux. The existing controls,
+full desktop, first stable triples, separate capture triples, Open counts,
+F5, focus and Shell comparison code are unchanged. No change to end-user
+Explorer settings or to the delivered program is involved.
+
+The same run lost a live memory observation during a short AMD64 JPEG
+invocation. A child could exit between creation and the first parent poll.
+Both test drivers now signal an inherited event on successful completion
+of measured Batch work and wait for acknowledgment from the memory observer.
+The observer keeps the original ten millisecond sampling interval, waking
+also for exit and for the signal. It reads real Windows private and peak
+counters while the process is alive before acknowledgment. The last sample
+is mandatory for every timed JPEG and mixed invocation on both architectures.
+The independent consumer checks its presence, positive counters and the
+unchanged 768 MiB private/peak pagefile ceiling. An absent signal, failed
+sample, early exit or budget violation blocks qualification. The original
+wall timer includes the handshake. There are no excluded launches, retries
+or substitutions. This protocol lives only in the two test harnesses.

@@ -44,6 +44,7 @@ def long_report(reference=10.0, candidate=10.1):
                     'seconds': seconds, 'process_seconds': seconds * .95, 'exact_outputs_checked': True,
                     'outputs': 216, 'memory': {'elapsed_seconds': seconds * .95, 'samples': 1,
                         'private_limit_bytes': confirmation.mixed.MEMORY_LIMIT,
+                        'terminal_sample': True, 'peak_working_set_bytes': 1024,
                         'peak_private_bytes': 1024, 'peak_pagefile_bytes': 1024},
                     'output_manifest': confirmation.manifest_identity(files),
                     'log_manifest': confirmation.manifest_identity(logs),

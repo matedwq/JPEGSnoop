@@ -16,6 +16,7 @@ import N02RetainedEvidence as evidence
 import N02RetainedFunctional as functional
 import N02RetainedRuntime as runtime
 import N02RetainedUi as ui
+import N02ShellNavigation as navigation
 import N02VersionPolicy as version
 import P7BatchComposite as composite
 import P7ShellIconException as shell
@@ -248,6 +249,7 @@ def gate(root, arch, run, functional_result, scope):
         folder_ui = root / f'retained-ui-replay-{arch}-{role}'
         capture = load(folder_ui / '_ui-replay.json')
         check_ui_input(folder_ui, capture, binding, run, arch, role)
+        navigation.verify(load(folder_ui / 'navigation.json'), capture)
         ui_products[role] = check_ui(capture, binding, run, arch, role)
     verdict = load(root / f'retained-runtime-verdict-{arch}/runtime-verdict.json')
     assert verdict['asset_proof'] == inputs and verdict['source'] == scope
@@ -292,7 +294,7 @@ def qualification(root):
     return {'schema': 'N02-FINAL-CANDIDATE-1', 'status': STATUS, 'version': VERSION,
             'commit': run['commit'], 'run': run, 'producer': evidence.PRODUCER, 'products': products,
             'source_archive': {'filename': ARCHIVE, **SOURCE, 'files': len(files), 'manifest': CLEAN},
-            'r5': modules['status'], 'native_application': application['status'], 'frame_evidence': frame_check(),
+            'navigation': navigation.POLICY, 'r5': modules['status'], 'native_application': application['status'], 'frame_evidence': frame_check(),
             'functional': {'status': result['status'], 'cases_per_matrix': 49,
                            'references': ['1.8.6.6', '1.8.6.8', '1.8.6.9']},
             'receipts': manifest(root), 'release_ready': False, 'published': False,

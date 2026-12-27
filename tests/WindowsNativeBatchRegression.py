@@ -7,7 +7,7 @@ authorized JP2/J2K duplicate policy is tested with explicit distinct byte sets.
 import argparse
 from collections import Counter
 import csv
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import hashlib
 import io
 import json
@@ -37,7 +37,7 @@ def tsv_path(value):
 
 def invoke(executable, source, destination, *, formats='*', workers=0,
            auto_repair=False, repair_existing=False, timeout=180, memory_metrics=None,
-           private_limit=None):
+           private_limit=None, final_sample=False):
     destination.mkdir(parents=True, exist_ok=True)
     output, logs = destination / 'EXTRACTED', destination / 'logs'
     output.mkdir(exist_ok=True)
@@ -46,7 +46,8 @@ def invoke(executable, source, destination, *, formats='*', workers=0,
     command = [str(executable), str(source), str(logs), str(output),
                formats, str(workers), str(int(auto_repair)),
                str(int(repair_existing)), str(status)]
-    result = (run_with_windows_memory(command, timeout, memory_metrics, private_limit)
+    assert not final_sample or memory_metrics is not None
+    result = (run_with_windows_memory(command, timeout, memory_metrics, private_limit, final_sample=final_sample)
               if memory_metrics is not None else
               subprocess.run(command, capture_output=True, timeout=timeout, check=False))
     text = status.read_text(encoding='utf-8') if status.exists() else '(no native status file)'
@@ -60,7 +61,45 @@ def invoke(executable, source, destination, *, formats='*', workers=0,
     return output, logs, text
 
 
-def run_with_windows_memory(command, timeout, metrics, private_limit):
+def verify_memory(metrics, limit, seconds):
+    """Reject missing, stale and non-live terminal samples on independent replay."""
+    assert metrics['elapsed_seconds'] == seconds and metrics['private_limit_bytes'] == limit
+    assert type(metrics['samples']) is int and metrics['samples'] > 0
+    assert metrics['terminal_sample'] is True
+    for name in ('peak_private_bytes', 'peak_pagefile_bytes', 'peak_working_set_bytes'):
+        assert type(metrics[name]) is int and metrics[name] > 0
+    assert max(metrics['peak_private_bytes'], metrics['peak_pagefile_bytes']) <= limit
+
+
+def run_with_windows_memory(command, timeout, metrics, private_limit, *, final_sample=False):
+    with ExitStack() as stack:
+        options, events = {}, None
+        if final_sample:
+            import ctypes
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel.CreateEventW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+            kernel.CreateEventW.restype = wintypes.HANDLE
+            kernel.CloseHandle.argtypes = kernel.SetEvent.argtypes = [wintypes.HANDLE]
+            kernel.CloseHandle.restype = kernel.SetEvent.restype = wintypes.BOOL
+            # Only explicit test drivers opt in. No named objects or shared
+            # application settings. Parent closes both handles on every path.
+            handles = []
+            for _ in range(2):
+                handle = kernel.CreateEventW(None, True, False, None)
+                if not handle:
+                    raise ctypes.WinError(ctypes.get_last_error())
+                stack.callback(kernel.CloseHandle, handle)
+                os.set_handle_inheritable(handle, True)
+                handles.append(handle)
+            events = (*handles, kernel)
+            options = {'startupinfo': subprocess.STARTUPINFO(lpAttributeList={'handle_list': handles}),
+                       'close_fds': True,
+                       'env': dict(os.environ, JPEGSNOOP_TEST_MEMORY_EVENTS=','.join(map(str, handles)))}
+        return _monitor(command, timeout, metrics, private_limit, options, events)
+
+
+def _monitor(command, timeout, metrics, private_limit, options, events):
     """Monitor the actual MFC child; Windows peak counters use SIZE_T on x64."""
     import ctypes
     from ctypes import wintypes
@@ -74,8 +113,12 @@ def run_with_windows_memory(command, timeout, metrics, private_limit):
     psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
     metrics.update(peak_private_bytes=0, peak_working_set_bytes=0, peak_pagefile_bytes=0,
                    samples=0, private_limit_bytes=private_limit)
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if events:
+        import _winapi
+        metrics['terminal_sample'] = False
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
     started = time.perf_counter()
+    terminal = False
     try:
         while process.poll() is None:
             counters = ProcessMemory()
@@ -87,10 +130,24 @@ def run_with_windows_memory(command, timeout, metrics, private_limit):
                 metrics['peak_pagefile_bytes'] = max(metrics['peak_pagefile_bytes'], int(counters.PeakPagefileUsage))
                 if private_limit and max(metrics['peak_private_bytes'], metrics['peak_pagefile_bytes']) > private_limit:
                     raise AssertionError(('Actual native RAW exceeded memory budget', metrics))
+                if terminal:
+                    assert process.poll() is None and not metrics['terminal_sample']
+                    assert counters.PrivateUsage and counters.PeakWorkingSetSize and counters.PeakPagefileUsage
+                    if not events[2].SetEvent(events[1]):
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    metrics['terminal_sample'] = True
+                    terminal = False
             elif process.poll() is None:
                 raise ctypes.WinError(ctypes.get_last_error())
             if time.perf_counter() - started > timeout:
                 raise subprocess.TimeoutExpired(command, timeout)
+            if events and not metrics['terminal_sample']:
+                # Wait on the request and the actual process together. A fast
+                # child cannot disappear between Popen and the first poll.
+                outcome = _winapi.WaitForMultipleObjects([events[0], int(process._handle)], False, 10)
+                assert outcome in (0, 1, 258), outcome  # request, exit, WAIT_TIMEOUT
+                terminal = outcome == 0
+                continue
             # Keep the memory-sample interval, but let process exit end the wait.
             try:
                 process.wait(timeout=0.01)
@@ -104,6 +161,8 @@ def run_with_windows_memory(command, timeout, metrics, private_limit):
         raise
     metrics['elapsed_seconds'] = time.perf_counter() - started
     assert metrics['samples'] > 0, 'No live-process Windows memory sample was obtained'
+    if events:
+        verify_memory(metrics, private_limit, metrics['elapsed_seconds'])
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 

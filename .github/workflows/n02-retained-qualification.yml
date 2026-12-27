@@ -43,6 +43,7 @@ jobs:
       run: |
         set -euo pipefail
         python -B tests/NativeApplicationTiming.py --preflight
+        python -B tests/NativeApplicationMixedConfirmationGuards.py
         python -B tests/NativeApplicationActiveStop.py --preflight
         python -B tests/P7CaretEnvironmentGuards.py --report _checks/caret.json
         python -B tests/P7OrdinaryProductUiPreflight.py --caret-cohort-only --report _checks/ordinary.json
@@ -61,6 +62,7 @@ jobs:
         python -B tests/N02RetainedRuntime.py preflight --report _checks/runtime.json
         python -B tests/N02RetainedUi.py preflight --report _checks/ui.json
         python -B tests/N02FinalCandidate.py preflight
+        python -B tests/N02ShellNavigation.py preflight
         python -B tests/N02RetainedEvidence.py scope --report _checks/source.json
         git diff --exit-code HEAD --
     - name: Verify exact previous asset bundles, original producer and frozen corpus
@@ -181,6 +183,13 @@ jobs:
         python-version: '3.13'
         architecture: ${{ matrix.python }}
     - run: python -m pip install Pillow==11.3.0
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: ${{ matrix.python == 'x64' && 'amd64' || 'arm64' }}
+    - name: Require a live terminal memory sample even for an immediate return
+      run: python -B tests/N02MemoryHandshakeTest.py
+    - name: Exercise native Shell settings readback and restoration
+      run: python -B tests/N02ShellNavigation.py preflight
     - name: Exercise real Win32 child destruction and strict failure paths
       run: python -B tests/P7DialogReadinessTest.py
     - name: Verify the historical Batch fixtures and all 512 file reads
@@ -312,7 +321,7 @@ jobs:
       shell: pwsh
       working-directory: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}
       run: |
-        python -B tests/N02RetainedUi.py collect --assets _assets --verifier _verifier-935 --arch ${{ matrix.target.arch }} --product ${{ matrix.product }} --out _ui_evidence --report _ui_evidence/collection-replay.json
+        python -B tests/N02ShellNavigation.py collect --arch ${{ matrix.target.arch }} --product ${{ matrix.product }}
         if ($LASTEXITCODE -ne 0) { throw 'Exact ordinary UI failed or is incomplete; preserve all raw captures' }
         git diff --exit-code HEAD --
         if ($LASTEXITCODE -ne 0) { throw 'UI collection changed tracked source' }
@@ -337,7 +346,8 @@ jobs:
           ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/shell-environment/owner.json
           ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/**/report.json
           ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*/document/*.png
-          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*/document/shell-preparation/*.png
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*/*/shell-preparation/*.png
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/navigation.json
         if-no-files-found: warn
       if: failure()
   runtime_replay:
@@ -431,13 +441,15 @@ jobs:
       run: |
         set -euo pipefail
         python -B tests/P7DialogReadinessTest.py --verify _ui_evidence/ui
-        cp -- _ui_evidence/ui-input.json ui-input.json
+        python -B tests/N02ShellNavigation.py verify
+        cp -- _ui_evidence/ui-input.json _ui_evidence/navigation.json .
     - uses: actions/upload-artifact@v4
       with:
         name: retained-ui-replay-${{ matrix.arch }}-${{ matrix.product }}
         path: |
           _ui-replay.json
           ui-input.json
+          navigation.json
         if-no-files-found: error
       if: always()
   runtime_aggregate:

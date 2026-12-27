@@ -9,6 +9,7 @@
 #include "../source/ExtraImageRecovery.h"
 #include "P51Report.h"
 #include "WindowsNativeBatchStop.h"
+#include "WindowsNativeBatchMemory.h"
 #include <atomic>
 #include <cstdio>
 #include <memory>
@@ -300,5 +301,6 @@ int wmain(int argc, wchar_t** argv) {
     try { result = Probe(argc, argv); }
     catch (const std::exception& error) { std::fprintf(stderr, "%s\n", error.what()); }
     if (SUCCEEDED(initialized)) CoUninitialize();
+    if (result == 0 && !batch_test::FinishMemoryObservation()) return 104;
     return result;
 }
