@@ -1476,3 +1476,53 @@ All per-process limits, both 5% gates, V4's 2,160 complete JPEG processes,
 unchanged. Both roles use identical fresh JPEG output paths. Each timed
 invocation additionally binds every per-input JPEG report by size and SHA256,
 including warmups. Small native records are published separately for audit.
+
+### First native run and prospective JPEG timing V5
+
+[Run 52094915366](https://github.com/matedwq/JPEGSnoop/actions/runs/52094915366)
+at 81f4c9d remains **failed**. Both native records passed local ZIP digest and
+CRC verification. Replaying all 16 Stop cases, the four complete replays
+and the 26 JPEG corpus/export comparisons succeeded. Each 128-worker case
+completed 129 of 512 files and retained 516 exports and 129 reports. The
+post-store observations prove a minimum of 256 unaccepted inputs in each
+case. The 512-of-512 historical observation still fails the original check.
+
+Both architectures completed 2,160 JPEG processes each. ARM64 passed the V4
+JPEG decision. On AMD64 the 4-worker/96-input candidate confirmation spread
+was 1.057631 and the 16-worker/24-input reference confirmation spread was
+1.060190. No JPEG median or paired slowdown exceeded 5%. Both mixed w4
+primary controls require the mandatory long confirmation, which was blocked.
+Local output parity grants no timing qualification.
+
+The old confirmation loop ran all repetitions of one position before the
+next. In the affected AMD64 16-worker series, multiple launches above 300 ms
+occurred close together among roughly 90-100 ms launches. The native summaries
+show the delay inside Batch, including export time. They do not identify a
+particular device or system service. A contiguous group of repeated launches
+could therefore sample different conditions from its paired group.
+
+For the next complete run, V5 runs each repetition in balanced order across
+all four positions within its block. The raw start and end timestamps must
+reconstruct that order, including warmup. Each position sums only its own
+complete invocations. The native timer, eight single-process primary series,
+five mandatory confirmations, BAAB warmup, eight alternating ABBA/BAAB blocks,
+5% slowdown and same-binary limits, and primary slowdown veto are unchanged.
+There is no filtering, adaptive extension or reanalysis of old data as V5.
+After each process, full input rehashing can proceed alongside export checks.
+Both finish before the next launch. The log and output checks are unchanged.
+
+The following counts use only the faster previous **reference** primary
+median per mode, aiming for roughly 4-5 seconds of summed reference time.
+They are fixed on both architectures before collection. Duration estimates
+do not establish eligibility.
+
+| Workers / inputs, repair off | Reference seconds AMD64 / ARM64 | V4 | V5 |
+| --- | ---: | ---: | ---: |
+| 1 / 24 | 0.204 / 0.277 | 4 | 24 |
+| 4 / 24 | 0.099 / 0.106 | 16 | 48 |
+| 4 / 96 | 0.315 / 0.340 | 12 | 16 |
+| 16 / 24 | 0.101 / 0.108 | 16 | 48 |
+| 16 / 96 | 0.333 / 0.345 | 4 | 16 |
+
+Each architecture requires 640 warmup and 5,120 scored JPEG launches.
+The 288 primary and 3,456 long mixed launches remain independently required.

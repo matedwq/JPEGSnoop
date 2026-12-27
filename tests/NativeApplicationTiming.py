@@ -4,6 +4,7 @@ The historical timing oracle is left unchanged. This runner reuses its exact
 corpus/modes and control threshold, with explicit reference/candidate roles.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 from pathlib import Path
@@ -23,16 +24,15 @@ LIMIT=768*1024*1024
 MODES=((False,1),(False,4),(False,16),(True,4))
 CASES=tuple((f'repair{int(repair)}-w{workers}-{size}-input',repair,workers,size)
             for repair,workers in MODES for size in (24,96))
-# Prospective V4 after run 50243525530: keep every V3 mode, all eight primary
-# series and fixed balanced blocks. Extend the 96-input w4 confirmation from
-# four to twelve complete processes on both architectures; no new threshold.
-# Every repeat is a fresh complete process. No retry or result selection.
-CONFIRMATION_REVISION='JPEG_CONFIRMATION_V4'
+# Predeclared V5 after run 52094915366. Every repetition now spans
+# all four positions so a burst of load cannot cover one long contiguous
+# stream of just one binary. Preserve every primary and mandatory series.
+CONFIRMATION_REVISION='JPEG_CONFIRMATION_V5'
 CONFIRMATIONS=('repair0-w1-24-input','repair0-w4-24-input','repair0-w4-96-input',
                'repair0-w16-24-input','repair0-w16-96-input')
 CONFIRMATION_REPEATS={
-    'repair0-w1-24-input':4, 'repair0-w4-24-input':16, 'repair0-w4-96-input':12,
-    'repair0-w16-24-input':16, 'repair0-w16-96-input':4,
+    'repair0-w1-24-input':24, 'repair0-w4-24-input':48, 'repair0-w4-96-input':16,
+    'repair0-w16-24-input':48, 'repair0-w16-96-input':16,
 }
 
 
@@ -160,7 +160,8 @@ def main():
             'cases':{},'longer_confirmations':{},
             'confirmation_plan':{'revision':CONFIRMATION_REVISION,'cases':CONFIRMATIONS,
                 'complete_processes_per_observation':CONFIRMATION_REPEATS,
-                'basis':'Prospective V4 after run 50243525530; fixed per-case 4/16/12/16/4 complete-process counts before fresh collection on both architectures; all original raw verdicts retained; 5% thresholds unchanged'}}
+                'order':'block/repetition/position',
+                'basis':'Fixed V5 after run 52094915366 with balanced rounds and unchanged 5% gates on both architectures'}}
     def save():a.report.write_text(json.dumps(result,indent=2),encoding='utf-8')
     def measure(label,repair,workers,size,repeats,collection):
         source,expected=(short,se) if size==24 else (long,le)
@@ -170,10 +171,11 @@ def main():
               'complete_processes_per_observation':repeats}
         result[collection][label]=case;save()
         for block in range(-1,BLOCKS):
-            rows=[]
-            for position,role in enumerate(plan(block)):
-                invocations=[]
-                for repetition in range(repeats):
+            rows=[{'role':role,'position':position,'invocations':[]}
+                  for position,role in enumerate(plan(block))]
+            for repetition in range(repeats):
+                for row in rows:
+                    role=row['role']
                     # Same fresh paths for both binaries, including warmups.
                     dest=root/'replayed-path'
                     assert not dest.exists()
@@ -181,11 +183,15 @@ def main():
                     start=time.perf_counter()
                     out,logs,status=native.invoke(tools[role],source,dest,formats='JPG',
                         workers=workers,auto_repair=repair,timeout=300,memory_metrics=metrics,private_limit=LIMIT)
-                    seconds=time.perf_counter()-start
+                    end=time.perf_counter()
+                    seconds=end-start
                     assert f'Batch workers: requested {workers}, started {workers}, input files {len(expected)}' in status
+                    # Both independent inventories start after process exit.
+                    # Join the input rehash before cleanup or the next timer.
+                    inputs=verifier.submit(input_manifest,source)
                     files=photo_outputs(out,expected)
                     if 'files' not in case:case['files']=files
-                    assert case['files']==files and input_manifest(source)==before
+                    assert inputs.result()==before and case['files']==files
                     reports=input_manifest(logs)
                     assert set(reports)=={name+'_report.txt' for name in expected}
                     assert all(row['bytes']>0 for row in reports.values())
@@ -193,24 +199,25 @@ def main():
                     assert case['reports']==reports
                     summary=[x for x in status.splitlines() if x.startswith(('Batch summary:','Batch stages','Legacy stages'))]
                     assert any(x.startswith('Batch summary:') for x in summary)
-                    invocations.append({'seconds':seconds,'process_seconds':metrics['elapsed_seconds'],
+                    row['invocations'].append({'repetition':repetition,'start':start,'end':end,
+                        'seconds':seconds,'process_seconds':metrics['elapsed_seconds'],
                         'memory':metrics,'summary':summary,'report_identity':report_identity(reports),
                         'outputs':len(files),'exact_outputs_checked':True})
                     shutil.rmtree(dest)
-                row={'role':role,'seconds':sum(x['seconds'] for x in invocations),
-                    'process_seconds':sum(x['process_seconds'] for x in invocations),
-                    'position':position,'invocations':invocations}
-                rows.append(row)
-                print('Native application timing',collection,label,block,position,role,round(row['seconds'],5),flush=True)
+            for row in rows:
+                row['seconds']=sum(x['seconds'] for x in row['invocations'])
+                row['process_seconds']=sum(x['process_seconds'] for x in row['invocations'])
+                print('Native application timing',collection,label,block,row['position'],row['role'],round(row['seconds'],5),flush=True)
             if block<0:case['warmup']=rows
             else:case['blocks'].append(rows)
             save()
         case.update(analyze(case['blocks']))
         save()
         print('Native application timing summary '+json.dumps({'collection':collection,'case':label,**{k:v for k,v in case.items() if k not in ('inputs','files','reports','blocks','warmup')}},ensure_ascii=True),flush=True)
-    for case in CASES:measure(*case,1,'cases')
-    for case in CASES:
-        if case[0] in CONFIRMATIONS:measure(*case,CONFIRMATION_REPEATS[case[0]],'longer_confirmations')
+    with ThreadPoolExecutor(max_workers=1) as verifier:
+        for case in CASES:measure(*case,1,'cases')
+        for case in CASES:
+            if case[0] in CONFIRMATIONS:measure(*case,CONFIRMATION_REPEATS[case[0]],'longer_confirmations')
     assert set(result['cases'])=={label for label,_,_,_ in CASES}
     result['qualification']=qualify(result['cases'],result['longer_confirmations'])
     result['status']='PASS' if all(x.startswith('PASS') for x in result['qualification'].values()) else 'REVIEW'
