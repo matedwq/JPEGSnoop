@@ -427,12 +427,18 @@ jobs:
       if: ${{ always() && !cancelled() }}
       run: python -B tests/N02RetainedUi.py replay --assets _assets --verifier _verifier-935 --arch ${{ matrix.arch }} --product ${{ matrix.product }} --out _ui_evidence --report _ui-replay.json
     - name: Verify dialog readiness evidence for every retained phase
-      run: python -B tests/P7DialogReadinessTest.py --verify _ui_evidence/ui
+      if: ${{ always() && !cancelled() }}
+      run: |
+        set -euo pipefail
+        python -B tests/P7DialogReadinessTest.py --verify _ui_evidence/ui
+        cp -- _ui_evidence/ui-input.json ui-input.json
     - uses: actions/upload-artifact@v4
       with:
         name: retained-ui-replay-${{ matrix.arch }}-${{ matrix.product }}
-        path: _ui-replay.json
-        if-no-files-found: warn
+        path: |
+          _ui-replay.json
+          ui-input.json
+        if-no-files-found: error
       if: always()
   runtime_aggregate:
     needs: runtime_replay

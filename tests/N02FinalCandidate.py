@@ -191,6 +191,12 @@ def runtime_gate(folder, arch):
     return {'arch': arch, 'decision': value['decision'], 'identity': PGO[arch]}
 
 
+def check_ui_input(folder, row, binding, run, arch, role):
+    path = folder / 'ui-input.json'
+    assert info(path) == row['ui_input'], 'UI input bytes changed after Linux replay'
+    ui.verify_input(load(path), binding, arch, role, run['commit'], run)
+
+
 def check_ui(row, binding, run, arch, role):
     ui.no_selection(row)
     assert row['schema'] == ui.SCHEMA and row['run'] == run and row['commit'] == run['commit']
@@ -239,8 +245,9 @@ def gate(root, arch, run, functional_result, scope):
         assert row['cases'] == 49 and row['worker_comparisons'] == 62 and row['binding'] == binding
         assert row['executables'] == functional.images_for(binding, role)
         functional.no_selection(row)
-        capture = load(root / f'retained-ui-replay-{arch}-{role}/_ui-replay.json')
-        ui.verify_input(capture['ui_input'], binding, arch, role, run['commit'], run)
+        folder_ui = root / f'retained-ui-replay-{arch}-{role}'
+        capture = load(folder_ui / '_ui-replay.json')
+        check_ui_input(folder_ui, capture, binding, run, arch, role)
         ui_products[role] = check_ui(capture, binding, run, arch, role)
     verdict = load(root / f'retained-runtime-verdict-{arch}/runtime-verdict.json')
     assert verdict['asset_proof'] == inputs and verdict['source'] == scope
@@ -366,6 +373,18 @@ def preflight():
     assert all(identity['sha256'] in script for identity in PGO.values())
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
+        # The replay receipt stores a digest. Its input JSON must be shipped separately.
+        run = {'repository': evidence.PRODUCER['repository'], 'run_id': 1, 'run_attempt': 1, 'commit': '5' * 40}
+        binding = {'binaries': {'stable': evidence.raw_info(b'stable'), 'pgo': PGO['x64']},
+                   'controller': evidence.raw_info(b'controller')}
+        path = folder / 'ui-input.json'
+        value = ui.input_value(binding, 'x64', 'pgo', run['commit'], run)
+        save(path, value)
+        receipt = {'ui_input': info(path)}
+        check_ui_input(folder, receipt, binding, run, 'x64', 'pgo')
+        save(path, {**value, 'selected': True})
+        reject(lambda: check_ui_input(folder, receipt, binding, run, 'x64', 'pgo'))
+        reject(lambda: check_ui_input(folder, {'ui_input': info(path)}, binding, run, 'x64', 'pgo'))
         image = folder / exe_name('x64')
         image.write_bytes(b'wrong binary')
         reject(lambda: inspect(image, 'x64'))
