@@ -1,4 +1,4 @@
-name: Inspect ordinary folder icons and fixed roots without auto-expansion on disposable Windows runners
+name: Measure Shell tree height and scroll origin in compact mode on disposable Windows runners
 'on':
   push:
     branches: [RC_1_8_6_9_1_Final_Inspection]
@@ -9,7 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm, windows-2025-vs2026]
+        os: [windows-11-arm]
+        full: [0, 1]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -43,6 +44,8 @@ jobs:
                 var n=SendMessage(h,0x110a,(IntPtr)5,IntPtr.Zero);
                 int count=(int)SendMessage(h,0x1105,IntPtr.Zero,IntPtr.Zero);
                 var caret=SendMessage(h,0x110a,(IntPtr)9,IntPtr.Zero);
+                int height=(int)SendMessage(h,0x111c,IntPtr.Zero,IntPtr.Zero);
+                int capacity=(int)SendMessage(h,0x1110,IntPtr.Zero,IntPtr.Zero);
                 int top=0,index=-1,selected=-1,prefix=0;
                 var first=n;
                 while(n!=IntPtr.Zero && prefix<100) {
@@ -57,7 +60,7 @@ jobs:
                   n=SendMessage(h,0x110a,(IntPtr)6,n);
                   top++;
                 }
-                found.Add("count="+count+" prefix="+prefix+" visible="+top+" index="+index+" selected="+selected+" caret="+caret.ToInt64());
+                found.Add("count="+count+" height="+height+" rows="+capacity+" prefix="+prefix+" visible="+top+" index="+index+" selected="+selected+" caret="+caret.ToInt64());
               }
               return true;
             }, IntPtr.Zero);
@@ -71,6 +74,8 @@ jobs:
         $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
         $name = 'NavPaneExpandToCurrentFolder'
         $all = 'NavPaneShowAllFolders'
+        $compact = 'UseCompactMode'
+        $old = (Get-Item $path).GetValue($compact)
         $before = (Get-Item $path).GetValue($name)
         $prev = (Get-Item $path).GetValue($all)
         $env:TEST_DIR = "C:\jps-test-$env:GITHUB_RUN_ID\_ui_evidence\ui\workspace\inputs"
@@ -100,7 +105,7 @@ jobs:
             Write-Host "$index $($p.MainWindowTitle)"
             $start=[Diagnostics.Stopwatch]::StartNew()
             $last=$null
-            while ($start.ElapsedMilliseconds -lt 1650) {
+            while ($start.ElapsedMilliseconds -lt 1350) {
               $sample=[WindowReadback]::Tree($h)
               if ($last -cne $sample) { Write-Host "TREE $index $($start.ElapsedMilliseconds) ms $sample" }
               $last=$sample
@@ -127,19 +132,23 @@ jobs:
           }
         }
         try {
-          $full = [int]($env:RUNNER_ARCH -eq 'ARM64')
+          New-ItemProperty $path $compact -Value 1 -PropertyType DWord -Force | Out-Null
+          $full = ${{ matrix.full }}
           New-ItemProperty $path $all -Value $full -PropertyType DWord -Force | Out-Null
           foreach ($auto in @(0)) {
             New-ItemProperty $path $name -Value $auto -PropertyType DWord -Force | Out-Null
             if (((Get-Item $path).GetValue($name)) -ne 0 -or ((Get-Item $path).GetValue($all)) -ne $full) { throw 'Bad settings' }
             foreach ($kind in @('Open','Save')) {
               $env:DIALOG_KIND=$kind
-              foreach ($i in 1..20) {
+              foreach ($i in 1..12) {
                 Inspect-Dialog "expand-$auto-$env:DIALOG_KIND-$i"
               }
             }
           }
         } finally {
+          if ($null -eq $old) { Remove-ItemProperty $path $compact -ErrorAction SilentlyContinue }
+          else { Set-ItemProperty $path $compact -Value $old }
+          if (((Get-Item $path).GetValue($compact)) -ne $old) { throw 'Restore failed' }
           if ($null -eq $before) { Remove-ItemProperty $path $name -ErrorAction SilentlyContinue }
           else { Set-ItemProperty $path $name -Value $before }
           if ($null -eq $prev) { Remove-ItemProperty $path $all -ErrorAction SilentlyContinue }
@@ -149,6 +158,6 @@ jobs:
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: navigation-${{ matrix.os }}
+        name: navigation-${{ matrix.os }}-${{ matrix.full }}
         path: captures/
         if-no-files-found: error
