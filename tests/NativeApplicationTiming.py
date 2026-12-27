@@ -24,10 +24,11 @@ LIMIT=768*1024*1024
 MODES=((False,1),(False,4),(False,16),(True,4))
 CASES=tuple((f'repair{int(repair)}-w{workers}-{size}-input',repair,workers,size)
             for repair,workers in MODES for size in (24,96))
-# Predeclared V5 after run 52094915366. Every repetition now spans
-# all four positions so a burst of load cannot cover one long contiguous
-# stream of just one binary. Preserve every primary and mandatory series.
-CONFIRMATION_REVISION='JPEG_CONFIRMATION_V5'
+# V6 extends only the number of scored blocks for modes
+# with no confirmation. Each still measures one whole process per position
+# and must pass both gates on its own. The V5 confirmations stay mandatory.
+CONFIRMATION_REVISION='JPEG_CONFIRMATION_V6'
+DIRECT_BLOCKS={'repair0-w1-96-input':64,'repair1-w4-24-input':64,'repair1-w4-96-input':64}
 CONFIRMATIONS=('repair0-w1-24-input','repair0-w4-24-input','repair0-w4-96-input',
                'repair0-w16-24-input','repair0-w16-96-input')
 CONFIRMATION_REPEATS={
@@ -41,8 +42,8 @@ def plan(index):
     return (a,b,b,a)
 
 
-def analyze(blocks):
-    assert len(blocks)==BLOCKS
+def analyze(blocks,*,expected_blocks=BLOCKS):
+    assert expected_blocks in (BLOCKS,64) and len(blocks)==expected_blocks
     med=statistics.median
     samples={v:[] for v in ROLES}
     controls={v:[] for v in ROLES}
@@ -161,7 +162,8 @@ def main():
             'confirmation_plan':{'revision':CONFIRMATION_REVISION,'cases':CONFIRMATIONS,
                 'complete_processes_per_observation':CONFIRMATION_REPEATS,
                 'order':'block/repetition/position',
-                'basis':'Fixed V5 after run 52094915366 with balanced rounds and unchanged 5% gates on both architectures'}}
+                'direct_scored_blocks':DIRECT_BLOCKS,
+                'basis':'Fixed V6 after run 52104015020 with 64 single-process blocks per direct case on both architectures'}}
     def save():a.report.write_text(json.dumps(result,indent=2),encoding='utf-8')
     def measure(label,repair,workers,size,repeats,collection):
         source,expected=(short,se) if size==24 else (long,le)
@@ -170,7 +172,8 @@ def main():
               'repair':repair,'workers':workers,'status':'RUNNING','blocks':[],'warmup':[],
               'complete_processes_per_observation':repeats}
         result[collection][label]=case;save()
-        for block in range(-1,BLOCKS):
+        scored=DIRECT_BLOCKS.get(label,BLOCKS)
+        for block in range(-1,scored):
             rows=[{'role':role,'position':position,'invocations':[]}
                   for position,role in enumerate(plan(block))]
             for repetition in range(repeats):
@@ -211,7 +214,7 @@ def main():
             if block<0:case['warmup']=rows
             else:case['blocks'].append(rows)
             save()
-        case.update(analyze(case['blocks']))
+        case.update(analyze(case['blocks'],expected_blocks=scored))
         save()
         print('Native application timing summary '+json.dumps({'collection':collection,'case':label,**{k:v for k,v in case.items() if k not in ('inputs','files','reports','blocks','warmup')}},ensure_ascii=True),flush=True)
     with ThreadPoolExecutor(max_workers=1) as verifier:

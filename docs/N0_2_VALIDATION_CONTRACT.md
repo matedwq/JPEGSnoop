@@ -1526,3 +1526,30 @@ do not establish eligibility.
 
 Each architecture requires 640 warmup and 5,120 scored JPEG launches.
 The 288 primary and 3,456 long mixed launches remain independently required.
+
+### Single-process controls for cases without a confirmation
+
+[Run 52104015020](https://github.com/matedwq/JPEGSnoop/actions/runs/52104015020)
+at 299624a is blocked by AMD64. All five interleaved JPEG confirmations
+passed. The single-worker, 96-input, repair-off primary had median and
+paired candidate/reference ratios 1.008777 and 1.003521. Its candidate
+same-binary spread of 1.054223 failed. Eight individual comparison pairs
+per binary determine this direct gate. The same mode also encountered
+control noise in run 51944090319. Neither result is waived.
+
+V6 increases the number of scored ABBA/BAAB blocks from eight to 64 for
+**every** JPEG case without a confirmation on both architectures. These
+are repair off with one worker and 96 inputs, and repair on with four
+workers and 24 or 96 inputs. Each position remains one full process.
+The median absolute multiplicative spread is computed from all 64 raw
+same-binary repeat ratios per role. There is no summation across processes
+in these modes, no new path to a confirmation and no discarded ratio.
+Each mode must pass its own spread, median and paired slowdown checks at
+1.05. No assumption about independence of the samples is required.
+
+The five other primary series and all mandatory V5 confirmation counts
+and orders stay intact. Both architectures now require 640 warmup and
+5,792 scored JPEG launches (6,432 total per architecture). The collector
+also rejects truncated direct series, a mismatched block plan, stale V5
+evidence, noisy direct controls and direct slowdowns. The mixed and Stop
+contracts remain unchanged. The new run uses fresh evidence throughout.

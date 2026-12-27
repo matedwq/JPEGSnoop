@@ -131,7 +131,7 @@ def verify_binary(path, lane):
     return info(path)
 
 
-def reanalyze_case(case, repeats, outputs):
+def reanalyze_case(case, repeats, outputs, *, expected_blocks=timing.BLOCKS):
     for block, rows in [(-1, case['warmup']), *enumerate(case['blocks'])]:
         assert [row['role'] for row in rows] == list(timing.plan(block))
         assert [row['position'] for row in rows] == list(range(4))
@@ -141,7 +141,7 @@ def reanalyze_case(case, repeats, outputs):
             for one in calls:
                 assert one['exact_outputs_checked'] is True and one['outputs'] == outputs
                 assert all(math.isfinite(one[key]) and one[key] > 0 for key in ('seconds', 'process_seconds'))
-    actual = timing.analyze(case['blocks'])
+    actual = timing.analyze(case['blocks'], expected_blocks=expected_blocks)
     assert all(case[key] == value for key, value in actual.items()), 'stored timing analysis differs from raw blocks'
     return actual
 
@@ -152,6 +152,7 @@ def jpeg_qualification(report):
     assert report['confirmation_plan']['revision'] == timing.CONFIRMATION_REVISION
     assert report['confirmation_plan']['cases'] == list(timing.CONFIRMATIONS)
     assert report['confirmation_plan']['order'] == 'block/repetition/position'
+    assert report['confirmation_plan']['direct_scored_blocks'] == timing.DIRECT_BLOCKS
     assert report['confirmation_plan']['complete_processes_per_observation'] == timing.CONFIRMATION_REPEATS
     original, longer = {}, {}
     for name, repair, workers, size in timing.CASES:
@@ -170,7 +171,8 @@ def jpeg_qualification(report):
                        for row in block for call in row['invocations'])
             assert case['reports'] == report['cases'][name]['reports']
             assert case['complete_processes_per_observation'] == repeats
-            destination[name] = reanalyze_case(case, repeats, size * 4)
+            destination[name] = reanalyze_case(case, repeats, size * 4,
+                expected_blocks=timing.DIRECT_BLOCKS.get(name, timing.BLOCKS))
             # Every process is bracketed by the original timer. Reconstruct
             # the actual order from monotonic times, including the warmup.
             previous = 0
@@ -195,11 +197,14 @@ def preflight_jpeg():
     from copy import deepcopy
     expected = {'repair0-w1-24-input': 24, 'repair0-w4-24-input': 48,
         'repair0-w4-96-input': 16, 'repair0-w16-24-input': 48, 'repair0-w16-96-input': 16}
-    assert timing.CONFIRMATION_REVISION == 'JPEG_CONFIRMATION_V5'
+    direct = {'repair0-w1-96-input': 64, 'repair1-w4-24-input': 64, 'repair1-w4-96-input': 64}
+    assert timing.CONFIRMATION_REVISION == 'JPEG_CONFIRMATION_V6'
+    assert timing.DIRECT_BLOCKS == direct
+    assert set(direct) == {name for name, *_ in timing.CASES} - set(expected)
     assert timing.CONFIRMATIONS == tuple(expected) and timing.CONFIRMATION_REPEATS == expected
     assert len(timing.CASES) == 8 and timing.BLOCKS == 8
     assert 4 * (len(timing.CASES) + sum(expected.values())) == 640
-    assert 32 * (len(timing.CASES) + sum(expected.values())) == 5120
+    assert 4 * (sum(direct.values()) + timing.BLOCKS * (len(expected) + sum(expected.values()))) == 5792
     specs = {name: (repair, workers, size) for name, repair, workers, size in timing.CASES}
     def case(name, repeats, *, slow=False, noisy=False):
         repair, workers, size = specs[name]
@@ -209,7 +214,8 @@ def preflight_jpeg():
             'reports': {f'{i}_report.txt': {'bytes': 1, 'sha256': 'a' * 64} for i in range(size)},
             'complete_processes_per_observation': repeats, 'blocks': []}
         identity = timing.report_identity(result['reports'])
-        for block in range(-1, timing.BLOCKS):
+        scored = direct.get(name, timing.BLOCKS)
+        for block in range(-1, scored):
             rows, seen = [], dict.fromkeys(timing.ROLES, 0)
             for position, role in enumerate(timing.plan(block)):
                 seconds = 1.1 if slow and role == 'candidate' else 1.0
@@ -227,7 +233,7 @@ def preflight_jpeg():
                     'process_seconds': sum(one['process_seconds'] for one in calls)})
             if block < 0: result['warmup'] = rows
             else: result['blocks'].append(rows)
-        result.update(timing.analyze(result['blocks']))
+        result.update(timing.analyze(result['blocks'], expected_blocks=scored))
         return result
     def finish(report):
         report['qualification'] = timing.qualify(report['cases'], report['longer_confirmations'])
@@ -235,6 +241,7 @@ def preflight_jpeg():
             for value in report['qualification'].values()) else 'REVIEW'
         return report
     good = finish({'confirmation_plan': {'revision': timing.CONFIRMATION_REVISION, 'order': 'block/repetition/position',
+        'direct_scored_blocks': dict(direct),
         'cases': list(timing.CONFIRMATIONS), 'complete_processes_per_observation': dict(expected)},
         'cases': {name: case(name, 1) for name in specs},
         'longer_confirmations': {name: case(name, repeats) for name, repeats in expected.items()}})
@@ -269,7 +276,7 @@ def preflight_jpeg():
     reject('historical scalar-four plan', bad)
     bad = deepcopy(good); bad['confirmation_plan']['complete_processes_per_observation'] = dict.fromkeys(expected, 4)
     bad['longer_confirmations'] = {name: case(name, 4) for name in expected}
-    reject('deferred uniform-five-by-four data relabelled V5', finish(bad))
+    reject('deferred uniform-five-by-four data relabelled V6', finish(bad))
     bad = deepcopy(good); bad['longer_confirmations'][fast] = case(fast, 4)
     bad['longer_confirmations'][fast]['complete_processes_per_observation'] = expected[fast]
     reject('forged long count with four actual calls', finish(bad))
@@ -287,7 +294,7 @@ def preflight_jpeg():
     reject('prior V4 policy', bad)
     bad = deepcopy(good)
     bad['confirmation_plan']['complete_processes_per_observation'] = dict(zip(expected, (4, 16, 12, 16, 4)))
-    reject('prior counts relabelled V5', bad)
+    reject('prior counts relabelled V6', bad)
     bad = deepcopy(good)
     for position, row in enumerate(bad['longer_confirmations'][fast]['warmup']):
         for repeat, call in enumerate(row['invocations']):
@@ -296,8 +303,19 @@ def preflight_jpeg():
     reject('contiguous single-binary order', bad)
     bad = deepcopy(good); bad['longer_confirmations'][fast]['blocks'][7][3]['invocations'][-1]['end'] += 1
     reject('duration disagrees with timer', bad)
-    assert len(rejected) == 20
-    print('JPEG V5 collector preflight PASS (2 positive, 20 rejection controls, synthetic raw only)')
+    bad = deepcopy(good); bad['confirmation_plan']['revision'] = 'JPEG_CONFIRMATION_V5'
+    reject('prior V5 policy', bad)
+    direct_case = 'repair0-w1-96-input'
+    bad = deepcopy(good); bad['confirmation_plan']['direct_scored_blocks'][direct_case] = 8
+    reject('old direct plan', bad)
+    bad = deepcopy(good); bad['cases'][direct_case]['blocks'] = bad['cases'][direct_case]['blocks'][:8]
+    reject('eight direct blocks relabelled as 64', bad)
+    for label, options in (('control', {'noisy': True}), ('slowdown', {'slow': True})):
+        bad = deepcopy(good); bad['cases'][direct_case] = case(direct_case, 1, **options)
+        assert finish(bad)['qualification'][direct_case] == 'REVIEW'
+        reject('direct ' + label + ' failure', bad)
+    assert len(rejected) == 25
+    print('JPEG V6 collector preflight PASS (2 positive, 25 rejection controls, synthetic raw only)')
 
 
 def mixed_analysis(report):
