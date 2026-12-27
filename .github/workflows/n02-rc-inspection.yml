@@ -1,50 +1,87 @@
-name: Diagnose original Open frames from 52133867081
+name: Inspect the Shell navigation pane setting on disposable Windows runners
 'on':
   push:
     branches: [RC_1_8_6_9_1_Final_Inspection]
 permissions:
-  actions: read
   contents: read
 jobs:
   inspect:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2025-vs2026]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
-    - uses: actions/setup-python@v6
-      with:
-        python-version: '3.13'
-    - name: Validate the original failure and copy its complete raw preparation evidence
-      env:
-        GH_TOKEN: ${{ github.token }}
+    - name: Compare the initial native Shell selection with the same literal inputs folder
+      shell: pwsh
       run: |
-        set -euo pipefail
-        gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17986744982/zip" > retained.zip
-        echo 'c162094b11cbb189d7d0187e2654b887b21e93d78dfb4672ec9a0824d6f9fd82  retained.zip' | sha256sum -c -
-        python - <<'PY'
-        from pathlib import Path, PurePosixPath
-        from zipfile import ZipFile
-        import hashlib, json
-        with ZipFile('retained.zip') as z:
-            report = json.loads(z.read('report.json'))
-            assert report['run']['run_id'] == 52133867081 and report['run']['run_attempt'] == 1
-            assert report['commit'] == 'f3fd73750b00507d619bb0952bb7029bc861da96'
-            assert report['arch'] == 'x64' and report['product'] == 'ltcg' and report['ui_qualified'] is False
-            assert 'within-process preparation Open full RGB differs' in report['error']
-            for key, meta in report['captured_ui_files'].items():
-                path = PurePosixPath(key)
-                assert not path.is_absolute() and '..' not in path.parts
-                raw = z.read('ui/' + key)
-                assert meta == {'bytes':len(raw), 'sha256':hashlib.sha256(raw).hexdigest()}
-                if path.parts[:3] not in (('native','batch-stop','shell-preparation'),
-                                          ('original','batch-stop','shell-preparation')):
-                    continue
-                dest = Path('diagnostic') / path
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(raw)
-            Path('diagnostic/report.json').write_bytes(z.read('report.json'))
-        PY
+        $ErrorActionPreference = 'Stop'
+        if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable runner required' }
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -AssemblyName System.Drawing
+        $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+        $name = 'NavPaneExpandToCurrentFolder'
+        $before = Get-ItemPropertyValue $path $name -ErrorAction SilentlyContinue
+        $env:TEST_DIR = "C:\jps-test-$env:GITHUB_RUN_ID\_ui_evidence\ui\workspace\inputs"
+        New-Item -ItemType Directory -Path $env:TEST_DIR | Out-Null
+        New-Item -ItemType Directory captures | Out-Null
+        $dialog = @'
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog = [Windows.Forms.OpenFileDialog]::new()
+        $dialog.Title = "Observe Shell $PID"
+        $dialog.InitialDirectory = $env:TEST_DIR
+        $dialog.Filter = 'JPEG Image (*.jpg;*.jpeg)|*.jpg;*.jpeg'
+        [void]$dialog.ShowDialog()
+        '@
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($dialog))
+        function Inspect-Dialog($index) {
+          $p = Start-Process pwsh -ArgumentList @('-NoProfile','-STA','-EncodedCommand',$encoded) -PassThru
+          try {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            do {
+              Start-Sleep -Milliseconds 200
+              $p.Refresh()
+            } while (!$p.HasExited -and $p.MainWindowTitle -ne "Observe Shell $($p.Id)" -and $watch.Elapsed.TotalSeconds -lt 15)
+            if ($p.HasExited) { throw 'No dialog' }
+            Write-Host "$index $($p.MainWindowTitle)"
+            Start-Sleep -Seconds 2
+            $bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp=[Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
+            $g=[Drawing.Graphics]::FromImage($bmp)
+            try {
+              $g.CopyFromScreen(0,0,0,0,$bounds.Size)
+              $bmp.Save("$PWD\captures\$index.png",[Drawing.Imaging.ImageFormat]::Png)
+            } finally { $g.Dispose();$bmp.Dispose() }
+            $element=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+            $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TreeItem)
+            foreach ($item in $element.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)) {
+              $pattern=$null
+              if ($item.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern) -and $pattern.Current.IsSelected) {
+                Write-Host "Selected in $index = $($item.Current.Name)"
+              }
+            }
+          } finally {
+            if (!$p.HasExited) { [void]$p.CloseMainWindow() }
+            if (!$p.WaitForExit(10000)) { throw 'Dialog still running' }
+          }
+        }
+        try {
+          Write-Host "Prior $before"
+          Inspect-Dialog 'original'
+          New-ItemProperty $path $name -Value 1 -PropertyType DWord -Force | Out-Null
+          Inspect-Dialog 'expanded'
+          Inspect-Dialog 'expanded2'
+        } finally {
+          if ($null -eq $before) { Remove-ItemProperty $path $name -ErrorAction SilentlyContinue }
+          else { Set-ItemProperty $path $name -Value $before }
+          if ((Get-ItemPropertyValue $path $name -ErrorAction SilentlyContinue) -ne $before) { throw 'Restore failed' }
+        }
     - uses: actions/upload-artifact@v4
+      if: always()
       with:
-        name: original-batch-stop-open
-        path: diagnostic/
+        name: navigation-${{ matrix.os }}
+        path: captures/
         if-no-files-found: error
