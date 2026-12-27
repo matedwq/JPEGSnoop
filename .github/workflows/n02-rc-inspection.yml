@@ -1,4 +1,4 @@
-name: Inspect ordinary folder selection in Quick Access on disposable Windows runners
+name: Inspect the full Shell namespace tree on disposable Windows runners
 'on':
   push:
     branches: [RC_1_8_6_9_1_Final_Inspection]
@@ -33,7 +33,9 @@ jobs:
         '@
         $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
         $name = 'NavPaneExpandToCurrentFolder'
+        $all = 'NavPaneShowAllFolders'
         $before = (Get-Item $path).GetValue($name)
+        $prev = (Get-Item $path).GetValue($all)
         $env:TEST_DIR = "C:\jps-test-$env:GITHUB_RUN_ID\_ui_evidence\ui\workspace\inputs"
         New-Item -ItemType Directory -Path $env:TEST_DIR | Out-Null
         New-Item -ItemType Directory captures | Out-Null
@@ -80,28 +82,19 @@ jobs:
             if (!$p.WaitForExit(10000)) { throw 'Dialog still running' }
           }
         }
-        $sh = New-Object -ComObject Shell.Application
-        $quickAccess = $sh.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}')
-        function Read-Pins {
-          @($quickAccess.Items() | Where-Object { $_.Path -ieq $env:TEST_DIR })
-        }
-        if (@(Read-Pins).Count) { throw 'Unexpected existing item' }
         try {
           Inspect-Dialog 'original'
-          $sh.Namespace($env:TEST_DIR).Self.InvokeVerb('pintohome')
-          Start-Sleep -Seconds 2
-          Write-Host "Home readback count $(@(Read-Pins).Count)"
-          Inspect-Dialog 'pinned'
-          Inspect-Dialog 'pinned2'
+          New-ItemProperty $path $all -Value 1 -PropertyType DWord -Force | Out-Null
+          Inspect-Dialog 'all'
           New-ItemProperty $path $name -Value 1 -PropertyType DWord -Force | Out-Null
-          Inspect-Dialog 'expanded'
+          Inspect-Dialog 'both'
+          Inspect-Dialog 'both2'
         } finally {
-          foreach ($item in (Read-Pins)) { $item.InvokeVerb('unpinfromhome') }
           if ($null -eq $before) { Remove-ItemProperty $path $name -ErrorAction SilentlyContinue }
           else { Set-ItemProperty $path $name -Value $before }
-          if (((Get-Item $path).GetValue($name)) -ne $before) { throw 'Restore failed' }
-          Start-Sleep -Seconds 2
-          Write-Host "Final readback count $(@(Read-Pins).Count)"
+          if ($null -eq $prev) { Remove-ItemProperty $path $all -ErrorAction SilentlyContinue }
+          else { Set-ItemProperty $path $all -Value $prev }
+          if (((Get-Item $path).GetValue($name)) -ne $before -or ((Get-Item $path).GetValue($all)) -ne $prev) { throw 'Restore failed' }
         }
     - uses: actions/upload-artifact@v4
       if: always()
