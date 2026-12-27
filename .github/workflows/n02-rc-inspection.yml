@@ -81,9 +81,9 @@ jobs:
           }
         }
         $sh = New-Object -ComObject Shell.Application
-        $home = $sh.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}')
+        $quickAccess = $sh.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}')
         function Read-Pins {
-          @($home.Items() | Where-Object { $_.Path -ieq $env:TEST_DIR })
+          @($quickAccess.Items() | Where-Object { $_.Path -ieq $env:TEST_DIR })
         }
         if (@(Read-Pins).Count) { throw 'Unexpected existing item' }
         try {
