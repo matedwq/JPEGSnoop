@@ -1659,3 +1659,32 @@ and independently verify the first qualifying pair on Linux across all
 324 readiness traces per product. The existing three readiness images and
 the separate capture triple still follow. All comparison, retry, drawing,
 input and cleanup rules retain the original code and bounds.
+
+### Fixed per-runner Shell configuration and ordinary icon initialization
+
+[Run 52148903618](https://github.com/matedwq/JPEGSnoop/actions/runs/52148903618)
+established two independent failures on the original reference before the
+PGO comparison. In the ARM64 startup control, both trees already had 11
+visible rows during the first pair of stable readings. The selected index
+was 0 on the first Open and 1 on the second. The 8,385 differing pixels
+again belonged to Home and Gallery. Waiting for population alone does not
+fix which top-level node Windows selects.
+
+On AMD64, the [retained original controls](https://github.com/matedwq/JPEGSnoop/actions/runs/52152262404)
+both selected index 1. The repeat captures differed at the exact 32 folder
+and JPEG icon positions during Open and 18 during Save. Even these literal
+differences remain failures in same-input reference comparisons. There is
+no change to the scope of the owner's existing cross-product disposition.
+
+Before any foreground phase, use the full navigation root on Windows 11
+ARM64 as in the two successful ARM64 UI jobs of run 52142220368, and the
+ordinary pane on Windows Server AMD64. Retain the structural readings and
+the same expand setting on both. Original and candidate share the entire
+configuration within each job. Initialize the Windows small system image
+list with a temporary copy of the exact P44 folder and both JPEG fixtures.
+Request each icon once with SHGetFileInfoW, check its list size and index,
+and hold the Shell resources across the cohort. Release only owned icon
+copies and restore the settings. This does not change or clear the system
+cache, inject an icon or modify product windows. Image list initialization
+is a prospective environment control. Only actual strict RGB comparisons
+establish repeatability.

@@ -1,5 +1,7 @@
-"""Own only the two Explorer navigation settings on disposable RC UI runners."""
+"""Own a fixed Shell environment on disposable RC UI runners."""
 import argparse
+from contextlib import ExitStack
+import tempfile
 import json
 import os
 from pathlib import Path
@@ -10,8 +12,13 @@ from P7ProductBatch import info, save
 
 KEY = r'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
 OPTIONS = ('NavPaneShowAllFolders', 'NavPaneExpandToCurrentFolder')
-EXPANDED = {'NavPaneShowAllFolders': 0, 'NavPaneExpandToCurrentFolder': 1}
-POLICY = 'N02-POPULATED-SHELL-NAVIGATION-TREE-2'
+POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-3'
+
+
+def configuration(arch):
+    # A fixed per-image configuration for both original and native processes.
+    assert arch in ui.ARCHES
+    return {'NavPaneShowAllFolders': int(arch == 'ARM64'), 'NavPaneExpandToCurrentFolder': 1}
 
 
 def checked(values):
@@ -55,13 +62,77 @@ class Explorer:
                     reg.SetValueEx(key, name, 0, reg.REG_DWORD, value)
 
 
-def run_owned(settings, operation, receipt):
+def with_icons(operation, receipt):
+    """Resolve the real small folder and JPEG icons once before any foreground phase.
+
+    Keep the ordinary Shell references alive through the whole cohort. There
+    are no cache resets, app hooks, extra Opens or reads of test screenshots.
+    """
+    import ctypes as c
+    from ctypes import wintypes as w
+    from P44NativeProductGui import fixtures
+
+    class FileInfo(c.Structure):
+        _fields_ = [('icon', w.HANDLE), ('index', c.c_int), ('attributes', w.DWORD),
+                    ('display', w.WCHAR * 260), ('type_name', w.WCHAR * 80)]
+
+    assert os.name == 'nt' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+    ole = c.WinDLL('ole32')
+    ole.CoInitializeEx.argtypes, ole.CoInitializeEx.restype = [w.LPVOID, w.DWORD], c.c_long
+    ole.CoUninitialize.argtypes, ole.CoUninitialize.restype = [], None
+    shell = c.WinDLL('shell32')
+    lookup = shell.SHGetFileInfoW
+    lookup.argtypes = [w.LPCWSTR, w.DWORD, c.POINTER(FileInfo), w.UINT, w.UINT]
+    lookup.restype = c.c_size_t
+    size = c.WinDLL('comctl32').ImageList_GetIconSize
+    size.argtypes, size.restype = [w.HANDLE, c.POINTER(c.c_int), c.POINTER(c.c_int)], w.BOOL
+    destroy = c.WinDLL('user32').DestroyIcon
+    destroy.argtypes, destroy.restype = [w.HANDLE], w.BOOL
+
+    def release(icon):
+        if not destroy(icon):
+            raise RuntimeError('Failed to release the retained Shell icon')
+
+    with ExitStack() as stack:
+        inputs = Path(stack.enter_context(tempfile.TemporaryDirectory())) / 'inputs'
+        receipt['icon_inputs'] = fixtures(inputs)
+        result = ole.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED
+        assert result in (0, 1), result
+        stack.callback(ole.CoUninitialize)
+        rows = receipt['system_icons'] = {}
+        for path in (inputs, inputs / 'p44-fixture.jpg', inputs / 'p44-concatenated.jpg'):
+            value = FileInfo()
+            # SHGFI_SYSICONINDEX | SHGFI_ICON | SHGFI_SMALLICON
+            image_list = lookup(str(path), 0, c.byref(value), c.sizeof(value), 0x4101)
+            if value.icon:
+                stack.callback(release, value.icon)
+            assert image_list and value.icon and value.index >= 0, path.name
+            width, height = c.c_int(), c.c_int()
+            assert size(image_list, c.byref(width), c.byref(height))
+            assert width.value == height.value == 16
+            rows[path.name] = {'index': value.index, 'size': [width.value, height.value]}
+        return operation()
+
+
+def verify_icons(receipt):
+    from P44NativeProductGui import fixtures
+    with tempfile.TemporaryDirectory() as directory:
+        assert fixtures(Path(directory) / 'inputs') == receipt['icon_inputs']
+    rows = receipt['system_icons']
+    assert set(rows) == {'inputs', 'p44-fixture.jpg', 'p44-concatenated.jpg'}
+    for row in rows.values():
+        assert set(row) == {'index', 'size'} and type(row['index']) is int and row['index'] >= 0
+        assert row['size'] == [16, 16]
+    assert receipt['icons_released'] is True
+
+
+def run_owned(settings, operation, receipt, config):
     """One fixed configuration before either product, with no dialog interaction."""
     receipt['before'] = checked(settings.read())
     try:
-        settings.apply(EXPANDED)
+        settings.apply(config)
         receipt['applied'] = checked(settings.read())
-        assert receipt['applied'] == EXPANDED
+        assert receipt['applied'] == config
         return operation()
     finally:
         try:
@@ -70,7 +141,7 @@ def run_owned(settings, operation, receipt):
             settings.apply(receipt['before'])
             receipt['restored'] = checked(settings.read())
             assert receipt['before'] == receipt['restored'], 'Shell navigation restore failed'
-        assert receipt['after'] == EXPANDED, 'Shell environment drifted during UI capture'
+        assert receipt['after'] == config, 'Shell environment drifted during UI capture'
 
 
 def verify_trace(row, children):
@@ -116,10 +187,13 @@ def verify_trees(folder):
 
 def verify(value, replay):
     assert replay['status'] == ui.REPLAY_COMPLETE and replay['ui_qualified'] is True
+    config = configuration(replay['arch'])
+    verify_icons(value)
     assert value == {
+        'icon_inputs': value['icon_inputs'], 'system_icons': value['system_icons'], 'icons_released': True,
         'policy': POLICY, 'script': info(Path(__file__)), 'key': KEY,
         'run': replay['run'], 'arch': replay['arch'], 'product': replay['product'],
-        'before': checked(value['before']), 'applied': EXPANDED, 'after': EXPANDED,
+        'before': checked(value['before']), 'applied': config, 'after': config,
         'restored': checked(value['before']), 'report': replay['report'],
         'selection_indexes': value['selection_indexes'],
     }, 'invalid or unbound Shell navigation receipt'
@@ -141,7 +215,12 @@ def collect(out, arch, product):
         def ordinary():
             return ui.collect(out, Path('_assets').resolve(), Path('_verifier-935').resolve(), arch, product)
 
-        result = run_owned(Explorer(), ordinary, receipt)
+        def prepared():
+            result = with_icons(ordinary, receipt)
+            receipt['icons_released'] = True
+            return result
+
+        result = run_owned(Explorer(), prepared, receipt, configuration(arch))
         save(out / 'collection-replay.json', result)
         receipt['report'] = info(out / 'report.json')
         if result['status'] != ui.REPLAY_COMPLETE:
@@ -209,15 +288,31 @@ def preflight():
         def apply(self, values):
             self.values = dict(values)
 
+    for arch in ui.ARCHES:
+        check_restore(Fake, configuration(arch))
+    if os.name == 'nt':
+        arch = {'X64': 'x64', 'ARM64': 'ARM64'}[os.environ['RUNNER_ARCH'].upper()]
+        actual = Explorer()
+        before = actual.read()
+        receipt = {}
+        config = configuration(arch)
+        assert run_owned(actual, lambda: with_icons(actual.read, receipt), receipt, config) == config
+        assert actual.read() == before
+        receipt['icons_released'] = True
+        verify_icons(receipt)
+    return {'status': 'PASS_NAVIGATION_GUARDS', 'native_readback': os.name == 'nt'}
+
+
+def check_restore(Fake, config):
     for first in (None, 0, 1):
         for second in (None, 0, 1):
             before = dict(zip(OPTIONS, (first, second)))
             settings = Fake(before)
             receipt = {}
-            assert run_owned(settings, settings.read, receipt) == EXPANDED
+            assert run_owned(settings, settings.read, receipt, config) == config
             assert settings.read() == before == receipt['restored']
             try:
-                run_owned(settings, lambda: settings.apply(dict.fromkeys(OPTIONS, 0)), {})
+                run_owned(settings, lambda: settings.apply(dict.fromkeys(OPTIONS, 0)), {}, config)
             except AssertionError as error:
                 assert 'drifted' in str(error)
             else:
@@ -228,17 +323,12 @@ def preflight():
                 raise InterruptedError('expected failure')
 
             try:
-                run_owned(settings, interrupted, {})
+                run_owned(settings, interrupted, {}, config)
             except InterruptedError:
                 pass
             else:
                 raise AssertionError('capture failure suppressed')
             assert settings.read() == before
-    if os.name == 'nt':
-        actual = Explorer()
-        before = actual.read()
-        assert run_owned(actual, actual.read, {}) == EXPANDED and actual.read() == before
-    return {'status': 'PASS_NAVIGATION_GUARDS', 'native_readback': os.name == 'nt'}
 
 
 if __name__ == '__main__':
