@@ -1553,3 +1553,46 @@ and orders stay intact. Both architectures now require 640 warmup and
 also rejects truncated direct series, a mismatched block plan, stale V5
 evidence, noisy direct controls and direct slowdowns. The mixed and Stop
 contracts remain unchanged. The new run uses fresh evidence throughout.
+
+## Final 1.8.6.9.1 candidate on AMD64 and ARM64
+
+The final run on `RC_1_8_6_9_1_Final` uses
+[`n02-retained-qualification.yml`](../.github/workflows/n02-retained-qualification.yml).
+The source baseline is `69c52f5599dc21716bb677d1d55a3d644f0fcef4`. The accepted
+UI controller and V6 ownership tests are pinned independently of the product.
+The two PGO images from producer `8ba09e9c6951db70f2061725c38dda0dabf25e48`
+must match the originally approved native profile files and Linux replay.
+Recheck both builds against the complete 225-file corrected source closure.
+The reproduced ZIP must match its original SHA-256
+`373b7cfa8f7cdc8103bc1bc68e4ca5c14eff79356feac912f2221a6504180d8e`.
+There is no re-link after testing.
+
+| Windows target | SHA-256 of the only eligible EXE for this RC |
+| --- | --- |
+| AMD64 | `2a0484f0e4f5827f548c7480ccf41f927e49d7c73ad2067cd036e01b4d016765` |
+| ARM64 | `74dc9188ea84bb85e0fe5f1a5ffa7214198db673a6b222708429cfc50e145a55` |
+
+Require a single source revision, run and attempt for the new observations.
+
+* Run native R5 and the complete native application integration, including
+  active Stop at 128 workers, V6 JPEG timing and mandatory mixed confirmation.
+* Replay the complete 49-case ordinary product matrices with both current
+  builds against Stable 1.8.6.9, including exact public report bytes. Also
+  compare PGO against published 1.8.6.6 and 1.8.6.8 with the historical
+  dispositions limited to their original roles. Match the candidate output
+  inventories between matrices and across architectures.
+* Verify 18 ordinary UI scenarios and 272 states at 96 DPI for each build.
+  Keep all Shell and Batch composite rules and the real child lifetime tests.
+* Require the original four-mode eligibility decision for PGO independently
+  on each native runner. Keep every observation and the 1.05 limit. Both
+  LTCG controls remain in testing. AMD64 LTCG is excluded from release
+  selection and there is no automatic substitution for either PGO binary.
+* Only a successful join may create the two single-EXE ZIPs and owner kit.
+  Replay the downloaded artifact byte for byte on Linux and check the
+  delivered Windows metadata natively. Numeric 1.8.6.901 corresponds to
+  public 1.8.6.9.1. The run has read-only repository permissions.
+
+Both the successful automated decision and the delivered qualification
+record leave `release_ready` false. [Owner review](OWNER_DPI_CHECK_RU.md)
+requires actual 120, 144 and 192 DPI and separate visual results before
+publication. All earlier failed or incomplete runs retain their outcomes.

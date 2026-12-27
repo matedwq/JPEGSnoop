@@ -41,6 +41,15 @@ ALLOWED = {
     '.github/workflows/n02-shell-readiness.yml': 'A',
     'docs/N0_2_VALIDATION_CONTRACT.md': 'M',
 }
+UI_COMMIT = 'e7f968482483dd4fdc6f4316b4a65a6a18a864a5'
+INTEGRATION = '69c52f5599dc21716bb677d1d55a3d644f0fcef4'
+FINAL_CHANGES = {
+    '.github/workflows/n02-retained-qualification.yml': 'M',
+    'README.md': 'M', 'VERSION.txt': 'M',
+    'docs/N0_2_VALIDATION_CONTRACT.md': 'M', 'docs/OWNER_DPI_CHECK_RU.md': 'M',
+    'tests/CheckOwnerDpi.ps1': 'M', 'tests/N02FinalCandidate.py': 'A',
+    'tests/N02RetainedEvidence.py': 'M', 'tests/N02RetainedFunctional.py': 'M',
+}
 BUNDLES = {
     'x64': {
         'id': 17919104047, 'name': 'diagnostic-retained-assets-x64',
@@ -85,16 +94,29 @@ def git_info(name):
     return raw_info(raw)
 
 
+def reviewed_changes(base, tip, allowed):
+    subprocess.run(['git', 'merge-base', '--is-ancestor', base, tip], cwd=ROOT, check=True)
+    changes = {}
+    for line in git('diff', '--name-status', base, tip).splitlines():
+        status, name = line.split('\t')
+        assert name in allowed and status == allowed[name], ('unreviewed stage change', line)
+        changes[name] = status
+    assert changes == allowed, 'this stage requires its complete reviewed file set'
+    return changes
+
+
 def scope():
     assert git('rev-parse', PARENT + '^{tree}') == CHECKER_TREE
     assert git('rev-parse', UI_BASE + '^{tree}') == '402f80caee02a6c7af612d2c28ea025e028bd466'
-    subprocess.run(['git', 'merge-base', '--is-ancestor', UI_BASE, 'HEAD'], cwd=ROOT, check=True)
-    changes = {}
-    for line in git('diff', '--name-status', UI_BASE, 'HEAD').splitlines():
-        status, name = line.split('\t')
-        assert name in ALLOWED and status == ALLOWED[name], ('unreviewed stage change', line)
-        changes[name] = status
-    assert set(changes) == set(ALLOWED), 'this stage requires its complete reviewed file set'
+    assert git('rev-parse', UI_COMMIT + '^{tree}') == '686ddbce151f892ed9fbd20c9caa4c21dd149045'
+    ui_changes = reviewed_changes(UI_BASE, UI_COMMIT, ALLOWED)
+    assert git('rev-parse', INTEGRATION + '^{tree}') == '44944b7e457632cc6f8487bea658773155909f42'
+    subprocess.run(['git', 'merge-base', '--is-ancestor', UI_COMMIT, INTEGRATION], cwd=ROOT, check=True)
+    changes = reviewed_changes(INTEGRATION, 'HEAD', FINAL_CHANGES)
+    # The producer and RC have exactly the same application, dependencies and build files.
+    assert not git('diff', '--name-only', PRODUCER['commit'], 'HEAD', '--', '.',
+                   ':(exclude)tests', ':(exclude)docs', ':(exclude).github',
+                   ':(exclude)README.md', ':(exclude)VERSION.txt')
     subprocess.run(['git', 'diff', '--exit-code', 'HEAD', '--'], cwd=ROOT, check=True)
     identities = {name: git_info(name) for name in IMMUTABLE}
     assert all(batch.info(ROOT / name) == value for name, value in identities.items()), 'changed oracle bytes'
@@ -117,7 +139,8 @@ def scope():
     exact = original[original.index(b'def exact_ui('):original.index(b'def collect(')]
     assert exact in (ROOT / retained).read_bytes(), 'exact UI replay changed'
     return {
-        'parent': UI_BASE, 'commit': revision(), 'changes': changes,
+        'parent': INTEGRATION, 'commit': revision(), 'changes': changes,
+        'ui_commit': UI_COMMIT, 'ui_changes': ui_changes,
         'production_sources_unchanged': True, 'dialog_readiness_controller': raw_info(current),
         'capture_and_comparison_unchanged': True,
         'batch_fixture_controller': raw_info(updated), 'batch_manifest_and_verification_unchanged': True,

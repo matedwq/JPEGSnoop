@@ -1,12 +1,12 @@
-name: 1.8.6.9.1 retained four-mode runtime and exact UI
+name: 1.8.6.9.1 final candidate AMD64 and ARM64
 'on':
   push:
     branches:
-    - RC_1_8_6_9_1_Retained_Qualification
+    - RC_1_8_6_9_1_Final
   workflow_dispatch: null
 concurrency:
-  group: jpegsnoop-retained-qualification-${{ github.ref }}
-  cancel-in-progress: true
+  group: jpegsnoop-final-qualification-${{ github.sha }}
+  cancel-in-progress: false
 permissions:
   contents: read
   actions: read
@@ -27,12 +27,40 @@ jobs:
       with:
         python-version: '3.13'
     - run: python -m pip install Pillow==11.3.0
+    - name: Bind the published stable source tree
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        test "$GITHUB_REF" = refs/heads/RC_1_8_6_9_1_Final
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        test "$(git rev-parse --is-shallow-repository)" = false
+        gh auth setup-git --hostname github.com
+        git fetch --no-tags origin refs/tags/v1.8.6.9
+        test "$(git rev-parse 'FETCH_HEAD^{commit}')" = 096c322f3175d8be074957f931da4e60eca3453f
+        test "$(git rev-parse 'FETCH_HEAD^{tree}')" = a1aabeb098b54f5fd6a9af9785d2a705f48ab370
     - name: Check prospective scope and unchanged full qualification rules
       run: |
         set -euo pipefail
+        python -B tests/NativeApplicationTiming.py --preflight
+        python -B tests/NativeApplicationActiveStop.py --preflight
+        python -B tests/P7CaretEnvironmentGuards.py --report _checks/caret.json
+        python -B tests/P7OrdinaryProductUiPreflight.py --caret-cohort-only --report _checks/ordinary.json
+        python -B tests/P7BatchStartPollTest.py
+        python -B tests/P7ShellEnvironmentPreflight.py --out _checks/shell
+        python -B tests/P7ShellFixedRefreshPreflight.py --out _checks/refresh
+        python -B tests/P7ShellIconExceptionTest.py
+        python -B tests/P7BatchCompositePreflight.py --out _checks/composite
+        python -B tests/P7DialogReadinessTest.py
+        python -B tests/P44BatchFixtureTest.py
+        python -B tests/P6NativeProductPgo.py --preflight
+        python -B tests/P7ThreeWayProduct.py --preflight
+        python -B tests/N02RetainedFunctional.py preflight
+        python -B tests/N02VersionPolicy.py
         python -B tests/N02RetainedEvidence.py preflight --report _checks/evidence.json
         python -B tests/N02RetainedRuntime.py preflight --report _checks/runtime.json
         python -B tests/N02RetainedUi.py preflight --report _checks/ui.json
+        python -B tests/N02FinalCandidate.py preflight
         python -B tests/N02RetainedEvidence.py scope --report _checks/source.json
         git diff --exit-code HEAD --
     - name: Verify exact previous asset bundles, original producer and frozen corpus
@@ -97,6 +125,13 @@ jobs:
         python -B tests/N02RetainedEvidence.py prepare-verifier --verifier _verifier-935 --report _checks/verifier.json
         python -B tests/N02RetainedEvidence.py verify-assets --assets _assets/x64 --arch x64 --verifier _verifier-935 --report _checks/assets-x64.json
         python -B tests/N02RetainedEvidence.py verify-assets --assets _assets/ARM64 --arch ARM64 --verifier _verifier-935 --report _checks/assets-ARM64.json
+    - name: Verify both complete PE resources and reproduce the exact corrected source ZIP
+      run: python -B tests/N02FinalCandidate.py profiles --assets _assets --out _profiles
+    - uses: actions/upload-artifact@v4
+      with:
+        name: rc-profiles
+        path: _profiles/
+        if-no-files-found: error
     - uses: actions/upload-artifact@v4
       with:
         name: retained-qualification-assets-x64
@@ -120,6 +155,36 @@ jobs:
           _upstream/
         if-no-files-found: warn
       if: always()
+  native_ownership:
+    needs: prepare
+    uses: ./.github/workflows/native-application-integration.yml
+  native_r5:
+    needs: prepare
+    uses: ./.github/workflows/native-r5-module-qualification.yml
+  child_lifetime:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - runner: windows-11-arm
+          python: arm64
+        - runner: windows-2025-vs2026
+          python: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+        architecture: ${{ matrix.python }}
+    - run: python -m pip install Pillow==11.3.0
+    - name: Exercise real Win32 child destruction and strict failure paths
+      run: python -B tests/P7DialogReadinessTest.py
+    - name: Verify the historical Batch fixtures and all 512 file reads
+      run: python -B tests/P44BatchFixtureTest.py
   runtime_native:
     needs: prepare
     strategy:
@@ -261,6 +326,20 @@ jobs:
           !${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/build/original/objects/**
         if-no-files-found: warn
       if: always()
+    - uses: actions/upload-artifact@v4
+      with:
+        name: shell-diagnostics-${{ matrix.target.arch }}-${{ matrix.product }}
+        path: |
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/report.json
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*.log
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*.json
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/desktop-*.jsonl
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/shell-environment/owner.json
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/**/report.json
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*/document/*.png
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_ui_evidence/ui/*/document/shell-preparation/*.png
+        if-no-files-found: warn
+      if: failure()
   runtime_replay:
     needs: runtime_native
     if: ${{ always() && !cancelled() }}
@@ -347,6 +426,8 @@ jobs:
     - name: Replay unchanged complete UI and Shell pixel rules on Linux
       if: ${{ always() && !cancelled() }}
       run: python -B tests/N02RetainedUi.py replay --assets _assets --verifier _verifier-935 --arch ${{ matrix.arch }} --product ${{ matrix.product }} --out _ui_evidence --report _ui-replay.json
+    - name: Verify dialog readiness evidence for every retained phase
+      run: python -B tests/P7DialogReadinessTest.py --verify _ui_evidence/ui
     - uses: actions/upload-artifact@v4
       with:
         name: retained-ui-replay-${{ matrix.arch }}-${{ matrix.product }}
@@ -426,9 +507,288 @@ jobs:
     - name: Apply unchanged four-mode admission to this complete new run
       if: ${{ always() && !cancelled() }}
       run: python -B tests/N02RetainedRuntime.py aggregate --assets _assets --verifier _verifier-935 --corpus _canonical --arch ${{ matrix.arch }} --modes _modes --out _verdict
+    - name: Require the prospective PGO choice on this architecture
+      run: python -B tests/N02FinalCandidate.py runtime --root _verdict --arch ${{ matrix.arch }}
     - uses: actions/upload-artifact@v4
       with:
         name: retained-runtime-verdict-${{ matrix.arch }}
         path: _verdict/
         if-no-files-found: warn
       if: always()
+  functional_native:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+        - arch: x64
+          runner: windows-2025-vs2026
+          python: x64
+          developer: amd64
+        - arch: ARM64
+          runner: windows-11-arm
+          python: arm64
+          developer: arm64
+        product:
+        - ltcg
+        - pgo
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 180
+    env:
+      JPEGSNOOP_QUALIFICATION_ROOT: C:/jps-fn-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target.arch }}-${{ matrix.product }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+        architecture: ${{ matrix.target.python }}
+    - run: python -m pip install Pillow==11.3.0
+    - name: Create independent exact-source functional checkout on C
+      shell: pwsh
+      run: |
+        if (Test-Path -LiteralPath $env:JPEGSNOOP_QUALIFICATION_ROOT) { throw 'Qualification source root must be fresh' }
+        git clone --no-hardlinks --no-checkout -- $env:GITHUB_WORKSPACE $env:JPEGSNOOP_QUALIFICATION_ROOT
+        if ($LASTEXITCODE -ne 0) { throw 'Independent qualification clone failed' }
+        if (Test-Path -LiteralPath "$env:JPEGSNOOP_QUALIFICATION_ROOT/.git/objects/info/alternates") { throw 'Clone must own its objects' }
+        $shallow = git -C $env:JPEGSNOOP_QUALIFICATION_ROOT rev-parse --is-shallow-repository
+        if ($LASTEXITCODE -ne 0 -or $shallow -ne 'false') { throw 'Full source history is required' }
+        git -C $env:JPEGSNOOP_QUALIFICATION_ROOT checkout --detach $env:GITHUB_SHA
+        if ($LASTEXITCODE -ne 0) { throw 'Exact qualification checkout failed' }
+        $actual = git -C $env:JPEGSNOOP_QUALIFICATION_ROOT rev-parse HEAD
+        if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Wrong qualification source commit' }
+        git -C $env:JPEGSNOOP_QUALIFICATION_ROOT diff --exit-code HEAD --
+        if ($LASTEXITCODE -ne 0) { throw 'Tracked source changed' }
+    - uses: actions/download-artifact@v4
+      with:
+        name: retained-qualification-assets-${{ matrix.target.arch }}
+        path: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_assets
+    - name: Run all 49 cases against Stable including report and worker checks
+      shell: pwsh
+      working-directory: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}
+      run: |
+        python -B tests/N02RetainedFunctional.py collect --arch ${{ matrix.target.arch }} --product ${{ matrix.product }} --out _stable --assets _assets --report _stable/native-replay.json
+        if ($LASTEXITCODE -ne 0) { throw 'Stable functional verification failed' }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: rc-stable-${{ matrix.target.arch }}-${{ matrix.product }}
+        path: |
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_stable/**
+          !${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_stable/inputs/**
+          !${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_stable/owned-work/**
+        if-no-files-found: error
+    - name: Retrieve 1.8.6.6 and 1.8.6.8 for the exact PGO pair
+      if: matrix.product == 'pgo'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: pwsh
+      working-directory: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}
+      run: |
+        New-Item -ItemType Directory _legacy | Out-Null
+        foreach ($version in @('1.8.6.6', '1.8.6.8')) {
+          gh release download "v$version" --repo $env:GITHUB_REPOSITORY --pattern "JPEGsnoop-$version-${{ matrix.target.arch }}.exe" --dir _legacy
+          if ($LASTEXITCODE -ne 0) { throw 'Published reference retrieval failed' }
+        }
+    - name: Compare ordinary PGO to both published historical references
+      if: matrix.product == 'pgo'
+      shell: pwsh
+      working-directory: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}
+      run: |
+        python -B tests/P7ThreeWayProduct.py --assets _legacy --candidate _stable/binding/pgo.exe --runner _stable/binding/controller.exe --out _historic --arch ${{ matrix.target.arch }}
+        if ($LASTEXITCODE -ne 0) { throw 'Historical functional verification failed' }
+        git diff --exit-code HEAD --
+        if ($LASTEXITCODE -ne 0) { throw 'Tracked source changed' }
+    - uses: actions/upload-artifact@v4
+      if: always() && matrix.product == 'pgo'
+      with:
+        name: rc-historic-${{ matrix.target.arch }}
+        path: |
+          ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_historic/**
+          !${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_historic/inputs/**
+          !${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}/_historic/owned-work/**
+        if-no-files-found: error
+  functional_cross:
+    needs: functional_native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install Pillow==11.3.0
+    - uses: actions/download-artifact@v4
+      with:
+        name: retained-qualification-assets-x64
+        path: _assets/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: rc-stable-x64-ltcg
+        path: _functional/stable/x64/ltcg
+    - uses: actions/download-artifact@v4
+      with:
+        name: rc-stable-x64-pgo
+        path: _functional/stable/x64/pgo
+    - uses: actions/download-artifact@v4
+      with:
+        name: rc-historic-x64
+        path: _functional/legacy/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: retained-qualification-assets-ARM64
+        path: _assets/ARM64
+    - uses: actions/download-artifact@v4
+      with:
+        name: rc-stable-ARM64-ltcg
+        path: _functional/stable/ARM64/ltcg
+    - uses: actions/download-artifact@v4
+      with:
+        name: rc-stable-ARM64-pgo
+        path: _functional/stable/ARM64/pgo
+    - uses: actions/download-artifact@v4
+      with:
+        name: rc-historic-ARM64
+        path: _functional/legacy/ARM64
+    - name: Recompute byte inventories from all ordinary Windows observations
+      run: python -B tests/N02FinalCandidate.py cross --root _functional --assets _assets --out _result/functional.json
+    - uses: actions/upload-artifact@v4
+      with:
+        name: rc-functional-cross
+        path: _result/functional.json
+        if-no-files-found: error
+  candidate:
+    needs: [prepare, native_r5, native_ownership, child_lifetime, functional_native, functional_cross, runtime_native, runtime_replay, runtime_aggregate, ui_native, ui_replay]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install Pillow==11.3.0
+    - name: Require both reusable gates for the current source
+      env:
+        MODULE_SHA: ${{ needs.native_r5.outputs.source_sha }}
+        MODULE_STATUS: ${{ needs.native_r5.outputs.qualification_status }}
+        MODULE_ARTIFACT: ${{ needs.native_r5.outputs.comparison_artifact }}
+        APP_SHA: ${{ needs.native_ownership.outputs.source_sha }}
+        APP_STATUS: ${{ needs.native_ownership.outputs.qualification_status }}
+        APP_ARTIFACT: ${{ needs.native_ownership.outputs.qualification_artifact }}
+      run: |
+        set -euo pipefail
+        test "$GITHUB_SHA" = "$MODULE_SHA"
+        test "$GITHUB_SHA" = "$APP_SHA"
+        test "$MODULE_STATUS" = PASS_NATIVE_R5_CROSS_ARCHITECTURE
+        test "$MODULE_ARTIFACT" = native-r5-modules-cross
+        test "$APP_STATUS" = PASS_NATIVE_APPLICATION_QUALIFICATION
+        test "$APP_ARTIFACT" = native-application-qualification
+    - uses: actions/download-artifact@v4
+      with:
+        name: native-r5-modules-cross
+        path: _join/r5
+    - uses: actions/download-artifact@v4
+      with:
+        name: native-application-qualification
+        path: _join/ownership
+    - uses: actions/download-artifact@v4
+      with:
+        name: rc-profiles
+        path: _join/profiles
+    - uses: actions/download-artifact@v4
+      with:
+        name: rc-functional-cross
+        path: _join
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: retained-ui-replay-*
+        path: _join
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: retained-runtime-verdict-*
+        path: _join
+    - name: Join all gates and package the two verified PGO executables unchanged
+      run: python -B tests/N02FinalCandidate.py package --root _join --out _candidate
+    - uses: actions/upload-artifact@v4
+      with:
+        name: rc-evidence
+        path: _join/
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      with:
+        name: JPEGsnoop-1.8.6.9.1-RC
+        path: _candidate/
+        if-no-files-found: error
+  verify_download:
+    needs: candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install Pillow==11.3.0
+    - uses: actions/download-artifact@v4
+      with:
+        name: rc-evidence
+        path: _join
+    - uses: actions/download-artifact@v4
+      with:
+        name: JPEGsnoop-1.8.6.9.1-RC
+        path: _candidate
+    - name: Independently reconstruct and compare every downloaded file
+      run: |
+        set -euo pipefail
+        python -B tests/N02FinalCandidate.py replay --root _join --out _candidate
+        (cd _candidate && sha256sum --strict -c SHA256SUMS.txt)
+        git diff --exit-code HEAD --
+  windows_metadata:
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - runner: windows-11-arm
+          arch: ARM64
+        - runner: windows-2025-vs2026
+          arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: JPEGsnoop-1.8.6.9.1-RC
+        path: _candidate
+    - name: Check the delivered owner script and native Windows version readback
+      shell: pwsh
+      working-directory: _candidate
+      run: |
+        $errors = $null
+        $tokens = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path CheckOwnerDpi.ps1).Path, [ref]$tokens, [ref]$errors)
+        if ($errors.Count -ne 0) { throw $errors }
+        $rc = Get-Content qualification.json -Raw | ConvertFrom-Json
+        $product = $rc.products.${{ matrix.arch }}
+        $file = Get-Item -LiteralPath $product.filename
+        $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($file.FullName)
+        $numericFile = '{0}.{1}.{2}.{3}' -f $version.FileMajorPart, $version.FileMinorPart, $version.FileBuildPart, $version.FilePrivatePart
+        $numericProduct = '{0}.{1}.{2}.{3}' -f $version.ProductMajorPart, $version.ProductMinorPart, $version.ProductBuildPart, $version.ProductPrivatePart
+        if ($env:RUNNER_ARCH -ine '${{ matrix.arch }}' -or $version.OriginalFilename -cne $file.Name -or
+            $version.FileVersion -cne '1.8.6.9.1' -or $version.ProductVersion -cne '1.8.6.9.1' -or
+            $numericFile -cne '1.8.6.901' -or $numericProduct -cne '1.8.6.901' -or
+            $file.Length -ne $product.identity.bytes -or (Get-FileHash $file.FullName -Algorithm SHA256).Hash -ine $product.identity.sha256) {
+          throw 'Downloaded candidate metadata does not match the approved PE identity'
+        }
+        $version | Format-List FileVersion, ProductVersion, OriginalFilename

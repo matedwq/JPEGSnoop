@@ -1,10 +1,10 @@
-# JPEGsnoop Modern 1.8.6.9 candidate
+# JPEGsnoop Modern 1.8.6.9.1 release candidate
 
-This development branch contains the native modernization candidate. The
-published Stable release and `main` remain **1.8.6.8**. See the
-[current qualification checkpoint](docs/STATUS_1.8.6.9.md) and
-[final candidate gates](docs/FINAL_NATIVE_CANDIDATE.md). Candidate version
-metadata does not designate a Stable release.
+The stable version is **1.8.6.9**. The candidate targets **AMD64** and **ARM64**
+with one statically linked Windows executable per architecture.
+The [qualification contract](docs/N0_2_VALIDATION_CONTRACT.md) describes the
+automated gates. [Owner DPI review](docs/OWNER_DPI_CHECK_RU.md) is required
+before publication. Windows stores the numeric version as 1.8.6.901.
 
 JPEGsnoop Modern is a native Windows C++ application for JPEG forensic analysis, image and video carving, and recovery from damaged or embedded media data. Modern version by **matedwq**, based on JPEGsnoop by Calvin Hass.
 

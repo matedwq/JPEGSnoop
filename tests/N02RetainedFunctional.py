@@ -16,7 +16,7 @@ import sys
 import tempfile
 import traceback
 
-import N02MeasurementDiagnostics as diagnostic
+import N02RetainedEvidence as diagnostic
 import N02QualifiedCandidate as qualified
 import N02StableComparison as direct
 import P7HistoricalContracts as contracts
@@ -24,6 +24,7 @@ import P7ProductBatch as batch
 import P7ThreeWayProduct as three
 
 ROOT = Path(__file__).resolve().parents[1]
+VERIFIER = ROOT / '_verifier-935'
 SCHEMA = 'N02-RETAINED-ORDINARY-FUNCTIONAL-1'
 PRODUCER = '8ba09e9c6951db70f2061725c38dda0dabf25e48'
 PRODUCER_RUN = 51944090409
@@ -76,7 +77,7 @@ def collect(out, assets, arch, product):
     source = diagnostic.scope()
     run = current_run()
     out.mkdir(parents=True, exist_ok=False)
-    binding = diagnostic.bind(out, assets, arch)
+    binding = diagnostic.bind(out, assets, arch, VERIFIER)
     images = images_for(binding, product)
     paths = {'reference': out / 'binding/stable.exe',
              'candidate': out / 'binding' / (product + '.exe')}
@@ -115,7 +116,7 @@ def collect(out, assets, arch, product):
             state['result'] = qualified.verify_case(folder, state, arch, images, blobs)
             batch.save(out / 'report.json', report)
             print('Retained ordinary functional', arch, product, case['label'], 'PASS', flush=True)
-        assert diagnostic.verify_binding(out, assets, arch) == binding
+        assert diagnostic.verify_binding(out, assets, arch, VERIFIER) == binding
         assert diagnostic.scope() == source
         report.pop('active_case', None)
         report.pop('active_role', None)
@@ -132,7 +133,7 @@ def collect(out, assets, arch, product):
 
 
 def replay(out, assets, arch, product):
-    binding = diagnostic.verify_binding(out, assets, arch)
+    binding = diagnostic.verify_binding(out, assets, arch, VERIFIER)
     report = load(out / 'report.json')
     assert report['schema'] == SCHEMA and report['status'] == COMPLETE
     assert report['arch'] == arch and report['product'] == product
