@@ -506,16 +506,27 @@ class Probe:
             self.own(tree)
             count = message(tree, 0x1105)  # TVM_GETCOUNT
             caret = message(tree, 0x110A, 9)  # TVM_GETNEXTITEM, TVGN_CARET
-            item = message(tree, 0x110A, 5)  # TVGN_FIRSTVISIBLE
+            # FIRSTVISIBLE is the top of the viewport, not the start of
+            # the expanded tree. Keep the scroll anchor in the readings.
+            top = message(tree, 0x110A, 5)  # TVGN_FIRSTVISIBLE
             visible, selected = [], []
+            item = top
+            while item:
+                item = message(tree, 0x110A, 7, item)  # TVGN_PREVIOUSVISIBLE
+                if item:
+                    assert item not in visible and len(visible) < 1024, 'invalid navigation prefix'
+                    visible.append(item)
+            visible.reverse()
+            item = top
             while item:
                 assert item not in visible and len(visible) < 1024, 'invalid navigation enumeration'
                 visible.append(item)
+                item = message(tree, 0x110A, 6, item)  # TVGN_NEXTVISIBLE
+            for item in visible:
                 if message(tree, 0x1127, item, 2) & 2:  # TVM_GETITEMSTATE, TVIS_SELECTED
                     selected.append(item)
-                item = message(tree, 0x110A, 6, item)  # TVGN_NEXTVISIBLE
             self.own(tree)
-            value = {'tree': tree, 'index': index, 'count': count, 'visible': visible,
+            value = {'tree': tree, 'index': index, 'count': count, 'top': top, 'visible': visible,
                      'caret': caret, 'selected': selected}
             now = time.monotonic()
             observations.append({'time': now, 'value': value})

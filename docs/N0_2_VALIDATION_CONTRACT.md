@@ -1688,3 +1688,39 @@ copies and restore the settings. This does not change or clear the system
 cache, inject an icon or modify product windows. Image list initialization
 is a prospective environment control. Only actual strict RGB comparisons
 establish repeatability.
+
+### Preserve the scroll anchor and remove automatic expansion
+
+[Run 52152618327](https://github.com/matedwq/JPEGSnoop/actions/runs/52152618327)
+failed the ARM64 LTCG Save census. All 146 readings had 16 tree items and
+the same nonzero caret outside the eight-row suffix. TVGN_FIRSTVISIBLE
+starts at the viewport. The old controller could not distinguish a selected
+row above it from a caret without any selected row.
+
+[Native dialog diagnostics](https://github.com/matedwq/JPEGSnoop/actions/runs/52155222006)
+found both scrolling and loss of the selected flag. With auto-expansion
+enabled, 15 of 16 ARM64 dialogs ended with a caret but no selected row,
+even when including the preceding rows. With auto-expansion disabled,
+16 of 16 had exactly one selected row at the caret. On fresh machines the
+[second diagnostic](https://github.com/matedwq/JPEGSnoop/actions/runs/52156658189)
+confirmed this in 20 Opens and 20 Saves on each architecture. These are
+owned control readings, not ordinary product capture evidence. The ARM64
+diagnostic desktop itself showed Windows setup.
+
+Use the same fixed roots as before and disable automatic expansion before
+either role on both hosted runners. Walk TVGN_PREVIOUSVISIBLE from the
+viewport as well as TVGN_NEXTVISIBLE. Preserve the anchor, the complete
+ordered list of expanded rows, and each selected item. Still require the
+first stable pair with a single selected item at the caret. A missing
+selection or changing viewport cannot qualify. Replay the observations
+independently and retain the original deadlines and complete RGB checks.
+
+The same failed run also has an AMD64 PGO same-input failure. The
+[raw controls](https://github.com/matedwq/JPEGSnoop/actions/runs/52155809637)
+reproduce the 32 Open and 18 Save icon positions. Holding Shell icons in
+the controller alone did not ensure identical icons in the child processes.
+In the fresh AMD64 probe with automatic expansion off the first process
+showed one folder variant and all 39 subsequent processes showed the other.
+This is a diagnostic observation only. The fixed cold and hot startup roles
+and all their comparisons remain mandatory. No automatic retries, comparison
+changes, icon substitutions or extra product launches are allowed.

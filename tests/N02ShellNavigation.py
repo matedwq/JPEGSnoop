@@ -12,13 +12,13 @@ from P7ProductBatch import info, save
 
 KEY = r'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
 OPTIONS = ('NavPaneShowAllFolders', 'NavPaneExpandToCurrentFolder')
-POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-3'
+POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-4'
 
 
 def configuration(arch):
     # A fixed per-image configuration for both original and native processes.
     assert arch in ui.ARCHES
-    return {'NavPaneShowAllFolders': int(arch == 'ARM64'), 'NavPaneExpandToCurrentFolder': 1}
+    return {'NavPaneShowAllFolders': int(arch == 'ARM64'), 'NavPaneExpandToCurrentFolder': 0}
 
 
 def checked(values):
@@ -160,6 +160,8 @@ def verify_trace(row, children):
         assert children[idx]['class'] == 'SysTreeView32' and children[idx]['visible']
         items, active = value['visible'], value['caret']
         assert len(items) == len(set(items)) <= 1024 and all(type(x) is int and x > 0 for x in items)
+        assert type(value['top']) is int
+        assert value['top'] in items if items else value['top'] == 0
         assert type(value['count']) is int and value['count'] >= 0
         assert all(x in items for x in value['selected'])
         ready = (value['count'] >= len(items) >= 2 and active in items
@@ -236,7 +238,8 @@ def preflight():
     # A hidden root, no selection or changing selection cannot qualify.
     def sample(t, choice):
         return {'time': t, 'value': {'tree': 123, 'index': 0, 'count': 3 if choice else 1,
-                'visible': [10, 11] if choice else [], 'caret': choice, 'selected': [choice] if choice else []}}
+                'top': 10 if choice else 0, 'visible': [10, 11] if choice else [],
+                'caret': choice, 'selected': [choice] if choice else []}}
 
     def replay(choices):
         trace = [sample(i + 1, choice) for i, choice in enumerate(choices)]
@@ -258,17 +261,18 @@ def preflight():
     from types import SimpleNamespace
     from unittest.mock import patch
     from P44NativeProductGui import Probe
-    sequence = iter([0, 10, 11, 11])
+    sequence = iter([(0, 0), (10, 10), (10, 11), (10, 11)])
     active = None
+    top = None
 
     def message(tree, code, w=0, l=0):
-        nonlocal active
+        nonlocal active, top
         assert tree == 123
         if code == 0x1105:
-            active = next(sequence)
+            top, active = next(sequence)
             return 3 if active else 1
         if code == 0x110A:
-            return {9: active, 5: 10 if active else 0, 6: 11 if l == 10 else 0}[w]
+            return {9: active, 5: top, 6: 11 if l == 10 else 0, 7: 10 if l == 11 else 0}[w]
         assert code == 0x1127 and l == 2
         return 2 if w == active else 0
 
@@ -277,6 +281,25 @@ def preflight():
     with patch('P44NativeProductGui.time.sleep'):
         Probe.wait_for_navigation(probe, 123, 0, row, row['checked_at'] + 15)
     assert len(row['navigation']) == 4 and row['navigation'][-1]['value']['caret'] == 11
+    children = [{'class': 'SysTreeView32', 'visible': True}]
+    assert verify_trace(row, children) == 1
+
+    # A stable caret above the viewport must be enumerated and checked.
+    # Moving the viewport prevents an otherwise identical pair qualifying.
+    sequence = iter([(10, 10), (11, 10), (11, 10)])
+    with patch('P44NativeProductGui.time.sleep'):
+        Probe.wait_for_navigation(probe, 123, 0, row, row['checked_at'] + 15)
+    assert len(row['navigation']) == 3 and verify_trace(row, children) == 0
+    final = row['navigation'][-1]['value']
+    assert final['visible'] == [10, 11] and final['top'] == 11 and final['selected'] == [10]
+    for change in ({'top': 999}, {'visible': [11]}, {'selected': [10, 11]}, {'selected': []}):
+        row['navigation'][-1]['value'] = dict(final, **change)
+        try:
+            verify_trace(row, children)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError(('invalid scrolled selection accepted', change))
 
     class Fake:
         def __init__(self, before):
@@ -311,13 +334,15 @@ def check_restore(Fake, config):
             receipt = {}
             assert run_owned(settings, settings.read, receipt, config) == config
             assert settings.read() == before == receipt['restored']
-            try:
-                run_owned(settings, lambda: settings.apply(dict.fromkeys(OPTIONS, 0)), {}, config)
-            except AssertionError as error:
-                assert 'drifted' in str(error)
-            else:
-                raise AssertionError('navigation drift accepted')
-            assert settings.read() == before
+            for name in OPTIONS:
+                drift = {**config, name: 1 - config[name]}
+                try:
+                    run_owned(settings, lambda: settings.apply(drift), {}, config)
+                except AssertionError as error:
+                    assert 'drifted' in str(error)
+                else:
+                    raise AssertionError(('navigation drift accepted', name))
+                assert settings.read() == before
 
             def interrupted():
                 raise InterruptedError('expected failure')
