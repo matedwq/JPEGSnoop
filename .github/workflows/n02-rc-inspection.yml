@@ -40,17 +40,17 @@ jobs:
               GetClassName(h,s,100);
               if (s.ToString() == "SysTreeView32" && IsWindowVisible(h)) {
                 var root=SendMessage(h,0x110a,IntPtr.Zero,IntPtr.Zero);
-                var n=root;
+                var n=SendMessage(h,0x110a,(IntPtr)5,IntPtr.Zero);
                 int count=(int)SendMessage(h,0x1105,IntPtr.Zero,IntPtr.Zero);
                 var caret=SendMessage(h,0x110a,(IntPtr)9,IntPtr.Zero);
                 int top=0,index=-1,selected=-1;
                 while(n!=IntPtr.Zero && top<100) {
                   if (n==caret) index=top;
                   if ((int)SendMessage(h,0x1127,n,(IntPtr)2)==2) selected=top;
-                  n=SendMessage(h,0x110a,(IntPtr)1,n);
+                  n=SendMessage(h,0x110a,(IntPtr)6,n);
                   top++;
                 }
-                found.Add("count="+count+" top="+top+" index="+index+" selected="+selected);
+                found.Add("count="+count+" visible="+top+" index="+index+" selected="+selected+" caret="+caret.ToInt64());
               }
               return true;
             }, IntPtr.Zero);
