@@ -13,6 +13,7 @@ import random
 import re
 import shutil
 import traceback
+from unittest.mock import patch
 from PIL import Image
 from P12HistoricalBaseline import sha,input_manifest
 from P12HistoricalRepair import difference
@@ -22,6 +23,9 @@ import WindowsNativeBatchRegression as native
 ROLES=('reference','candidate')
 COUNT=512
 LIMIT=2048*1024*1024
+TRIALS={f'{role}-w{workers}-repair{repair}':(role,workers)
+        for role in ROLES for workers in (1,128) for repair in (0,1)}
+REPORTS=tuple(('nested_Тест' if i%2 else 'nested_数据')+f'/stop{i:04}.bin_report.txt' for i in range(COUNT))
 
 
 def fixture(root,count=COUNT):
@@ -36,7 +40,7 @@ def fixture(root,count=COUNT):
     expected={}
     for i in range(count):
         name=f'stop{i:04}.bin'
-        folder=root/('nested_Тест' if i%2 else 'nested_数据')
+        folder=root/Path(REPORTS[i]).parent
         folder.mkdir(exist_ok=True)
         (folder/name).write_bytes(payload)
         expected[name]={'bytes':len(raw),'sha256':sha(raw)}
@@ -64,6 +68,49 @@ def stop_status(status,workers,total):
     assert max(finished_ms,joined_ms)<=300000
     return {'request_at':at,'completed':completed,'total':total,
             'request_to_finished_ms':finished_ms,'request_to_join_ms':joined_ms}
+
+
+def boundary_proof(status,workers,state,reports):
+    # Each successful worker publishes its report before taking another file.
+    # Reports persist. At Stop there can be at most one other (unreported)
+    # accepted input per worker. The scan AFTER the store overestimates the
+    # reports already present, never the number of unaccepted files.
+    markers=[line for line in status.splitlines() if line.startswith('NATIVE_STOP_BOUNDARY')]
+    assert len(markers)==1,markers
+    match=re.fullmatch(r'NATIVE_STOP_BOUNDARY live=1 message_age_ms=(\d+) after_store=([01]+) after_join=([01]+)',markers[0])
+    assert match and status.index('NATIVE_STOP_REQUEST')<status.index(markers[0])<status.index('NATIVE_SUPERVISOR_JOINED')
+    age,observed,joined=match.groups()
+    assert len(observed)==len(joined)==state['total']==COUNT
+    def present(bits):
+        return {name for name,bit in zip(REPORTS,bits,strict=True) if bit=='1'}
+    early,final=present(observed),present(joined)
+    assert early<=final and final==set(reports) and len(final)==state['completed']
+    assert all(row['bytes']>0 for row in reports.values())
+    ceiling=len(early)+workers
+    assert state['request_at']<=len(early)<=state['completed']<=ceiling<COUNT, (state,len(early),ceiling)
+    return {'message_age_ms':int(age),'reports_seen':len(early),
+            'unaccepted_at_stop_min':COUNT-ceiling}
+
+
+def verify_evidence(folder,result):
+    # Repeat the proof from sealed status files, full replays and inventories
+    # on the producer and on the independent collectors.
+    assert set(result['stop'])==set(TRIALS) and set(result['replay'])==set(ROLES)
+    full=result['replay']['reference']
+    for role in ROLES:
+        other=result['replay'][role]
+        assert other['files']==full['files'] and len(full['files'])==COUNT*4
+        assert other['reports']==full['reports'] and set(full['reports'])==set(REPORTS)
+    for key,(_,workers) in TRIALS.items():
+        stopped=result['stop'][key]
+        status=(folder/(key+'-stop-status.txt')).read_text(encoding='utf-8')
+        state=stop_status(status,workers,COUNT)
+        assert all(stopped[k]==v for k,v in state.items())
+        assert stopped['boundary']==boundary_proof(status,workers,state,stopped['reports'])
+        names={Path(name.removesuffix('_report.txt')).name for name in stopped['reports']}
+        assert stopped['files']=={k:v for k,v in full['files'].items() if v['source'] in names}
+        assert len(stopped['files'])==4*state['completed']
+        assert all(full['reports'][k]==v for k,v in stopped['reports'].items())
 
 
 def subset_outputs(out,expected,completed):
@@ -96,14 +143,9 @@ def run_stop(exe,source,dest,expected,workers,repair,evidence):
     dest.mkdir();out=dest/'EXTRACTED';logs=dest/'logs'
     out.mkdir();logs.mkdir();statusfile=dest/'native_status.txt'
     command=[str(exe),str(source),str(logs),str(out),'JPG',str(workers),str(int(repair)),'0',str(statusfile)]
-    prior=os.environ.get('JPEGSNOOP_TEST_ACTIVE_STOP')
-    os.environ['JPEGSNOOP_TEST_ACTIVE_STOP']='1'
     metrics={}
-    try:
+    with patch.dict(os.environ,JPEGSNOOP_TEST_ACTIVE_STOP='1',JPEGSNOOP_TEST_STOP_BOUNDARY='1'):
         proc=native.run_with_windows_memory(command,300,metrics,LIMIT)
-    finally:
-        if prior is None:os.environ.pop('JPEGSNOOP_TEST_ACTIVE_STOP',None)
-        else:os.environ['JPEGSNOOP_TEST_ACTIVE_STOP']=prior
     status=statusfile.read_text(encoding='utf-8') if statusfile.exists() else ''
     evidence.write_text(status,encoding='utf-8')
     assert proc.returncode==0,(proc.returncode,status)
@@ -111,7 +153,8 @@ def run_stop(exe,source,dest,expected,workers,repair,evidence):
     rows,names=subset_outputs(out,expected,state['completed'])
     reports=report_outputs(logs,names)
     assert not any('.writing' in p.name for p in dest.rglob('*'))
-    return {'status':'PASS',**state,'files':rows,'reports':reports,'memory':metrics}
+    boundary=boundary_proof(status,workers,state,reports)
+    return {'status':'PASS',**state,'boundary':boundary,'files':rows,'reports':reports,'memory':metrics}
 
 
 def preflight(root):
@@ -130,6 +173,25 @@ def preflight(root):
         try:stop_status(bad,128,512)
         except AssertionError:pass
         else:raise AssertionError('Invalid active stop accepted')
+    def trial(seen,done):
+        bits=lambda n:'1'*n+'0'*(COUNT-n)
+        marker=f'NATIVE_STOP_BOUNDARY live=1 message_age_ms=42 after_store={bits(seen)} after_join={bits(done)}\n'
+        text=status.replace('after 128',f'after {done}').replace('NATIVE_SUPERVISOR_JOINED',marker+'NATIVE_SUPERVISOR_JOINED')
+        return text,{name:{'bytes':1} for name in REPORTS[:done]}
+    def proof(text,rows):
+        return boundary_proof(text,128,stop_status(text,128,COUNT),rows)
+    valid,rows=trial(5,133)
+    assert proof(valid,rows)['unaccepted_at_stop_min']==379
+    assert proof(*trial(383,511))['unaccepted_at_stop_min']==1
+    for text,bad in (trial(384,511),trial(384,512),trial(5,134),trial(4,128),
+                     (status,rows),(valid.replace('live=1','live=0'),rows),
+                     (valid.replace('after_store=1','after_store=0'),rows),
+                     (valid.replace('after_join=1','after_join=0'),rows),
+                     (valid.replace('after_store=1','after_store=?'),rows),
+                     (valid+valid,rows),(valid,dict(list(rows.items())[1:]))):
+        try:proof(text,bad)
+        except AssertionError:pass
+        else:raise AssertionError('Invalid Stop boundary accepted')
     out=root/'exports'/'JPG';out.mkdir(parents=True)
     name=next(iter(want))
     data=next((root/'fixture').rglob(name)).read_bytes()[:want[name]['bytes']]
@@ -179,7 +241,7 @@ def main():
                     failed.append(key)
                 result['stop'][key]=run;save()
                 print('Native application active stop',key,run['status'],run.get('request_at'),
-                      run.get('completed'),len(run.get('files',{})),run.get('request_to_finished_ms'),run.get('request_to_join_ms'),run.get('error',''),flush=True)
+                      run.get('completed'),run.get('boundary'),len(run.get('files',{})),run.get('request_to_finished_ms'),run.get('request_to_join_ms'),run.get('error',''),flush=True)
         key=role+'-fresh-replay'
         dest=root/key
         try:
@@ -188,7 +250,7 @@ def main():
             assert input_manifest(source)==before
             run={'status':'PASS','files':photo_outputs(out,expected)}
             assert len(run['files'])==COUNT*4
-            report_outputs(logs,set(expected))
+            run['reports']=report_outputs(logs,set(expected))
             shutil.rmtree(dest)
         except Exception as exc:
             run={'status':'FAIL','error':repr(exc),'traceback':traceback.format_exc()};failed.append(key)
@@ -206,6 +268,7 @@ def main():
     comp=difference(x['files'],y['files']) if x['status']==y['status']=='PASS' else {'status':'BLOCKED'}
     result['comparisons']['fresh-roles']=comp
     if comp['status']!='PASS':failed.append('fresh roles')
+    if not failed:verify_evidence(a.report.parent,result)
     result['status']='FAIL' if failed else 'PASS';result['failures']=failed;save()
     print('Active stop summary '+json.dumps({'status':result['status'],'failures':failed,
         'comparisons':{k:v['status'] for k,v in result['comparisons'].items()}}),flush=True)
@@ -215,6 +278,7 @@ def main():
 def cross(root,report):
     a,b=(json.loads((root/arch/'active-stop.json').read_text(encoding='utf-8-sig')) for arch in ('x64','ARM64'))
     assert (a['architecture'],b['architecture'])==('x64','ARM64')
+    for result in (a,b):verify_evidence(root/result['architecture'],result)
     checks={'inputs':difference(a['inputs'],b['inputs'])}
     for role in ROLES:
         x,y=a['replay'][role],b['replay'][role]
@@ -232,5 +296,8 @@ def cross(root,report):
 
 if __name__=='__main__':
     import sys
-    if len(sys.argv)==4 and sys.argv[1]=='--cross-arch':cross(Path(sys.argv[2]),Path(sys.argv[3]))
+    if sys.argv[1:]==['--preflight']:
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:preflight(Path(folder))
+    elif len(sys.argv)==4 and sys.argv[1]=='--cross-arch':cross(Path(sys.argv[2]),Path(sys.argv[3]))
     else:main()

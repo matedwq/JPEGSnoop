@@ -131,6 +131,10 @@ def fixture(root):
     return original,expected,long,expanded
 
 
+def report_identity(reports):
+    return sha(json.dumps(reports,sort_keys=True,separators=(',',':')).encode('utf-8'))
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('reference-exe','candidate-exe','root','report','ownership-report'):
@@ -147,7 +151,7 @@ def main():
     assert qualified['binary']['sha256']==sha(tools['candidate'].read_bytes())
     assert qualified['binary']['architecture']==a.arch
     short,se,long,le=fixture(root)
-    result={'status':'RUNNING','architecture':a.arch,'host':platform.platform(),
+    result={'status':'RUNNING','architecture':a.arch,'host':platform.platform(),'work_root':root.as_posix(),
             'harnesses':{v:sha(exe.read_bytes()) for v,exe in tools.items()},
             'reference_pin':'a3b71686340c479512bf4e1a47ba5fc873fcc6d7',
             'ownership_report_sha256':sha(a.ownership_report.read_bytes()),
@@ -170,7 +174,9 @@ def main():
             for position,role in enumerate(plan(block)):
                 invocations=[]
                 for repetition in range(repeats):
-                    dest=root/f'{collection}-{label}-{block}-{position}-{repetition}'
+                    # Same fresh paths for both binaries, including warmups.
+                    dest=root/'replayed-path'
+                    assert not dest.exists()
                     metrics={}
                     start=time.perf_counter()
                     out,logs,status=native.invoke(tools[role],source,dest,formats='JPG',
@@ -180,10 +186,16 @@ def main():
                     files=photo_outputs(out,expected)
                     if 'files' not in case:case['files']=files
                     assert case['files']==files and input_manifest(source)==before
+                    reports=input_manifest(logs)
+                    assert set(reports)=={name+'_report.txt' for name in expected}
+                    assert all(row['bytes']>0 for row in reports.values())
+                    if 'reports' not in case:case['reports']=reports
+                    assert case['reports']==reports
                     summary=[x for x in status.splitlines() if x.startswith(('Batch summary:','Batch stages','Legacy stages'))]
                     assert any(x.startswith('Batch summary:') for x in summary)
                     invocations.append({'seconds':seconds,'process_seconds':metrics['elapsed_seconds'],
-                        'memory':metrics,'summary':summary,'outputs':len(files),'exact_outputs_checked':True})
+                        'memory':metrics,'summary':summary,'report_identity':report_identity(reports),
+                        'outputs':len(files),'exact_outputs_checked':True})
                     shutil.rmtree(dest)
                 row={'role':role,'seconds':sum(x['seconds'] for x in invocations),
                     'process_seconds':sum(x['process_seconds'] for x in invocations),
@@ -195,7 +207,7 @@ def main():
             save()
         case.update(analyze(case['blocks']))
         save()
-        print('Native application timing summary '+json.dumps({'collection':collection,'case':label,**{k:v for k,v in case.items() if k not in ('inputs','files','blocks','warmup')}},ensure_ascii=True),flush=True)
+        print('Native application timing summary '+json.dumps({'collection':collection,'case':label,**{k:v for k,v in case.items() if k not in ('inputs','files','reports','blocks','warmup')}},ensure_ascii=True),flush=True)
     for case in CASES:measure(*case,1,'cases')
     for case in CASES:
         if case[0] in CONFIRMATIONS:measure(*case,CONFIRMATION_REPEATS[case[0]],'longer_confirmations')

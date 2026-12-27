@@ -1437,3 +1437,42 @@ coordinates differ. The existing V2 policy rejects these observations.
 They remain failures, with an explicit negative test for both translated
 templates. No window is moved to fit a template, and no matching rule or
 ARM64 requirement changes.
+
+## Native integration after the Stop pool diagnostics
+
+The prospective integration run uses the ordinary frozen MFC and native Batch
+workers. Only the two test receivers observe the Stop boundary. They pump
+already queued Win32 messages, keep the receiver responsive at above-normal
+thread priority until the first qualifying progress message and require a live
+supervisor. The Stop flag is stored before any filesystem sampling. No worker
+is paused, instrumented or interrupted. No file, worker or retry is added.
+
+For this fresh 512-input JPEG fixture, each successful input publishes one
+persistent report before the worker can take another input. The receiver
+probes all 512 exact paths after the store and again after join. A report
+absent in the first scan was absent at the store. Even if every worker still
+has one unreported input, at least 512 minus the observed reports minus the
+worker count were unaccepted. This lower bound must be positive. Publication
+during the scan can only decrease it. Unknown lookup errors fail. The joined
+bitset must match the complete stopped report inventory. All reports and both
+engines' exports must match the corresponding fresh replay bytes on that
+architecture. JPEG reports include the CPU scan mode. Cross-architecture
+checks continue to compare the full input and export inventories.
+
+The original strict Stop outcome, completion count, time, memory and join
+requirements still apply. Every status log is bound to its lane and replayed.
+The negative controls include an exhausted queue despite partial displayed
+progress, an inconclusive boundary despite fewer than 512 final completions,
+a missing report and a late request. The old failure remains a failure. Its
+unrecorded pool state cannot be reconstructed from the historical log.
+
+Following the paired storage results, the native producer places only its
+mixed and JPEG timing workspaces on D in a fresh run/attempt/lane directory.
+The independent checkout, binaries, retained mixed inputs, checkpoint and
+reports remain on C. A missing device or mismatched path blocks collection.
+The outer producer budget is 240 minutes to cover setup, I/O and retention.
+All per-process limits, both 5% gates, V4's 2,160 complete JPEG processes,
+288 primary and 3,456 confirmation mixed processes per architecture remain
+unchanged. Both roles use identical fresh JPEG output paths. Each timed
+invocation additionally binds every per-input JPEG report by size and SHA256,
+including warmups. Small native records are published separately for audit.

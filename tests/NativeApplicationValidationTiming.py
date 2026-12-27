@@ -98,7 +98,7 @@ def main():
     assert ownership['native_windows']['binary']['sha256']==sha(tools['candidate'].read_bytes())
     assert ownership['native_windows']['binary']['architecture']==args.arch
     source=root/'inputs';fixture=mixed_fixture(source,args.contract.resolve())
-    result={'status':'RUNNING','architecture':args.arch,'host':platform.platform(),
+    result={'status':'RUNNING','architecture':args.arch,'host':platform.platform(),'work_root':root.as_posix(),
         'ownership_report_sha256':sha(args.ownership_report.read_bytes()),'fixture':fixture,
         'harnesses':{k:sha(v.read_bytes()) for k,v in tools.items()},
         'plan':{'blocks':BLOCKS,'complete_processes_per_observation':REPEATS,'workers':WORKERS,

@@ -19,6 +19,7 @@ import subprocess
 import time
 import traceback
 
+import NativeApplicationActiveStop as active_stop
 import NativeApplicationTiming as timing
 import NativeApplicationValidationTiming as mixed
 
@@ -45,7 +46,8 @@ COMMON_REPORTS = ('evidence/report.json', 'evidence/owner.log', 'evidence/valida
                   'evidence/validation/validation.jsonl')
 NATIVE_REPORTS = ('evidence/native-batch-comparison.json', 'evidence/command_line/comparison.json',
     'evidence/command_line/reference-version.json', 'evidence/product-validation/report.json',
-    'recovery.json', 'active-stop.json', 'timing-control.json', 'mixed-codec-timing.json')
+    'recovery.json', 'active-stop.json', 'timing-control.json', 'mixed-codec-timing.json') + tuple(
+    key + '-stop-status.txt' for key in active_stop.TRIALS)
 
 
 def info(path):
@@ -74,6 +76,11 @@ def context():
     assert re.fullmatch(r'[^/\s]+/[^/\s]+', value['repository'])
     assert all(re.fullmatch(r'[1-9][0-9]*', value[key]) for key in ('run_id', 'run_attempt'))
     return value
+
+
+def timing_root(lane):
+    identity = context()
+    return f"D:/jpegsnoop-ci/timing-{identity['run_id']}-{identity['run_attempt']}-{lane}"
 
 
 def sources():
@@ -154,6 +161,13 @@ def jpeg_qualification(report):
             case = report[collection][name]
             assert case['repair'] is repair and case['workers'] == workers and len(case['inputs']) == size
             assert len(case['files']) == size * 4
+            assert set(case['reports']) == {path + '_report.txt' for path in case['inputs']}
+            assert all(row['bytes'] > 0 and re.fullmatch('[0-9a-f]{64}', row['sha256'])
+                       for row in case['reports'].values())
+            identity = timing.report_identity(case['reports'])
+            assert all(call['report_identity'] == identity for block in [case['warmup'], *case['blocks']]
+                       for row in block for call in row['invocations'])
+            assert case['reports'] == report['cases'][name]['reports']
             assert case['complete_processes_per_observation'] == repeats
             destination[name] = reanalyze_case(case, repeats, size * 4)
     actual = timing.qualify(original, longer)
@@ -180,7 +194,9 @@ def preflight_jpeg():
         result = {'repair': repair, 'workers': workers,
             'inputs': {str(i): None for i in range(size)},
             'files': {str(i): None for i in range(size * 4)},
+            'reports': {f'{i}_report.txt': {'bytes': 1, 'sha256': 'a' * 64} for i in range(size)},
             'complete_processes_per_observation': repeats, 'blocks': []}
+        identity = timing.report_identity(result['reports'])
         for block in range(-1, timing.BLOCKS):
             rows, seen = [], dict.fromkeys(timing.ROLES, 0)
             for position, role in enumerate(timing.plan(block)):
@@ -188,7 +204,7 @@ def preflight_jpeg():
                 if noisy and seen[role]: seconds *= 1.2
                 seen[role] += 1
                 calls = [{'seconds': seconds, 'process_seconds': seconds * 0.9,
-                    'outputs': size * 4, 'exact_outputs_checked': True} for _ in range(repeats)]
+                    'outputs': size * 4, 'exact_outputs_checked': True, 'report_identity': identity} for _ in range(repeats)]
                 rows.append({'role': role, 'position': position, 'invocations': calls,
                     'seconds': sum(one['seconds'] for one in calls),
                     'process_seconds': sum(one['process_seconds'] for one in calls)})
@@ -246,8 +262,12 @@ def preflight_jpeg():
     reject('case count contradicts correct plan', bad)
     bad = deepcopy(good); bad['confirmation_plan']['revision'] = 'JPEG_CONFIRMATION_V3'
     reject('stale policy revision', bad)
-    assert len(rejected) == 14
-    print('JPEG V4 collector preflight PASS (2 positive, 14 rejection controls; synthetic raw only)')
+    bad = deepcopy(good); bad['cases'][fast]['reports']['0_report.txt']['bytes'] = 2
+    reject('modified JPEG report', bad)
+    bad = deepcopy(good); bad['longer_confirmations'][fast]['warmup'][0]['invocations'][0]['report_identity'] = '0' * 64
+    reject('unmatched JPEG warmup report', bad)
+    assert len(rejected) == 16
+    print('JPEG V4 collector preflight PASS (2 positive, 16 rejection controls; synthetic raw only)')
 
 
 def mixed_analysis(report):
@@ -293,7 +313,8 @@ def primary_receipt(folder, lane, exit_code):
                 (('reference', 'LegacyForensic'), ('candidate', 'NativeApplicationBatchCli'))}
     assert report['harnesses'] == {role: value['sha256'] for role, value in binaries.items()}
     from P12HistoricalBaseline import input_manifest
-    source = folder / 'mixed-codec-work/inputs'
+    assert report['work_root'] == timing_root(lane) + '/mixed-codec-work'
+    source = Path(report['work_root']) / 'inputs'
     assert input_manifest(source) == report['fixture']['inputs']
     assert set(report['fixture']['inputs']) == {f'mixed{i:04}.bin' for i in range(mixed.COUNT)}
     target = folder / 'qualification/mixed-inputs'
@@ -374,8 +395,11 @@ def report_checks(folder, lane, binaries, *, pending=False):
     assert set(stop['stop']) == stopped and set(stop['replay']) == set(timing.ROLES)
     assert set(stop['comparisons']) == stopped | {'fresh-roles'}
     assert all(row['status'] == 'PASS' for group in ('stop', 'replay', 'comparisons') for row in stop[group].values())
+    active_stop.verify_evidence(folder, stop)
     assert stop['ownership_report_sha256'] == info(folder / 'evidence/report.json')['sha256']
     jpeg = load(folder / 'timing-control.json'); codec = load(folder / 'mixed-codec-timing.json')
+    assert jpeg['work_root'] == timing_root(lane) + '/timing-work'
+    assert codec['work_root'] == timing_root(lane) + '/mixed-codec-work'
     for timed in (jpeg, codec):
         assert timed['architecture'] == lane
         assert timed['ownership_report_sha256'] == info(folder / 'evidence/report.json')['sha256']

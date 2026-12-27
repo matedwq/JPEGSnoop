@@ -37,7 +37,7 @@ SUPPORT = ('source/NativeMd5.h', 'source/SafeExport.h', 'source/LegacyDhtBounds.
            'tests/P34ForensicDriver.inl', 'tests/P34NativeForensicCli.cpp',
            'tests/P34NativeForensic.py', 'tests/P24ProductBitmapGui.py',
            'tests/Generate_Windows_Native_Batch.py', 'tests/WindowsNativeBatchEntry.inl',
-           'tests/WindowsNativeBatchDriver.inl', 'tests/VideoDialogsNative.inl',
+           'tests/WindowsNativeBatchDriver.inl', 'tests/WindowsNativeBatchStop.h', 'tests/VideoDialogsNative.inl',
            '.github/workflows/native-forensic-core.yml')
 TIFF_CASES = [{'width': w, 'height': h, 'mode': mode}
               for w, h in ((1, 1), (17, 13), (65, 17)) for mode in range(8)]

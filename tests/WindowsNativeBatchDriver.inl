@@ -1,7 +1,9 @@
 // Appended to the real JPEGsnoopDoc.cpp translation unit in the generated
 // harness project. This calls its actual anonymous-namespace worker.
+#include "WindowsNativeBatchStop.h"
 namespace {
 struct NativeBatchNotices {
+    batch_test::StopBoundary boundary;
     FILE* log = nullptr;
     bool completed = false;
     bool success = false;
@@ -50,8 +52,10 @@ LRESULT CALLBACK NativeBatchWindow(HWND window, UINT message, WPARAM wp, LPARAM 
             state->stopIssued = true;
             state->stopAt = notice->current;
             state->stopTotal = notice->total;
+            state->boundary.BeforeStop();
             state->stopTick = ::GetTickCount64();
             state->stopFlag->store(true);
+            state->boundary.AfterStop();
             CString marker;
             marker.Format(_T("NATIVE_STOP_REQUEST current=%u total=%u"), state->stopAt, state->stopTotal);
             NativeBatchLog(state->log, marker);
@@ -158,23 +162,26 @@ int RunNativeBatchHarness(int argc, wchar_t** argv)
         // Same MFC supervisor entry point as the product, with a live Win32
         // message pump instead of the ordinary harness's post-run drain.
         state.stopFlag = &stopped;
+        state.boundary.Prepare(argv[2]);
         BatchWorkerContext* context = job.release();
         CWinThread* supervisor = AfxBeginThread(RunBatchWorker, context,
             THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
         if (!supervisor) { delete context; ::DestroyWindow(window); std::fclose(state.log); return 100; }
         supervisor->m_bAutoDelete = FALSE;
         HANDLE workerHandle = supervisor->m_hThread;
+        state.boundary.supervisor = workerHandle;
         if (supervisor->ResumeThread() == static_cast<DWORD>(-1)) ::ExitProcess(101);
         for (;;) {
             while (::PeekMessage(&message, NULL, 0, 0, PM_REMOVE)) {
                 ::TranslateMessage(&message);
                 ::DispatchMessage(&message);
             }
-            DWORD wait = ::MsgWaitForMultipleObjects(1, &workerHandle, FALSE, 50, QS_ALLINPUT);
+            DWORD wait = ::MsgWaitForMultipleObjectsEx(1, &workerHandle, 50, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if (wait == WAIT_OBJECT_0) break;
             if (wait == WAIT_FAILED) ::ExitProcess(102);
         }
         state.joinedTick = ::GetTickCount64();
+        state.boundary.Joined(state.log);
         delete supervisor;
         NativeBatchLog(state.log, _T("NATIVE_SUPERVISOR_JOINED"));
     } else {

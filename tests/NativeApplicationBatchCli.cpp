@@ -1,5 +1,5 @@
 // Native Windows observer of the actual app::RunBatch owner.
-// The frozen MFC driver remains unchanged and is built independently.
+// The frozen MFC worker is built independently with the same Stop observer.
 // GPL-2.0-or-later.
 #include "../source/native_app/Batch.h"
 #include "../source/native_app/Document.h"
@@ -8,6 +8,7 @@
 #include "../source/PngRecovery.h"
 #include "../source/ExtraImageRecovery.h"
 #include "P51Report.h"
+#include "WindowsNativeBatchStop.h"
 #include <atomic>
 #include <cstdio>
 #include <memory>
@@ -22,6 +23,7 @@ namespace app = jpegsnoop::app;
 constexpr UINT ProgressMessage = WM_APP + 101;
 constexpr UINT FinishedMessage = WM_APP + 102;
 struct Observer {
+    batch_test::StopBoundary boundary;
     HWND window = nullptr;
     FILE* log = nullptr;
     FILE* validationLog = nullptr;
@@ -119,7 +121,9 @@ LRESULT CALLBACK ObserveWindow(HWND window, UINT message, WPARAM wp, LPARAM lp) 
         if (notice->finishedFile) { ++o->finished; o->lastFinished = notice->filename; }
         if (o->stop && !o->stopIssued && !notice->diagnostic && notice->current && notice->current < notice->total) {
             o->stopIssued = true; o->stopAt = notice->current; o->stopTotal = notice->total;
+            o->boundary.BeforeStop();
             o->stopTick = GetTickCount64(); o->stop->store(true);
+            o->boundary.AfterStop();
             Log(*o, jpegsnoop::forensic::Format(L"NATIVE_STOP_REQUEST current=%u total=%u", o->stopAt, o->stopTotal));
         }
         Log(*o, notice->filename);
@@ -221,15 +225,18 @@ int Probe(int argc, wchar_t** argv) {
     };
     if (stopping) {
         state.stop = &stop;
+        state.boundary.Prepare(argv[2]);
         std::thread supervisor(run);
         HANDLE handle = supervisor.native_handle();
+        state.boundary.supervisor = handle;
         for (;;) {
             Drain();
-            const auto wait = MsgWaitForMultipleObjects(1, &handle, FALSE, 50, QS_ALLINPUT);
+            const auto wait = MsgWaitForMultipleObjectsEx(1, &handle, 50, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if (wait == WAIT_OBJECT_0) break;
             if (wait == WAIT_FAILED) ExitProcess(102);
         }
         supervisor.join(); state.joinedTick = GetTickCount64();
+        state.boundary.Joined(state.log);
         Log(state, L"NATIVE_SUPERVISOR_JOINED");
     } else run();
     Drain();

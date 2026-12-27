@@ -68,6 +68,9 @@ def generate(source_root, build_dir, platform='x64'):
             name = 'NativeBatchApp.cpp' if relative.lower().endswith('jpegsnoop.cpp') else 'NativeBatchDoc.cpp'
             item.attrib['Include'] = str(build_dir / name)
             ET.SubElement(item, f'{{{NS}}}PrecompiledHeader').text = 'NotUsing'
+            if name == 'NativeBatchDoc.cpp':
+                ET.SubElement(item, f'{{{NS}}}AdditionalIncludeDirectories').text = (
+                    f'{templates};%(AdditionalIncludeDirectories)')
     for item in project.iter():
         if item.text and '$(ProjectDir)third_party\\libwebp\\lib' in item.text:
             item.text = item.text.replace('$(ProjectDir)third_party\\libwebp\\lib',

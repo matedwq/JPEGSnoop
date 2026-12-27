@@ -84,6 +84,7 @@ jobs:
           cmake -S source/native_runtime -B _native_app/build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF > _native_app/configure.log
           cmake --build _native_app/build --parallel 3 > _native_app/build.log 2>&1
           python tests/NativeApplicationIntegration.py --build _native_app/build --out _native_app/evidence
+          python tests/NativeApplicationActiveStop.py --preflight
           python tests/NativeApplicationTiming.py --preflight
           git diff --exit-code -- source tests .github/workflows/native-application-integration.yml
       - name: Retain portable source binary and report binding even on failure
@@ -113,11 +114,13 @@ jobs:
             python: arm64
             developer: arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    # Allow for setup, full cohorts, evidence retention and upload. Individual
+    # process, Stop, memory and mixed-confirmation limits are unchanged.
+    timeout-minutes: 240
     env:
-      # Run 51934231135 lost the runner's D: device during timing. Keep this
-      # fresh run's source, independent Git objects, binaries and data on C:.
-      # The runner's own action files still depend on D:, so checkpoint early.
+      # Keep owned source, binaries and retained evidence on C:. Use a fresh
+      # local D: directory only for the high-volume timed inputs and outputs.
+      NATIVE_TIMING_ROOT: D:/jpegsnoop-ci/timing-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
       NATIVE_WORK_ROOT: C:/jpegsnoop-ci/ownership-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
@@ -209,7 +212,11 @@ jobs:
         shell: pwsh
         working-directory: ${{ env.NATIVE_WORK_ROOT }}
         run: |
-          python tests/NativeApplicationValidationTiming.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --contract _native_app/evidence/validation --root _native_app/mixed-codec-work --report _native_app/mixed-codec-timing.json --arch ${{ matrix.arch }}
+          $device = [System.IO.DriveInfo]::new('D:\')
+          if (!$device.IsReady -or $device.AvailableFreeSpace -lt 2GB) { throw 'Timing drive unavailable' }
+          if (Test-Path -LiteralPath $env:NATIVE_TIMING_ROOT) { throw 'Fresh timing workspace required' }
+          New-Item -ItemType Directory -Path $env:NATIVE_TIMING_ROOT -ErrorAction Stop | Out-Null
+          python tests/NativeApplicationValidationTiming.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --contract _native_app/evidence/validation --root "$env:NATIVE_TIMING_ROOT/mixed-codec-work" --report _native_app/mixed-codec-timing.json --arch ${{ matrix.arch }}
           $mixedPrimaryExit = $LASTEXITCODE
           Write-Output "Original mixed measurement exit code: $mixedPrimaryExit"
           python tests/NativeApplicationQualification.py primary-exit --folder _native_app --lane ${{ matrix.arch }} --exit-code $mixedPrimaryExit
@@ -267,17 +274,19 @@ jobs:
             !${{ env.NATIVE_WORK_ROOT }}/_native_app/evidence/large_sparse/inputs/**
             !${{ env.NATIVE_WORK_ROOT }}/_native_app/evidence/remaining_stage/inputs/**
             !${{ env.NATIVE_WORK_ROOT }}/_native_app/evidence/product-validation/workers128/inputs/**
-            !${{ env.NATIVE_WORK_ROOT }}/_native_app/timing-work/**
             !${{ env.NATIVE_WORK_ROOT }}/_native_app/stop-work/**
-            !${{ env.NATIVE_WORK_ROOT }}/_native_app/mixed-codec-work/**
             !${{ env.NATIVE_WORK_ROOT }}/_native_app/recovery-work/**/inputs/**
       - name: Measure balanced timing after behavioral qualification
         if: ${{ !cancelled() && steps.behavior.outcome == 'success' && steps.recovery.outcome == 'success' && steps.stop.outcome == 'success' }}
         shell: pwsh
         working-directory: ${{ env.NATIVE_WORK_ROOT }}
         run: |
-          python tests/NativeApplicationTiming.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --root _native_app/timing-work --report _native_app/timing-control.json --arch ${{ matrix.arch }}
+          $device = [System.IO.DriveInfo]::new('D:\')
+          if (!$device.IsReady -or $device.AvailableFreeSpace -lt 2GB) { throw 'Timing drive unavailable' }
+          if (!(Test-Path -LiteralPath $env:NATIVE_TIMING_ROOT)) { throw 'Timing workspace lost' }
+          python tests/NativeApplicationTiming.py --reference-exe _native_app/evidence/reference/LegacyForensic.exe --candidate-exe _native_app/build/NativeApplicationBatchCli.exe --ownership-report _native_app/evidence/report.json --root "$env:NATIVE_TIMING_ROOT/timing-work" --report _native_app/timing-control.json --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'Native application balanced performance did not qualify' }
+          if (!$device.IsReady -or !(Test-Path -LiteralPath "$env:NATIVE_TIMING_ROOT/timing-work/long")) { throw 'Timing workspace lost' }
       - name: Observe native storage after timing or failure
         if: ${{ always() && !cancelled() && steps.native_workspace.outcome == 'success' }}
         shell: pwsh
@@ -318,10 +327,20 @@ jobs:
             !${{ env.NATIVE_WORK_ROOT }}/_native_app/evidence/large_sparse/inputs/**
             !${{ env.NATIVE_WORK_ROOT }}/_native_app/evidence/remaining_stage/inputs/**
             !${{ env.NATIVE_WORK_ROOT }}/_native_app/evidence/product-validation/workers128/inputs/**
-            !${{ env.NATIVE_WORK_ROOT }}/_native_app/timing-work/**
             !${{ env.NATIVE_WORK_ROOT }}/_native_app/stop-work/**
-            !${{ env.NATIVE_WORK_ROOT }}/_native_app/mixed-codec-work/**
             !${{ env.NATIVE_WORK_ROOT }}/_native_app/recovery-work/**/inputs/**
+      - name: Retain small independently inspectable native records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-integration-records-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            ${{ env.NATIVE_WORK_ROOT }}/_native_app/*-stop-status.txt
+            ${{ env.NATIVE_WORK_ROOT }}/_native_app/active-stop.json
+            ${{ env.NATIVE_WORK_ROOT }}/_native_app/*timing*.json
+            ${{ env.NATIVE_WORK_ROOT }}/_native_app/qualification/*.json
+            ${{ env.NATIVE_WORK_ROOT }}/_native_app/runner-storage/*.json
   mixed-confirmation:
     needs: native
     strategy:
