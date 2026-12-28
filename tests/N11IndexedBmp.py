@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import tempfile
 
 from PIL import Image
 
@@ -618,6 +619,35 @@ def exercise(probe, out, samples):
     return [json.loads(line) for line in (out / 'results.jsonl').read_text().splitlines()]
 
 
+def check_batch_names(samples):
+    import WindowsNativeBatchRegression as batch
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / 'out' / 'BMP'
+        folder.mkdir(parents=True)
+        for depth in (4, 8):
+            short = f'r{depth}-mixed'
+            long = 'os64-' + short
+            sources = [root / (key + '.bin') for key in (short, long)]
+            # Identical bytes force attribution by the complete name alone.
+            raw = samples[long].data
+            for source in sources:
+                source.write_bytes(b'PREFIX' + raw)
+            output = folder / f'00000031_{long}.bin.export.000001.bmp'
+            output.write_bytes(raw)
+            records = batch.native_manifest(folder.parent, sources)
+            assert len(records) == 1 and records[0]['source_id'] == sources[1].name
+            assert records[0]['source_offset_candidates'] == [6]
+            for invalid in (sources[:1], sources + [sources[1]]):
+                try:
+                    batch.native_manifest(folder.parent, invalid)
+                except AssertionError as error:
+                    assert error.args[0][0] == output
+                else:
+                    raise AssertionError('missing or ambiguous BMP source accepted')
+            output.unlink()
+
+
 def verify_batch(observations, samples, results):
     import NativeApplicationValidation as validation
     valid = {k: v for k, v in samples.items() if v.batch}
@@ -637,6 +667,8 @@ def verify_batch(observations, samples, results):
         assert Counter(map(validation.batch.manifest_key, actual['files'])) == expected
         files = {f['export_path'].replace('\\', '/'): f['source_id'][:-4] for f in actual['files']}
         assert len(files) == 98
+        for path, key in files.items():
+            assert validation.batch.bmp_source_name(Path(path).name) == key + '.bin'
         stats, events = actual['statistics'], actual['events']
         if mode == 'extract':
             assert not events and not any(stats.values())
@@ -692,6 +724,7 @@ def save(path, doc):
 def run(build, lane, out):
     assert (lane == 'portable') == (os.name != 'nt')
     samples = cases()
+    check_batch_names(samples)
     probe = build / ('N11IndexedBmpTest.exe' if os.name == 'nt' else 'N11IndexedBmpTest')
     records = exercise(probe, out, samples)
     summary = verify(records, samples)
@@ -710,6 +743,7 @@ def cross(root):
     import NativeApplicationValidation as validation
     from P12HistoricalBaseline import input_manifest
     samples = cases()
+    check_batch_names(samples)
     canonical = None
     batch_files = {}
     identity = context()

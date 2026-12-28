@@ -171,12 +171,25 @@ def originals(directory):
                   and path.suffix.lower() not in ('.txt', '.tsv', '.csv'))
 
 
+def bmp_source_name(name):
+    # Batch.cpp prefixes the input basename with its index. Parse the entire
+    # ExtraImageRecovery suffix so overlapping basenames remain distinct.
+    match = re.fullmatch(r'[0-9]{8,}_(.+)\.export\.[0-9]{6,}(?:\.partial)?\.bmp', name)
+    assert match, ('Unexpected BMP export name', name)
+    return match[1]
+
+
 def native_manifest(directory, sources):
     records = []
     for path in originals(directory):
         assert '.writing' not in path.name, path
         assert 'RECOVERED' not in str(path.relative_to(directory)), path
-        candidates = [source for source in sources if source.name in path.name]
+        kind = path.relative_to(directory).parts[0]
+        if kind == 'BMP':
+            basename = bmp_source_name(path.name)
+            candidates = [source for source in sources if source.name == basename]
+        else:
+            candidates = [source for source in sources if source.name in path.name]
         assert len(candidates) == 1, (path, candidates)
         source = candidates[0]
         payload, input_bytes = path.read_bytes(), source.read_bytes()
@@ -189,7 +202,6 @@ def native_manifest(directory, sources):
             offsets.append(offset)
             start = offset + 1
         assert offsets, ('Output changed source bytes', source, path)
-        kind = path.relative_to(directory).parts[0]
         engine = ('modern-jpeg' if '.carver.' in path.name else 'legacy-jpeg') if kind == 'JPG' else kind
         records.append({'source_id': source.name, 'source_offset_candidates': offsets,
                         'engine': engine, 'bytes': len(payload), 'sha256': digest(payload),
