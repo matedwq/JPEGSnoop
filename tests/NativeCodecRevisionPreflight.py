@@ -67,6 +67,7 @@ def run(out):
     original_read = Path.read_bytes
     for name, relative in (
         ('unknown-BMP-expansion', revision.INDEXED_BMP),
+        ('unknown-BMP-masks', revision.BITFIELD_BMP),
         ('unknown-validation-adapter', 'source/native_codecs/Validation.cpp'),
         ('unknown-PNG', revision.PNG),
         ('unauthorized-APNG', 'source/native_codecs/upstream/apng.cpp'),

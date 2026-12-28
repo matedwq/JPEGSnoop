@@ -1,9 +1,10 @@
 // Exercise the production file dispatcher, independent full BGRA fixtures,
-// bounded structure-only requests and the actual palette expander.
+// bounded structure-only requests and both native BMP expanders.
 #include "../source/native_app/ImageValidation.h"
 #include "../source/native_app/NativePaths.h"
 #include "../source/native_app/ValidationEvidence.h"
 #include "../source/native_codecs/IndexedBmp.h"
+#include "../source/native_codecs/BitfieldBmp.h"
 #include "P51Report.h"
 #include <algorithm>
 #include <filesystem>
@@ -40,16 +41,38 @@ void pixels(const Bytes& file, const Bytes& expected, const nc::Result& r) {
     const bool core = header == 12;
     const unsigned depth = word(core ? 24 : 28);
     const auto declared = core ? 0u : dword(46);
+    const auto data = std::span<const std::uint8_t>(file);
+    check(expected.size() == std::uint64_t(r.width) * r.height * 4, "wrong reference raster length");
+    Bytes output(expected.size(), 0xc9);
+    check(offset < data.size(), "invalid pixel offset");
+    const auto rows = data.subspan(offset);
+    const bool topDown = !core && dword(22) >= 0x80000000u;
+    if (depth == 16 || depth == 32) {
+        const auto compression = dword(30);
+        std::array<std::uint32_t, 4> masks{0x7c00u, 0x3e0u, 31u, 0u};
+        if (compression) {
+            check(compression == 3 || compression == 6, "unexpected compression");
+            for (unsigned i = 0; i < 3; ++i) masks[i] = dword(54 + i * 4);
+            if (compression == 6 || header >= 56) masks[3] = dword(66);
+        }
+        nc::detail::BitfieldBmp direct;
+        check(direct.prepare(depth, masks, compression == 6, rows, topDown), "valid masks rejected");
+        check(direct.decode(r.width, r.height, output) && output == expected, "direct BGRA mismatch");
+        check(!direct.decode(r.width, r.height, std::span(output).first(output.size() - 1)),
+              "short destination accepted");
+        check(direct.prepare(depth, masks, compression == 6, rows.first(rows.size() - 1), topDown) &&
+              !direct.decode(r.width, r.height, output), "short source accepted");
+        masks[1] = masks[0];
+        check(!direct.prepare(depth, masks, compression == 6, rows, topDown) &&
+              !direct.decode(r.width, r.height, output), "stale layout after overlapping masks");
+        return;
+    }
     check(depth == 1 || depth == 4 || depth == 8, "unexpected fixture depth");
     const auto count = declared ? declared : 1u << depth;
     const unsigned step = core ? 3 : 4;
-    const auto data = std::span<const std::uint8_t>(file);
-    check(offset <= data.size() && count <= 256 && 14ull + header + step * count <= offset,
-          "invalid test table");
+    check(count <= 256 && 14ull + header + step * count <= offset, "invalid test table");
     const nc::detail::IndexedBmp parsed{data.subspan(14 + header, step * count),
-        data.subspan(offset), depth, step, !core && dword(22) >= 0x80000000u};
-    check(expected.size() == std::uint64_t(r.width) * r.height * 4, "wrong reference raster length");
-    Bytes output(expected.size(), 0xc9);
+        rows, depth, step, topDown};
     check(parsed.decode(r.width, r.height, output) && output == expected, "BGRA pixel mismatch");
     output.pop_back();
     check(!parsed.decode(r.width, r.height, output), "short output accepted");
@@ -94,12 +117,12 @@ void probe(const fs::path& path, app::ImageValidation& service, std::ostream& lo
     oracle.replace_extension(".bgra");
     std::size_t prefixes = 0;
     if (fs::exists(oracle)) {
-        check(complete && app::HasCompletePixelEvidence(result), "valid indexed BMP was deferred");
+        check(complete && app::HasCompletePixelEvidence(result), "valid BMP was deferred");
         check(header.status == nc::Status::STRUCTURE_ONLY && header.reason == nc::Reason::STRUCTURE_REQUESTED,
               "header not recognized");
         pixels(file, read(oracle), result);
         limits(file, result);
-        // Exhaust every truncated prefix of the small indexed fixtures.
+        // Exhaust every truncated prefix of the small fixtures.
         if (file.size() <= 2048) {
             for (; prefixes < file.size(); ++prefixes)
                 check(!nc::validate(std::span<const std::uint8_t>(file).first(prefixes)).complete(),

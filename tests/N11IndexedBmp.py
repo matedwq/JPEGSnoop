@@ -1,7 +1,7 @@
 """N1.1 independent raster, file service, Windows Batch and cross-platform replay."""
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import io
 import json
@@ -43,6 +43,11 @@ class Case:
     pixels: bytes = b''
     indexed: bool = False
     batch: bool = False
+    direct: bool = False
+
+    @property
+    def has_oracle(self):
+        return self.direct or self.indexed
 
 
 def bmp(depth, w, h, data, palette=b'', count=0, header=40, compression=0):
@@ -94,11 +99,14 @@ def baseline():
     for depth, row in [(1, b'\xf0'), (4, b'\x11\x11'), (8, b'\1' * 4)]:
         raw = bmp(depth, 4, 2, row.ljust(8, b'\0'), table, 2)
         result[f'palette{depth}'] = Case(raw, FULL, 4, 2, pixels, True)
-    deferred = {
+    promoted = {
         'rgb16-555': bmp(16, 4, 2, b'\xe0\x03' * 4 + b'\0\x7c' * 4),
         'bitfields16-565': bmp(16, 4, 2, b'\xe0\x07' * 4 + b'\0\xf8' * 4,
                                struct.pack('<III', 0xf800, 0x07e0, 0x1f), compression=3),
         'bitfields32': bmp(32, 4, 2, rgba, struct.pack('<III', 0xff0000, 0xff00, 0xff), compression=3),
+    }
+    result.update({name: Case(raw, FULL, 4, 2, pixels, direct=True) for name, raw in promoted.items()})
+    deferred = {
         'rle4': bmp(4, 4, 2, bytes([4, 17, 0, 0, 4, 0, 0, 1]), table, 2, compression=2),
         'rle8': bmp(8, 4, 2, bytes([4, 1, 0, 0, 4, 0, 0, 1]), table, 2, compression=1),
         'core12-bgr24': bmp(24, 4, 2, rgb, header=12),
@@ -114,7 +122,142 @@ def pillow(data, pixels):
         assert image.convert('RGBA').tobytes('raw', 'BGRA') == pixels
 
 
-def cases():
+# Layouts are MSB first. Build the masks and reference pixels from the labels,
+# independently of the native shifts and integer channel scaling.
+RGB555 = 'xrrrrrgggggbbbbb'
+RGB565 = 'rrrrrggggggbbbbb'
+BGRX = 'xxxxxxxxrrrrrrrrggggggggbbbbbbbb'
+BGRA = 'aaaaaaaa' + BGRX[8:]
+
+
+def direct(layout, compression, *, header=40, top=False, w=7, h=5, exhaustive=False,
+           gap=b'', palette=b'', batch=False):
+    depth = len(layout)
+    assert depth in (16, 32) and compression in (0, 3, 6)
+    assert compression or layout == RGB555
+    channels = {}
+    masks = []
+    for name in 'rgba':
+        bits = layout.count(name)
+        if bits:
+            first = layout.index(name)
+            assert layout[first:first + bits] == name * bits
+            channels[name] = (slice(first, first + bits), 2**bits - 1)
+        masks.append(int(''.join('1' if x == name else '0' for x in layout), 2))
+    if exhaustive:
+        assert depth == 16
+        w = h = 256
+    pixel_bytes = bytearray()
+    rows = []
+    for y in range(h):
+        row = bytearray()
+        for x in range(w):
+            index = y * w + x
+            if exhaustive:
+                word = index
+            elif index < 4:
+                word = (0, 2**depth - 1, 1 << (depth - 1), 1)[index]
+            else:
+                word = (index * 0x9e3779b1 + y * 73) % (1 << depth)
+            row.extend(word.to_bytes(depth // 8, 'little'))
+            binary = format(word, f'0{depth}b')
+            for key in 'bgra':
+                if key not in channels:
+                    assert key == 'a'
+                    pixel_bytes.append(255)
+                else:
+                    field, maximum = channels[key]
+                    # All maxima are odd. There are no half-way cases.
+                    pixel_bytes.append(round(int(binary[field], 2) * 255 / maximum))
+        rows.append(bytes(row) + b'\x9b' * (-len(row) % 4))
+    raster = b''.join(rows if top else reversed(rows))
+    external = embedded = b''
+    if compression:
+        count = 4 if compression == 6 or header >= 56 else 3
+        packed = struct.pack('<' + 'I' * count, *masks[:count])
+        if header == 40:
+            external = packed
+        else:
+            assert header >= 40 + len(packed)
+            embedded = packed
+    assert len(palette) % 4 == 0
+    raw = bmp(depth, w, -h if top else h, raster, external + palette + gap,
+              len(palette) // 4, header, compression)
+    if embedded:
+        raw = raw[:54] + embedded + raw[54 + len(embedded):]
+    return Case(raw, FULL, w, h, bytes(pixel_bytes), direct=True, batch=batch)
+
+
+def bitfield_cases():
+    result = {}
+    for name, layout, compression, header in (
+            ('555', RGB555, 0, 40), ('565', RGB565, 3, 40),
+            ('1555', 'a' + RGB555[1:], 6, 40), ('4444', 'aaaarrrrggggbbbb', 3, 56)):
+        result['words-' + name] = direct(layout, compression, header=header, exhaustive=True)
+    for name, layout, compression in [('rgb555', RGB555, 0), ('fields555', RGB555, 3),
+                                      ('rgb565', RGB565, 3), ('rgb32', BGRX, 3)]:
+        for top in (True, False):
+            key = name + ('-top' if top else '-bottom')
+            for header in (40, 52, 56, 108, 124):
+                result[f'{key}-{header}'] = direct(layout, compression, header=header, top=top)
+    for name, layout, compression, header in (
+            ('argb1555', 'a' + RGB555[1:], 6, 56),
+            ('a4b4g4r4', 'aaaabbbbggggrrrr', 3, 108),
+            ('rgb101010a2', 'r'*10 + 'g'*10 + 'b'*10 + 'aa', 3, 124),
+            ('bgra8', BGRA, 6, 40), ('rgba8', 'a'*8 + 'b'*8 + 'g'*8 + 'r'*8, 6, 124),
+            ('bgr565', RGB565.translate(str.maketrans('rb', 'br')), 3, 52),
+            ('holes', 'xrrrxxggggxbbbbb', 3, 40), ('one-bit', 'rgb' + 'x'*13, 3, 40),
+            ('wide', 'gb' + 'r'*30, 3, 40), ('wide-alpha', 'a'*29 + 'bgr', 6, 108)):
+        for top in (True, False):
+            for w in (1, 2, 3, 17):
+                result[f'{name}-{int(top)}-{w}'] = direct(layout, compression, header=header, top=top,
+                                                          w=w, gap=b'\x00\x81\xfc')
+    for name, layout, comp, header in (('opt555', RGB555, 0, 40), ('opt565', RGB565, 3, 40),
+                                       ('opt32', BGRA, 6, 108)):
+        result[name] = direct(layout, comp, header=header, palette=b'\x80\x9a\xcf\0' * 2)
+    base = result['rgb565-top-40']
+    result['direct-auto-size'] = replace(base, data=patch(base.data, 34, 0))
+    result['direct-tail'] = Case(patch(base.data + b'junk', 2, len(base.data) + 4), PARTIAL)
+    result['direct-v5-profile'] = Case(patch(result['rgb32-top-124'].data, 130, 32), LATER)
+    result['direct-oversize'] = Case(patch(base.data, 22, 0x7fffffff), LIMIT)
+    result['direct-unknown-dib'] = Case(direct(RGB565, 3, header=64).data, LATER)
+    alpha = direct(BGRA, 6).data
+    for name, field, value, length, outcome in (
+            ('depth', 28, 24, 2, LATER), ('rle', 30, 1, 4, LATER),
+            ('planes', 26, 0, 2, BAD), ('width', 18, 0, 4, BAD),
+            ('height', 22, 0x80000000, 4, BAD), ('clrused', 46, 1, 4, BAD),
+            ('huge-table', 46, 0xffffffff, 4, BAD), ('rgb-missing', 10, 54, 4, BAD),
+            ('mask-overlap', 10, 65, 4, BAD), ('offset', 10, 0xffffffff, 4, BAD),
+            ('no-red', 54, 0, 4, BAD), ('no-green', 58, 0, 4, BAD), ('no-blue', 62, 0, 4, BAD),
+            ('shared-bits', 58, 0x0fe0, 4, BAD), ('above-16', 54, 0x10000, 4, BAD),
+            ('split-red', 54, 0xa800, 4, BAD), ('split-blue', 62, 0x1d, 4, BAD),
+            ('short-size', 2, len(base.data) - 1, 4, LATER),
+            ('long-size', 2, len(base.data) + 1, 4, LATER), ('image-size', 34, 1, 4, LATER)):
+        result['direct-' + name] = Case(patch(base.data, field, value, length), outcome)
+    for name, field, value in (('alpha-absent', 66, 0), ('alpha-overlap', 66, 0xff0000),
+                               ('split-alpha', 66, 0x5a000000), ('short-alpha', 10, 69),
+                               ('all-bits', 54, 0xffffffff), ('split-32', 54, 0xa50000)):
+        result[name] = Case(patch(alpha, field, value), BAD)
+    result['v2-no-alpha'] = Case(patch(result['rgb32-top-52'].data, 30, 6), BAD)
+    result['embedded-alpha-overlap'] = Case(patch(result['rgb32-bottom-56'].data, 66, 0xff00), BAD)
+    result['embedded-high-alpha'] = Case(patch(result['rgb565-top-108'].data, 66, 65536), BAD)
+    result['row-cut'] = Case(base.data[:-1], BAD)
+    result['short-masks'] = Case(base.data[:65], BAD)
+    result['short-v5'] = Case(result['rgb32-bottom-124'].data[:137], BAD)
+    # Exercise the production carver, native dispatch and fallback above 2048 bytes.
+    for name, layout, comp, header in (('d555', RGB555, 0, 40), ('d565', RGB565, 3, 40),
+                                       ('d32', BGRX, 3, 40), ('dalpha', BGRA, 3, 108)):
+        for top in (True, False):
+            result[name + ('up' if top else 'down')] = direct(layout, comp, top=top, header=header,
+                                                               w=37, h=35, batch=True)
+    for name, sample, offset, value in [('doverlap', 'd565up', 54, 0xffe0),
+                                         ('dsplit', 'd32down', 58, 0x5500),
+                                         ('dbadalpha', 'dalphaup', 66, 0xffff)]:
+        result[name] = Case(patch(result[sample].data, offset, value), BAD, batch=True)
+    return result
+
+
+def indexed_baseline():
     result = baseline()
     for depth in (1, 4, 8):
         for top in (True, False):
@@ -161,15 +304,27 @@ def cases():
     return result
 
 
+def cases():
+    old = indexed_baseline()
+    # Retain the exact 175 source inputs of the previous N1.1 qualification.
+    assert len(old) == 175 and sha(json.dumps({k: sha(v.data) for k, v in old.items()},
+        sort_keys=True).encode()) == '8c6b6eb516479cb8ea45b77b49c9385e66822a22a0be98c8d04531048268f1ef'
+    extra = bitfield_cases()
+    assert len(extra) == 175 and old.keys().isdisjoint(extra)
+    return {**old, **extra}
+
+
 def verify(records, samples):
     assert len(records) == len(samples) and {r['name'] for r in records} == set(samples)
+    assert sum(c.direct for c in samples.values()) == 139
+    assert sum(c.indexed for c in samples.values()) == 127
     for record in records:
         name = record['name']
         case, r = samples[name], record['result']
         assert r['format'] == 'BMP' and r['supplied_bytes'] == len(case.data), name
         assert (r['status'], r['reason']) == case.outcome, (name, r)
         assert record['fallback_calls'] == int(case.outcome != FULL), name
-        n = len(case.data) if case.indexed and len(case.data) <= 2048 else 0
+        n = len(case.data) if case.has_oracle and len(case.data) <= 2048 else 0
         assert record['prefixes'] == n, name
         if case.outcome == FULL:
             assert (r['width'], r['height']) == (case.width, case.height), name
@@ -183,7 +338,15 @@ def verify(records, samples):
         else:
             assert r['decoded_frames'] == r['composited_frames'] == r['decoded_pixel_bytes'] == 0
             assert r['decode_attempted'] == name.startswith(('bad-ref', 'bad-low', 'bad-last', 'broken')), name
+    # Every other result, including the original exact fallback and diagnostic,
+    # must match the independently retained bf558f4 observations.
+    unchanged = indexed_baseline().keys() - {'rgb16-555', 'bitfields16-565', 'bitfields32'}
+    prior = {r['name']: r for r in records if r['name'] in unchanged}
+    assert len(prior) == 172 and sha(json.dumps(prior, sort_keys=True).encode()) == (
+        'bf0a368896846bcf7d8d52e1a85e6b291448d2aa3d1d8d58d2ece6086b6e9bef')
+    assert sum(r['prefixes'] for r in records) == 76712
     return {'cases': len(records), 'indexed': sum(c.indexed for c in samples.values()),
+            'direct': sum(c.direct for c in samples.values()),
             'prefixes': sum(r['prefixes'] for r in records),
             'status_counts': dict(Counter(row['result']['status'] for row in records)),
             'inputs': {k: sha(c.data) for k, c in samples.items()}}
@@ -194,7 +357,7 @@ def exercise(probe, out, samples):
     root.mkdir(parents=True)
     for name, case in samples.items():
         (root / (name + '.bmp')).write_bytes(case.data)
-        if case.indexed:
+        if case.has_oracle:
             (root / (name + '.bgra')).write_bytes(case.pixels)
     subprocess.run([probe, root], check=True, timeout=90)
     assert all((root / (name + '.bmp')).read_bytes() == case.data for name, case in samples.items())
@@ -204,7 +367,9 @@ def exercise(probe, out, samples):
 def verify_batch(observations, samples, results):
     import NativeApplicationValidation as validation
     valid = {k: v for k, v in samples.items() if v.batch}
-    assert len(valid) == 9
+    assert len(valid) == 20
+    assert sum(c.indexed for c in valid.values()) == 6 and sum(c.direct for c in valid.values()) == 8
+    assert sum(c.outcome == BAD for c in valid.values()) == 6
     expected = Counter({(k + '.bin', (6, 9 + len(c.data)), 'BMP', len(c.data), sha(c.data)): 2
                         for k, c in valid.items()})
     for mode in ('repair', 'extract'):
@@ -213,13 +378,13 @@ def verify_batch(observations, samples, results):
         assert len(actual['logs']) == len(valid)
         assert Counter(map(validation.batch.manifest_key, actual['files'])) == expected
         files = {f['export_path'].replace('\\', '/'): f['source_id'][:-4] for f in actual['files']}
-        assert len(files) == 18
+        assert len(files) == 40
         stats, events = actual['statistics'], actual['events']
         if mode == 'extract':
             assert not events and not any(stats.values())
             continue
-        assert stats['requests'] == stats['admitted'] == len(events) == 18
-        assert stats['complete'] == 12 and stats['failed'] == stats['fallbacks'] == 6
+        assert stats['requests'] == stats['admitted'] == len(events) == 40
+        assert stats['complete'] == 28 and stats['failed'] == stats['fallbacks'] == 12
         assert stats['input_bytes'] == sum(len(c.data) * 2 for c in valid.values())
         assert stats['maximum_native'] == 1
         assert sorted(e['output'] for e in events) == sorted(files)
@@ -297,6 +462,11 @@ def cross(root):
         records = [json.loads(line) for line in (folder / 'results.jsonl').read_text().splitlines()]
         summary = verify(records, samples)
         assert report['summary'] == summary
+        fixtures = folder / 'fixtures'
+        for key, sample in samples.items():
+            assert (fixtures / (key + '.bmp')).read_bytes() == sample.data
+            if sample.has_oracle:
+                assert (fixtures / (key + '.bgra')).read_bytes() == sample.pixels
         by_name = {r['name']: r['result'] for r in records}
         if canonical is None:
             canonical = by_name
@@ -308,7 +478,7 @@ def cross(root):
         guard = json.loads((folder / 'guards.json').read_text())
         assert guard['status'] == 'PASS_CURRENT_CODEC_ADMISSION_GUARDS'
         assert guard['current_codec_revision'] == p51['current_codec_revision']
-        assert len(guard['negative_controls']) == 21 and all(
+        assert len(guard['negative_controls']) == 22 and all(
             c['result'] == 'REJECTED' for c in guard['negative_controls'])
         evidence['lanes'][lane] = {'probe_sha256': report['probe_sha256'], 'cases': len(records)}
         if lane == 'portable':

@@ -1,5 +1,6 @@
 #include "Validation.h"
 #include "IndexedBmp.h"
+#include "BitfieldBmp.h"
 #include "upstream/apng.hpp"
 #include "upstream/apng_canvas.hpp"
 #include "upstream/bmp.hpp"
@@ -103,7 +104,12 @@ void one_frame(Result& r) noexcept {
     r.coverage.frame_count_known = true;
 }
 
-detail::IndexedBmp bmp(Bytes b, Result& r, const Limits& l) {
+struct BmpPlan {
+    detail::IndexedBmp indexed{};
+    detail::BitfieldBmp direct{};
+};
+
+BmpPlan bmp(Bytes b, Result& r, const Limits& l) {
     require_range(b, 0, 18);
     const auto dib = le(b, 14);
     const bool core = dib == 12;
@@ -112,10 +118,15 @@ detail::IndexedBmp bmp(Bytes b, Result& r, const Limits& l) {
     const auto offset = le(b, 10);
     const auto depth = le(b, core ? 24 : 28, 2);
     const bool indexed = depth == 1 || depth == 4 || depth == 8;
-    if ((!indexed && (core || (depth != 24 && depth != 32))) || (!core && le(b, 30) != 0))
+    const auto compression = core ? 0u : le(b, 30);
+    const bool fields = !core && (depth == 16 || depth == 32) && (compression == 3 || compression == 6);
+    const bool rgb555 = !core && depth == 16 && compression == 0;
+    const bool upstream = !core && (depth == 24 || depth == 32) && compression == 0;
+    if (!upstream && !rgb555 && !fields && !(indexed && compression == 0))
         unavailable(Reason::UNSUPPORTED_VARIANT, "unsupported BMP depth or compression");
-    if (indexed && !core && dib != 40 && dib != 52 && dib != 56 && dib != 108 && dib != 124)
-        unavailable(Reason::UNSUPPORTED_VARIANT, "unsupported indexed BMP header");
+    if (!upstream && !core && dib != 40 && dib != 52 && dib != 56 && dib != 108 && dib != 124)
+        unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "unsupported indexed BMP header" :
+                                                        "unsupported direct-color BMP header");
     const auto w = le(b, 18, core ? 2 : 4);
     const auto rawh = le(b, core ? 20 : 22, core ? 2 : 4);
     if (!w || w > 0x7fffffffu || !rawh || rawh == 0x80000000u || le(b, core ? 22 : 26, 2) != 1)
@@ -130,6 +141,15 @@ detail::IndexedBmp bmp(Bytes b, Result& r, const Limits& l) {
     require_range(b, offset, dataSize);
     const auto end = std::uint64_t(offset) + dataSize;
     const auto declared = le(b, 2);
+    if (upstream) {
+        // Preserve the historical 24/32-bit BI_RGB treatment of a stale bfSize.
+        const auto extent = declared >= end && declared <= b.size() ? declared : end;
+        one_frame(r); framed(r, extent);
+        return {};
+    }
+    BmpPlan plan;
+    const auto rows = b.subspan(offset, static_cast<std::size_t>(dataSize));
+    const bool topDown = (rawh & 0x80000000u) != 0;
     if (indexed) {
         const unsigned entryBytes = core ? 3 : 4;
         const unsigned capacity = 1u << depth;
@@ -142,24 +162,43 @@ detail::IndexedBmp bmp(Bytes b, Result& r, const Limits& l) {
             unavailable(Reason::UNSUPPORTED_VARIANT, "BMP has no embedded palette");
         const auto tableBytes = colors * entryBytes;
         if (tableBytes > offset - headerEnd) malformed("BMP palette overlaps pixels");
-        // A contradictory file length may need the existing repair path.
-        if (declared < end || declared > b.size())
-            unavailable(Reason::UNSUPPORTED_VARIANT, "inconsistent indexed BMP file size");
-        if (!core && le(b, 34) && le(b, 34) != dataSize)
-            unavailable(Reason::UNSUPPORTED_VARIANT, "inconsistent indexed BMP image size");
-        if (dib == 124 && (le(b, 126) || le(b, 130)))
-            unavailable(Reason::UNSUPPORTED_VARIANT, "indexed BMP V5 color profile deferred");
-        // Only the known image is covered, even if bfSize counts extra data.
-        one_frame(r); framed(r, end);
-        return {b.subspan(static_cast<std::size_t>(headerEnd), tableBytes),
-                b.subspan(offset, static_cast<std::size_t>(dataSize)), depth, entryBytes,
-                (rawh & 0x80000000u) != 0};
+        plan.indexed = {b.subspan(static_cast<std::size_t>(headerEnd), tableBytes),
+                        rows, depth, entryBytes, topDown};
+    } else {
+        // BI_RGB16 is always RGB555. Its high bit is unused, even when set.
+        std::array<std::uint32_t, 4> masks{0x7c00u, 0x03e0u, 0x001fu, 0u};
+        auto tableStart = headerEnd;
+        const bool requireAlpha = compression == 6;
+        if (fields) {
+            // INFO stores masks after its 40 bytes. V2 includes only RGB.
+            // V3/V4/V5 include an alpha slot, optional for BI_BITFIELDS.
+            const unsigned count = requireAlpha || dib >= 56 ? 4u : 3u;
+            const auto maskEnd = 54u + 4u * count;
+            if (dib == 40) tableStart = maskEnd;
+            else if (maskEnd > headerEnd) malformed("BMP header lacks alpha mask slot");
+            if (tableStart > offset) malformed("BMP masks overlap pixels");
+            for (unsigned i = 0; i < count; ++i) masks[i] = le(b, 54u + 4u * i);
+        }
+        // High-color DIBs can declare a display palette after any external masks.
+        const auto colors = le(b, 46);
+        if ((depth == 16 && colors > 65536u) || std::uint64_t(colors) * 4 > offset - tableStart)
+            malformed("invalid BMP direct-color table");
+        if (!plan.direct.prepare(depth, masks, requireAlpha, rows, topDown))
+            malformed("invalid BMP channel masks");
     }
-    // Upstream ignores bfSize. Do not invent a malformed verdict for an
-    // otherwise decodable file with a stale/zero size field.
-    const auto extent = declared >= end && declared <= b.size() ? declared : end;
-    one_frame(r); framed(r, extent);
-    return {};
+    // A contradictory file length may need the existing repair path.
+    if (declared < end || declared > b.size())
+        unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "inconsistent indexed BMP file size" :
+                                                        "inconsistent direct-color BMP file size");
+    if (!core && le(b, 34) && le(b, 34) != dataSize)
+        unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "inconsistent indexed BMP image size" :
+                                                        "inconsistent direct-color BMP image size");
+    if (dib == 124 && (le(b, 126) || le(b, 130)))
+        unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "indexed BMP V5 color profile deferred" :
+                                                        "direct-color BMP V5 color profile deferred");
+    // Only the known image is covered, even if bfSize counts extra data.
+    one_frame(r); framed(r, end);
+    return plan;
 }
 
 constexpr auto kCrc32Table = [] {
@@ -448,9 +487,9 @@ Result validate(Bytes bytes, const Options& options) noexcept {
         if (r.format == Format::HEIF || r.format == Format::AVIF)
             unavailable(Reason::DEFERRED_CODEC, "upstream codec exists; not imported/qualified in P5.1");
         cpv::WebpContainer parsed;
-        detail::IndexedBmp indexed;
+        BmpPlan bitmap;
         switch (r.format) {
-        case Format::BMP: indexed = bmp(bytes, r, l); break;
+        case Format::BMP: bitmap = bmp(bytes, r, l); break;
         case Format::GIF: gif(bytes, r, l); break;
         case Format::PNG: png(bytes, r, l); break;
         case Format::JPEG: jpeg(bytes, r, l); break;
@@ -467,11 +506,15 @@ Result validate(Bytes bytes, const Options& options) noexcept {
         r.decode_attempted = true;
         switch (r.format) {
         case Format::BMP:
-            if (indexed.depth) {
+            if (bitmap.indexed.depth || bitmap.direct.ready()) {
                 cpv::Image image{r.width, r.height,
                     std::vector<std::uint8_t>(std::size_t(r.width) * r.height * 4)};
-                if (!indexed.decode(r.width, r.height, image.pixels))
-                    malformed("BMP pixel references an absent palette entry");
+                if (bitmap.indexed.depth) {
+                    if (!bitmap.indexed.decode(r.width, r.height, image.pixels))
+                        malformed("BMP pixel references an absent palette entry");
+                } else if (!bitmap.direct.decode(r.width, r.height, image.pixels)) {
+                    malformed("incomplete BMP direct-color raster");
+                }
                 still(r, image);
             } else {
                 still(r, cpv::decode_bmp(bytes));

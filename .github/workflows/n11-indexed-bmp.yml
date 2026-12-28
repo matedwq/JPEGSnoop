@@ -1,4 +1,4 @@
-name: 1.8.6.9.2 N1.1 indexed BMP
+name: 1.8.6.9.2 N1.1 BMP indexed, RGB555 and BITFIELDS
 on:
   push:
     branches: [N1_1_1_8_6_9_2_BMP]
@@ -12,7 +12,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   bmp:
-    name: Indexed BMP / ${{ matrix.label }}
+    name: BMP / ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +71,7 @@ jobs:
               $version.InternalName -cne $name -or $version.OriginalFilename -cne $name) { throw 'Wrong product identity' }
           $version | Select-Object FileVersion,ProductVersion,FileVersionRaw,ProductVersionRaw,InternalName,OriginalFilename |
             ConvertTo-Json | Set-Content _evidence/version.json -Encoding utf8
-      - name: Compare full rasters, limits, original fallback and native Batch
+      - name: Check indexed colors, 16/32-bit masks, limits, fallback and native Batch
         run: python tests/N11IndexedBmp.py run --build _build --lane ${{ matrix.lane }} --out _evidence
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
