@@ -178,7 +178,8 @@ performance gate.
 
 ## Remaining work
 
-Continue N1.1 with GIF, PNG and APNG. Native JPEG work follows in N1.2.
+The [GIF frame checks](N1_1_GIF.md) retain all 989 DIB observations.
+Continue N1.1 with PNG and APNG. Native JPEG work follows in N1.2.
 Profile interpretation, other color models and embedded JPEG/PNG payloads
 are outside the qualified BMP raster matrix.
 Keep external decoders until the [roadmap](FULL_NATIVE_ROADMAP.md) coverage

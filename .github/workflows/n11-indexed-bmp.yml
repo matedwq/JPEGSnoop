@@ -1,7 +1,7 @@
-name: 1.8.6.9.2 N1.1 BMP CORE, Windows and OS/2 DIB
+name: 1.8.6.9.2 N1.1 BMP and GIF frame verification
 on:
   push:
-    branches: [N1_1_1_8_6_9_2_BMP]
+    branches: [N1_1_1_8_6_9_2_BMP, N1_1_1_8_6_9_2_GIF]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   bmp:
-    name: BMP / ${{ matrix.label }}
+    name: BMP and GIF / ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix:
@@ -49,7 +49,7 @@ jobs:
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF \
             -DCMAKE_CXX_FLAGS_RELEASE="-O1 -g0 -DNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -no-pie"
-          cmake --build _build --target N11IndexedBmpTest --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest --parallel 3
       - name: Build native Win32 product and test drivers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -58,7 +58,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Fallback restore failed' }
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Runtime configure failed' }
-          cmake --build _build --target N11IndexedBmpTest NativeApplicationBatchCli --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest NativeApplicationBatchCli --parallel 3
           if ($LASTEXITCODE) { throw 'Test build failed' }
           cmake -G Ninja -S source/native_ui -B _gui -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Product configure failed' }
@@ -73,6 +73,8 @@ jobs:
             ConvertTo-Json | Set-Content _evidence/version.json -Encoding utf8
       - name: Check CORE, Windows and OS/2 DIB, palettes, masks, RLE, Huffman, limits, fallback and native Batch
         run: python tests/N11IndexedBmp.py run --build _build --lane ${{ matrix.lane }} --out _evidence
+      - name: Check GIF rectangles, canvases, disposal, playback, truncation, fallback and native Batch
+        run: python tests/N11Gif.py run --build _build --lane ${{ matrix.lane }} --out _evidence/gif
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
         if: always()
@@ -81,7 +83,7 @@ jobs:
           path: _evidence
           if-no-files-found: error
   replay:
-    name: Independent BMP and Batch replay
+    name: Independent BMP, GIF and Batch replay
     needs: bmp
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -99,8 +101,11 @@ jobs:
           pattern: n11-*
           path: _cross
       - run: python tests/N11IndexedBmp.py cross _cross
+      - run: python tests/N11Gif.py cross _cross
       - uses: actions/upload-artifact@v4
         with:
           name: n11-cross
-          path: _cross/cross.json
+          path: |
+            _cross/cross.json
+            _cross/gif-cross.json
           if-no-files-found: error

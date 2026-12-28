@@ -16,6 +16,7 @@
 #include <cstring>
 #include <exception>
 #include <new>
+#include <optional>
 #include <vector>
 
 namespace jpegsnoop::codecs {
@@ -319,17 +320,26 @@ void gif(Bytes b, Result& r, const Limits& l) {
     r.width = le(b, 6, 2); r.height = le(b, 8, 2); r.inspection = Inspection::HEADER;
     (void)raster(r.width, r.height, l, 64 * MiB);
     std::size_t p = 13;
-    auto table = [&](unsigned flags) {
-        if (flags & 128) { const auto n = std::size_t(3) * (2u << (flags & 7)); require_range(b, p, n); p += n; }
+    auto table = [&](unsigned flags) -> unsigned {
+        if (!(flags & 128)) return 0;
+        const unsigned colors = 2u << (flags & 7);
+        require_range(b, p, 3u * colors);
+        p += 3u * colors;
+        return colors;
     };
     auto blocks = [&] {
         for (;;) { require_range(b, p, 1); const auto n = b[p++]; if (!n) break; require_range(b, p, n); p += n; }
     };
-    table(b[10]);
+    const auto global = table(b[10]);
+    if (global && b[11] >= global) malformed("GIF global background index");
+    bool control = false, loop = false;
+    unsigned transparent = 0;
+    bool hasTransparency = false;
     std::uint64_t retained = 0;
     while (p < b.size()) {
         const auto tag = b[p++];
         if (tag == 0x3b) {
+            if (control) malformed("GIF graphic control without a frame");
             if (!r.coverage.expected_frames) malformed("GIF has no image frames");
             framed(r, p); composite_budget(r, l); return;
         }
@@ -337,17 +347,52 @@ void gif(Bytes b, Result& r, const Limits& l) {
             require_range(b, p, 1);
             const auto label = b[p++];
             if (label == 1) unavailable(Reason::UNSUPPORTED_VARIANT, "GIF Plain Text rendering is deferred");
-            blocks(); continue;
+            if (label == 0xf9) {
+                require_range(b, p, 6);
+                if (control || b[p] != 4 || b[p + 5] || (b[p + 1] & 0xe0))
+                    malformed("invalid or duplicate GIF graphic control");
+                if (((b[p + 1] >> 2) & 7) > 3)
+                    unavailable(Reason::UNSUPPORTED_VARIANT, "reserved GIF disposal method");
+                control = true;
+                hasTransparency = (b[p + 1] & 1) != 0;
+                transparent = b[p + 4];
+                p += 6;
+            } else if (label == 0xff) {
+                require_range(b, p, 12);
+                if (b[p++] != 11) malformed("GIF application identifier size");
+                const bool repeats = literal(b, p, "NETSCAPE2.0", 11) || literal(b, p, "ANIMEXTS1.0", 11);
+                p += 11;
+                if (repeats) {
+                    require_range(b, p, 5);
+                    if (loop || b[p] != 3 || b[p + 1] != 1 || b[p + 4])
+                        malformed("invalid or duplicate GIF loop extension");
+                    loop = true;
+                    p += 5;
+                } else blocks();
+            } else if (label == 0xfe) {
+                blocks();
+            } else {
+                // An unknown rendering block may itself consume the control.
+                unavailable(Reason::UNSUPPORTED_VARIANT, "unknown GIF extension");
+            }
+            continue;
         }
         if (tag != 0x2c) malformed("GIF block introducer");
         require_range(b, p, 9);
         const auto x = le(b, p, 2), y = le(b, p + 2, 2), w = le(b, p + 4, 2), h = le(b, p + 6, 2);
         const auto size = raster(w, h, l, 64 * MiB);
         if (x > r.width || y > r.height || w > r.width - x || h > r.height - y) malformed("GIF rectangle bounds");
-        const auto flags = b[p + 8]; p += 9; table(flags);
-        require_range(b, p, 1);
+        const auto flags = b[p + 8]; p += 9;
+        if (flags & 0x18) malformed("GIF image descriptor reserved bits");
+        const auto local = table(flags);
+        const auto colors = local ? local : global;
+        if (!colors) unavailable(Reason::UNSUPPORTED_VARIANT, "GIF requires an external palette");
+        if (hasTransparency && transparent >= colors) malformed("GIF transparent index outside active palette");
+        control = hasTransparency = false;
+        require_range(b, p, 2);
         const auto code_size = b[p++];
         if (code_size < 2 || code_size > 8) unavailable(Reason::UNSUPPORTED_VARIANT, "GIF LZW code-size profile");
+        if (!b[p]) malformed("empty GIF image data");
         blocks();
         ++r.coverage.expected_frames; count(r.coverage.expected_frames, l);
         add(retained, size, l.retained_animation_bytes);
@@ -485,6 +530,21 @@ void rectangle(Result& r, const cpv::Image& image, bool poster = false) {
 void canvas(Result& r, const cpv::Image& image) noexcept {
     hash_image(r.canvas_digest, image); r.composited_pixel_bytes += image.pixels.size(); ++r.coverage.composited_frames;
 }
+class GifValidation final : public cpv::GifFrameSink {
+    Result& result_;
+    std::optional<cpv::GifCanvas> screen_;
+public:
+    explicit GifValidation(Result& result) : result_(result) {}
+    void on_frame(const cpv::Gif& current) override {
+        if (current.frames.size() != 1 || current.width != result_.width || current.height != result_.height ||
+            result_.coverage.decoded_frames >= result_.coverage.expected_frames)
+            unavailable(Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "GIF frame disagrees with preflight");
+        if (!screen_) screen_.emplace(current);
+        const auto& frame = current.frames.front();
+        rectangle(result_, frame.image);
+        canvas(result_, screen_->show(frame));
+    }
+};
 void still(Result& r, const cpv::Image& image) {
     rectangle(r, image);
     r.canvas_digest = r.rectangle_digest;
@@ -573,8 +633,10 @@ Result validate(Bytes bytes, const Options& options) noexcept {
             break;
         }
         case Format::GIF: {
-            const auto animation = cpv::decode_gif(bytes); cpv::GifCanvas composed(animation);
-            for (const auto& f : animation.frames) { rectangle(r, f.image); canvas(r, composed.show(f)); }
+            GifValidation sink(r);
+            // Only the first container is framed. The coverage gate preserves
+            // the unexamined suffix even when its leading animation succeeds.
+            cpv::visit_gif(bytes.first(static_cast<std::size_t>(r.coverage.container_bytes)), sink);
             break;
         }
         case Format::WEBP: {
@@ -589,6 +651,8 @@ Result validate(Bytes bytes, const Options& options) noexcept {
         finish(r);
     } catch (const Stop& s) {
         r.status = s.status; r.reason = s.reason; message(r, s.text);
+    } catch (const cpv::GifDataAfterEnd& e) {
+        r.status = Status::DECODE_FAILED; r.reason = Reason::MALFORMED_STRUCTURE; message(r, e.what());
     } catch (const std::bad_alloc&) {
         r.status = Status::CODEC_UNAVAILABLE; r.reason = Reason::RESOURCE_UNAVAILABLE; message(r, "allocation unavailable");
     } catch (const std::exception& e) {

@@ -1,0 +1,64 @@
+--- a/upstream/gif.cpp
++++ b/upstream/gif.cpp
+@@ -45,7 +45,13 @@
+     for(;;){
+         const unsigned in=code();
+         if(in==clear){next=eoi+1;width=minimum+1;old=4096;continue;}
+-        if(in==eoi){if(out.size()!=expected)bad();return out;}
++        if(in==eoi){
++            if(out.size()!=expected)bad();
++            // The bit reader refills one byte at a time. Only the unused
++            // high bits of the byte containing EOI can be padding.
++            if(pos!=bytes.size())throw GifDataAfterEnd{};
++            return out;
++        }
+         if(in>next||in>=4096||(old==4096&&in>=clear))bad();
+         unsigned n=0,k=in;
+         if(k==next){if(old==4096||next==4096)bad();stack[n++]=static_cast<std::uint8_t>(first);k=old;}
+@@ -65,7 +71,7 @@
+         old=in;
+     }
+ }
+-Gif decode_gif(View bytes){
++static Gif read_gif(View bytes,GifFrameSink* sink){
+     if(bytes.size()<13||bytes.size()>pack::limit)bad();
+     Cursor c{bytes};auto sig=c.take(6);
+     const std::string_view version(reinterpret_cast<const char*>(sig.data()),sig.size());
+@@ -76,11 +82,11 @@
+     std::vector<Pixel> global;
+     if(packed&128){global=table(c,packed);if(bg>=global.size())bad();g.background=global[bg];}
+     GifFrame control;bool pending=false;
+-    std::size_t retained=0;
++    std::size_t retained=0,frameCount=0;
+     while(!c.done()){
+         auto tag=c.byte();
+         if(tag==0x3b){
+-            if(!c.done()||pending||g.frames.empty())bad();
++            if(!c.done()||pending||!frameCount)bad();
+             return g;
+         }
+         if(tag==0x21){
+@@ -109,7 +115,7 @@
+             }else skipblocks(c);
+             continue;
+         }
+-        if(tag!=0x2c||g.frames.size()>=4096)bad();
++        if(tag!=0x2c||frameCount>=4096)bad();
+         GifFrame f=control;control={};pending=false;
+         f.x=c.word();f.y=c.word();auto w=c.word(),h=c.word();
+         if(!w||!h||f.x>g.width||f.y>g.height||w>g.width-f.x||h>g.height-f.y)bad();
+@@ -135,7 +141,14 @@
+         }else for(unsigned y=0;y<h;++y)row(y);
+         if(i!=count)bad();
+         retained+=f.image.pixels.size();g.frames.push_back(std::move(f));
++        ++frameCount;
++        if(sink){
++            sink->on_frame(g);
++            g.frames.clear();
++        }
+     }
+     bad();
+ }
++Gif decode_gif(View bytes){return read_gif(bytes,nullptr);}
++void visit_gif(View bytes,GifFrameSink& sink){(void)read_gif(bytes,&sink);}
+ }

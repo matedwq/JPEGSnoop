@@ -93,7 +93,7 @@ def verify_provenance(current_codec_revision: bool = False) -> dict:
             selected.add(destination.name)
             assert not re.search(rb"#\s*include\s*[<\"](?:windows\.h|atl|afx|wincodec)", data, re.I)
     assert len(selected) == 51 and len(patches) == 2
-    assert len(current_patches) == 2 * int(current_codec_revision)
+    assert len(current_patches) == 4 * int(current_codec_revision)
     actual = {p.name for p in (CODECS / "upstream").iterdir() if p.is_file()}
     assert actual == selected
     # Exact dependency closure: every local include is in the selected set.
@@ -141,15 +141,21 @@ def verify(report: dict, current_codec_revision: bool = False) -> None:
     codec_revision.verify_report(ROOT, report, current_codec_revision)
     assert report["upstream_commit"] == PIN
     assert report["product_integration"] is False and report["product_files_changed"] is False
-    assert report["source_files"] == 51 and report["patched_upstream_files"] == 2 + 2 * int(current_codec_revision)
+    assert report["source_files"] == 51 and report["patched_upstream_files"] == 2 + 4 * int(current_codec_revision)
     if current_codec_revision:
         assert report["historical_portability_patched_files"] == 2
         assert report["current_local_png_patched_files"] == 1
         assert report["current_local_deflate_patched_files"] == 1
+        assert report["current_local_gif_patched_files"] == 2
     assert len(report["upstream_tests"]) == 34 and all(row["exit"] == 0 for row in report["upstream_tests"])
     assert len({row["test"] for row in report["upstream_tests"]}) == 34
     assert report["archive"]["bytes"] > 0 and len(report["archive"]["sha256"]) == 64
     verify_adapter(report["adapter"])
+    if current_codec_revision:
+        late, = (row["result"] for row in report["adapter"]["cases"] if row["name"] == "gif-second-frame-entropy")
+        assert late["expected_frames"] == 2 and late["decoded_frames"] == late["composited_frames"] == 1
+        assert late["decoded_pixel_bytes"] == late["composited_pixel_bytes"] == 4
+        assert late["rectangle_digest"] == late["canvas_digest"] == 9092527141525817723
 
 
 def run(out: Path, arch: str, scalar: bool = False, sanitize: bool = False, jobs: int = 4,
@@ -268,9 +274,10 @@ def run(out: Path, arch: str, scalar: bool = False, sanitize: bool = False, jobs
         "product_integration": False, "product_files_changed": False,
         "architecture": arch, "platform": platform.system(), "avx2_objects": use_avx,
         "sanitizers": "undefined (non-recovering)" if sanitize else "none",
-        "source_files": 51, "patched_upstream_files": 2 + 2 * int(current_codec_revision),
+        "source_files": 51, "patched_upstream_files": 2 + 4 * int(current_codec_revision),
         "historical_portability_patched_files": 2, "current_local_png_patched_files": int(current_codec_revision),
         **({"current_local_deflate_patched_files": 1} if current_codec_revision else {}),
+        **({"current_local_gif_patched_files": 2} if current_codec_revision else {}),
         "unchanged_tracked_source_files": len(product_paths),
         "unchanged_tracked_source_manifest_sha256": sha(json.dumps(product_before, sort_keys=True).encode("utf-8")),
         "provenance_sha256": sha((CODECS / "PROVENANCE.json").read_bytes()),

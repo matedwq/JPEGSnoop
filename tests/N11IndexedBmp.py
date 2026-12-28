@@ -684,13 +684,13 @@ def verify_batch(observations, samples, results):
             assert event['native'] == results[files[event['output']]], event
 
 
-def windows(build, arch, out, samples):
+def windows(build, arch, out, samples, *, baseline=None):
     from NativeApplicationIntegration import native_binary
     import NativeApplicationValidation as validation
     from P34NativeForensic import build_legacy
     from P12HistoricalBaseline import input_manifest
     candidate = build / 'NativeApplicationBatchCli.exe'
-    reference, provenance = build_legacy(build.parent / '_reference', arch)
+    reference, provenance = baseline if baseline is not None else build_legacy(build.parent / '_reference', arch)
     source = out / 'inputs'
     source.mkdir()
     for key, case in samples.items():
@@ -752,6 +752,9 @@ def cross(root):
         folder = root / ('n11-' + lane)
         report = json.loads((folder / 'report.json').read_text())
         assert report['status'] == 'PASS' and report['context'] == identity and report['lane'] == lane
+        # All 989 observations from the completed DIB step, run 52311937696.
+        assert sha((folder / 'results.jsonl').read_bytes()) == (
+            'acc24d3b37acd52088b97aad7e765deb2094cbb2e469ea224d571a3d968f46c7')
         records = [json.loads(line) for line in (folder / 'results.jsonl').read_text().splitlines()]
         summary = verify(records, samples)
         assert report['summary'] == summary
@@ -771,7 +774,7 @@ def cross(root):
         guard = json.loads((folder / 'guards.json').read_text())
         assert guard['status'] == 'PASS_CURRENT_CODEC_ADMISSION_GUARDS'
         assert guard['current_codec_revision'] == p51['current_codec_revision']
-        assert len(guard['negative_controls']) == 24 and all(
+        assert len(guard['negative_controls']) == 30 and all(
             c['result'] == 'REJECTED' for c in guard['negative_controls'])
         evidence['lanes'][lane] = {'probe_sha256': report['probe_sha256'], 'cases': len(records)}
         if lane == 'portable':
