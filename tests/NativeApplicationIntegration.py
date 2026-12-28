@@ -30,9 +30,9 @@ CODEC_PINS = {
 CODEC_REVISIONS = {
     'source/native_codecs/Validation.cpp': {
         'historical_sha256': 'f42144ad39f5dc387ea67e210dfdfa6cbd5edc056e0ab618f2d0657098bb95ce',
-        'candidate_sha256': 'f97295eae6dbcf1b38a023e7ee1dc62756399a986a2732ec456843fb6b1a5cc1',
+        'candidate_sha256': '3434798a1d9307f00b4b4563aa0dfc8508d9e041743a0dfab2266b558611c225',
         'kind': 'application-adapter',
-        'change': 'IEEE CRC32 lookup table and reuse of the identical single-raster digest',
+        'change': 'IEEE CRC32 table, shared single-raster digest and indexed BI_RGB BMP validation',
     },
     'source/native_codecs/upstream/png.cpp': {
         'historical_sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865',
@@ -54,6 +54,8 @@ CODEC_REVISIONS = {
     },
 }
 CODEC_LOCAL_SUPPORT = {
+    'source/native_codecs/IndexedBmp.h': {
+        'bytes': 2467, 'sha256': 'bbc7f2a38ed082aee5cd49e9fd526d5ccfa27ea21529eb58f94043efe3297bc7'},
     'source/native_codecs/patches/originals/png.cpp': {
         'bytes': 7160, 'sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865'},
     'source/native_codecs/patches/png-crc-table.patch': {

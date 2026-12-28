@@ -1,0 +1,144 @@
+// Exercise the production file dispatcher, independent full BGRA fixtures,
+// bounded structure-only requests and the actual palette expander.
+#include "../source/native_app/ImageValidation.h"
+#include "../source/native_app/NativePaths.h"
+#include "../source/native_app/ValidationEvidence.h"
+#include "../source/native_codecs/IndexedBmp.h"
+#include "P51Report.h"
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+namespace fs = std::filesystem;
+namespace app = jpegsnoop::app;
+namespace nc = jpegsnoop::codecs;
+using Bytes = std::vector<std::uint8_t>;
+
+void check(bool condition, const char* why) {
+    if (!condition) throw std::runtime_error(why);
+}
+
+Bytes read(const fs::path& file) {
+    std::ifstream input(file, std::ios::binary);
+    check(input.good(), "missing input");
+    return Bytes(std::istreambuf_iterator<char>(input), {});
+}
+
+void pixels(const Bytes& file, const Bytes& expected, const nc::Result& r) {
+    const auto word = [&](std::size_t p) {
+        return unsigned(file.at(p)) + 256u * file.at(p + 1);
+    };
+    const auto dword = [&](std::size_t p) {
+        return word(p) + 65536u * word(p + 2);
+    };
+    const auto header = dword(14);
+    const auto offset = dword(10);
+    const bool core = header == 12;
+    const unsigned depth = word(core ? 24 : 28);
+    const auto declared = core ? 0u : dword(46);
+    check(depth == 1 || depth == 4 || depth == 8, "unexpected fixture depth");
+    const auto count = declared ? declared : 1u << depth;
+    const unsigned step = core ? 3 : 4;
+    const auto data = std::span<const std::uint8_t>(file);
+    check(offset <= data.size() && count <= 256 && 14ull + header + step * count <= offset,
+          "invalid test table");
+    const nc::detail::IndexedBmp parsed{data.subspan(14 + header, step * count),
+        data.subspan(offset), depth, step, !core && dword(22) >= 0x80000000u};
+    check(expected.size() == std::uint64_t(r.width) * r.height * 4, "wrong reference raster length");
+    Bytes output(expected.size(), 0xc9);
+    check(parsed.decode(r.width, r.height, output) && output == expected, "BGRA pixel mismatch");
+    output.pop_back();
+    check(!parsed.decode(r.width, r.height, output), "short output accepted");
+}
+
+void limits(const Bytes& bytes, const nc::Result& r) {
+    nc::Options exact;
+    exact.limits.input_bytes = bytes.size();
+    exact.limits.frame_bytes = exact.limits.composited_bytes = r.decoded_pixel_bytes;
+    check(nc::validate(bytes, exact).complete(), "exact budget rejected");
+    for (unsigned i = 0; i < 3; ++i) {
+        auto lower = exact;
+        if (i == 0) --lower.limits.input_bytes;
+        if (i == 1) --lower.limits.frame_bytes;
+        if (i == 2) --lower.limits.composited_bytes;
+        const auto result = nc::validate(bytes, lower);
+        check(!result.decode_attempted && result.status == nc::Status::CODEC_UNAVAILABLE &&
+              result.reason == nc::Reason::LIMIT_EXCEEDED, "reduced budget ignored");
+    }
+}
+
+void probe(const fs::path& path, app::ImageValidation& service, std::ostream& log) {
+    const auto file = read(path);
+    unsigned calls = 0;
+    const auto observed = service.Verify(app::Wide(path.c_str()), app::ValidationFamily::bmp, [&] {
+        ++calls;
+        return "ORIGINAL";
+    });
+    const auto& result = observed.native.evidence;
+    const bool complete = result.complete();
+    check(observed.native.admitted && result.format == nc::Format::BMP, "wrong route");
+    check(calls == (complete ? 0u : 1u) && observed.usedFallback == !complete &&
+          observed.status == (complete ? "DECODE_OK" : "ORIGINAL"), "fallback count or outcome");
+    check(observed.SelectedVerifier() == (complete ? app::VerifierPath::native :
+          app::RouteInfo(observed.route).original), "wrong verifier");
+    nc::Options structure;
+    structure.decode_pixels = false;
+    const auto header = nc::validate(file, structure);
+    check(!header.decode_attempted && !header.complete() && !header.decoded_pixel_bytes,
+          "structural request decoded pixels");
+    auto oracle = path;
+    oracle.replace_extension(".bgra");
+    std::size_t prefixes = 0;
+    if (fs::exists(oracle)) {
+        check(complete && app::HasCompletePixelEvidence(result), "valid indexed BMP was deferred");
+        check(header.status == nc::Status::STRUCTURE_ONLY && header.reason == nc::Reason::STRUCTURE_REQUESTED,
+              "header not recognized");
+        pixels(file, read(oracle), result);
+        limits(file, result);
+        // Exhaust every truncated prefix of the small indexed fixtures.
+        if (file.size() <= 2048) {
+            for (; prefixes < file.size(); ++prefixes)
+                check(!nc::validate(std::span<const std::uint8_t>(file).first(prefixes)).complete(),
+                      "incomplete pixel or palette bytes accepted");
+        }
+    }
+    check(file == read(path), "input modified");
+    log << "{\"name\":";
+    p51::quoted(log, path.stem().string());
+    log << ",\"fallback_calls\":" << calls << ",\"prefixes\":" << prefixes << ",\"result\":";
+    p51::report(log, result);
+    log << "}\n";
+}
+
+int run(const fs::path& root) {
+    std::vector<fs::path> files;
+    for (const auto& file : fs::directory_iterator(root))
+        if (file.path().extension() == ".bmp") files.push_back(file.path());
+    check(!files.empty(), "empty fixture set");
+    std::sort(files.begin(),files.end());
+    app::ImageValidation service;
+    std::ofstream log(root.parent_path() / "results.jsonl", std::ios::binary);
+    for (const auto& path : files) {
+        try { probe(path, service, log); }
+        catch (...) { std::cerr << "fixture " << path << '\n'; throw; }
+    }
+    log.close();
+    check(log.good(), "result write failure");
+    return 0;
+}
+}
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+#else
+int main(int argc, char** argv) {
+#endif
+    try {
+        check(argc == 2, "expected a fixture directory");
+        return run(fs::absolute(argv[1]));
+    } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}

@@ -23,6 +23,7 @@ PATCH = 'source/native_codecs/patches/png-crc-table.patch'
 DEFLATE = 'source/native_codecs/upstream/deflate.cpp'
 DEFLATE_ORIGINAL = 'source/native_codecs/patches/originals/deflate.cpp'
 DEFLATE_PATCH = 'source/native_codecs/patches/deflate-stored-block.patch'
+INDEXED_BMP = 'source/native_codecs/IndexedBmp.h'
 LOCAL_PATCHES = {PNG: (ORIGINAL, PATCH), DEFLATE: (DEFLATE_ORIGINAL, DEFLATE_PATCH)}
 SOURCE_PATHS = {'source/native_codecs/Validation.cpp', PNG, DEFLATE, PROVENANCE}
 DRIVER_REVISIONS = {
@@ -162,7 +163,7 @@ def current(root):
         assert observed[path] == expected, ('unknown current codec/source-driver revision', path)
     assert set(revisions) <= set(baseline['files'])
     support = {}
-    assert set(ownership.CODEC_LOCAL_SUPPORT) == {ORIGINAL, PATCH, DEFLATE_ORIGINAL, DEFLATE_PATCH}
+    assert set(ownership.CODEC_LOCAL_SUPPORT) == {ORIGINAL, PATCH, DEFLATE_ORIGINAL, DEFLATE_PATCH, INDEXED_BMP}
     for path, expected in HISTORICAL_SUPPORT.items():
         raw = (root / path).read_bytes()
         assert digest(raw) == expected

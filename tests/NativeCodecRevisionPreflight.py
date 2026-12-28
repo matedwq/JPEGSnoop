@@ -66,6 +66,8 @@ def run(out):
     # Force one changed read at the real filesystem boundary; never change a file.
     original_read = Path.read_bytes
     for name, relative in (
+        ('unknown-BMP-expansion', revision.INDEXED_BMP),
+        ('unknown-validation-adapter', 'source/native_codecs/Validation.cpp'),
         ('unknown-PNG', revision.PNG),
         ('unauthorized-APNG', 'source/native_codecs/upstream/apng.cpp'),
         ('unknown-current-manifest', revision.PROVENANCE),
