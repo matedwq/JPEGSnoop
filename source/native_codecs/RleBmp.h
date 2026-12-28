@@ -23,7 +23,7 @@ struct RleBmp {
         if (!width || !height || (depth != 4 && depth != 8) ||
             width > output.size() / height / 4) return {};
         const auto colors = palette.size() / 4;
-        if (!colors || colors > (1u << depth) || palette.size() % 4) return {};
+        if (!colors || colors > (std::size_t{1} << depth) || palette.size() % 4) return {};
 
         // The compressed cursor advances from the bottom left. Emit straight,
         // top-down BGRA. Short rows and DELTA gaps use the actual first color.

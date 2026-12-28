@@ -55,7 +55,7 @@ CODEC_REVISIONS = {
 }
 CODEC_LOCAL_SUPPORT = {
     'source/native_codecs/RleBmp.h': {
-        'bytes': 3661, 'sha256': '1af6df48f2e0d7573d957da0eac91a0ea3e48fba5f3de015508afebff77e1687'},
+        'bytes': 3673, 'sha256': '293ab30f3b4ffb3739af6b6f5fb1926ca88c820384a81676ad3b85cd802101f6'},
     'source/native_codecs/BitfieldBmp.h': {
         'bytes': 3342, 'sha256': 'd509b31cc65f58852c88a68e377fca9949ae8c65fd2a4ab200d9fdc669bb65d1'},
     'source/native_codecs/IndexedBmp.h': {
