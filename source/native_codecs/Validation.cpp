@@ -1,5 +1,6 @@
 #include "Validation.h"
 #include "IndexedBmp.h"
+#include "RleBmp.h"
 #include "BitfieldBmp.h"
 #include "upstream/apng.hpp"
 #include "upstream/apng_canvas.hpp"
@@ -106,6 +107,7 @@ void one_frame(Result& r) noexcept {
 
 struct BmpPlan {
     detail::IndexedBmp indexed{};
+    detail::RleBmp rle{};
     detail::BitfieldBmp direct{};
 };
 
@@ -119,10 +121,11 @@ BmpPlan bmp(Bytes b, Result& r, const Limits& l) {
     const auto depth = le(b, core ? 24 : 28, 2);
     const bool indexed = depth == 1 || depth == 4 || depth == 8;
     const auto compression = core ? 0u : le(b, 30);
+    const bool rle = (depth == 4 && compression == 2) || (depth == 8 && compression == 1);
     const bool fields = !core && (depth == 16 || depth == 32) && (compression == 3 || compression == 6);
     const bool rgb555 = !core && depth == 16 && compression == 0;
     const bool upstream = !core && (depth == 24 || depth == 32) && compression == 0;
-    if (!upstream && !rgb555 && !fields && !(indexed && compression == 0))
+    if (!upstream && !rgb555 && !fields && !rle && !(indexed && compression == 0))
         unavailable(Reason::UNSUPPORTED_VARIANT, "unsupported BMP depth or compression");
     if (!upstream && !core && dib != 40 && dib != 52 && dib != 56 && dib != 108 && dib != 124)
         unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "unsupported indexed BMP header" :
@@ -137,7 +140,13 @@ BmpPlan bmp(Bytes b, Result& r, const Limits& l) {
     const auto headerEnd = std::uint64_t(dib) + 14;
     if (offset < headerEnd) malformed("BMP pixel/header overlap");
     const auto stride = ((std::uint64_t(w) * depth + 31) / 32) * 4;
-    const auto dataSize = stride * r.height;
+    const auto imageSize = core ? 0u : le(b, 34);
+    const bool topDown = (rawh & 0x80000000u) != 0;
+    if (rle && (topDown || !imageSize))
+        unavailable(Reason::UNSUPPORTED_VARIANT, "BMP RLE requires bottom-up rows and a bounded image size");
+    // The compressed size is the hard command limit. Never consume a
+    // following object or use the uncompressed stride as a stream length.
+    const auto dataSize = rle ? imageSize : stride * r.height;
     require_range(b, offset, dataSize);
     const auto end = std::uint64_t(offset) + dataSize;
     const auto declared = le(b, 2);
@@ -148,8 +157,7 @@ BmpPlan bmp(Bytes b, Result& r, const Limits& l) {
         return {};
     }
     BmpPlan plan;
-    const auto rows = b.subspan(offset, static_cast<std::size_t>(dataSize));
-    const bool topDown = (rawh & 0x80000000u) != 0;
+    const auto payload = b.subspan(offset, static_cast<std::size_t>(dataSize));
     if (indexed) {
         const unsigned entryBytes = core ? 3 : 4;
         const unsigned capacity = 1u << depth;
@@ -162,8 +170,9 @@ BmpPlan bmp(Bytes b, Result& r, const Limits& l) {
             unavailable(Reason::UNSUPPORTED_VARIANT, "BMP has no embedded palette");
         const auto tableBytes = colors * entryBytes;
         if (tableBytes > offset - headerEnd) malformed("BMP palette overlaps pixels");
-        plan.indexed = {b.subspan(static_cast<std::size_t>(headerEnd), tableBytes),
-                        rows, depth, entryBytes, topDown};
+        const auto palette = b.subspan(static_cast<std::size_t>(headerEnd), tableBytes);
+        if (rle) plan.rle = {palette, payload, depth};
+        else plan.indexed = {palette, payload, depth, entryBytes, topDown};
     } else {
         // BI_RGB16 is always RGB555. Its high bit is unused, even when set.
         std::array<std::uint32_t, 4> masks{0x7c00u, 0x03e0u, 0x001fu, 0u};
@@ -183,14 +192,14 @@ BmpPlan bmp(Bytes b, Result& r, const Limits& l) {
         const auto colors = le(b, 46);
         if ((depth == 16 && colors > 65536u) || std::uint64_t(colors) * 4 > offset - tableStart)
             malformed("invalid BMP direct-color table");
-        if (!plan.direct.prepare(depth, masks, requireAlpha, rows, topDown))
+        if (!plan.direct.prepare(depth, masks, requireAlpha, payload, topDown))
             malformed("invalid BMP channel masks");
     }
     // A contradictory file length may need the existing repair path.
     if (declared < end || declared > b.size())
         unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "inconsistent indexed BMP file size" :
                                                         "inconsistent direct-color BMP file size");
-    if (!core && le(b, 34) && le(b, 34) != dataSize)
+    if (imageSize && imageSize != dataSize)
         unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "inconsistent indexed BMP image size" :
                                                         "inconsistent direct-color BMP image size");
     if (dib == 124 && (le(b, 126) || le(b, 130)))
@@ -506,10 +515,18 @@ Result validate(Bytes bytes, const Options& options) noexcept {
         r.decode_attempted = true;
         switch (r.format) {
         case Format::BMP:
-            if (bitmap.indexed.depth || bitmap.direct.ready()) {
+            if (bitmap.indexed.depth || bitmap.rle.depth || bitmap.direct.ready()) {
                 cpv::Image image{r.width, r.height,
                     std::vector<std::uint8_t>(std::size_t(r.width) * r.height * 4)};
-                if (bitmap.indexed.depth) {
+                if (bitmap.rle.depth) {
+                    const auto end = bitmap.rle.decode(r.width, r.height, image.pixels);
+                    if (!end.consumed) malformed("invalid BMP RLE command stream or missing end marker");
+                    // A valid end marker can precede the declared end of the
+                    // compressed region. Never count the unexamined tail.
+                    framed(r, r.coverage.container_bytes - bitmap.rle.stream.size() + end.consumed);
+                    if (!end.covered)
+                        unavailable(Reason::UNSUPPORTED_VARIANT, "BMP RLE ended without complete row coverage");
+                } else if (bitmap.indexed.depth) {
                     if (!bitmap.indexed.decode(r.width, r.height, image.pixels))
                         malformed("BMP pixel references an absent palette entry");
                 } else if (!bitmap.direct.decode(r.width, r.height, image.pixels)) {

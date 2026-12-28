@@ -44,10 +44,12 @@ class Case:
     indexed: bool = False
     batch: bool = False
     direct: bool = False
+    rle: bool = False
+    stream_checked: bool = False
 
     @property
     def has_oracle(self):
-        return self.direct or self.indexed
+        return self.direct or self.indexed or self.rle
 
 
 def bmp(depth, w, h, data, palette=b'', count=0, header=40, compression=0):
@@ -106,9 +108,12 @@ def baseline():
         'bitfields32': bmp(32, 4, 2, rgba, struct.pack('<III', 0xff0000, 0xff00, 0xff), compression=3),
     }
     result.update({name: Case(raw, FULL, 4, 2, pixels, direct=True) for name, raw in promoted.items()})
-    deferred = {
+    compressed = {
         'rle4': bmp(4, 4, 2, bytes([4, 17, 0, 0, 4, 0, 0, 1]), table, 2, compression=2),
         'rle8': bmp(8, 4, 2, bytes([4, 1, 0, 0, 4, 0, 0, 1]), table, 2, compression=1),
+    }
+    result.update({name: Case(raw, FULL, 4, 2, pixels, rle=True) for name, raw in compressed.items()})
+    deferred = {
         'core12-bgr24': bmp(24, 4, 2, rgb, header=12),
     }
     result.update({name: Case(raw, LATER) for name, raw in deferred.items()})
@@ -304,7 +309,59 @@ def indexed_baseline():
     return result
 
 
-def cases():
+def rle_cases():
+    import N11BmpRle as packets
+    result = {}
+    for depth, compression in ((4, 2), (8, 1)):
+        tag = f'r{depth}-'
+        # Index zero is neither black nor transparent. Detect a decoder that
+        # accidentally leaves zeroed BGRA in a DELTA or short scanline.
+        colors = [bytes(((i + 13) & 255, (3 * i + 47) & 255, (127 - i) & 255)) for i in range(1 << depth)]
+
+        def encode(w, h, commands, used=3, header=40, gap=b''):
+            table = b''.join(c + b'\0' for c in colors[:used or len(colors)])
+            return bmp(depth, w, h, commands, table + gap, used, header, compression)
+
+        for label, commands, rows, used, header in packets.valid(depth):
+            w, h = len(rows[0]), len(rows)
+            assert all(len(row) == w for row in rows)
+            pixels = b''.join(colors[i] + b'\xff' for row in reversed(rows) for i in row)
+            raw = encode(w, h, commands, used, header, b'gap' if label.startswith('delta') else b'')
+            batch = label in ('mixed', 'allliterals')
+            result[tag + label] = Case(raw, FULL, w, h, pixels, batch=batch, rle=True)
+        for label, commands in packets.malformed(depth).items():
+            result[tag + label] = Case(encode(7, 2, commands), BAD, stream_checked=True)
+        for label, commands in [('empty', packets.EOB), ('blank', packets.EOL * 2 + packets.EOB),
+                                ('early', packets.run(depth, 7, 1, 2) + packets.EOB),
+                                ('no-last-row', packets.run(depth, 7, 1, 2) + packets.EOL + packets.EOB)]:
+            result[tag + label] = Case(encode(7, 2, commands), LATER, stream_checked=True)
+        sample = result[tag + 'mixed']
+        raw = sample.data
+        start = int.from_bytes(raw[10:14], 'little')
+        length = len(raw) - start
+        assert len(raw) >= 2048
+        # An EOB physically present outside biSizeImage cannot complete the raster.
+        result[tag + 'outside'] = Case(patch(raw, 34, length - 2), BAD, stream_checked=True)
+        for label, field, value, size, verdict in [
+                ('top-down', 22, 2**32 - sample.height, 4, LATER),
+                ('depth', 28, 12 - depth, 2, LATER), ('planes', 26, 0, 2, BAD),
+                ('zero-size', 34, 0, 4, LATER), ('zero-width', 18, 0, 4, BAD),
+                ('huge', 18, 0x7fffffff, 4, LIMIT), ('huge-size', 34, 0xffffffff, 4, BAD),
+                ('file-size', 2, len(raw) - 1, 4, LATER), ('table', 46, 5, 4, BAD),
+                ('implicit', 46, 0, 4, BAD), ('count', 46, (1 << depth) + 1, 4, BAD),
+                ('offset', 10, 53, 4, BAD)]:
+            result[tag + label] = Case(patch(raw, field, value, size), verdict)
+        result[tag + 'v5-profile'] = Case(patch(result[tag + 'delta124'].data, 126, 130), LATER)
+        result[tag + 'brokenx'] = Case(patch(raw, start + 4, 255, 1), BAD, batch=True, stream_checked=True)
+        result[tag + 'brokenend'] = Case(raw[:-2] + packets.EOL, BAD, batch=True, stream_checked=True)
+        tail = patch(raw + b'\0\0\0\1', 2, len(raw) + 4)
+        result[tag + 'tail'] = Case(tail, PARTIAL, sample.width, sample.height, sample.pixels)
+        result[tag + 'tailinside'] = Case(patch(tail, 34, length + 4), PARTIAL, sample.width,
+                                           sample.height, sample.pixels, batch=True)
+    return result
+
+
+def bitfields_baseline():
     old = indexed_baseline()
     # Retain the exact 175 source inputs of the previous N1.1 qualification.
     assert len(old) == 175 and sha(json.dumps({k: sha(v.data) for k, v in old.items()},
@@ -314,8 +371,18 @@ def cases():
     return {**old, **extra}
 
 
+def cases():
+    previous = bitfields_baseline()
+    assert sha(json.dumps({k: sha(v.data) for k, v in previous.items()}, sort_keys=True).encode()) == (
+        'e03261fb2d7692a41a859278117e47ef553da6dbfc3023bee683baa809fadb76')
+    extra = rle_cases()
+    assert len(extra) == 158 and previous.keys().isdisjoint(extra)
+    return {**previous, **extra}
+
+
 def verify(records, samples):
     assert len(records) == len(samples) and {r['name'] for r in records} == set(samples)
+    assert sum(c.rle for c in samples.values()) == 78
     assert sum(c.direct for c in samples.values()) == 139
     assert sum(c.indexed for c in samples.values()) == 127
     for record in records:
@@ -335,17 +402,28 @@ def verify(records, samples):
             assert r['rectangle_digest'] == r['canvas_digest'] == digest(case.width, case.height, case.pixels), name
         elif case.outcome == PARTIAL:
             assert r['unexamined_trailing_bytes'] and r['container_bytes'] == len(case.data) - 4
+            if case.pixels:
+                assert r['rectangle_digest'] == r['canvas_digest'] == digest(case.width, case.height, case.pixels)
+                assert r['decoded_frames'] == r['composited_frames'] == 1
         else:
             assert r['decoded_frames'] == r['composited_frames'] == r['decoded_pixel_bytes'] == 0
-            assert r['decode_attempted'] == name.startswith(('bad-ref', 'bad-low', 'bad-last', 'broken')), name
+            attempted = case.stream_checked or name.startswith(('bad-ref', 'bad-low', 'bad-last', 'broken'))
+            assert r['decode_attempted'] == attempted, name
     # Every other result, including the original exact fallback and diagnostic,
     # must match the independently retained bf558f4 observations.
-    unchanged = indexed_baseline().keys() - {'rgb16-555', 'bitfields16-565', 'bitfields32'}
+    newly_supported = {'rle4', 'rle8'}
+    unchanged = indexed_baseline().keys() - {'rgb16-555', 'bitfields16-565', 'bitfields32'} - newly_supported
     prior = {r['name']: r for r in records if r['name'] in unchanged}
-    assert len(prior) == 172 and sha(json.dumps(prior, sort_keys=True).encode()) == (
-        'bf0a368896846bcf7d8d52e1a85e6b291448d2aa3d1d8d58d2ece6086b6e9bef')
-    assert sum(r['prefixes'] for r in records) == 76712
+    assert len(prior) == 170 and sha(json.dumps(prior, sort_keys=True).encode()) == (
+        'eeac8c622bdf56271f6d1f6af98024a79b6affe0493125d89213728d8e9b9787')
+    retained = bitfields_baseline().keys() - newly_supported
+    prior = {r['name']: r for r in records if r['name'] in retained}
+    assert len(prior) == 348 and sha(json.dumps(prior, sort_keys=True).encode()) == (
+        '1230a96bc4e3efd71f3b3f6436258e70ba71dad4deb6d575d4ff993f8ee40133')
+    assert sum(r['prefixes'] for r in prior.values()) == 76712
+    assert sum(r['prefixes'] for r in records) == 85876
     return {'cases': len(records), 'indexed': sum(c.indexed for c in samples.values()),
+            'rle': sum(c.rle for c in samples.values()),
             'direct': sum(c.direct for c in samples.values()),
             'prefixes': sum(r['prefixes'] for r in records),
             'status_counts': dict(Counter(row['result']['status'] for row in records)),
@@ -367,9 +445,12 @@ def exercise(probe, out, samples):
 def verify_batch(observations, samples, results):
     import NativeApplicationValidation as validation
     valid = {k: v for k, v in samples.items() if v.batch}
-    assert len(valid) == 20
+    assert len(valid) == 30
+    assert len([c for c in bitfields_baseline().values() if c.batch]) == 20
     assert sum(c.indexed for c in valid.values()) == 6 and sum(c.direct for c in valid.values()) == 8
-    assert sum(c.outcome == BAD for c in valid.values()) == 6
+    assert sum(c.rle for c in valid.values()) == 4
+    assert sum(c.outcome == BAD for c in valid.values()) == 10
+    assert sum(c.outcome == PARTIAL for c in valid.values()) == 2
     expected = Counter({(k + '.bin', (6, 9 + len(c.data)), 'BMP', len(c.data), sha(c.data)): 2
                         for k, c in valid.items()})
     for mode in ('repair', 'extract'):
@@ -378,13 +459,14 @@ def verify_batch(observations, samples, results):
         assert len(actual['logs']) == len(valid)
         assert Counter(map(validation.batch.manifest_key, actual['files'])) == expected
         files = {f['export_path'].replace('\\', '/'): f['source_id'][:-4] for f in actual['files']}
-        assert len(files) == 40
+        assert len(files) == 60
         stats, events = actual['statistics'], actual['events']
         if mode == 'extract':
             assert not events and not any(stats.values())
             continue
-        assert stats['requests'] == stats['admitted'] == len(events) == 40
-        assert stats['complete'] == 28 and stats['failed'] == stats['fallbacks'] == 12
+        assert stats['requests'] == stats['admitted'] == len(events) == 60
+        assert stats['complete'] == 36 and stats['failed'] == 20
+        assert stats['partial'] == 4 and stats['fallbacks'] == 24
         assert stats['input_bytes'] == sum(len(c.data) * 2 for c in valid.values())
         assert stats['maximum_native'] == 1
         assert sorted(e['output'] for e in events) == sorted(files)
@@ -478,7 +560,7 @@ def cross(root):
         guard = json.loads((folder / 'guards.json').read_text())
         assert guard['status'] == 'PASS_CURRENT_CODEC_ADMISSION_GUARDS'
         assert guard['current_codec_revision'] == p51['current_codec_revision']
-        assert len(guard['negative_controls']) == 22 and all(
+        assert len(guard['negative_controls']) == 23 and all(
             c['result'] == 'REJECTED' for c in guard['negative_controls'])
         evidence['lanes'][lane] = {'probe_sha256': report['probe_sha256'], 'cases': len(records)}
         if lane == 'portable':

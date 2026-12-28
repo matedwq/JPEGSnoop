@@ -1,6 +1,6 @@
 # JPEGsnoop Modern 1.8.6.9.2 development
 
-N1.1 includes [native indexed, RGB555 and BITFIELDS BMP validation](docs/N1_1_INDEXED_BMP.md).
+N1.1 includes [native BMP validation for indexed colors, RGB555, BITFIELDS and RLE4/8](docs/N1_1_INDEXED_BMP.md).
 The [roadmap](docs/FULL_NATIVE_ROADMAP.md) tracks raster and JPEG coverage.
 Stable is 1.8.6.9. The [1.8.6.9.1 release candidate](https://github.com/matedwq/JPEGSnoop/actions/runs/52160770602)
 remains separate and awaits owner DPI review. The development Windows resource

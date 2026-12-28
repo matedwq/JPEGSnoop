@@ -30,9 +30,9 @@ CODEC_PINS = {
 CODEC_REVISIONS = {
     'source/native_codecs/Validation.cpp': {
         'historical_sha256': 'f42144ad39f5dc387ea67e210dfdfa6cbd5edc056e0ab618f2d0657098bb95ce',
-        'candidate_sha256': '20361debc6df27b5d4ad8bb50c9c6acb1af6a7ab495c60227e08f06f92b05370',
+        'candidate_sha256': '727a8bb81d2f92ab79a13c5edb381c83c1142551e8af5db2a7e5c172b2826576',
         'kind': 'application-adapter',
-        'change': 'IEEE CRC32 table, shared raster digest, indexed BMP, RGB555 and 16/32-bit BMP masks',
+        'change': 'IEEE CRC32 table, shared raster digest, indexed BMP, RGB555, 16/32-bit masks and RLE4/8',
     },
     'source/native_codecs/upstream/png.cpp': {
         'historical_sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865',
@@ -54,6 +54,8 @@ CODEC_REVISIONS = {
     },
 }
 CODEC_LOCAL_SUPPORT = {
+    'source/native_codecs/RleBmp.h': {
+        'bytes': 3661, 'sha256': '1af6df48f2e0d7573d957da0eac91a0ea3e48fba5f3de015508afebff77e1687'},
     'source/native_codecs/BitfieldBmp.h': {
         'bytes': 3342, 'sha256': 'd509b31cc65f58852c88a68e377fca9949ae8c65fd2a4ab200d9fdc669bb65d1'},
     'source/native_codecs/IndexedBmp.h': {

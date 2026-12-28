@@ -1,9 +1,10 @@
 // Exercise the production file dispatcher, independent full BGRA fixtures,
-// bounded structure-only requests and both native BMP expanders.
+// bounded structure-only requests and native BMP expanders.
 #include "../source/native_app/ImageValidation.h"
 #include "../source/native_app/NativePaths.h"
 #include "../source/native_app/ValidationEvidence.h"
 #include "../source/native_codecs/IndexedBmp.h"
+#include "../source/native_codecs/RleBmp.h"
 #include "../source/native_codecs/BitfieldBmp.h"
 #include "P51Report.h"
 #include <algorithm>
@@ -71,8 +72,24 @@ void pixels(const Bytes& file, const Bytes& expected, const nc::Result& r) {
     const auto count = declared ? declared : 1u << depth;
     const unsigned step = core ? 3 : 4;
     check(count <= 256 && 14ull + header + step * count <= offset, "invalid test table");
-    const nc::detail::IndexedBmp parsed{data.subspan(14 + header, step * count),
-        rows, depth, step, topDown};
+    const auto palette = data.subspan(14 + header, step * count);
+    if (!core && dword(30)) {
+        check(!topDown && dword(34) == rows.size() &&
+              ((depth == 4 && dword(30) == 2) || (depth == 8 && dword(30) == 1)), "wrong RLE format");
+        const nc::detail::RleBmp compressed{palette, rows, depth};
+        const auto end = compressed.decode(r.width, r.height, output);
+        check(end.covered && end.consumed == rows.size() && output == expected, "RLE BGRA or extent");
+        check(!compressed.decode(r.width, r.height, std::span(output).first(output.size() - 1)).consumed,
+              "short RLE destination accepted");
+        // Test the compressed commands directly, bypassing the outer file-size
+        // check that otherwise rejects these prefixes before the RLE reader.
+        for (std::size_t n = rows.size() <= 2048 ? 0 : rows.size() - 1; n < rows.size(); ++n) {
+            const nc::detail::RleBmp truncated{palette, rows.first(n), depth};
+            check(!truncated.decode(r.width, r.height, output).consumed, "short RLE source accepted");
+        }
+        return;
+    }
+    const nc::detail::IndexedBmp parsed{palette, rows, depth, step, topDown};
     check(parsed.decode(r.width, r.height, output) && output == expected, "BGRA pixel mismatch");
     output.pop_back();
     check(!parsed.decode(r.width, r.height, output), "short output accepted");
