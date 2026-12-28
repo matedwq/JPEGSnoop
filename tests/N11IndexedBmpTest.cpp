@@ -6,6 +6,8 @@
 #include "../source/native_codecs/IndexedBmp.h"
 #include "../source/native_codecs/RleBmp.h"
 #include "../source/native_codecs/BitfieldBmp.h"
+#include "../source/native_codecs/Os2Bmp.h"
+#include "../source/native_codecs/upstream/bmp.hpp"
 #include "P51Report.h"
 #include <algorithm>
 #include <filesystem>
@@ -40,16 +42,37 @@ void pixels(const Bytes& file, const Bytes& expected, const nc::Result& r) {
     const auto header = dword(14);
     const auto offset = dword(10);
     const bool core = header == 12;
+    const bool compact = core || header == 16;
     const unsigned depth = word(core ? 24 : 28);
-    const auto declared = core ? 0u : dword(46);
+    const auto declared = compact ? 0u : dword(46);
+    const auto compression = compact ? 0u : dword(30);
     const auto data = std::span<const std::uint8_t>(file);
     check(expected.size() == std::uint64_t(r.width) * r.height * 4, "wrong reference raster length");
     Bytes output(expected.size(), 0xc9);
     check(offset < data.size(), "invalid pixel offset");
     const auto rows = data.subspan(offset);
     const bool topDown = !core && dword(22) >= 0x80000000u;
+    const bool huffman = header == 64 && depth == 1 && compression == 3;
+    if (huffman || (compact && (depth == 24 || depth == 32))) {
+        check(!topDown && (!huffman || (offset >= 86 && dword(34) == rows.size())), "OS/2 layout");
+        const auto colors = huffman ? data.subspan(78, 8) : data.first(0);
+        nc::detail::Os2Bmp os2{colors, rows, depth};
+        check(os2.decode(r.width, r.height, output) && output == expected, "OS/2 or CORE BGRA");
+        check(!os2.decode(r.width, r.height, std::span(output).first(output.size() - 1)),
+              "short OS/2 output accepted");
+        for (std::size_t n = rows.size() <= 2048 ? 0 : rows.size() - 1; n < rows.size(); ++n) {
+            os2.data = rows.first(n);
+            check(!os2.decode(r.width, r.height, output), "short OS/2 source accepted");
+        }
+        return;
+    }
+    if (!compression && (depth == 24 || depth == 32)) {
+        const auto image = cpv::decode_bmp(data);
+        check(image.width == r.width && image.height == r.height && image.pixels == expected,
+              "BI_RGB BGRA mismatch");
+        return;
+    }
     if (depth == 16 || depth == 32) {
-        const auto compression = dword(30);
         std::array<std::uint32_t, 4> masks{0x7c00u, 0x3e0u, 31u, 0u};
         if (compression) {
             check(compression == 3 || compression == 6, "unexpected compression");
@@ -68,14 +91,16 @@ void pixels(const Bytes& file, const Bytes& expected, const nc::Result& r) {
               !direct.decode(r.width, r.height, output), "stale layout after overlapping masks");
         return;
     }
-    check(depth == 1 || depth == 4 || depth == 8, "unexpected fixture depth");
-    const auto count = declared ? declared : 1u << depth;
+    const bool rle24 = header == 64 && depth == 24 && compression == 4;
+    check(depth == 1 || depth == 4 || depth == 8 || rle24, "unexpected fixture depth");
+    const auto count = rle24 ? 0u : (declared ? declared : 1u << depth);
     const unsigned step = core ? 3 : 4;
     check(count <= 256 && 14ull + header + step * count <= offset, "invalid test table");
     const auto palette = data.subspan(14 + header, step * count);
-    if (!core && dword(30)) {
+    if (compression) {
         check(!topDown && dword(34) == rows.size() &&
-              ((depth == 4 && dword(30) == 2) || (depth == 8 && dword(30) == 1)), "wrong RLE format");
+              ((depth == 4 && compression == 2) || (depth == 8 && compression == 1) || rle24),
+              "wrong RLE format");
         const nc::detail::RleBmp compressed{palette, rows, depth};
         const auto end = compressed.decode(r.width, r.height, output);
         check(end.covered && end.consumed == rows.size() && output == expected, "RLE BGRA or extent");

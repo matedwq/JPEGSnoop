@@ -30,9 +30,9 @@ CODEC_PINS = {
 CODEC_REVISIONS = {
     'source/native_codecs/Validation.cpp': {
         'historical_sha256': 'f42144ad39f5dc387ea67e210dfdfa6cbd5edc056e0ab618f2d0657098bb95ce',
-        'candidate_sha256': '727a8bb81d2f92ab79a13c5edb381c83c1142551e8af5db2a7e5c172b2826576',
+        'candidate_sha256': '89ca31cf266777cf8462e183e842e63cab3b5e9980f7c85aeceebe65b49f9dd8',
         'kind': 'application-adapter',
-        'change': 'IEEE CRC32 table, shared raster digest, indexed BMP, RGB555, 16/32-bit masks and RLE4/8',
+        'change': 'IEEE CRC32 table, shared raster digest, Windows and OS/2 BMP including CORE, masks, RLE4/8/24 and Huffman 1D',
     },
     'source/native_codecs/upstream/png.cpp': {
         'historical_sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865',
@@ -54,12 +54,14 @@ CODEC_REVISIONS = {
     },
 }
 CODEC_LOCAL_SUPPORT = {
+    'source/native_codecs/Os2Bmp.h': {
+        'bytes': 2483, 'sha256': '9607cc6c46daa80d12a2d77c4ef621a01bbfdb1384426dd15318f81f5dc98a44'},
     'source/native_codecs/RleBmp.h': {
-        'bytes': 3673, 'sha256': '293ab30f3b4ffb3739af6b6f5fb1926ca88c820384a81676ad3b85cd802101f6'},
+        'bytes': 4568, 'sha256': 'c321e5aaf6bfc2c62f92b4a3435be8e8a01dba45a5227e38586a84a2d85db53d'},
     'source/native_codecs/BitfieldBmp.h': {
         'bytes': 3342, 'sha256': 'd509b31cc65f58852c88a68e377fca9949ae8c65fd2a4ab200d9fdc669bb65d1'},
     'source/native_codecs/IndexedBmp.h': {
-        'bytes': 2467, 'sha256': 'bbc7f2a38ed082aee5cd49e9fd526d5ccfa27ea21529eb58f94043efe3297bc7'},
+        'bytes': 2676, 'sha256': '8bfe885d6018d3e8f415b67270bfecf01ebab27b81efa19aec5680f92567c91f'},
     'source/native_codecs/patches/originals/png.cpp': {
         'bytes': 7160, 'sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865'},
     'source/native_codecs/patches/png-crc-table.patch': {

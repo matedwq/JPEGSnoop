@@ -1,4 +1,4 @@
-name: 1.8.6.9.2 N1.1 BMP indexed, RGB555, BITFIELDS and RLE4/8
+name: 1.8.6.9.2 N1.1 BMP CORE, Windows and OS/2 DIB
 on:
   push:
     branches: [N1_1_1_8_6_9_2_BMP]
@@ -71,7 +71,7 @@ jobs:
               $version.InternalName -cne $name -or $version.OriginalFilename -cne $name) { throw 'Wrong product identity' }
           $version | Select-Object FileVersion,ProductVersion,FileVersionRaw,ProductVersionRaw,InternalName,OriginalFilename |
             ConvertTo-Json | Set-Content _evidence/version.json -Encoding utf8
-      - name: Check indexed colors, masks, RLE4/8, limits, fallback and native Batch
+      - name: Check CORE, Windows and OS/2 DIB, palettes, masks, RLE, Huffman, limits, fallback and native Batch
         run: python tests/N11IndexedBmp.py run --build _build --lane ${{ matrix.lane }} --out _evidence
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4

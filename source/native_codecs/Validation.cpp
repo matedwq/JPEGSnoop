@@ -1,5 +1,6 @@
 #include "Validation.h"
 #include "IndexedBmp.h"
+#include "Os2Bmp.h"
 #include "RleBmp.h"
 #include "BitfieldBmp.h"
 #include "upstream/apng.hpp"
@@ -109,59 +110,71 @@ struct BmpPlan {
     detail::IndexedBmp indexed{};
     detail::RleBmp rle{};
     detail::BitfieldBmp direct{};
+    detail::Os2Bmp os2{};
 };
 
 BmpPlan bmp(Bytes b, Result& r, const Limits& l) {
     require_range(b, 0, 18);
     const auto dib = le(b, 14);
     const bool core = dib == 12;
-    if (!core && dib < 40) unavailable(Reason::UNSUPPORTED_VARIANT, "BMP DIB header profile deferred");
+    const bool compact = core || dib == 16;
+    const bool os2 = dib == 16 || dib == 64;
+    const bool windows = dib == 40 || dib == 52 || dib == 56 || dib == 108 || dib == 124;
+    if (!core && !os2 && !windows)
+        unavailable(Reason::UNSUPPORTED_VARIANT, "BMP DIB header profile deferred");
     require_range(b, 14, dib);
     const auto offset = le(b, 10);
     const auto depth = le(b, core ? 24 : 28, 2);
     const bool indexed = depth == 1 || depth == 4 || depth == 8;
-    const auto compression = core ? 0u : le(b, 30);
-    const bool rle = (depth == 4 && compression == 2) || (depth == 8 && compression == 1);
-    const bool fields = !core && (depth == 16 || depth == 32) && (compression == 3 || compression == 6);
+    const auto compression = compact ? 0u : le(b, 30);
+    // OS/2 compression 3 and 4 are Huffman 1D and RLE24, never Windows
+    // BITFIELDS or embedded JPEG. Short headers have no compression field.
+    const bool huffman = dib == 64 && depth == 1 && compression == 3;
+    const bool rle = (depth == 4 && compression == 2) || (depth == 8 && compression == 1) ||
+                     (dib == 64 && depth == 24 && compression == 4);
+    const bool fields = (depth == 16 || depth == 32) && (compression == 3 || compression == 6);
+    if (fields && !windows)
+        unavailable(Reason::UNSUPPORTED_VARIANT, "unsupported direct-color BMP header");
     const bool rgb555 = !core && depth == 16 && compression == 0;
-    const bool upstream = !core && (depth == 24 || depth == 32) && compression == 0;
-    if (!upstream && !rgb555 && !fields && !rle && !(indexed && compression == 0))
+    const bool bgr = (depth == 24 || (!core && depth == 32)) && compression == 0;
+    if (!bgr && !rgb555 && !fields && !rle && !huffman && !(indexed && compression == 0))
         unavailable(Reason::UNSUPPORTED_VARIANT, "unsupported BMP depth or compression");
-    if (!upstream && !core && dib != 40 && dib != 52 && dib != 56 && dib != 108 && dib != 124)
-        unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "unsupported indexed BMP header" :
-                                                        "unsupported direct-color BMP header");
     const auto w = le(b, 18, core ? 2 : 4);
     const auto rawh = le(b, core ? 20 : 22, core ? 2 : 4);
     if (!w || w > 0x7fffffffu || !rawh || rawh == 0x80000000u || le(b, core ? 22 : 26, 2) != 1)
         malformed("invalid BMP dimensions or planes");
-    r.width = w; r.height = (rawh & 0x80000000u) ? 0u - rawh : rawh;
+    const bool topDown = (rawh & 0x80000000u) != 0;
+    if (os2 && topDown)
+        unavailable(Reason::UNSUPPORTED_VARIANT, "OS/2 BMP requires bottom-up rows");
+    // OS/2 units, reserved word, recording order, rendering and color encoding.
+    if (dib == 64 && (le(b, 54, 2) || le(b, 56, 2) || le(b, 58, 2) ||
+                      le(b, 60, 2) > 3 || le(b, 70)))
+        unavailable(Reason::UNSUPPORTED_VARIANT, "unsupported OS/2 BMP layout");
+    r.width = w; r.height = topDown ? 0u - rawh : rawh;
     r.inspection = Inspection::HEADER;
     (void)raster(r.width, r.height, l);
     const auto headerEnd = std::uint64_t(dib) + 14;
     if (offset < headerEnd) malformed("BMP pixel/header overlap");
     const auto stride = ((std::uint64_t(w) * depth + 31) / 32) * 4;
-    const auto imageSize = core ? 0u : le(b, 34);
-    const bool topDown = (rawh & 0x80000000u) != 0;
+    const auto imageSize = compact ? 0u : le(b, 34);
     if (rle && (topDown || !imageSize))
         unavailable(Reason::UNSUPPORTED_VARIANT, "BMP RLE requires bottom-up rows and a bounded image size");
+    if (huffman && !imageSize)
+        unavailable(Reason::UNSUPPORTED_VARIANT, "OS/2 Huffman requires a bounded image size");
+    if (huffman && w > 262144)
+        unavailable(Reason::LIMIT_EXCEEDED, "OS/2 Huffman row capability limit");
     // The compressed size is the hard command limit. Never consume a
     // following object or use the uncompressed stride as a stream length.
-    const auto dataSize = rle ? imageSize : stride * r.height;
+    const auto dataSize = rle || huffman ? imageSize : stride * r.height;
     require_range(b, offset, dataSize);
     const auto end = std::uint64_t(offset) + dataSize;
     const auto declared = le(b, 2);
-    if (upstream) {
-        // Preserve the historical 24/32-bit BI_RGB treatment of a stale bfSize.
-        const auto extent = declared >= end && declared <= b.size() ? declared : end;
-        one_frame(r); framed(r, extent);
-        return {};
-    }
     BmpPlan plan;
     const auto payload = b.subspan(offset, static_cast<std::size_t>(dataSize));
+    const unsigned used = compact ? 0 : le(b, 46);
     if (indexed) {
         const unsigned entryBytes = core ? 3 : 4;
         const unsigned capacity = 1u << depth;
-        const unsigned used = core ? 0 : le(b, 46);
         const unsigned colors = used ? used : capacity;
         if (colors > capacity) malformed("BMP palette count exceeds bit depth");
         // An absent implicit palette is the historical deferred BMP case.
@@ -171,7 +184,10 @@ BmpPlan bmp(Bytes b, Result& r, const Limits& l) {
         const auto tableBytes = colors * entryBytes;
         if (tableBytes > offset - headerEnd) malformed("BMP palette overlaps pixels");
         const auto palette = b.subspan(static_cast<std::size_t>(headerEnd), tableBytes);
-        if (rle) plan.rle = {palette, payload, depth};
+        if (huffman) {
+            if (colors != 2) malformed("OS/2 Huffman requires two palette entries");
+            plan.os2 = {palette, payload, depth};
+        } else if (rle) plan.rle = {palette, payload, depth};
         else plan.indexed = {palette, payload, depth, entryBytes, topDown};
     } else {
         // BI_RGB16 is always RGB555. Its high bit is unused, even when set.
@@ -189,20 +205,26 @@ BmpPlan bmp(Bytes b, Result& r, const Limits& l) {
             for (unsigned i = 0; i < count; ++i) masks[i] = le(b, 54u + 4u * i);
         }
         // High-color DIBs can declare a display palette after any external masks.
-        const auto colors = le(b, 46);
-        if ((depth == 16 && colors > 65536u) || std::uint64_t(colors) * 4 > offset - tableStart)
+        if ((depth == 16 && used > 65536u) || std::uint64_t(used) * 4 > offset - tableStart)
             malformed("invalid BMP direct-color table");
-        if (!plan.direct.prepare(depth, masks, requireAlpha, payload, topDown))
+        if (rle) plan.rle = {{}, payload, depth};
+        else if (bgr) {
+            // Larger BI_RGB headers use the original reader after the same
+            // bounds, file length, palette and V5 checks as other layouts.
+            if (compact) plan.os2 = {{}, payload, depth};
+        } else if (!plan.direct.prepare(depth, masks, requireAlpha, payload, topDown))
             malformed("invalid BMP channel masks");
     }
-    // A contradictory file length may need the existing repair path.
-    if (declared < end || declared > b.size())
+    // In OS/2 cbSize can name the header alone. In this case require the
+    // separately bounded payload to account for the entire supplied file.
+    const bool headerSize = (core || os2) && declared == headerEnd && end == b.size();
+    if (!headerSize && (declared < end || declared > b.size()))
         unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "inconsistent indexed BMP file size" :
                                                         "inconsistent direct-color BMP file size");
     if (imageSize && imageSize != dataSize)
         unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "inconsistent indexed BMP image size" :
                                                         "inconsistent direct-color BMP image size");
-    if (dib == 124 && (le(b, 126) || le(b, 130)))
+    if (dib == 124 && (le(b, 126) || le(b, 130) || le(b, 70) == 0x4c494e4bu || le(b, 70) == 0x4d424544u))
         unavailable(Reason::UNSUPPORTED_VARIANT, indexed ? "indexed BMP V5 color profile deferred" :
                                                         "direct-color BMP V5 color profile deferred");
     // Only the known image is covered, even if bfSize counts extra data.
@@ -515,7 +537,7 @@ Result validate(Bytes bytes, const Options& options) noexcept {
         r.decode_attempted = true;
         switch (r.format) {
         case Format::BMP:
-            if (bitmap.indexed.depth || bitmap.rle.depth || bitmap.direct.ready()) {
+            if (bitmap.indexed.depth || bitmap.rle.depth || bitmap.direct.ready() || bitmap.os2.depth) {
                 cpv::Image image{r.width, r.height,
                     std::vector<std::uint8_t>(std::size_t(r.width) * r.height * 4)};
                 if (bitmap.rle.depth) {
@@ -526,6 +548,9 @@ Result validate(Bytes bytes, const Options& options) noexcept {
                     framed(r, r.coverage.container_bytes - bitmap.rle.stream.size() + end.consumed);
                     if (!end.covered)
                         unavailable(Reason::UNSUPPORTED_VARIANT, "BMP RLE ended without complete row coverage");
+                } else if (bitmap.os2.depth) {
+                    if (!bitmap.os2.decode(r.width, r.height, image.pixels))
+                        malformed("invalid short BMP raster or OS/2 Huffman stream");
                 } else if (bitmap.indexed.depth) {
                     if (!bitmap.indexed.decode(r.width, r.height, image.pixels))
                         malformed("BMP pixel references an absent palette entry");

@@ -69,6 +69,7 @@ def run(out):
         ('unknown-BMP-expansion', revision.INDEXED_BMP),
         ('unknown-BMP-masks', revision.BITFIELD_BMP),
         ('unknown-BMP-RLE', revision.RLE_BMP),
+        ('unknown-BMP-OS2', revision.OS2_BMP),
         ('unknown-validation-adapter', 'source/native_codecs/Validation.cpp'),
         ('unknown-PNG', revision.PNG),
         ('unauthorized-APNG', 'source/native_codecs/upstream/apng.cpp'),

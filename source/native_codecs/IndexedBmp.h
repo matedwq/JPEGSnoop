@@ -17,13 +17,16 @@ struct IndexedBmp {
 
     // Output is straight BGRA in top-down order. The reserved palette
     // byte, unused low bits of the last byte and row padding are not pixels.
-    template<unsigned Bits>
+    template<unsigned Bits, bool DwordAligned = true>
     bool unpack(std::uint32_t width, std::uint32_t height, std::span<std::uint8_t> output) const noexcept {
         static_assert(Bits == 1 || Bits == 4 || Bits == 8);
         if (!width || !height || (entryBytes != 3 && entryBytes != 4)) return false;
         const auto colors = palette.size() / entryBytes;
         if (!colors || colors > (1u << Bits) || palette.size() % entryBytes) return false;
-        const auto stride = ((std::uint64_t(width) * Bits + 31) / 32) * 4;
+        // The CCITT reader returns tightly packed 1-bit scanlines.
+        static_assert(DwordAligned || Bits == 1);
+        const auto bytes = (std::uint64_t(width) * Bits + 7) / 8;
+        const auto stride = DwordAligned ? ((bytes + 3) / 4) * 4 : bytes;
         if (stride > rows.size() / height || width > output.size() / height / 4) return false;
         for (std::uint32_t y = 0; y < height; ++y) {
             const auto line = topDown ? y : height - 1 - y;
