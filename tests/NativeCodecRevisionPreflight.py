@@ -5,6 +5,7 @@ This is a scoped policy check. Fresh native component execution is still require
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import copy
 import io
 import json
@@ -20,6 +21,60 @@ import P52TiffPages as p52
 import P53NativePsd as p53
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# Independent inventory for both the producer and fresh artifact replay.
+# A duplicate must never substitute for a missing negative with the same count.
+REQUIRED_NEGATIVES = (
+    'P51-historical-default', 'P52-historical-default', 'P53-historical-default',
+    'unknown-BMP-expansion', 'unknown-BMP-masks', 'unknown-BMP-RLE', 'unknown-BMP-OS2',
+    'unknown-GIF-decoder', 'unknown-GIF-interface', 'changed-GIF-snapshot', 'changed-GIF-patch',
+    'changed-GIF-header-snapshot', 'changed-GIF-header-patch', 'unknown-validation-adapter',
+    'unknown-PNG', 'unknown-PNG-interface', 'changed-PNG-header-snapshot', 'changed-PNG-header-patch',
+    'unauthorized-APNG', 'unknown-APNG-interface', 'unknown-APNG-playback', 'unknown-APNG-canvas',
+    'changed-APNG-snapshot', 'changed-APNG-patch', 'changed-APNG-header-snapshot', 'changed-APNG-header-patch',
+    'unknown-current-manifest', 'changed-PNG-snapshot', 'changed-PNG-patch',
+    'changed-historical-portability-patch', 'changed-P51-driver', 'changed-P51-evidence-driver',
+    'changed-historical-baseline', 'missing-baseline-path', 'current-report-without-opt-in',
+    'missing-revision', 'stale-source-commit', 'wrong-current-record', 'false-frozen-change',
+    'obsolete-adapter-record',
+)
+
+
+def verify_guards(report, current):
+    assert report['status'] == 'PASS_CURRENT_CODEC_ADMISSION_GUARDS'
+    assert report['source_revision'] == current['source_revision']
+    assert report['current_codec_revision'] == current
+    assert report['preflight_sha256'] == current['policy_sources']['tests/NativeCodecRevisionPreflight.py']
+    assert report['source_files_unchanged'] is True and report['historical_default_P51_provenance'] == 'PASS'
+    assert report['positive_component_provenance_checks'] == 3
+    rows = report['negative_controls']
+    expected = Counter(REQUIRED_NEGATIVES)
+    assert len(expected) == len(REQUIRED_NEGATIVES) == 40
+    actual = Counter(row['case'] for row in rows)
+    assert actual == expected, ('missing or excess admission controls', expected - actual, actual - expected)
+    assert all(row['result'] == 'REJECTED' for row in rows)
+
+
+def check_guard_replay(report, current):
+    verify_guards(report, current)
+    for mutation in ('missing', 'duplicate', 'unknown', 'accepted', 'stale'):
+        altered = copy.deepcopy(report)
+        rows = altered['negative_controls']
+        if mutation == 'missing':
+            rows.pop()
+        elif mutation == 'duplicate':
+            rows[-1] = rows[0]
+        elif mutation == 'unknown':
+            rows[0]['case'] = 'unrecognized'
+        elif mutation == 'accepted':
+            rows[0]['result'] = 'ACCEPTED'
+        else:
+            altered['preflight_sha256'] = '0' * 64
+        try:
+            verify_guards(altered, current)
+        except AssertionError:
+            continue
+        raise AssertionError(('altered admission evidence accepted', mutation))
 
 
 def run(out):
@@ -133,6 +188,7 @@ def run(out):
               'preflight_sha256': revision.sha(Path(__file__)),
               'negative_controls': rows, 'source_files_unchanged': True,
               'scope': 'Admission guards only; no codec execution, cross-architecture or product qualification claimed'}
+    check_guard_replay(result, current)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     print(json.dumps({'status': result['status'], 'negative_controls': len(rows), 'report': str(out)}))

@@ -740,6 +740,7 @@ def run(build, lane, out):
 
 def cross(root):
     import P51NativeCodecs
+    from NativeCodecRevisionPreflight import verify_guards
     import NativeApplicationValidation as validation
     from P12HistoricalBaseline import input_manifest
     samples = cases()
@@ -772,10 +773,7 @@ def cross(root):
         assert p51['architecture'] == ('x64' if lane == 'portable' else lane)
         assert p51['platform'] == ('Linux' if lane == 'portable' else 'Windows')
         guard = json.loads((folder / 'guards.json').read_text())
-        assert guard['status'] == 'PASS_CURRENT_CODEC_ADMISSION_GUARDS'
-        assert guard['current_codec_revision'] == p51['current_codec_revision']
-        assert len(guard['negative_controls']) == 33 and all(
-            c['result'] == 'REJECTED' for c in guard['negative_controls'])
+        verify_guards(guard, p51['current_codec_revision'])
         evidence['lanes'][lane] = {'probe_sha256': report['probe_sha256'], 'cases': len(records)}
         if lane == 'portable':
             continue

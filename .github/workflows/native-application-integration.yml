@@ -26,6 +26,7 @@ on:
       - 'third_party/libwebp/**'
       - 'Restore_WebP.ps1'
       - 'tests/NativeApplication*'
+      - 'tests/NativeCodecRevision*.py'
       - 'tests/WindowsNativeBatch*'
       - 'tests/Generate_Windows_Native_Batch.py'
       - 'tests/P34NativeForensic.py'
@@ -84,6 +85,7 @@ jobs:
           cmake -S source/native_runtime -B _native_app/build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF > _native_app/configure.log
           cmake --build _native_app/build --parallel 3 > _native_app/build.log 2>&1
           python tests/NativeApplicationIntegration.py --build _native_app/build --out _native_app/evidence
+          python tests/NativeCodecRevisionPreflight.py --out _native_app/codec-guards.json
           python tests/NativeApplicationActiveStop.py --preflight
           python tests/NativeApplicationTiming.py --preflight
           python tests/NativeApplicationMixedConfirmationGuards.py
