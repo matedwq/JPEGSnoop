@@ -23,6 +23,7 @@ class RasterSuite:
     batch_counts: dict
     stage: str = 'N1.1'
     second: Callable | None = None
+    driver: str = ''
 
     def verify_batch(self, observations, samples, results, out):
         import NativeApplicationValidation as validation
@@ -77,7 +78,8 @@ class RasterSuite:
     def run(self, build, lane, out):
         assert (lane == 'portable') == (os.name != 'nt')
         samples = self.cases()
-        probe = build / (self.stage.replace('.', '') + self.family.title() + 'Test' + ('.exe' if os.name == 'nt' else ''))
+        name = self.driver or self.stage.replace('.', '') + self.family.title() + 'Test'
+        probe = build / (name + ('.exe' if os.name == 'nt' else ''))
         root = out / 'fixtures'
         root.mkdir(parents=True)
         for name, case in samples.items():

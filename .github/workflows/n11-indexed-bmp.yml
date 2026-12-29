@@ -1,7 +1,7 @@
-name: 1.8.6.9.2 N1.1 raster and N1.2 JPEG Baseline pixel verification
+name: 1.8.6.9.2 N1.1 raster and N1.2 JPEG Progressive and Baseline verification
 on:
   push:
-    branches: [N1_1_1_8_6_9_2_BMP, N1_1_1_8_6_9_2_GIF, N1_1_1_8_6_9_2_PNG, N1_1_1_8_6_9_2_APNG, N1_2_1_8_6_9_2_JPEG_BASELINE]
+    branches: [N1_1_1_8_6_9_2_BMP, N1_1_1_8_6_9_2_GIF, N1_1_1_8_6_9_2_PNG, N1_1_1_8_6_9_2_APNG, N1_2_1_8_6_9_2_JPEG_BASELINE, N1_2_1_8_6_9_2_JPEG_PROGRESSIVE]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   bmp:
-    name: BMP, GIF, PNG, APNG and JPEG Baseline / ${{ matrix.label }}
+    name: BMP, GIF, PNG, APNG, JPEG Baseline and Progressive / ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,6 +81,8 @@ jobs:
         run: python tests/N11Apng.py run --build _build --lane ${{ matrix.lane }} --out _evidence/apng
       - name: Check JPEG Baseline pixels, Huffman and restart errors, bounds and both extraction engines
         run: python tests/N12Jpeg.py run --build _build --lane ${{ matrix.lane }} --out _evidence/jpeg
+      - name: Check JPEG Progressive scans, exact pixels, damage, limits and both extraction engines
+        run: python tests/N12Progressive.py run --build _build --lane ${{ matrix.lane }} --out _evidence/progressive
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
         if: always()
@@ -111,6 +113,15 @@ jobs:
       - run: python tests/N11Png.py cross _cross
       - run: python tests/N11Apng.py cross _cross
       - run: python tests/N12Jpeg.py cross _cross
+      - run: python tests/N12Progressive.py cross _cross
+      - name: Decode SOF2 coefficients with libjpeg and compare every pixel on all lanes
+        run: |
+          if [ ! -f /usr/include/jpeglib.h ]; then
+            sudo apt-get update
+            sudo apt-get install -y libjpeg-dev
+          fi
+          g++ -std=c++23 -O2 -Wall -Wextra -Werror tests/N12ProgressiveCoefficients.cpp -ljpeg -o _coefficients
+          python tests/N12ProgressiveReference.py _cross ./_coefficients
       - uses: actions/upload-artifact@v4
         with:
           name: n11-cross
@@ -120,4 +131,6 @@ jobs:
             _cross/png-cross.json
             _cross/apng-cross.json
             _cross/jpeg-cross.json
+            _cross/progressive-cross.json
+            _cross/progressive-coefficients.json
           if-no-files-found: error

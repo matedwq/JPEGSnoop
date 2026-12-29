@@ -78,6 +78,6 @@ job regenerates all fixtures and calls `python tests/N12Jpeg.py cross _cross`.
 - The separate ownership integration workflow retains repair regressions,
   Stop with one and 128 workers and both 5% timing gates.
 
-Next steps include independent progressive, broader restart and CMYK/YCCK
-qualification, then integration of the qualified profiles with preview and
-repair verification. External decoder removal remains gated on full coverage.
+[JPEG Progressive](N1_2_JPEG_PROGRESSIVE.md) extends the same pixel checks
+to SOF2 and adds scan and restart coverage. CMYK/YCCK, preview and repair
+verification remain open. External decoder removal remains gated on full coverage.

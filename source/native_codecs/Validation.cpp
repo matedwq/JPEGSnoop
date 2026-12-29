@@ -1,6 +1,7 @@
 #include "Validation.h"
 #include "ApngPlayback.h"
 #include "BaselineJpeg.h"
+#include "ProgressiveJpeg.h"
 #include "IndexedBmp.h"
 #include "Os2Bmp.h"
 #include "RleBmp.h"
@@ -529,17 +530,25 @@ void gif(Bytes b, Result& r, const Limits& l) {
     malformed("GIF missing trailer");
 }
 
-bool jpeg(Bytes b, Result& r, const Limits& l, bool baseline_only) {
+enum class JpegProcess : std::uint8_t { baseline = 0xc0, progressive = 0xc2 };
+struct JpegTarget {
+    JpegProcess process;
+    std::vector<std::uint8_t>& pixels;
+    unsigned scans = 0;
+};
+
+bool jpeg(Bytes b, Result& r, const Limits& l, JpegTarget* target) {
     std::size_t p = 2;
-    bool frame = false, scan = false, baseline = false;
+    bool frame = false, supported = false, progressive = false;
     unsigned scans = 0;
     while (p < b.size()) {
         if (b[p++] != 255) malformed("JPEG marker framing");
         while (p < b.size() && b[p] == 255) ++p;
         require_range(b, p, 1); const auto marker = b[p++];
         if (marker == 217) {
-            if (!frame || !scan) malformed("JPEG missing frame or scan");
-            one_frame(r); framed(r, p); return baseline;
+            if (!frame || !scans) malformed("JPEG missing frame or scan");
+            if (target) target->scans = scans;
+            one_frame(r); framed(r, p); return supported;
         }
         if (marker == 0 || marker == 216 || (marker >= 208 && marker <= 215)) malformed("JPEG unexpected standalone marker");
         if (marker == 1) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG TEM profile deferred");
@@ -557,9 +566,12 @@ bool jpeg(Bytes b, Result& r, const Limits& l, bool baseline_only) {
             r.height = be(data, 1, 2); r.width = be(data, 3, 2); r.inspection = Inspection::HEADER;
             if (!r.height) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG DNL height profile deferred");
             if (!data[5] || data.size() != 6u + 3u * data[5]) malformed("JPEG frame component list");
-            baseline = marker == 192 && (data[5] == 1 || data[5] == 3);
-            if (baseline_only && !baseline)
-                unavailable(Reason::UNSUPPORTED_VARIANT, "Expected grayscale or three-component JPEG baseline");
+            progressive = marker == 194;
+            supported = (marker == 192 || progressive) && (data[5] == 1 || data[5] == 3);
+            if (target && (!supported || marker != static_cast<std::uint8_t>(target->process)))
+                unavailable(Reason::UNSUPPORTED_VARIANT, target->process == JpegProcess::progressive
+                    ? "Expected grayscale or three-component JPEG progressive"
+                    : "Expected grayscale or three-component JPEG baseline");
             if (data[5] != 1 && data[5] != 3 && data[5] != 4)
                 unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG component count profile");
             (void)raster(r.width, r.height, l); frame = true;
@@ -568,9 +580,8 @@ bool jpeg(Bytes b, Result& r, const Limits& l, bool baseline_only) {
         p += length;
         if (marker == 218) {
             if (!frame) malformed("JPEG scan before frame");
-            if (baseline && (data.empty() || !data[0] || data[0] > 3 || data.size() != 4u + 2u * data[0]))
-                malformed("JPEG baseline scan component list");
-            scan = true;
+            if (supported && (data.empty() || !data[0] || data[0] > 3 || data.size() != 4u + 2u * data[0]))
+                malformed(progressive ? "JPEG progressive scan component list" : "JPEG baseline scan component list");
             if (++scans > 512) unavailable(Reason::LIMIT_EXCEEDED, "JPEG scan capability is 512");
             // Account for stuffed bytes, fill and restart markers; leave the
             // next segment marker for the bounded marker reader above.
@@ -736,9 +747,9 @@ void finish(Result& r) noexcept {
 }
 } // namespace
 
-static Result validate_image(Bytes bytes, const Options& options, std::vector<std::uint8_t>* jpeg_pixels) noexcept {
+static Result validate_image(Bytes bytes, const Options& options, JpegTarget* target) noexcept {
     Result r; r.coverage.supplied_bytes = bytes.size(); r.format = sniff(bytes);
-    bool baseline = false;
+    bool typed_jpeg = false;
     try {
         const auto& l = options.limits;
         if (!l.input_bytes || l.input_bytes > 256 * MiB || !l.frame_bytes || l.frame_bytes > 256 * MiB ||
@@ -747,7 +758,7 @@ static Result validate_image(Bytes bytes, const Options& options, std::vector<st
             unavailable(Reason::INVALID_REQUEST, "limits may only narrow the bounded native profile");
         if (bytes.size() > l.input_bytes) unavailable(Reason::LIMIT_EXCEEDED, "input capability limit");
         if (r.format == Format::UNKNOWN) unavailable(Reason::UNKNOWN_FORMAT, "unrecognized format signature");
-        if (jpeg_pixels && r.format != Format::JPEG)
+        if (target && r.format != Format::JPEG)
             unavailable(Reason::UNSUPPORTED_VARIANT, "Expected a JPEG signature");
         if (r.format == Format::HEIF || r.format == Format::AVIF)
             unavailable(Reason::DEFERRED_CODEC, "upstream codec exists; not imported/qualified in P5.1");
@@ -758,7 +769,7 @@ static Result validate_image(Bytes bytes, const Options& options, std::vector<st
         case Format::BMP: bitmap = bmp(bytes, r, l); break;
         case Format::GIF: gif(bytes, r, l); break;
         case Format::PNG: plays = png(bytes, r, l); break;
-        case Format::JPEG: baseline = jpeg(bytes, r, l, jpeg_pixels != nullptr); break;
+        case Format::JPEG: typed_jpeg = jpeg(bytes, r, l, target); break;
         case Format::TIFF: tiff(bytes, r, l); break;
         case Format::WEBP: parsed = webp(bytes, r, l); break;
         default: unavailable(Reason::UNKNOWN_FORMAT, "unhandled codec format");
@@ -808,7 +819,7 @@ static Result validate_image(Bytes bytes, const Options& options, std::vector<st
                 unavailable(Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "JPEG dimensions disagree with frame");
             still(r, image);
             finish(r);
-            if (jpeg_pixels && r.complete()) jpeg_pixels->swap(image.pixels);
+            if (target && r.complete()) target->pixels.swap(image.pixels);
             return r;
         }
         case Format::TIFF: still(r, cpv::decode_tiff(bytes)); break;
@@ -837,16 +848,16 @@ static Result validate_image(Bytes bytes, const Options& options, std::vector<st
     } catch (const Stop& s) {
         r.status = s.status; r.reason = s.reason; message(r, s.text);
     } catch (const cpv::JpegDataError& e) {
-        r.status = baseline ? Status::DECODE_FAILED : Status::CODEC_UNAVAILABLE;
-        r.reason = baseline ? Reason::MALFORMED_STRUCTURE : Reason::UPSTREAM_REJECTION_UNCLASSIFIED;
+        r.status = typed_jpeg ? Status::DECODE_FAILED : Status::CODEC_UNAVAILABLE;
+        r.reason = typed_jpeg ? Reason::MALFORMED_STRUCTURE : Reason::UPSTREAM_REJECTION_UNCLASSIFIED;
         message(r, e.what());
     } catch (const cpv::JpegProfileError& e) {
         r.status = Status::CODEC_UNAVAILABLE;
-        r.reason = baseline ? Reason::UNSUPPORTED_VARIANT : Reason::UPSTREAM_REJECTION_UNCLASSIFIED;
+        r.reason = typed_jpeg ? Reason::UNSUPPORTED_VARIANT : Reason::UPSTREAM_REJECTION_UNCLASSIFIED;
         message(r, e.what());
     } catch (const cpv::JpegLimitError& e) {
         r.status = Status::CODEC_UNAVAILABLE;
-        r.reason = baseline ? Reason::LIMIT_EXCEEDED : Reason::UPSTREAM_REJECTION_UNCLASSIFIED;
+        r.reason = typed_jpeg ? Reason::LIMIT_EXCEEDED : Reason::UPSTREAM_REJECTION_UNCLASSIFIED;
         message(r, e.what());
     } catch (const cpv::PngRasterError& e) {
         r.status = Status::DECODE_FAILED; r.reason = Reason::MALFORMED_STRUCTURE; message(r, e.what());
@@ -868,7 +879,16 @@ Result validate(Bytes bytes, const Options& options) noexcept {
 
 BaselineJpeg decode_baseline_jpeg(Bytes bytes, const Options& options) noexcept {
     BaselineJpeg result;
-    result.evidence = validate_image(bytes, options, &result.pixels);
+    JpegTarget target{JpegProcess::baseline, result.pixels};
+    result.evidence = validate_image(bytes, options, &target);
+    return result;
+}
+
+ProgressiveJpeg decode_progressive_jpeg(Bytes bytes, const Options& options) noexcept {
+    ProgressiveJpeg result;
+    JpegTarget target{JpegProcess::progressive, result.pixels};
+    result.evidence = validate_image(bytes, options, &target);
+    if (result.evidence.complete()) result.scans = target.scans;
     return result;
 }
 

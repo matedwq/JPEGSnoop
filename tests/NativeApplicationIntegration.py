@@ -30,9 +30,9 @@ CODEC_PINS = {
 CODEC_REVISIONS = {
     'source/native_codecs/upstream/jpeg.cpp': {
         'historical_sha256': '51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394',
-        'candidate_sha256': 'bca03adad5a219b14c05452edf8e496330dd97d5bfaca04b5404d2d8a4bbfda5',
+        'candidate_sha256': '719b3d2b58ba1212929f2fcf76c9227960e4d791f642ba88f3905843dc629686',
         'kind': 'upstream-local-patch',
-        'change': 'Baseline table destinations, scan and MCU constraints, data errors, exact half-integer samples',
+        'change': 'Baseline and Progressive tables, scan order, MCU and coefficient ranges, typed errors and exact half steps',
     },
     'source/native_codecs/upstream/jpeg.hpp': {
         'historical_sha256': 'a66124552ace83edb7c2e5653f03e6e46a62d914a83d1006b1127e9da21b3cfd',
@@ -72,9 +72,9 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/Validation.cpp': {
         'historical_sha256': 'f42144ad39f5dc387ea67e210dfdfa6cbd5edc056e0ab618f2d0657098bb95ce',
-        'candidate_sha256': '57d6d818569d1a9a4312891d85c1ae92411fdc34e588978c51235c08a9d4058f',
+        'candidate_sha256': '7e6a737cc027e928bd12944290ee0ac1c26dda674a1be88f0e9ec12fbfb85238',
         'kind': 'application-adapter',
-        'change': 'Baseline JPEG admission and raster transfer, PNG and APNG bounds, ordered animations, Windows and OS/2 BMP and shared digest',
+        'change': 'Baseline and Progressive JPEG admission and raster transfer, PNG and APNG bounds, ordered animations, Windows and OS/2 BMP and shared digest',
     },
     'source/native_codecs/upstream/png.cpp': {
         'historical_sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865',
@@ -90,16 +90,18 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/PROVENANCE.json': {
         'historical_sha256': '2151c3578086e47ee44d4873a8a1bd579ef55c70061f0172c1b9b02dd690eb59',
-        'candidate_sha256': '81366cad4fd3c30a3545cd0c126f9a76c90e11e85654c04665c3ccd0d4f31db2',
+        'candidate_sha256': '6e142ed54455a6c4941c30e4f17c1ab66d5416078aa0c8fb55f744f0264723c5',
         'kind': 'provenance-metadata',
         'change': 'Only JPEG, PNG, APNG, DEFLATE and GIF rows declare their local hashes, patches and original snapshots',
     },
 }
 CODEC_LOCAL_SUPPORT = {
+    'source/native_codecs/ProgressiveJpeg.h': {
+        'bytes': 670, 'sha256': 'f58eb4e080c0b105f49fc5b5e87f76b2e05c759a70685594de66a0dc6c9a5951'},
     'source/native_codecs/BaselineJpeg.h': {
         'bytes': 704, 'sha256': '1e8f209c207e2d3966f1cc322728a071f6a4931a5eb34fe07732b996f75cb6b2'},
     'source/native_codecs/patches/jpeg.cpp.patch': {
-        'bytes': 14783, 'sha256': 'e051b3efdfdea1a6b991b9bb4c15b3c80cf543e0d64072fdf9c9822c3671e820'},
+        'bytes': 25123, 'sha256': '611fffb256d2b981f7f87fdd362e7e0602ad2174d931e3b7ab6f4870707db230'},
     'source/native_codecs/patches/originals/jpeg.cpp': {
         'bytes': 26145, 'sha256': '51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394'},
     'source/native_codecs/patches/jpeg.hpp.patch': {

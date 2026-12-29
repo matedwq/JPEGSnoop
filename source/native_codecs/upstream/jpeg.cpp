@@ -116,7 +116,7 @@ struct Component {
     std::vector<Block> coefficients;
     std::array<int,64> approximation{};
     std::array<unsigned,64> progressiveQuant{};
-    bool quantLocked=false,sequentialDone=false;
+    bool quantLocked=false,quantRedefined=false,sequentialDone=false;
 };
 struct Decoder {
     Cursor c;
@@ -130,7 +130,7 @@ struct Decoder {
     bool jfif=false,progressive=false,extended=false;
     // Tables may precede SOF. Check their destinations once the coding
     // process is known, and on each subsequent redefinition.
-    bool nonBaselineTable=false;
+    bool nonBaselineTable=false,wideDefinition=false;
     bool baseline() const{return !tiff&&!progressive&&!extended;}
     void extendedTable(){
         nonBaselineTable=true;
@@ -146,7 +146,13 @@ struct Decoder {
         while(!s.done()){
             const auto spec=s.byte(),precision=spec>>4,id=spec&15;
             if(precision>1||id>3)invalid("JPEG unsupported quantization table");
-            if(precision)extendedTable();
+            if(precision){
+                extendedTable();
+                // T.81 B.2.4.1 requires Pq=0 at 8-bit sample precision,
+                // even if this destination is overwritten before use.
+                wideDefinition=true;
+                if(progressive)invalid("JPEG progressive 16-bit quantization table");
+            }
             if(tiff){
                 if(precision||(!loadingTables&&(globalQ&(1u<<id))))fail("TIFF JPEG quantization table");
                 if(loadingTables)globalQ|=1u<<id;
@@ -157,6 +163,10 @@ struct Decoder {
                 quant[id][index]=v;
             }
             wideQuant[id]=precision!=0;haveQuant[id]=true;
+            // T.81 B.2.2: reusing a destination is legal after the last
+            // scan of a component. Remember writes even if later undone.
+            if(progressive)for(auto& p:comp)
+                if(p.quantLocked&&p.q==id)p.quantRedefined=true;
         }
     }
     void dht(View payload){
@@ -177,6 +187,7 @@ struct Decoder {
     void frame(View payload){
         if(ncomp)invalid("JPEG duplicate SOF");
         if(baseline()&&nonBaselineTable)invalid("JPEG non-baseline table definition");
+        if(progressive&&wideDefinition)invalid("JPEG progressive 16-bit quantization table");
         Cursor s{payload};
         if(s.byte()!=8)fail("JPEG sample precision");
         height=s.word();width=s.word();ncomp=s.byte();
@@ -187,11 +198,12 @@ struct Decoder {
             auto& p=comp[i];p.id=s.byte();auto hv=s.byte();p.h=hv>>4;p.v=hv&15;p.q=s.byte();
             if(!p.h||p.h>4||!p.v||p.v>4||p.q>3)invalid("JPEG sampling or quant selector");
             for(unsigned j=0;j<i;++j)if(comp[j].id==p.id)invalid("JPEG duplicate component");
+            if(progressive)p.approximation.fill(-1);
             maxh=std::max(maxh,p.h);maxv=std::max(maxv,p.v);blocks+=p.h*p.v;
         }
         // T.81 B.2.3 limits blocks in an interleaved MCU. A separate
         // component scan always carries one block per MCU.
-        if(!s.done()||(!baseline()&&blocks>10))invalid("JPEG frame layout");
+        if(!s.done()||(!baseline()&&!progressive&&blocks>10))invalid("JPEG frame layout");
         if(tiff){
             const unsigned expectedComponents=tiffPhoto==5?4:tiffPhoto==2||tiffPhoto==6?3:1;
             if(width!=tiffWidth||height!=tiffHeight||ncomp!=expectedComponents)fail("TIFF JPEG frame mismatch");
@@ -257,25 +269,28 @@ struct Decoder {
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];
             p.sw=(width*p.h+maxh-1)/maxh;p.sh=(height*p.v+maxv-1)/maxv;
-            p.bw=cols*p.h;p.bh=rows*p.v;p.approximation.fill(-1);
+            p.bw=cols*p.h;p.bh=rows*p.v;
             total+=std::uint64_t(p.sw)*p.sh+std::uint64_t(p.bw)*p.bh*sizeof(Block);
         }
-        if(total>budget)fail("JPEG progressive combined budget");
+        if(total>budget)throw JpegLimitError("JPEG progressive combined budget");
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];p.coefficients.resize(std::size_t(p.bw)*p.bh);
             p.plane.resize(std::size_t(p.sw)*p.sh);
         }
     }
-    static void setCoefficient(int& dst,int value,unsigned al){
-        const auto scaled=std::int64_t(value)*(1u<<al);
-        if(scaled < -32768 || scaled > 32767)fail("JPEG progressive coefficient range");
-        dst=static_cast<int>(scaled);
+    static int dcValue(int value,int step){
+        // T.81 A.4 and F.1.1.4. With an arithmetic right shift an
+        // 11-bit negative DC may start at -step for Al greater than 10.
+        if(value < -std::max(1024,step)||value>1023)invalid("JPEG progressive DC range");
+        return value;
+    }
+    static int acValue(int value){
+        if(value < -1024||value>1023)invalid("JPEG progressive AC range");
+        return value;
     }
     static void refine(Bits& bits,int& coefficient,int step){
         if(bits.bit()&&(std::abs(coefficient)&step)==0){
-            const int value=coefficient+(coefficient<0?-step:step);
-            if(value < -32768 || value > 32767)fail("JPEG refinement range");
-            coefficient=value;
+            coefficient=acValue(coefficient+(coefficient<0?-step:step));
         }
     }
     void progressiveBlock(Bits& bits,Component& p,Block& block,
@@ -283,13 +298,14 @@ struct Decoder {
         const int step=1<<al;
         if(!ss){
             if(!ah){
-                auto n=dc[p.dc].decode(bits);if(n>11)fail("JPEG progressive DC category");
+                auto n=dc[p.dc].decode(bits);if(n>11)invalid("JPEG progressive DC category");
                 p.predictor+=bits.receive(n);
-                if(p.predictor < -2048 || p.predictor > 2047)fail("JPEG progressive DC predictor");
-                setCoefficient(block[0],p.predictor,al);
-            }else if(bits.bit()){
+                // The prior predictor fits 11 signed bits, the difference
+                // is at most 2047 and the largest scale is 8192.
+                block[0]=dcValue(p.predictor*step,step);
+            }else{
                 // DC uses the signed coefficient's next binary bit (towards +infinity).
-                if((block[0]&step)==0)block[0]+=step;
+                block[0]=dcValue(block[0]|(bits.bit()?step:0),step);
             }
             return;
         }
@@ -300,11 +316,11 @@ struct Decoder {
                 const auto symbol=ac[p.ac].decode(bits);
                 const unsigned run=symbol>>4,size=symbol&15;
                 if(!size){
-                    if(run==15){if(k+16>se+1)fail("JPEG progressive ZRL");k+=16;continue;}
+                    if(run==15){if(k+16>se+1)invalid("JPEG progressive ZRL");k+=16;continue;}
                     eob=(1u<<run)+bits.get(run)-1;return;
                 }
-                if(size>10||k+run>se)fail("JPEG progressive AC run");
-                k+=run;setCoefficient(block[zigzag[k++]],bits.receive(size),al);
+                if(size>10||k+run>se)invalid("JPEG progressive AC run");
+                k+=run;block[zigzag[k++]]=acValue(bits.receive(size)*step);
             }
             return;
         }
@@ -314,8 +330,8 @@ struct Decoder {
                 unsigned run=symbol>>4,size=symbol&15;
                 int fresh=0;
                 if(size){
-                    if(size!=1)fail("JPEG AC refinement size");
-                    fresh=bits.bit()?step:-step;
+                    if(size!=1)invalid("JPEG AC refinement size");
+                    fresh=acValue(bits.bit()?step:-step);
                 }else if(run!=15){
                     eob=(1u<<run)+bits.get(run);break;
                 }else run=16;
@@ -327,9 +343,9 @@ struct Decoder {
                     else if(run){--run;++k;if(!run&&!fresh)break;}
                     else break;
                 }
-                if(run)fail("JPEG AC refinement zero run");
+                if(run)invalid("JPEG AC refinement zero run");
                 if(fresh){
-                    if(k>se||block[zigzag[k]])fail("JPEG AC refinement placement");
+                    if(k>se||block[zigzag[k]])invalid("JPEG AC refinement placement");
                     block[zigzag[k++]]=fresh;
                 }
             }
@@ -340,33 +356,37 @@ struct Decoder {
         }
     }
     void progressiveScan(View payload){
-        if(!ncomp||++scans>512)fail("JPEG progressive scan limit");
-        if(scans==1)prepareProgressive();
+        if(!ncomp)invalid("JPEG progressive scan before frame");
+        if(++scans>512)throw JpegLimitError("JPEG progressive scan limit");
         Cursor s{payload};const auto ns=s.byte();
-        if(!ns||ns>ncomp)fail("JPEG progressive scan components");
-        std::array<bool,4> seen{};
+        if(!ns||ns>ncomp)invalid("JPEG progressive scan components");
+        unsigned blocks=0;
         for(unsigned i=0;i<ns;++i){
             auto id=s.byte(),selector=s.byte();unsigned j=0;
             while(j<ncomp&&comp[j].id!=id)++j;
-            if(j==ncomp||seen[j]||(selector>>4)>3||(selector&15)>3)fail("JPEG progressive selector");
-            seen[j]=true;order[i]=j;comp[j].dc=selector>>4;comp[j].ac=selector&15;
+            if(j==ncomp||(selector>>4)>3||(selector&15)>3)invalid("JPEG progressive selector");
+            if(i&&j<=order[i-1])invalid("JPEG progressive scan component order");
+            blocks+=comp[j].h*comp[j].v;
+            if(ns>1&&blocks>10)invalid("JPEG progressive interleaved MCU exceeds ten blocks");
+            order[i]=j;comp[j].dc=selector>>4;comp[j].ac=selector&15;
         }
         const auto ss=s.byte(),se=s.byte(),approx=s.byte(),ah=approx>>4,al=approx&15;
         if(!s.done()||ss>se||se>63||(!ss&&se)||(ss&&ns!=1)||al>13||ah>13||(ah&&ah!=al+1))
-            fail("JPEG progressive scan parameters");
+            invalid("JPEG progressive scan parameters");
         for(unsigned i=0;i<ns;++i){
             auto& p=comp[order[i]];
-            if(!haveQuant[p.q]||wideQuant[p.q]||(!ss&&!ah&&!dc[p.dc].ready)||(ss&&!ac[p.ac].ready))
-                fail("JPEG progressive missing table");
+            if(!haveQuant[p.q]||(!ss&&!ah&&!dc[p.dc].ready)||(ss&&!ac[p.ac].ready))
+                throw JpegProfileError("JPEG progressive missing table");
             if(!p.quantLocked){p.progressiveQuant=quant[p.q];p.quantLocked=true;}
-            else if(p.progressiveQuant!=quant[p.q])fail("JPEG progressive quant changed");
-            if(ss&&p.approximation[0]<0)fail("JPEG AC before DC");
+            else if(p.quantRedefined||p.progressiveQuant!=quant[p.q])invalid("JPEG progressive quant changed");
+            if(ss&&p.approximation[0]<0)invalid("JPEG AC before DC");
             for(unsigned k=ss;k<=se;++k){
-                if(p.approximation[k]!=(ah?static_cast<int>(ah):-1))fail("JPEG progressive scan order");
+                if(p.approximation[k]!=(ah?static_cast<int>(ah):-1))invalid("JPEG progressive scan order");
                 p.approximation[k]=static_cast<int>(al);
             }
             p.predictor=0;
         }
+        if(scans==1)prepareProgressive();
         const bool interleaved=ns>1;
         const auto& single=comp[order[0]];
         const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.sw+7)/8;
@@ -374,8 +394,8 @@ struct Decoder {
         Bits bits{c};unsigned mcu=0,rst=0,eob=0;
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
-                if(eob)fail("JPEG EOB run crosses restart");
-                bits.align();if(c.marker()!=0xd0+rst)fail("JPEG progressive restart sequence");
+                if(eob)invalid("JPEG EOB run crosses restart");
+                bits.align();if(c.marker()!=0xd0+rst)invalid("JPEG progressive restart sequence");
                 rst=(rst+1)&7;for(auto& p:comp)p.predictor=0;
             }
             for(unsigned i=0;i<ns;++i){
@@ -387,13 +407,15 @@ struct Decoder {
                 }
             }
         }
-        if(eob)fail("JPEG EOB run exceeds scan");
+        if(eob)invalid("JPEG EOB run exceeds scan");
         bits.align();
     }
     Image finishProgressive(){
-        if(!scans)fail("JPEG missing progressive scans");
+        if(!scans)invalid("JPEG missing progressive scans");
+        for(unsigned i=0;i<ncomp;++i)
+            if(comp[i].approximation[0]<0||!comp[i].quantLocked)invalid("JPEG missing progressive DC");
         for(unsigned i=0;i<ncomp;++i){
-            auto& p=comp[i];if(p.approximation[0]<0||!p.quantLocked)fail("JPEG missing progressive DC");
+            auto& p=comp[i];
             for(unsigned by=0;by<(p.sh+7)/8;++by)for(unsigned bx=0;bx<(p.sw+7)/8;++bx){
                 Block dequant=p.coefficients[std::size_t(by)*p.bw+bx];
                 for(unsigned k=0;k<64;++k)dequant[k]*=static_cast<int>(p.progressiveQuant[k]);

@@ -32,7 +32,7 @@ REQUIRED_NEGATIVES = (
     'unknown-PNG', 'unknown-PNG-interface', 'changed-PNG-header-snapshot', 'changed-PNG-header-patch',
     'unauthorized-APNG', 'unknown-APNG-interface', 'unknown-APNG-playback', 'unknown-APNG-canvas',
     'changed-APNG-snapshot', 'changed-APNG-patch', 'changed-APNG-header-snapshot', 'changed-APNG-header-patch',
-    'unknown-JPEG-decoder', 'unknown-JPEG-interface', 'unknown-JPEG-adapter',
+    'unknown-JPEG-decoder', 'unknown-JPEG-interface', 'unknown-JPEG-adapter', 'unknown-JPEG-progressive-adapter',
     'changed-JPEG-snapshot', 'changed-JPEG-patch', 'changed-JPEG-header-snapshot', 'changed-JPEG-header-patch',
     'unknown-current-manifest', 'changed-PNG-snapshot', 'changed-PNG-patch',
     'changed-historical-portability-patch', 'changed-P51-driver', 'changed-P51-evidence-driver',
@@ -51,7 +51,7 @@ def verify_guards(report, current):
     assert report['positive_component_provenance_checks'] == 3
     rows = report['negative_controls']
     expected = Counter(REQUIRED_NEGATIVES)
-    assert len(expected) == len(REQUIRED_NEGATIVES) == 47
+    assert len(expected) == len(REQUIRED_NEGATIVES) == 48
     actual = Counter(row['case'] for row in rows)
     assert actual == expected, ('missing or excess admission controls', expected - actual, actual - expected)
     assert all(row['result'] == 'REJECTED' for row in rows)
@@ -149,6 +149,7 @@ def run(out):
         ('unknown-JPEG-decoder', revision.JPEG),
         ('unknown-JPEG-interface', revision.JPEG_HEADER),
         ('unknown-JPEG-adapter', revision.BASELINE_JPEG),
+        ('unknown-JPEG-progressive-adapter', revision.PROGRESSIVE_JPEG),
         ('changed-JPEG-snapshot', revision.LOCAL_PATCHES[revision.JPEG][0]),
         ('changed-JPEG-patch', revision.LOCAL_PATCHES[revision.JPEG][1]),
         ('changed-JPEG-header-snapshot', revision.LOCAL_PATCHES[revision.JPEG_HEADER][0]),

@@ -1,4 +1,4 @@
-"""Reference SOF0 pixels from natural-order frequency planes, without parsing JPEG.
+"""Reference SOF0 and SOF2 pixels from natural-order frequency planes, without parsing JPEG.
 
 T.81 Annex A, direct 2-D inverse transform. Build a 64 by 64 matrix using
 half-angle radicals, independent of the codec's separable floating-point IDCT.

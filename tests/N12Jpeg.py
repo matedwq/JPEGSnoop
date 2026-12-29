@@ -1,4 +1,4 @@
-"""N1.2 independent SOF0 pixels, precise failure evidence and dual-engine Batch parity."""
+"""N1.2 independent JPEG pixels, precise failure evidence and dual-engine Batch parity."""
 from collections import Counter
 import json
 import re
@@ -8,19 +8,19 @@ from N11Raster import RasterSuite
 from N12JpegFixtures import cases
 
 
-def verify(out, samples):
+def verify_pixels(out, samples, extension, counts):
     fixtures = out / 'fixtures'
     records = [json.loads(line) for line in (out / 'results.jsonl').read_text().splitlines()]
     assert sorted(row['name'] for row in records) == sorted(samples)
-    assert {p.stem for p in fixtures.glob('*.jpeg')} == set(samples)
+    assert {p.stem for p in fixtures.glob('*.' + extension)} == set(samples)
     assert {p.stem for p in fixtures.glob('*.bgra')} == {k for k, c in samples.items() if c.outcome == FULL}
-    assert Counter(c.outcome for c in samples.values()) == {FULL: 278, BAD: 55, LATER: 5, LIMIT: 2, PARTIAL: 3}
+    assert Counter(c.outcome for c in samples.values()) == counts
     captures, results = {}, {}
     for row in records:
         name, r = row['name'], row['result']
         c = samples[name]
         results[name] = r
-        assert (fixtures / (name + '.jpeg')).read_bytes() == c.data, name
+        assert (fixtures / (name + '.' + extension)).read_bytes() == c.data, name
         assert r['format'] == 'JPEG' and r['supplied_bytes'] == len(c.data), name
         assert (r['status'], r['reason']) == c.outcome and r['decode_attempted'] == c.attempted, (name, r)
         if c.outcome != PARTIAL:
@@ -44,6 +44,15 @@ def verify(out, samples):
             raw = (fixtures / (name + '.bgra')).read_bytes()
             assert raw == c.pixels, (name, 'pixel difference', sha(raw), sha(c.pixels))
             captures[name] = sha(raw)
+    return records, captures, results
+
+
+def verify(out, samples):
+    # Preserve every Baseline observation from run 52525478843.
+    assert sha((out / 'results.jsonl').read_bytes()) == (
+        'f0867e720d227e1377db8065c196f0608ed45223da6270554844f3ee44853b24')
+    records, captures, results = verify_pixels(out, samples, 'jpeg',
+        {FULL: 278, BAD: 55, LATER: 5, LIMIT: 2, PARTIAL: 3})
 
     for i in range(1, 64):
         assert f'ac-{i:02}--257' in captures and f'ac-{i:02}-259' in captures
@@ -65,7 +74,7 @@ def verify(out, samples):
 
 
 def other_stream(key, samples):
-    # Pair the standard and optimized Huffman streams for the same image.
+    # Pair two different encodings of the same image.
     # Distinct source bytes disambiguate both offsets for each engine.
     return samples[key[:-1] + str(1-int(key[-1]))].data
 
