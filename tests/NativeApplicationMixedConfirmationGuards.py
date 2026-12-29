@@ -1,6 +1,7 @@
 """Focused synthetic contract negatives; no product build, run or timing."""
 from copy import deepcopy
 import json
+import math
 import NativeApplicationMixedConfirmation as confirmation
 import NativeApplicationQualification as qualification
 import NativeApplicationTiming as timing
@@ -17,6 +18,18 @@ def analysis(reference=10.0, candidate=10.1, control_bad=False):
             rows.append({'role': role, 'seconds': value})
         blocks.append(rows)
     return timing.analyze(blocks)
+
+
+def stamp_calls(report, *, grouped=False):
+    end = 0
+    for rows in [report['warmup'], *report['blocks']]:
+        order = ((p, r) for p in range(4) for r in range(96)) if grouped else (
+            (p, r) for r in range(96) for p in range(4))
+        for position, repetition in order:
+            call = rows[position]['invocations'][repetition]
+            start = end + 1000
+            end = start + math.ceil(call['seconds'] * 1e9) + 1000
+            call.update(repetition=repetition, invocation_start_ns=start, invocation_end_ns=end)
 
 
 def long_report(reference=10.0, candidate=10.1):
@@ -56,6 +69,7 @@ def long_report(reference=10.0, candidate=10.1):
             rows.append({'role': role, 'position': position, 'seconds': sum(one['seconds'] for one in calls), 'invocations': calls})
         if block == -1: result['warmup'] = rows
         else: result['blocks'].append(rows)
+    stamp_calls(result)
     result['phase_seconds'] = sum(row['seconds'] for rows in [result['warmup'], *result['blocks']] for row in rows) + 1
     result['analysis'] = timing.analyze(result['blocks'])
     result['duration_eligibility'] = {'reference_median_seconds': result['analysis']['median_seconds']['reference'],
@@ -93,6 +107,19 @@ def main():
     actual, duration = confirmation.analyze_report(raw)
     assert actual['status'] == 'PASS' and duration['eligible']
     passed.append('full-3456-synthetic-raw-positive')
+    schedule = raw['policy']['schedule']
+    for b in range(-1, 8):
+        for r in range(96):
+            start = ((b + 1) * 96 + r) * 4
+            assert schedule[start:start + 4] == [
+                {'block': b, 'position': p, 'role': role, 'repetition': r}
+                for p, role in enumerate(timing.plan(b))]
+    passed.append('each-repetition-has-four-balanced-positions')
+    grouped = deepcopy(raw)
+    stamp_calls(grouped, grouped=True)
+    rejected('grouped-96-under-interleaved-label', lambda: confirmation.analyze_report(grouped))
+    grouped['policy']['schedule'].sort(key=lambda row: (row['block'], row['position'], row['repetition']))
+    rejected('legacy-position-first-schedule', lambda: confirmation.analyze_report(grouped))
     short_duration = long_report(reference=7, candidate=7.05)
     assert not confirmation.analyze_report(short_duration)[1]['eligible']
     passed.append('duration-derived-from-reference-raw')
@@ -128,6 +155,13 @@ def main():
     disguised48['completed_processes'] = 3456
     rejected('legacy-48-invocations-under-v2-label', lambda: confirmation.analyze_report(disguised48))
     mutations = (
+        ('stale-revision', lambda value: value['policy'].update(revision='MIXED_CONFIRMATION_V2')),
+        ('wrong-repetition', lambda value: value['blocks'][2][1]['invocations'][15].update(repetition=14)),
+        ('missing-clock', lambda value: value['blocks'][0][0]['invocations'][1].pop('invocation_start_ns')),
+        ('overlap-in-warmup', lambda value: value['warmup'][1]['invocations'][0].update(invocation_start_ns=1)),
+        ('block-clock-reset', lambda value: value['blocks'][1][0]['invocations'][0].update(invocation_start_ns=1)),
+        ('score-outside-clock', lambda value: value['warmup'][0]['invocations'][0].update(invocation_end_ns=2000)),
+        ('clock-outside-phase', lambda value: value['blocks'][-1][-1]['invocations'][-1].update(invocation_end_ns=10**12)),
         ('missing-invocation', lambda value: value['blocks'][0][0]['invocations'].pop()),
         ('changed-schedule', lambda value: value['policy']['schedule'][0].update(role='reference')),
         ('stored-analysis-tampered', lambda value: value['analysis'].update(candidate_over_reference=0.1)),

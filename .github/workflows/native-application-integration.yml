@@ -86,6 +86,7 @@ jobs:
           python tests/NativeApplicationIntegration.py --build _native_app/build --out _native_app/evidence
           python tests/NativeApplicationActiveStop.py --preflight
           python tests/NativeApplicationTiming.py --preflight
+          python tests/NativeApplicationMixedConfirmationGuards.py
           git diff --exit-code -- source tests .github/workflows/native-application-integration.yml
       - name: Retain portable source binary and report binding even on failure
         if: always()
@@ -384,6 +385,13 @@ jobs:
           name: native-application-mixed-confirmation-${{ matrix.arch }}
           if-no-files-found: error
           path: _mixed_confirmation
+      - name: Keep the small mixed measurement record available even on control failure
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-mixed-records-${{ matrix.arch }}
+          if-no-files-found: error
+          path: _mixed_confirmation/*.json
   cross-architecture:
     needs: [native, portable, mixed-confirmation]
     if: ${{ always() && !cancelled() }}

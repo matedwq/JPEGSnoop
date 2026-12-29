@@ -56,7 +56,9 @@ def manifest_identity(value):
 
 def policy():
     assert timing.BLOCKS == 8 and mixed.COUNT == COUNT and mixed.REPEATS == 4
-    return {'schema': 1, 'workers': WORKERS, 'input_files': COUNT, 'profiles': list(mixed.PROFILES),
+    assert REPEATS == 96 and TOTAL_PROCESSES == (timing.BLOCKS + 1) * 4 * REPEATS
+    return {'schema': 2, 'revision': 'MIXED_CONFIRMATION_V3', 'order': 'block/repetition/position',
+        'workers': WORKERS, 'input_files': COUNT, 'profiles': list(mixed.PROFILES),
         'formats': '*', 'auto_repair': True, 'repair_existing': False,
         'complete_processes_per_observation': REPEATS, 'measured_blocks': timing.BLOCKS,
         'warmup_processes': 384, 'measured_processes': 3072, 'total_processes': TOTAL_PROCESSES,
@@ -66,7 +68,7 @@ def policy():
         'private_limit_bytes': mixed.MEMORY_LIMIT,
         'schedule': [{'block': block, 'position': position, 'role': role, 'repetition': repetition}
             for block in range(-1, timing.BLOCKS)
-            for position, role in enumerate(timing.plan(block)) for repetition in range(REPEATS)]}
+            for repetition in range(REPEATS) for position, role in enumerate(timing.plan(block))]}
 
 
 def qualify(primary, longer, duration_eligible):
@@ -104,14 +106,27 @@ def analyze_report(report):
     assert Counter(mixed.batch.manifest_key(row) for row in report['files']) == Counter(
         (name, (stream['offset'],), stream['format'], stream['bytes'], stream['sha256'])
         for name, streams in fixture['streams'].items() for stream in streams)
-    seen = 0
+    seen, first_start, previous_end = 0, None, None
     for block, rows in [(-1, report['warmup']), *enumerate(report['blocks'])]:
         assert [row['role'] for row in rows] == list(timing.plan(block))
         assert [row['position'] for row in rows] == list(range(4))
         for row in rows:
             assert len(row['invocations']) == REPEATS
             assert row['seconds'] == sum(one['seconds'] for one in row['invocations'])
-            for repetition, one in enumerate(row['invocations']):
+        # The report groups observations by position for the original analyzer.
+        # Reconstruct actual launch order separately, including the warmup.
+        for repetition in range(REPEATS):
+            for row in rows:
+                one = row['invocations'][repetition]
+                assert one['repetition'] == repetition
+                start, end = one['invocation_start_ns'], one['invocation_end_ns']
+                assert type(start) is int and type(end) is int and start < end
+                if previous_end is None:
+                    first_start = start
+                else:
+                    assert previous_end < start, 'mixed confirmation order or overlap'
+                assert one['seconds'] <= (end - start) / 1e9
+                previous_end = end
                 assert one['evidence'] == f'status/block{block}/{row["position"]}-{row["role"]}-{repetition}'
                 assert report['policy']['schedule'][seen] == {'block': block, 'position': row['position'], 'role': row['role'], 'repetition': repetition}
                 assert one['exact_outputs_checked'] is True and one['outputs'] == 216
@@ -132,6 +147,7 @@ def analyze_report(report):
                     assert stats['fallbacks'] == stats['partial'] + stats['unavailable']
                 seen += 1
     assert len(report['blocks']) == 8 and seen == TOTAL_PROCESSES
+    assert (previous_end - first_start) / 1e9 <= report['phase_seconds']
     assert report['phase_seconds'] >= sum(row['seconds'] for rows in [report['warmup'], *report['blocks']] for row in rows)
     actual = timing.analyze(report['blocks'])
     assert actual == report['analysis']
@@ -244,20 +260,27 @@ def run(producer_folder, root, lane):
     try:
         expected = None
         for block in range(-1, timing.BLOCKS):
-            rows = []
+            rows = [{'role': role, 'position': pos, 'seconds': 0.0, 'invocations': []}
+                    for pos, role in enumerate(timing.plan(block))]
             if block < 0: report['warmup'] = rows
             else: report['blocks'].append(rows)
-            for position, role in enumerate(timing.plan(block)):
-                row = {'role': role, 'position': position, 'seconds': 0.0, 'invocations': []}
-                rows.append(row)
-                for repetition in range(REPEATS):
+            # Give every position one complete launch before starting the next
+            # repetition. Each observation still contains exactly 96 launches.
+            for repetition in range(REPEATS):
+                for position, row in enumerate(rows):
+                    role = row['role']
                     deadline()
                     relative = f'status/block{block}/{position}-{role}-{repetition}'
                     # This is the ORIGINAL invocation and both original timer
                     # boundaries. No collector is patched and no test evidence
                     # environment is enabled. CPU is not substituted for wall.
+                    # The outer timestamps prove ordering only. The score uses
+                    # the unchanged inner wall timer, excluding evidence I/O.
+                    begin = time.perf_counter_ns()
                     one = mixed.run_invocation(tools[role], root / 'inputs', root / 'replayed-path',
                         root / relative, primary['fixture'], role, WORKERS)
+                    end = time.perf_counter_ns()
+                    one.update(repetition=repetition, invocation_start_ns=begin, invocation_end_ns=end)
                     current = (one['files'], one['logs'], one['summary'])
                     if expected is None:
                         expected = current
@@ -272,7 +295,8 @@ def run(producer_folder, root, lane):
                     report['completed_processes'] += 1
                     report['phase_seconds'] = time.perf_counter() - started
                     deadline()
-                print('Fixed mixed w4 confirmation', block, position, role, row['seconds'], flush=True)
+            for row in rows:
+                print('Fixed mixed w4 confirmation', block, row['position'], row['role'], row['seconds'], flush=True)
             save(root / REPORT, report)
         assert report['completed_processes'] == TOTAL_PROCESSES
         report['analysis'] = timing.analyze(report['blocks'])

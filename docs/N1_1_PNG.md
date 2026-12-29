@@ -86,3 +86,31 @@ Qualify the APNG animation path independently, including separate posters,
 frame order, offsets, blending, disposal, repeat behavior and late failures.
 Keep external decoders until the [roadmap](FULL_NATIVE_ROADMAP.md) coverage
 and release checks are complete.
+
+## Prospective control for mixed four-worker timing
+
+The [first integration run](https://github.com/matedwq/JPEGSnoop/actions/runs/52443897386)
+at `bfbdbc0` did not qualify. On AMD64 the candidate/reference median and
+paired ratios were 0.954861 and 0.963895. The candidate repeat spread was
+1.061883, above 1.05. The log records separate contiguous groups of 96
+launches. In scored block 6, the two observations of the same reference
+binary took 16.009 and 22.437 seconds. The observations demonstrate a
+repeatability problem, without identifying a particular device or service.
+
+For a fresh run, MIXED_CONFIRMATION_V3 uses the same balanced ordering as
+the JPEG confirmations. In each block, execute all four positions once
+before starting the next repetition. Keep BAAB for warmup, then eight
+alternating ABBA/BAAB blocks. Each position sums its own 96 complete calls.
+The plan is bound before execution. Replay checks strict monotonic invocation
+boundaries from warmup through the last position, including no overlap and
+containment of the original timer. The outer clocks never contribute to the
+score. A position-first run cannot be relabelled as interleaved.
+
+Retain all 384 warmups and 3,072 measured launches on each architecture,
+the original primary tests, 24 inputs and 216 exact exports per invocation,
+unchanged reports, original wall time, 8-second reference minimum, memory
+and phase limits, primary slowdown veto and both 1.05 thresholds. No retry,
+resizing, filtering, or rescoring previous measurements. Preserve the
+complete raw artifact and an additional compact set of JSON records for
+independent inspection even if a gate fails. The product source tree is
+unchanged by the measurement revision.
