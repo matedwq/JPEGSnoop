@@ -21,6 +21,8 @@ class RasterSuite:
     cases: Callable
     verify: Callable
     batch_counts: dict
+    stage: str = 'N1.1'
+    second: Callable | None = None
 
     def verify_batch(self, observations, samples, results, out):
         import NativeApplicationValidation as validation
@@ -75,7 +77,7 @@ class RasterSuite:
     def run(self, build, lane, out):
         assert (lane == 'portable') == (os.name != 'nt')
         samples = self.cases()
-        probe = build / ('N11' + self.family.title() + 'Test' + ('.exe' if os.name == 'nt' else ''))
+        probe = build / (self.stage.replace('.', '') + self.family.title() + 'Test' + ('.exe' if os.name == 'nt' else ''))
         root = out / 'fixtures'
         root.mkdir(parents=True)
         for name, case in samples.items():
@@ -88,7 +90,7 @@ class RasterSuite:
             # Reuse exactly the frozen executable already built for BMP on this lane.
             reference = build.parent / '_reference/LegacyForensic.exe'
             baseline = reference, {'pin': PIN, 'exe': info(reference)}
-            observations = windows(build, lane, out, samples, baseline=baseline)
+            observations = windows(build, lane, out, samples, baseline=baseline, second=self.second)
             save(out / 'batch.json', observations)
             self.verify_batch(observations, samples, results, out)
             print(lane, self.family, 'Batch verified', observations['repair']['candidate']['statistics'], flush=True)
@@ -122,7 +124,7 @@ class RasterSuite:
                 assert batch_files.setdefault(mode, outputs) == outputs
         evidence.update(status='PASS', summary=summary, exports_per_mode=len(batch_files['repair']))
         save(root / (self.family + '-cross.json'), evidence)
-        print('N1.1', self.family, 'replay PASS', summary['cases'], 'cases,', evidence['exports_per_mode'], 'exports per mode')
+        print(self.stage, self.family, 'replay PASS', summary['cases'], 'cases,', evidence['exports_per_mode'], 'exports per mode')
 
     def main(self):
         parser = argparse.ArgumentParser(description=__doc__)

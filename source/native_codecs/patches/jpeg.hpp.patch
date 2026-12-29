@@ -1,0 +1,15 @@
+--- a/upstream/jpeg.hpp
++++ b/upstream/jpeg.hpp
+@@ -1,6 +1,12 @@
+ #pragma once
+ #include "bmp.hpp"
++#include <stdexcept>
+ namespace cpv {
++// Preserve the runtime_error interface while distinguishing a proven data
++// error from abbreviated streams, unsupported profiles and resource limits.
++struct JpegDataError final : std::runtime_error { using std::runtime_error::runtime_error; };
++struct JpegProfileError final : std::runtime_error { using std::runtime_error::runtime_error; };
++struct JpegLimitError final : std::runtime_error { using std::runtime_error::runtime_error; };
+ // Native 8-bit Huffman JPEG: SOF0/SOF1 (8-bit samples) sequential single/multiple scans and SOF2 progressive scans.
+ // Grayscale, RGB/YCbCr, Adobe CMYK/YCCK and named non-Adobe CMYK.
+ // Returns top-down opaque BGRA; unsupported or malformed input throws.

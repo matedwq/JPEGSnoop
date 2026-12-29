@@ -33,7 +33,12 @@ GIF_HEADER = 'source/native_codecs/upstream/gif.hpp'
 APNG = 'source/native_codecs/upstream/apng.cpp'
 APNG_HEADER = 'source/native_codecs/upstream/apng.hpp'
 APNG_PLAYBACK = 'source/native_codecs/ApngPlayback.h'
+JPEG = 'source/native_codecs/upstream/jpeg.cpp'
+JPEG_HEADER = 'source/native_codecs/upstream/jpeg.hpp'
+BASELINE_JPEG = 'source/native_codecs/BaselineJpeg.h'
 LOCAL_PATCHES = {
+    JPEG: ('source/native_codecs/patches/originals/jpeg.cpp', 'source/native_codecs/patches/jpeg.cpp.patch'),
+    JPEG_HEADER: ('source/native_codecs/patches/originals/jpeg.hpp', 'source/native_codecs/patches/jpeg.hpp.patch'),
     APNG: ('source/native_codecs/patches/originals/apng.cpp', 'source/native_codecs/patches/apng.cpp.patch'),
     APNG_HEADER: ('source/native_codecs/patches/originals/apng.hpp', 'source/native_codecs/patches/apng.hpp.patch'),
     PNG_HEADER: ('source/native_codecs/patches/originals/png.hpp', 'source/native_codecs/patches/png.hpp.patch'),
@@ -41,12 +46,12 @@ LOCAL_PATCHES = {
     GIF: ('source/native_codecs/patches/originals/gif.cpp', 'source/native_codecs/patches/gif.cpp.patch'),
     GIF_HEADER: ('source/native_codecs/patches/originals/gif.hpp', 'source/native_codecs/patches/gif.hpp.patch'),
 }
-SOURCE_PATHS = {'source/native_codecs/Validation.cpp', PNG, PNG_HEADER, DEFLATE, GIF, GIF_HEADER, APNG, APNG_HEADER, PROVENANCE}
+SOURCE_PATHS = {'source/native_codecs/Validation.cpp', PNG, PNG_HEADER, DEFLATE, GIF, GIF_HEADER, APNG, APNG_HEADER, JPEG, JPEG_HEADER, PROVENANCE}
 DRIVER_REVISIONS = {
     'tests/P51NativeCodecs.py': {
         'historical_sha256': '1fec02b286c5f827d3058d9a84b5c66ba11731a5f256fe4d20e20f7d03dc4063',
-        'candidate_sha256': '53b3bc60da664079ffd09a170eb16c87ffa2e42f87d87c41816e5520f6151158',
-        'change': 'Current PNG, APNG, DEFLATE and GIF provenance and reports. Original vectors and build flags unchanged',
+        'candidate_sha256': 'a716f733fd1f5d51824fd7a26cf090187f25950a3013a805222c8c92f22bf52a',
+        'change': 'Current JPEG, PNG, APNG, DEFLATE and GIF provenance and reports. Original vectors and build flags unchanged',
     },
     'tests/P51FoundationEvidence.py': {
         'historical_sha256': 'fa150a33e5753c12454bbdd5b6f46c377af5fc2a876931689217546276bccd0f',
@@ -94,7 +99,8 @@ def _patched_provenance(root):
     # Replay is shallow. Verify each delta, reconstruct the pinned historical
     # manifest and require its complete byte identity, including row order.
     old = json.loads(current_raw)
-    lengths = {APNG: (7608, 8214), APNG_HEADER: (1032, 1463),
+    lengths = {JPEG: (26145, 28157), JPEG_HEADER: (649, 1108),
+               APNG: (7608, 8214), APNG_HEADER: (1032, 1463),
                PNG: (7160, 7541), PNG_HEADER: (268, 516),
                DEFLATE: (11899, 12104), GIF: (6506, 7015), GIF_HEADER: (930, 1425)}
     assert set(lengths) == set(LOCAL_PATCHES)
@@ -128,7 +134,7 @@ def _patched_provenance(root):
         original_path, patch_path = LOCAL_PATCHES[path]
         row.update(local_sha256=ownership.CODEC_REVISIONS[path]['candidate_sha256'],
                    patch=patch_path, original_snapshot=original_path)
-    assert actual == old, 'only exact PNG, APNG, DEFLATE and GIF row transitions allowed'
+    assert actual == old, 'only exact JPEG, PNG, APNG, DEFLATE and GIF row transitions allowed'
     assert len(actual['files']) == 88 and len(actual['production_cpp']) == 27 and len(actual['upstream_tests']) == 34
     return {
         'upstream_commit': UPSTREAM_PIN, 'upstream_path': verified[PNG]['upstream_path'],
@@ -144,7 +150,8 @@ def _patched_provenance(root):
         'historical_portability_patched_files': 2, 'current_local_png_patched_files': 2,
         'current_local_deflate_patched_files': 1, 'current_local_gif_patched_files': 2,
         'apng_sources': [verified[APNG], verified[APNG_HEADER]], 'current_local_apng_patched_files': 2,
-        'patched_upstream_files': 9, 'source_files': 51, 'manifest_rows': 88,
+        'jpeg_sources': [verified[JPEG], verified[JPEG_HEADER]], 'current_local_jpeg_patched_files': 2,
+        'patched_upstream_files': 11, 'source_files': 51, 'manifest_rows': 88,
     }
 
 
@@ -156,7 +163,7 @@ def current(root):
     assert set(DRIVER_REVISIONS) == {'tests/P51NativeCodecs.py', 'tests/P51FoundationEvidence.py'}
     baseline = _baseline(root)
     revisions = {**ownership.CODEC_REVISIONS, **DRIVER_REVISIONS}
-    assert len(revisions) == 11
+    assert len(revisions) == 13
     observed = {}
     for path, historical in baseline['files'].items():
         assert not Path(path).is_absolute() and '..' not in Path(path).parts
@@ -172,6 +179,7 @@ def current(root):
     support = {}
     assert set(ownership.CODEC_LOCAL_SUPPORT) == {
         ORIGINAL, PATCH, DEFLATE_ORIGINAL, DEFLATE_PATCH, INDEXED_BMP, BITFIELD_BMP, RLE_BMP, OS2_BMP,
+        BASELINE_JPEG, *LOCAL_PATCHES[JPEG], *LOCAL_PATCHES[JPEG_HEADER],
         APNG_PLAYBACK, *LOCAL_PATCHES[APNG], *LOCAL_PATCHES[APNG_HEADER],
         *LOCAL_PATCHES[PNG_HEADER], *LOCAL_PATCHES[GIF], *LOCAL_PATCHES[GIF_HEADER]}
     for path, expected in HISTORICAL_SUPPORT.items():
@@ -187,7 +195,7 @@ def current(root):
         'source_changes': ownership.CODEC_REVISIONS,
         'qualification_driver_changes': DRIVER_REVISIONS,
         'baseline_sha256': BASELINE_SHA256, 'baseline_paths': 106,
-        'exact_revision_paths': 11, 'unchanged_baseline_paths': 95,
+        'exact_revision_paths': 13, 'unchanged_baseline_paths': 93,
         'observed_baseline_manifest_sha256': digest(json.dumps(observed, sort_keys=True).encode('utf-8')),
         'provenance': _patched_provenance(root), 'support_files': support,
         'source_revision': subprocess.check_output(

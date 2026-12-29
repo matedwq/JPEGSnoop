@@ -225,8 +225,9 @@
       "upstream_git_blob_sha256": "a3aaf321b53a6ab16bab8e02b38d524f23a99117f349da4be82b9d92e481375f",
       "upstream_bytes": 26145,
       "upstream_sha256": "51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394",
-      "local_sha256": "51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394",
-      "patch": null
+      "local_sha256": "bca03adad5a219b14c05452edf8e496330dd97d5bfaca04b5404d2d8a4bbfda5",
+      "patch": "source/native_codecs/patches/jpeg.cpp.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/jpeg.cpp"
     },
     {
       "upstream_path": "src/jpeg.hpp",
@@ -235,8 +236,9 @@
       "upstream_git_blob_sha256": "ccec0a943285cdbf669c665c5554fa6888bbe2724297e395099e5d1d673077ac",
       "upstream_bytes": 649,
       "upstream_sha256": "a66124552ace83edb7c2e5653f03e6e46a62d914a83d1006b1127e9da21b3cfd",
-      "local_sha256": "a66124552ace83edb7c2e5653f03e6e46a62d914a83d1006b1127e9da21b3cfd",
-      "patch": null
+      "local_sha256": "aa6dff2ad251c39ab114d00d9da40b424e140f137ff93ec8438aba2275bf8707",
+      "patch": "source/native_codecs/patches/jpeg.hpp.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/jpeg.hpp"
     },
     {
       "upstream_path": "src/jpeg_color.cpp",

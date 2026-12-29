@@ -684,7 +684,7 @@ def verify_batch(observations, samples, results):
             assert event['native'] == results[files[event['output']]], event
 
 
-def windows(build, arch, out, samples, *, baseline=None):
+def windows(build, arch, out, samples, *, baseline=None, second=None):
     from NativeApplicationIntegration import native_binary
     import NativeApplicationValidation as validation
     from P34NativeForensic import build_legacy
@@ -695,7 +695,8 @@ def windows(build, arch, out, samples, *, baseline=None):
     source.mkdir()
     for key, case in samples.items():
         if case.batch:
-            (source / (key + '.bin')).write_bytes(b'PREFIX' + case.data + b'GAP' + case.data)
+            other = case.data if second is None else second(key, samples)
+            (source / (key + '.bin')).write_bytes(b'PREFIX' + case.data + b'GAP' + other)
     before = input_manifest(source)
     destination = out / 'replay'
     observations = {'candidate_exe': native_binary(candidate, arch, out),

@@ -45,6 +45,9 @@ def check_capture(name, case, result, raw):
 
 
 def verify(out, samples):
+    # Keep every observation from the completed APNG run 52494871698.
+    assert sha((out / 'results.jsonl').read_bytes()) == (
+        '677dd74db1f9e1fcfcbe3ae8e6588c5e2be812bbef5bb459fe788e1448ef0789')
     fixtures = out / 'fixtures'
     records = [json.loads(line) for line in (out / 'results.jsonl').read_text().splitlines()]
     assert sorted(row['name'] for row in records) == sorted(samples)

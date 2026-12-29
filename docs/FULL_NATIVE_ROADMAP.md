@@ -56,4 +56,6 @@ Public release names, archive filenames, About and visible architecture labels f
 - Keep official license notices and provenance. Keep clean production source only in Main; tests/docs/archive elsewhere. No new runtime DLL, PDB, auxiliary executable.
 - Freeze candidate and select PGO/LTCG per architecture using held-out corpus; qualify exact binary, no rebuild after selection.
 
-Immediate next stage N0.1: inventory the actual qualified product, not start a speculative decoder or remove a fallback.
+The raster work through [APNG](N1_1_APNG.md) is followed by
+[N1.2 JPEG Baseline](N1_2_JPEG_BASELINE.md). The remaining JPEG profiles,
+preview and repair qualification keep N1.2 open.

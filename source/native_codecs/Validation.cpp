@@ -1,5 +1,6 @@
 #include "Validation.h"
 #include "ApngPlayback.h"
+#include "BaselineJpeg.h"
 #include "IndexedBmp.h"
 #include "Os2Bmp.h"
 #include "RleBmp.h"
@@ -528,9 +529,9 @@ void gif(Bytes b, Result& r, const Limits& l) {
     malformed("GIF missing trailer");
 }
 
-void jpeg(Bytes b, Result& r, const Limits& l) {
+bool jpeg(Bytes b, Result& r, const Limits& l, bool baseline_only) {
     std::size_t p = 2;
-    bool frame = false, scan = false;
+    bool frame = false, scan = false, baseline = false;
     unsigned scans = 0;
     while (p < b.size()) {
         if (b[p++] != 255) malformed("JPEG marker framing");
@@ -538,7 +539,7 @@ void jpeg(Bytes b, Result& r, const Limits& l) {
         require_range(b, p, 1); const auto marker = b[p++];
         if (marker == 217) {
             if (!frame || !scan) malformed("JPEG missing frame or scan");
-            one_frame(r); framed(r, p); return;
+            one_frame(r); framed(r, p); return baseline;
         }
         if (marker == 0 || marker == 216 || (marker >= 208 && marker <= 215)) malformed("JPEG unexpected standalone marker");
         if (marker == 1) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG TEM profile deferred");
@@ -547,12 +548,18 @@ void jpeg(Bytes b, Result& r, const Limits& l) {
         if (length < 2) malformed("JPEG segment length");
         require_range(b, p, length); const auto data = b.subspan(p + 2, length - 2);
         if (marker >= 192 && marker <= 207 && marker != 196 && marker != 200 && marker != 204) {
+            if (frame) malformed("JPEG duplicate frame");
             if (marker != 192 && marker != 193 && marker != 194)
                 unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG mode is outside 8-bit Huffman sequential/progressive profile");
             require_range(data, 0, 6);
+            if (marker == 192 && data[0] != 8) malformed("JPEG baseline precision must be eight bits");
             if (data[0] != 8) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG sample precision profile");
             r.height = be(data, 1, 2); r.width = be(data, 3, 2); r.inspection = Inspection::HEADER;
             if (!r.height) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG DNL height profile deferred");
+            if (!data[5] || data.size() != 6u + 3u * data[5]) malformed("JPEG frame component list");
+            baseline = marker == 192 && (data[5] == 1 || data[5] == 3);
+            if (baseline_only && !baseline)
+                unavailable(Reason::UNSUPPORTED_VARIANT, "Expected grayscale or three-component JPEG baseline");
             if (data[5] != 1 && data[5] != 3 && data[5] != 4)
                 unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG component count profile");
             (void)raster(r.width, r.height, l); frame = true;
@@ -560,6 +567,9 @@ void jpeg(Bytes b, Result& r, const Limits& l) {
         if (marker == 226 && literal(data, 0, "MPF\0", 4)) r.coverage.untraversed_image_graph = true;
         p += length;
         if (marker == 218) {
+            if (!frame) malformed("JPEG scan before frame");
+            if (baseline && (data.empty() || !data[0] || data[0] > 3 || data.size() != 4u + 2u * data[0]))
+                malformed("JPEG baseline scan component list");
             scan = true;
             if (++scans > 512) unavailable(Reason::LIMIT_EXCEEDED, "JPEG scan capability is 512");
             // Account for stuffed bytes, fill and restart markers; leave the
@@ -726,8 +736,9 @@ void finish(Result& r) noexcept {
 }
 } // namespace
 
-Result validate(Bytes bytes, const Options& options) noexcept {
+static Result validate_image(Bytes bytes, const Options& options, std::vector<std::uint8_t>* jpeg_pixels) noexcept {
     Result r; r.coverage.supplied_bytes = bytes.size(); r.format = sniff(bytes);
+    bool baseline = false;
     try {
         const auto& l = options.limits;
         if (!l.input_bytes || l.input_bytes > 256 * MiB || !l.frame_bytes || l.frame_bytes > 256 * MiB ||
@@ -736,6 +747,8 @@ Result validate(Bytes bytes, const Options& options) noexcept {
             unavailable(Reason::INVALID_REQUEST, "limits may only narrow the bounded native profile");
         if (bytes.size() > l.input_bytes) unavailable(Reason::LIMIT_EXCEEDED, "input capability limit");
         if (r.format == Format::UNKNOWN) unavailable(Reason::UNKNOWN_FORMAT, "unrecognized format signature");
+        if (jpeg_pixels && r.format != Format::JPEG)
+            unavailable(Reason::UNSUPPORTED_VARIANT, "Expected a JPEG signature");
         if (r.format == Format::HEIF || r.format == Format::AVIF)
             unavailable(Reason::DEFERRED_CODEC, "upstream codec exists; not imported/qualified in P5.1");
         cpv::WebpContainer parsed;
@@ -745,7 +758,7 @@ Result validate(Bytes bytes, const Options& options) noexcept {
         case Format::BMP: bitmap = bmp(bytes, r, l); break;
         case Format::GIF: gif(bytes, r, l); break;
         case Format::PNG: plays = png(bytes, r, l); break;
-        case Format::JPEG: jpeg(bytes, r, l); break;
+        case Format::JPEG: baseline = jpeg(bytes, r, l, jpeg_pixels != nullptr); break;
         case Format::TIFF: tiff(bytes, r, l); break;
         case Format::WEBP: parsed = webp(bytes, r, l); break;
         default: unavailable(Reason::UNKNOWN_FORMAT, "unhandled codec format");
@@ -789,7 +802,15 @@ Result validate(Bytes bytes, const Options& options) noexcept {
             // visible as incomplete coverage of the supplied bytes.
             still(r, cpv::decode_png(bytes.first(static_cast<std::size_t>(r.coverage.container_bytes))));
             break;
-        case Format::JPEG: still(r, cpv::decode_jpeg(bytes)); break;
+        case Format::JPEG: {
+            auto image = cpv::decode_jpeg(bytes.first(static_cast<std::size_t>(r.coverage.container_bytes)));
+            if (image.width != r.width || image.height != r.height)
+                unavailable(Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "JPEG dimensions disagree with frame");
+            still(r, image);
+            finish(r);
+            if (jpeg_pixels && r.complete()) jpeg_pixels->swap(image.pixels);
+            return r;
+        }
         case Format::TIFF: still(r, cpv::decode_tiff(bytes)); break;
         case Format::APNG: {
             ApngValidation sink(r, plays);
@@ -815,6 +836,18 @@ Result validate(Bytes bytes, const Options& options) noexcept {
         finish(r);
     } catch (const Stop& s) {
         r.status = s.status; r.reason = s.reason; message(r, s.text);
+    } catch (const cpv::JpegDataError& e) {
+        r.status = baseline ? Status::DECODE_FAILED : Status::CODEC_UNAVAILABLE;
+        r.reason = baseline ? Reason::MALFORMED_STRUCTURE : Reason::UPSTREAM_REJECTION_UNCLASSIFIED;
+        message(r, e.what());
+    } catch (const cpv::JpegProfileError& e) {
+        r.status = Status::CODEC_UNAVAILABLE;
+        r.reason = baseline ? Reason::UNSUPPORTED_VARIANT : Reason::UPSTREAM_REJECTION_UNCLASSIFIED;
+        message(r, e.what());
+    } catch (const cpv::JpegLimitError& e) {
+        r.status = Status::CODEC_UNAVAILABLE;
+        r.reason = baseline ? Reason::LIMIT_EXCEEDED : Reason::UPSTREAM_REJECTION_UNCLASSIFIED;
+        message(r, e.what());
     } catch (const cpv::PngRasterError& e) {
         r.status = Status::DECODE_FAILED; r.reason = Reason::MALFORMED_STRUCTURE; message(r, e.what());
     } catch (const cpv::GifDataAfterEnd& e) {
@@ -827,6 +860,16 @@ Result validate(Bytes bytes, const Options& options) noexcept {
         r.status = Status::CODEC_UNAVAILABLE; r.reason = Reason::UPSTREAM_REJECTION_UNCLASSIFIED; message(r, "unclassified upstream exception");
     }
     return r;
+}
+
+Result validate(Bytes bytes, const Options& options) noexcept {
+    return validate_image(bytes, options, nullptr);
+}
+
+BaselineJpeg decode_baseline_jpeg(Bytes bytes, const Options& options) noexcept {
+    BaselineJpeg result;
+    result.evidence = validate_image(bytes, options, &result.pixels);
+    return result;
 }
 
 const char* name(Format f) noexcept {
