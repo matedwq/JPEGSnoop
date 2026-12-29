@@ -1,8 +1,9 @@
 # JPEGsnoop Modern 1.8.6.9.2 development
 
 N1.1 includes [native BMP validation for CORE, Windows and OS/2 DIB headers](docs/N1_1_INDEXED_BMP.md),
-[frame-by-frame GIF decoding and compositing](docs/N1_1_GIF.md) and
-[static PNG across all legal sample depths, transparency and Adam7](docs/N1_1_PNG.md).
+[frame-by-frame GIF decoding and compositing](docs/N1_1_GIF.md),
+[static PNG across all legal sample depths, transparency and Adam7](docs/N1_1_PNG.md)
+and [APNG posters, frames, compositing, disposal and loops](docs/N1_1_APNG.md).
 The [roadmap](docs/FULL_NATIVE_ROADMAP.md) tracks raster and JPEG coverage.
 Stable is 1.8.6.9. The [1.8.6.9.1 release candidate](https://github.com/matedwq/JPEGSnoop/actions/runs/52160770602)
 remains separate and awaits owner DPI review. The development Windows resource

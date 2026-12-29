@@ -79,8 +79,9 @@
       "upstream_git_blob_sha256": "d908fab7c84235a39f3268a10317c61f908574f0481d22ffa193ed6b065507ef",
       "upstream_bytes": 7608,
       "upstream_sha256": "d3e75bee5ea09a299df5032f61f44a59c5f955362a90028c2fdafefc9c84c397",
-      "local_sha256": "d3e75bee5ea09a299df5032f61f44a59c5f955362a90028c2fdafefc9c84c397",
-      "patch": null
+      "local_sha256": "591c554a3a8e66d9497c38f8e3d916a75ecdc0cb1a232efaeebbe83c365afdbf",
+      "patch": "source/native_codecs/patches/apng.cpp.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/apng.cpp"
     },
     {
       "upstream_path": "src/apng.hpp",
@@ -89,8 +90,9 @@
       "upstream_git_blob_sha256": "b4bf302239ce95615999a5a3e7a618666c5b91f2bf57e11a5150e7071a2c8048",
       "upstream_bytes": 1032,
       "upstream_sha256": "15622f762bed9c0dad67669317d8181306071beacf7b2e504e1fdae1f3cc6ccc",
-      "local_sha256": "15622f762bed9c0dad67669317d8181306071beacf7b2e504e1fdae1f3cc6ccc",
-      "patch": null
+      "local_sha256": "6eca744737faa02ea717523dce8ca0d771006cda78a64130e8792a9b5ceffad2",
+      "patch": "source/native_codecs/patches/apng.hpp.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/apng.hpp"
     },
     {
       "upstream_path": "src/apng_canvas.cpp",

@@ -1,10 +1,10 @@
 #include "Validation.h"
+#include "ApngPlayback.h"
 #include "IndexedBmp.h"
 #include "Os2Bmp.h"
 #include "RleBmp.h"
 #include "BitfieldBmp.h"
 #include "upstream/apng.hpp"
-#include "upstream/apng_canvas.hpp"
 #include "upstream/bmp.hpp"
 #include "upstream/gif_playback.hpp"
 #include "upstream/jpeg.hpp"
@@ -330,16 +330,33 @@ struct PngLayout {
 };
 
 
-void png(Bytes b, Result& r, const Limits& l) {
+// Each APNG rectangle has a separate zlib stream. Neither the two header
+// bytes nor the checksum need to be contained in a single IDAT or fdAT.
+struct PngStream {
+    std::size_t size = 0;
+    std::array<std::uint8_t, 2> header{};
+
+    void append(Bytes data) noexcept {
+        for (std::size_t i = 0; i < data.size() && size + i < header.size(); ++i)
+            header[size + i] = data[i];
+        size += data.size();
+    }
+    void finish() const {
+        if (size < 8 || (header[0] & 15) != 8 || (header[0] >> 4) > 7 ||
+            (header[1] & 32) || (256u * header[0] + header[1]) % 31)
+            malformed("invalid PNG zlib header or length");
+    }
+};
+
+std::uint32_t png(Bytes b, Result& r, const Limits& l) {
     if (b.size() > 64 * MiB) unavailable(Reason::LIMIT_EXCEEDED, "PNG/APNG input capability is 64 MiB");
     require_range(b, 0, 8);
     if (!literal(b, 0, "\x89PNG\r\n\x1a\n", 8)) malformed("PNG signature");
     bool header = false, idat = false, idatClosed = false, actl = false;
     PngLayout layout;
-    std::size_t compressed = 0;
-    std::array<std::uint8_t, 2> zlib{};
-    bool first_control_before_idat = false;
-    std::uint32_t controls = 0, declared = 0;
+    PngStream stream;
+    bool first_control_before_idat = false, frame_data = false;
+    std::uint32_t controls = 0, declared = 0, plays = 0;
     std::uint64_t retained = 0, sequence = 0;
     std::size_t p = 8;
     while (p < b.size()) {
@@ -372,33 +389,41 @@ void png(Bytes b, Result& r, const Limits& l) {
             layout.ancillary(type, data);
         } else if (type == 0x6163544cu) {
             if (actl || idat || n != 8) malformed("APNG acTL order or size");
-            declared = be(data, 0);
-            if (!declared) malformed("APNG declares no frames");
-            count(declared, l); actl = true; r.format = Format::APNG;
+            r.format = Format::APNG;
+            declared = be(data, 0); plays = be(data, 4);
+            if (!declared || declared > 0x7fffffffu || plays > 0x7fffffffu)
+                malformed("APNG frame or play count outside range");
+            count(declared, l); actl = true;
         } else if (type == 0x6663544cu) {
-            if (!actl || n != 26 || be(data, 0) != sequence++) malformed("APNG frame control or sequence");
+            if (n != 26 || be(data, 0) != sequence++ || (idat && !actl) || (!idat && controls))
+                malformed("APNG frame control or sequence");
+            if (data[24] > 2 || data[25] > 1) malformed("APNG disposal or blend operation");
+            if (actl && controls >= declared) malformed("APNG extra frame control");
+            if (idat) {
+                stream.finish();
+                stream = {};
+                frame_data = true;
+            }
             if (!controls) first_control_before_idat = !idat;
             ++controls; count(controls, l);
             const auto w = be(data, 4), h = be(data, 8), x = be(data, 12), y = be(data, 16);
-            const auto size = raster(w, h, l, 64 * MiB);
+            if (!idat && (x || y || w != r.width || h != r.height))
+                malformed("APNG default frame must cover the canvas");
             if (x > r.width || y > r.height || w > r.width - x || h > r.height - y)
                 malformed("APNG frame outside canvas");
-            add(retained, size, l.retained_animation_bytes);
+            add(retained, raster(w, h, l, 64 * MiB), l.retained_animation_bytes);
         } else if (type == 0x66644154u) {
-            if (!actl || n < 4 || be(data, 0) != sequence++) malformed("APNG frame data or sequence");
+            if (!frame_data || n < 4 || be(data, 0) != sequence++) malformed("APNG frame data or sequence");
+            stream.append(data.subspan(4));
         } else if (type == 0x49444154u) {
+            if (controls && !actl) malformed("APNG missing acTL before IDAT");
             if (idatClosed) malformed("nonconsecutive PNG IDAT chunks");
             if (layout.color == 3 && !layout.entries) malformed("indexed PNG without PLTE");
-            // Empty IDAT chunks and a zlib header split across chunks are legal.
-            for (std::size_t i = 0; i < data.size() && compressed + i < zlib.size(); ++i)
-                zlib[compressed + i] = data[i];
-            compressed += data.size();
+            stream.append(data);
             idat = true;
         } else if (type == 0x49454e44u) {
             if (n || !idat) malformed("PNG IEND or missing IDAT");
-            if (compressed < 8 || (zlib[0] & 15) != 8 || (zlib[0] >> 4) > 7 ||
-                (zlib[1] & 32) || (256u * zlib[0] + zlib[1]) % 31)
-                malformed("invalid PNG zlib header or length");
+            stream.finish();
             if (actl && controls != declared) malformed("APNG declared/control frame count mismatch");
             r.coverage.expected_frames = actl ? declared : 1;
             r.coverage.poster_present = actl && !first_control_before_idat;
@@ -406,7 +431,7 @@ void png(Bytes b, Result& r, const Limits& l) {
                 add(retained, raster(r.width, r.height, l, 64 * MiB), l.retained_animation_bytes);
             framed(r, p + 12);
             if (actl) composite_budget(r, l);
-            return;
+            return plays;
         } else if (!(b[p + 4] & 32)) {
             unavailable(Reason::UNSUPPORTED_VARIANT, "unknown critical PNG chunk");
         }
@@ -633,6 +658,39 @@ void rectangle(Result& r, const cpv::Image& image, bool poster = false) {
 void canvas(Result& r, const cpv::Image& image) noexcept {
     hash_image(r.canvas_digest, image); r.composited_pixel_bytes += image.pixels.size(); ++r.coverage.composited_frames;
 }
+class ApngValidation final : public cpv::ApngFrameSink {
+    Result& result_;
+    std::uint32_t plays_;
+    detail::ApngPlayback playback_;
+
+    void check(const cpv::Apng& info) const {
+        if (info.width != result_.width || info.height != result_.height || info.plays != plays_ ||
+            info.default_is_frame == result_.coverage.poster_present)
+            unavailable(Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "APNG disagrees with preflight");
+    }
+public:
+    ApngValidation(Result& result, std::uint32_t plays)
+        : result_(result), plays_(plays),
+          playback_(result.width, result.height, result.coverage.expected_frames, plays) {}
+    void on_poster(const cpv::Apng& info, const cpv::Image& poster) override {
+        check(info);
+        const auto& c = result_.coverage;
+        if (!c.poster_present || c.poster_decoded || c.decoded_frames ||
+            poster.width != info.width || poster.height != info.height)
+            unavailable(Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "APNG poster mismatch");
+        rectangle(result_, poster, true);
+    }
+    void on_frame(const cpv::Apng& info, const cpv::ApngFrame& frame) override {
+        check(info);
+        const auto& c = result_.coverage;
+        if (c.poster_present != c.poster_decoded || c.decoded_frames >= c.expected_frames)
+            unavailable(Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "APNG frame order mismatch");
+        // Validate each declared frame once, regardless of the play count.
+        const auto& shown = playback_.show(c.decoded_frames, frame);
+        rectangle(result_, frame.image);
+        canvas(result_, shown);
+    }
+};
 class GifValidation final : public cpv::GifFrameSink {
     Result& result_;
     std::optional<cpv::GifCanvas> screen_;
@@ -682,10 +740,11 @@ Result validate(Bytes bytes, const Options& options) noexcept {
             unavailable(Reason::DEFERRED_CODEC, "upstream codec exists; not imported/qualified in P5.1");
         cpv::WebpContainer parsed;
         BmpPlan bitmap;
+        std::uint32_t plays = 0;
         switch (r.format) {
         case Format::BMP: bitmap = bmp(bytes, r, l); break;
         case Format::GIF: gif(bytes, r, l); break;
-        case Format::PNG: png(bytes, r, l); break;
+        case Format::PNG: plays = png(bytes, r, l); break;
         case Format::JPEG: jpeg(bytes, r, l); break;
         case Format::TIFF: tiff(bytes, r, l); break;
         case Format::WEBP: parsed = webp(bytes, r, l); break;
@@ -733,10 +792,8 @@ Result validate(Bytes bytes, const Options& options) noexcept {
         case Format::JPEG: still(r, cpv::decode_jpeg(bytes)); break;
         case Format::TIFF: still(r, cpv::decode_tiff(bytes)); break;
         case Format::APNG: {
-            const auto animation = cpv::decode_apng(bytes);
-            if (r.coverage.poster_present) rectangle(r, animation.poster, true);
-            cpv::ApngCanvas composed(animation.width, animation.height);
-            for (const auto& f : animation.frames) { rectangle(r, f.image); canvas(r, composed.show(f)); }
+            ApngValidation sink(r, plays);
+            cpv::visit_apng(bytes.first(static_cast<std::size_t>(r.coverage.container_bytes)), sink);
             break;
         }
         case Format::GIF: {

@@ -10,6 +10,9 @@ from N11Raster import RasterSuite
 
 
 def verify(out, samples):
+    # Preserve every observation of the accepted static PNG run 52463419563.
+    assert sha((out / 'results.jsonl').read_bytes()) == (
+        '4790a72bc413a299ea6ccf3a12fec50225b3e2717b3a313b4057418646bfaab5')
     fixtures = out / 'fixtures'
     records = [json.loads(line) for line in (out / 'results.jsonl').read_text().splitlines()]
     assert sorted(row['name'] for row in records) == sorted(samples)

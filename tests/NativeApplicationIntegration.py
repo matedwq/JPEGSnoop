@@ -28,6 +28,18 @@ CODEC_PINS = {
 # These exact current source/metadata revisions require fresh execution below.
 # They do not extend any historical foundation qualification to changed bytes.
 CODEC_REVISIONS = {
+    'source/native_codecs/upstream/apng.cpp': {
+        'historical_sha256': 'd3e75bee5ea09a299df5032f61f44a59c5f955362a90028c2fdafefc9c84c397',
+        'candidate_sha256': '591c554a3a8e66d9497c38f8e3d916a75ecdc0cb1a232efaeebbe83c365afdbf',
+        'kind': 'upstream-local-patch',
+        'change': 'Stream each APNG poster and frame through the shared aggregate decoder, bound play counts and default controls',
+    },
+    'source/native_codecs/upstream/apng.hpp': {
+        'historical_sha256': '15622f762bed9c0dad67669317d8181306071beacf7b2e504e1fdae1f3cc6ccc',
+        'candidate_sha256': '6eca744737faa02ea717523dce8ca0d771006cda78a64130e8792a9b5ceffad2',
+        'kind': 'upstream-local-patch',
+        'change': 'Synchronous borrowed APNG poster and frame interface',
+    },
     'source/native_codecs/upstream/png.hpp': {
         'historical_sha256': '0b7fad74e331767db26a211c4a9100277e462938bebe99ef53a460f80398e150',
         'candidate_sha256': '101392b865614ee007fb08f31ce065cf44070eb4f7988eb6187e20c8b96193fb',
@@ -48,9 +60,9 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/Validation.cpp': {
         'historical_sha256': 'f42144ad39f5dc387ea67e210dfdfa6cbd5edc056e0ab618f2d0657098bb95ce',
-        'candidate_sha256': '59e19a297b7b899338b2d223444e9a7c1d3c67dd5bace55ecf6cafeb72154c21',
+        'candidate_sha256': 'b227f7a076c3b27711dcfdad3935b6bb7ed447313766d8a59b4c3ac8d990b44e',
         'kind': 'application-adapter',
-        'change': 'PNG color and Adam7 bounds, shared digest, Windows and OS/2 BMP and in-order GIF validation',
+        'change': 'PNG and APNG per-stream bounds, ordered APNG and GIF validation, Windows and OS/2 BMP and shared digest',
     },
     'source/native_codecs/upstream/png.cpp': {
         'historical_sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865',
@@ -66,12 +78,22 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/PROVENANCE.json': {
         'historical_sha256': '2151c3578086e47ee44d4873a8a1bd579ef55c70061f0172c1b9b02dd690eb59',
-        'candidate_sha256': 'b733aeda7cd7e63d2c98e23fda703dd51b33318d3e13c09705059d4fead1db19',
+        'candidate_sha256': '0c05d204ab52a9ad28b2ff4e0a7ceb0946cf516c78950d11b9a2ea6e3a4f7a2c',
         'kind': 'provenance-metadata',
-        'change': 'Only PNG, DEFLATE and GIF rows declare their local hashes, patches and original snapshots',
+        'change': 'Only PNG, APNG, DEFLATE and GIF rows declare their local hashes, patches and original snapshots',
     },
 }
 CODEC_LOCAL_SUPPORT = {
+    'source/native_codecs/ApngPlayback.h': {
+        'bytes': 1599, 'sha256': '5b387567ae562eb45ec7ab92acf6993d84ed970e60f87be880a0069f77a71047'},
+    'source/native_codecs/patches/apng.cpp.patch': {
+        'bytes': 4506, 'sha256': '3ee1786775b9fbb8530d9f034d9cb7a76d01fa404c0375581959b62b5569aab4'},
+    'source/native_codecs/patches/originals/apng.cpp': {
+        'bytes': 7608, 'sha256': 'd3e75bee5ea09a299df5032f61f44a59c5f955362a90028c2fdafefc9c84c397'},
+    'source/native_codecs/patches/apng.hpp.patch': {
+        'bytes': 713, 'sha256': '59f19c84d994513742d669b0da08ef3f9106680143c5e2ed471acf024d024ec4'},
+    'source/native_codecs/patches/originals/apng.hpp': {
+        'bytes': 1032, 'sha256': '15622f762bed9c0dad67669317d8181306071beacf7b2e504e1fdae1f3cc6ccc'},
     'source/native_codecs/patches/png.hpp.patch': {
         'bytes': 589, 'sha256': 'b8b7858eba5c6dc1567d6f26580d1bc3675e3355620bfcc231ceb89cfe2d8d2e'},
     'source/native_codecs/patches/originals/png.hpp': {
@@ -119,7 +141,8 @@ def imported_identity():
         'source/native_codecs/Validation.cpp', 'source/native_codecs/upstream/png.cpp',
         'source/native_codecs/upstream/deflate.cpp', 'source/native_codecs/PROVENANCE.json',
         'source/native_codecs/upstream/gif.cpp', 'source/native_codecs/upstream/gif.hpp',
-        'source/native_codecs/upstream/png.hpp'}
+        'source/native_codecs/upstream/png.hpp', 'source/native_codecs/upstream/apng.cpp',
+        'source/native_codecs/upstream/apng.hpp'}
     for label, pin in CODEC_PINS.items():
         prefix = 'source/native_codecs/' + ('' if label == 'foundation' else label + '/')
         files = subprocess.check_output(['git', '-C', ROOT, 'ls-tree', '-r', '--name-only', pin, '--', prefix]).decode().splitlines()
@@ -147,8 +170,8 @@ def imported_identity():
                 support[relative] = actual
             result[label].update(source_changes=changes, local_provenance_support=support,
                 current_source_tests_required=True,
-                identity_scope='54 unchanged foundation files and exactly seven declared revisions '
-                    '(adapter, PNG and GIF sources and interfaces, DEFLATE, provenance). Both eight-file extensions unchanged. '
+                identity_scope='52 unchanged foundation files and exactly nine declared revisions '
+                    '(adapter, PNG, APNG and GIF sources and interfaces, DEFLATE, provenance). Both eight-file extensions unchanged. '
                     'Historical qualification does not qualify these current bytes.')
     return result
 

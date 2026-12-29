@@ -40,7 +40,8 @@ Classic-Photo-Viewer-UI sources, [MIT license](../source/native_codecs/LICENSE),
 original snapshots and exact patches. The PNG source patch includes the
 existing CRC table and the new typed scanline errors. The header patch
 defines the error shared with the application adapter. The imported
-DEFLATE and APNG sources are unchanged.
+DEFLATE source is unchanged. The subsequent [APNG stage](N1_1_APNG.md)
+records its own decoder and interface changes.
 
 ## Independent verification
 
@@ -80,10 +81,10 @@ from [the previous run](https://github.com/matedwq/JPEGSnoop/actions/runs/523468
 The separate integration workflow retains both JPEG engines, Stop at one
 and 128 workers, and the 5% timing and control-spread limits.
 
-## Remaining N1.1 work
+## Animation coverage
 
-Qualify the APNG animation path independently, including separate posters,
-frame order, offsets, blending, disposal, repeat behavior and late failures.
+The [APNG checks](N1_1_APNG.md) cover separate posters, frame order,
+offsets, blending, disposal, repeat behavior and late failures.
 Keep external decoders until the [roadmap](FULL_NATIVE_ROADMAP.md) coverage
 and release checks are complete.
 

@@ -37,10 +37,13 @@ class RasterSuite:
         for key in ('candidate_exe', 'gui', 'reference_pin', 'reference_exe'):
             assert observations[key] == bmp[key]
         expected = Counter()
+        # Both PNG routes share an export directory and a validation family.
+        # APNG is identified separately by the export name, counts and native format.
+        route = 'png' if self.family == 'apng' else self.family
         for k, c in batch.items():
             assert len(c.data) >= 2048
             assert (out / 'inputs' / (k + '.bin')).read_bytes() == b'PREFIX' + c.data + b'GAP' + c.data
-            expected[(k + '.bin', (6, 9 + len(c.data)), self.family.upper(), len(c.data), sha(c.data))] = 2
+            expected[(k + '.bin', (6, 9 + len(c.data)), route.upper(), len(c.data), sha(c.data))] = 2
         for mode in ('repair', 'extract'):
             ref, actual = (observations[mode][role] for role in validation.ROLES)
             validation.equal_outputs(ref, actual)
@@ -50,6 +53,10 @@ class RasterSuite:
             assert Counter(map(validation.batch.manifest_key, actual['files'])) == expected
             exports = {f['export_path'].replace('\\', '/'): f['source_id'][:-4] for f in actual['files']}
             assert len(exports) == total
+            if self.family == 'apng':
+                assert all('.bin.apng.export.' in path and path.endswith('.png') for path in exports)
+                checked = total if mode == 'repair' else 0
+                assert f'PNG/APNG: PNG 0, APNG {total}, deep checked {checked}, repaired copies 0' in actual['summary']
             stats, events = actual['statistics'], actual['events']
             if mode == 'extract':
                 assert not events and not any(stats.values())
@@ -62,7 +69,7 @@ class RasterSuite:
             assert stats['maximum_native'] == 1
             assert sorted(e['output'] for e in events) == sorted(exports)
             for event in events:
-                assert event['admitted'] and event['family'] == validation.FAMILIES[self.family]
+                assert event['admitted'] and event['family'] == validation.FAMILIES[route]
                 assert event['native'] == results[exports[event['output']]], event
 
     def run(self, build, lane, out):

@@ -1,7 +1,7 @@
-name: 1.8.6.9.2 N1.1 BMP, GIF and PNG pixel verification
+name: 1.8.6.9.2 N1.1 BMP, GIF, PNG and APNG pixel verification
 on:
   push:
-    branches: [N1_1_1_8_6_9_2_BMP, N1_1_1_8_6_9_2_GIF, N1_1_1_8_6_9_2_PNG]
+    branches: [N1_1_1_8_6_9_2_BMP, N1_1_1_8_6_9_2_GIF, N1_1_1_8_6_9_2_PNG, N1_1_1_8_6_9_2_APNG]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   bmp:
-    name: BMP, GIF and PNG / ${{ matrix.label }}
+    name: BMP, GIF, PNG and APNG / ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix:
@@ -49,7 +49,7 @@ jobs:
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF \
             -DCMAKE_CXX_FLAGS_RELEASE="-O1 -g0 -DNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -no-pie"
-          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest --parallel 3
       - name: Build native Win32 product and test drivers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -58,7 +58,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Fallback restore failed' }
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Runtime configure failed' }
-          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest NativeApplicationBatchCli --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest NativeApplicationBatchCli --parallel 3
           if ($LASTEXITCODE) { throw 'Test build failed' }
           cmake -G Ninja -S source/native_ui -B _gui -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Product configure failed' }
@@ -77,6 +77,8 @@ jobs:
         run: python tests/N11Gif.py run --build _build --lane ${{ matrix.lane }} --out _evidence/gif
       - name: Check PNG color depths, transparency, Adam7, filters, budgets and native Batch
         run: python tests/N11Png.py run --build _build --lane ${{ matrix.lane }} --out _evidence/png
+      - name: Check APNG poster, frame pixels, overlays, disposal, plays, failures and native Batch
+        run: python tests/N11Apng.py run --build _build --lane ${{ matrix.lane }} --out _evidence/apng
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
         if: always()
@@ -85,7 +87,7 @@ jobs:
           path: _evidence
           if-no-files-found: error
   replay:
-    name: Independent BMP, GIF, PNG and Batch replay
+    name: Independent BMP, GIF, PNG, APNG and Batch replay
     needs: bmp
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -105,6 +107,7 @@ jobs:
       - run: python tests/N11IndexedBmp.py cross _cross
       - run: python tests/N11Gif.py cross _cross
       - run: python tests/N11Png.py cross _cross
+      - run: python tests/N11Apng.py cross _cross
       - uses: actions/upload-artifact@v4
         with:
           name: n11-cross
@@ -112,4 +115,5 @@ jobs:
             _cross/cross.json
             _cross/gif-cross.json
             _cross/png-cross.json
+            _cross/apng-cross.json
           if-no-files-found: error

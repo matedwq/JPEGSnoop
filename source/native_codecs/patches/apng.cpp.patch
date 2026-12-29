@@ -1,0 +1,105 @@
+--- a/upstream/apng.cpp
++++ b/upstream/apng.cpp
+@@ -44,13 +44,14 @@
+     }
+     return false;
+ }
+-Apng decode_apng(View b){
++namespace {
++Apng read_apng(View b,ApngFrameSink* sink){
+     if(b.size()<sig.size()||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
+     Apng result;
+     Bytes header,palette,transparency,defaultData,frameData;
+     bool havePalette=false,haveTransparency=false,haveActl=false,haveIdat=false,idatClosed=false,ended=false;
+     bool defaultDecoded=false,active=false,frameUsesIdat=false;
+-    std::uint32_t declared=0;std::uint64_t nextSequence=0;
++    std::uint32_t declared=0,delivered=0;std::uint64_t nextSequence=0;
+     std::size_t retained=0;
+     ApngFrame frame;
+     auto append=[](Bytes& out,View data){
+@@ -74,23 +75,33 @@
+         auto im=decode_png(png);
+         retained+=im.pixels.size();return im;
+     };
++    auto deliver=[&]{
++        if(delivered>=declared)bad();
++        if(sink)sink->on_frame(result,frame);
++        else result.frames.push_back(std::move(frame));
++        frame={};++delivered;active=false;
++    };
+     auto finishDefault=[&]{
+         if(defaultDecoded)return;
+         if(!haveIdat)bad();
+         if(result.default_is_frame){
+             if(!active||!frameUsesIdat)bad();
+             frame.image=decode(result.width,result.height,defaultData);
+-            result.frames.push_back(std::move(frame));active=false;
+-        }else result.poster=decode(result.width,result.height,defaultData);
++            deliver();
++        }else{
++            auto poster=decode(result.width,result.height,defaultData);
++            if(sink)sink->on_poster(result,poster);
++            else result.poster=std::move(poster);
++        }
+         defaultDecoded=true;
+     };
+     auto finishFrame=[&]{
+         if(!active)return;
+         if(frameUsesIdat){finishDefault();return;}
+-        if(result.frames.size()>=declared)bad();
++        if(delivered>=declared)bad();
+         const auto w=frame.image.width,h=frame.image.height;
+         frame.image=decode(w,h,frameData);
+-        result.frames.push_back(std::move(frame));active=false;
++        deliver();
+     };
+     auto sequence=[&](View payload){
+         if(payload.size()<4||nextSequence>0xffffffffull||be32(payload,0)!=nextSequence)bad();
+@@ -121,14 +132,18 @@
+         case ACTL:
+             if(haveActl||haveIdat||n!=8)bad();
+             declared=be32(data,0);result.plays=be32(data,4);
+-            if(!declared||declared>4096)bad();
+-            haveActl=true;result.frames.reserve(declared);break;
++            if(!declared||declared>4096||result.plays>0x7fffffffu)bad();
++            haveActl=true;
++            if(!sink)result.frames.reserve(declared);
++            break;
+         case FCTL:{
+-            if(!haveActl||n!=26)bad();
++            // Both acTL and a default-image fcTL must precede IDAT.
++            // PNG permits either relative order before that first IDAT.
++            if(n!=26||(!haveActl&&(haveIdat||active)))bad();
+             sequence(data);
+             if(haveIdat)finishDefault();
+             finishFrame();
+-            if(result.frames.size()>=declared)bad();
++            if(haveActl&&delivered>=declared)bad();
+             auto w=be32(data,4),h=be32(data,8),x=be32(data,12),y=be32(data,16);
+             if(!w||!h||x>result.width||y>result.height||w>result.width-x||h>result.height-y||data[24]>2||data[25]>1)bad();
+             if(!haveIdat){
+@@ -140,7 +155,7 @@
+             if(!frame.delay_den)frame.delay_den=100;
+             frame.dispose=static_cast<ApngDispose>(data[24]);frame.blend=static_cast<ApngBlend>(data[25]);
+             // First-frame PREVIOUS is interpreted as BACKGROUND by APNG.
+-            if(result.frames.empty()&&frame.dispose==ApngDispose::previous)frame.dispose=ApngDispose::background;
++            if(!delivered&&frame.dispose==ApngDispose::previous)frame.dispose=ApngDispose::background;
+             active=true;frameUsesIdat=!haveIdat;break;
+         }
+         case IDAT:
+@@ -152,7 +167,7 @@
+         case IEND:
+             if(n||!haveActl||!haveIdat||p+12!=b.size())bad();
+             finishDefault();finishFrame();
+-            if(result.frames.size()!=declared)bad();
++            if(delivered!=declared)bad();
+             ended=true;break;
+         default:if(!(b[p+4]&32))bad();break;
+         }
+@@ -163,3 +178,6 @@
+     return result;
+ }
+ }
++Apng decode_apng(View b){return read_apng(b,nullptr);}
++void visit_apng(View b,ApngFrameSink& sink){(void)read_apng(b,&sink);}
++}
