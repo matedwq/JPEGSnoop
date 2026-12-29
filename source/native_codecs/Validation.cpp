@@ -249,11 +249,95 @@ std::uint32_t crc(Bytes b) noexcept {
         value = kCrc32Table[(value ^ byte) & 0xffu] ^ (value >> 8);
     return value ^ 0xffffffffu;
 }
+// Raster-related chunks are checked even for a structure-only request. The
+// decoder independently checks IDAT, including every scanline and sample.
+struct PngLayout {
+    unsigned color = 0, depth = 0, channels = 0, entries = 0;
+    bool transparency = false, background = false, significant = false, histogram = false;
+
+    void header(Bytes data, std::uint32_t w, std::uint32_t h) {
+        depth = data[8]; color = data[9];
+        if (w > 0x7fffffffu || h > 0x7fffffffu) malformed("PNG dimension exceeds 31 bits");
+        if (data[10] || data[11] || data[12] > 1) malformed("PNG compression, filter or interlace method");
+        const bool packed = depth == 1 || depth == 2 || depth == 4;
+        const bool direct = depth == 8 || depth == 16;
+        switch (color) {
+        case 0: if (packed || direct) channels = 1; break;
+        case 2: if (direct) channels = 3; break;
+        case 3: if (packed || depth == 8) channels = 1; break;
+        case 4: if (direct) channels = 2; break;
+        case 6: if (direct) channels = 4; break;
+        }
+        if (!channels) malformed("invalid PNG color type and bit depth");
+    }
+
+    // The filtered stream has its own 64 MiB codec ceiling. Row padding
+    // and the filter byte belong to each nonempty pass, even for 1-bit PNG.
+    void check_filtered(std::uint32_t w, std::uint32_t h, bool adam) const {
+        std::uint64_t total = 0;
+        const auto pass = [&](unsigned x, unsigned y, unsigned dx, unsigned dy) {
+            if (w <= x || h <= y) return;
+            const std::uint64_t columns = 1 + (w - 1 - x) / dx;
+            const std::uint64_t rows = 1 + (h - 1 - y) / dy;
+            const auto row = 1 + (columns * channels * depth + 7) / 8;
+            add(total, rows * row, 64 * MiB);
+        };
+        if (adam) {
+            pass(0,0,8,8); pass(4,0,8,8); pass(0,4,4,8); pass(2,0,4,4);
+            pass(0,2,2,4); pass(1,0,2,2); pass(0,1,1,2);
+        } else pass(0,0,1,1);
+    }
+
+    void palette(Bytes data) {
+        if (entries || transparency || background || color == 0 || color == 4 ||
+            data.empty() || data.size() > 768 || data.size() % 3)
+            malformed("PNG PLTE order, color or size");
+        entries = static_cast<unsigned>(data.size() / 3);
+        if (color == 3 && entries > (1u << depth)) malformed("PNG palette exceeds index depth");
+    }
+
+    void samples(Bytes data) const {
+        const unsigned count = (color == 0 || color == 4) ? 1 : 3;
+        if (data.size() != 2 * count) malformed("PNG color key size");
+        for (unsigned i = 0; i < count; ++i)
+            if (be(data, i * 2, 2) >= (1u << depth)) malformed("PNG color key exceeds sample depth");
+    }
+
+    void ancillary(std::uint32_t type, Bytes data) {
+        if (type == 0x74524e53u) { // tRNS
+            if (transparency || color == 4 || color == 6) malformed("duplicate or forbidden PNG tRNS");
+            if (color == 3) {
+                if (data.empty() || data.size() > entries) malformed("PNG tRNS outside palette");
+            } else samples(data);
+            transparency = true;
+        } else if (type == 0x624b4744u) { // bKGD
+            if (background) malformed("duplicate PNG bKGD");
+            if (color == 3) {
+                if (data.size() != 1 || data[0] >= entries) malformed("PNG background outside palette");
+            } else samples(data);
+            background = true;
+        } else if (type == 0x73424954u) { // sBIT
+            if (significant || entries || data.size() != (color == 3 ? 3u : channels))
+                malformed("PNG sBIT order or size");
+            for (auto bits : data)
+                if (!bits || bits > (color == 3 ? 8u : depth)) malformed("PNG significant bits outside sample");
+            significant = true;
+        } else { // hIST
+            if (histogram || !entries || data.size() != entries * 2) malformed("PNG histogram outside palette");
+            histogram = true;
+        }
+    }
+};
+
+
 void png(Bytes b, Result& r, const Limits& l) {
     if (b.size() > 64 * MiB) unavailable(Reason::LIMIT_EXCEEDED, "PNG/APNG input capability is 64 MiB");
     require_range(b, 0, 8);
     if (!literal(b, 0, "\x89PNG\r\n\x1a\n", 8)) malformed("PNG signature");
-    bool header = false, idat = false, actl = false;
+    bool header = false, idat = false, idatClosed = false, actl = false;
+    PngLayout layout;
+    std::size_t compressed = 0;
+    std::array<std::uint8_t, 2> zlib{};
     bool first_control_before_idat = false;
     std::uint32_t controls = 0, declared = 0;
     std::uint64_t retained = 0, sequence = 0;
@@ -269,13 +353,23 @@ void png(Bytes b, Result& r, const Limits& l) {
         }
         if (b[p + 6] & 32) malformed("PNG reserved chunk type bit");
         if (!header && type != 0x49484452u) malformed("PNG first chunk is not IHDR");
+        if (idat && type != 0x49444154u) idatClosed = true;
         const auto data = b.subspan(p + 8, n);
         if (type == 0x49484452u) {
             if (header || n != 13) malformed("PNG IHDR shape");
             r.width = be(data, 0); r.height = be(data, 4);
             r.inspection = Inspection::HEADER;
+            layout.header(data, r.width, r.height);
             (void)raster(r.width, r.height, l, 64 * MiB);
+            layout.check_filtered(r.width, r.height, data[12] == 1);
             header = true;
+        } else if (type == 0x504c5445u) {
+            if (idat) malformed("PNG PLTE after IDAT");
+            layout.palette(data);
+        } else if (type == 0x74524e53u || type == 0x624b4744u ||
+                   type == 0x73424954u || type == 0x68495354u) {
+            if (idat) malformed("PNG color chunk after IDAT");
+            layout.ancillary(type, data);
         } else if (type == 0x6163544cu) {
             if (actl || idat || n != 8) malformed("APNG acTL order or size");
             declared = be(data, 0);
@@ -293,9 +387,18 @@ void png(Bytes b, Result& r, const Limits& l) {
         } else if (type == 0x66644154u) {
             if (!actl || n < 4 || be(data, 0) != sequence++) malformed("APNG frame data or sequence");
         } else if (type == 0x49444154u) {
+            if (idatClosed) malformed("nonconsecutive PNG IDAT chunks");
+            if (layout.color == 3 && !layout.entries) malformed("indexed PNG without PLTE");
+            // Empty IDAT chunks and a zlib header split across chunks are legal.
+            for (std::size_t i = 0; i < data.size() && compressed + i < zlib.size(); ++i)
+                zlib[compressed + i] = data[i];
+            compressed += data.size();
             idat = true;
         } else if (type == 0x49454e44u) {
             if (n || !idat) malformed("PNG IEND or missing IDAT");
+            if (compressed < 8 || (zlib[0] & 15) != 8 || (zlib[0] >> 4) > 7 ||
+                (zlib[1] & 32) || (256u * zlib[0] + zlib[1]) % 31)
+                malformed("invalid PNG zlib header or length");
             if (actl && controls != declared) malformed("APNG declared/control frame count mismatch");
             r.coverage.expected_frames = actl ? declared : 1;
             r.coverage.poster_present = actl && !first_control_before_idat;
@@ -304,7 +407,7 @@ void png(Bytes b, Result& r, const Limits& l) {
             framed(r, p + 12);
             if (actl) composite_budget(r, l);
             return;
-        } else if (!(b[p + 4] & 32) && type != 0x504c5445u) {
+        } else if (!(b[p + 4] & 32)) {
             unavailable(Reason::UNSUPPORTED_VARIANT, "unknown critical PNG chunk");
         }
         p += std::size_t(n) + 12;
@@ -622,7 +725,11 @@ Result validate(Bytes bytes, const Options& options) noexcept {
                 still(r, cpv::decode_bmp(bytes));
             }
             break;
-        case Format::PNG: still(r, cpv::decode_png(bytes)); break;
+        case Format::PNG:
+            // Decode exactly the framed object. finish() keeps any suffix
+            // visible as incomplete coverage of the supplied bytes.
+            still(r, cpv::decode_png(bytes.first(static_cast<std::size_t>(r.coverage.container_bytes))));
+            break;
         case Format::JPEG: still(r, cpv::decode_jpeg(bytes)); break;
         case Format::TIFF: still(r, cpv::decode_tiff(bytes)); break;
         case Format::APNG: {
@@ -651,6 +758,8 @@ Result validate(Bytes bytes, const Options& options) noexcept {
         finish(r);
     } catch (const Stop& s) {
         r.status = s.status; r.reason = s.reason; message(r, s.text);
+    } catch (const cpv::PngRasterError& e) {
+        r.status = Status::DECODE_FAILED; r.reason = Reason::MALFORMED_STRUCTURE; message(r, e.what());
     } catch (const cpv::GifDataAfterEnd& e) {
         r.status = Status::DECODE_FAILED; r.reason = Reason::MALFORMED_STRUCTURE; message(r, e.what());
     } catch (const std::bad_alloc&) {

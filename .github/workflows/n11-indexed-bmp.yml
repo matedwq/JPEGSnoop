@@ -1,7 +1,7 @@
-name: 1.8.6.9.2 N1.1 BMP and GIF frame verification
+name: 1.8.6.9.2 N1.1 BMP, GIF and PNG pixel verification
 on:
   push:
-    branches: [N1_1_1_8_6_9_2_BMP, N1_1_1_8_6_9_2_GIF]
+    branches: [N1_1_1_8_6_9_2_BMP, N1_1_1_8_6_9_2_GIF, N1_1_1_8_6_9_2_PNG]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   bmp:
-    name: BMP and GIF / ${{ matrix.label }}
+    name: BMP, GIF and PNG / ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix:
@@ -36,7 +36,7 @@ jobs:
         if: runner.os == 'Windows'
         with:
           arch: ${{ matrix.developer }}
-      - run: python -m pip install pillow==11.3.0
+      - run: python -m pip install pillow==11.3.0 pypng==0.20220715.0
       - name: Reject altered codec sources and evidence
         run: python tests/NativeCodecRevisionPreflight.py --out _evidence/guards.json
       - name: Rebuild and execute the upstream and adapter suites
@@ -49,7 +49,7 @@ jobs:
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF \
             -DCMAKE_CXX_FLAGS_RELEASE="-O1 -g0 -DNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -no-pie"
-          cmake --build _build --target N11IndexedBmpTest N11GifTest --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest --parallel 3
       - name: Build native Win32 product and test drivers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -58,7 +58,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Fallback restore failed' }
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Runtime configure failed' }
-          cmake --build _build --target N11IndexedBmpTest N11GifTest NativeApplicationBatchCli --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest NativeApplicationBatchCli --parallel 3
           if ($LASTEXITCODE) { throw 'Test build failed' }
           cmake -G Ninja -S source/native_ui -B _gui -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Product configure failed' }
@@ -75,6 +75,8 @@ jobs:
         run: python tests/N11IndexedBmp.py run --build _build --lane ${{ matrix.lane }} --out _evidence
       - name: Check GIF rectangles, canvases, disposal, playback, truncation, fallback and native Batch
         run: python tests/N11Gif.py run --build _build --lane ${{ matrix.lane }} --out _evidence/gif
+      - name: Check PNG color depths, transparency, Adam7, filters, budgets and native Batch
+        run: python tests/N11Png.py run --build _build --lane ${{ matrix.lane }} --out _evidence/png
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
         if: always()
@@ -83,7 +85,7 @@ jobs:
           path: _evidence
           if-no-files-found: error
   replay:
-    name: Independent BMP, GIF and Batch replay
+    name: Independent BMP, GIF, PNG and Batch replay
     needs: bmp
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -95,17 +97,19 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: python -m pip install pillow==11.3.0
+      - run: python -m pip install pillow==11.3.0 pypng==0.20220715.0
       - uses: actions/download-artifact@v4
         with:
           pattern: n11-*
           path: _cross
       - run: python tests/N11IndexedBmp.py cross _cross
       - run: python tests/N11Gif.py cross _cross
+      - run: python tests/N11Png.py cross _cross
       - uses: actions/upload-artifact@v4
         with:
           name: n11-cross
           path: |
             _cross/cross.json
             _cross/gif-cross.json
+            _cross/png-cross.json
           if-no-files-found: error

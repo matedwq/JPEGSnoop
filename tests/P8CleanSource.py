@@ -46,6 +46,8 @@ NOTICES = (
     'source/native_codecs/patches/originals/jpeg_idct.cpp',
     'source/native_codecs/patches/png-crc-table.patch',
     'source/native_codecs/patches/originals/png.cpp',
+    'source/native_codecs/patches/png.hpp.patch',
+    'source/native_codecs/patches/originals/png.hpp',
     'source/native_codecs/patches/deflate-stored-block.patch',
     'source/native_codecs/patches/originals/deflate.cpp',
     'source/native_codecs/patches/gif.cpp.patch',

@@ -774,7 +774,7 @@ def cross(root):
         guard = json.loads((folder / 'guards.json').read_text())
         assert guard['status'] == 'PASS_CURRENT_CODEC_ADMISSION_GUARDS'
         assert guard['current_codec_revision'] == p51['current_codec_revision']
-        assert len(guard['negative_controls']) == 30 and all(
+        assert len(guard['negative_controls']) == 33 and all(
             c['result'] == 'REJECTED' for c in guard['negative_controls'])
         evidence['lanes'][lane] = {'probe_sha256': report['probe_sha256'], 'cases': len(records)}
         if lane == 'portable':

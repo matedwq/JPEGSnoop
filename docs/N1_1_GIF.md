@@ -81,6 +81,7 @@ workers and the 5% performance gates.
 
 ## Next steps
 
-Continue [N1.1](FULL_NATIVE_ROADMAP.md) with PNG and APNG color paths,
-separate posters, rectangles and displayed frames. Keep external decoders
+The [static PNG checks](N1_1_PNG.md) retain all 305 GIF observations.
+Continue [N1.1](FULL_NATIVE_ROADMAP.md) with APNG posters, frame rectangles
+and displayed canvases. Keep external decoders
 until the remaining format and release gates are satisfied.

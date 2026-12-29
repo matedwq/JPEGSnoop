@@ -33,7 +33,7 @@ endif()
 # This probe exercises ownership composition only; native batch parity is a
 # separate frozen-product comparison in the integration workflow.
 if(JPEGSNOOP_RUNTIME_TESTS)
-  foreach(probe IN ITEMS N11IndexedBmpTest N11GifTest)
+  foreach(probe IN ITEMS N11IndexedBmpTest N11GifTest N11PngTest)
     add_executable(${probe} ../../tests/${probe}.cpp)
     target_link_libraries(${probe} PRIVATE JpegsnoopNativeRuntime)
     target_compile_definitions(${probe} PRIVATE NDEBUG UNICODE _UNICODE NOMINMAX)

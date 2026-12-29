@@ -124,7 +124,8 @@ Image decode_png(View b){
       const auto row=pass.row;
       Bytes prev(row),current(row);
       for(std::size_t y=0;y<pass.h;++y){
-        const auto f=filtered[offset++];if(f>4)bad();
+        const auto f=filtered[offset++];
+        if(f>4)throw PngRasterError("invalid PNG scanline filter");
         for(std::size_t x=0;x<row;++x){
             const unsigned a=x>=filterBpp?current[x-filterBpp]:0,bv=prev[x],c=x>=filterBpp?prev[x-filterBpp]:0;
             unsigned predictor=0;
@@ -142,7 +143,8 @@ Image decode_png(View b){
             const auto s=x*channels,d=((pass.y+y*pass.dy)*w+pass.x+x*pass.dx)*4;
             auto* out=image.pixels.data()+d;
             if(color==3){
-                const auto index=sampleAt(s);if(index>=entryCount)bad();
+                const auto index=sampleAt(s);
+                if(index>=entryCount)throw PngRasterError("PNG sample outside palette");
                 std::copy(entries[index].begin(),entries[index].end(),out);
             }else if(color==0||color==4){
                 const unsigned g=sampleAt(s);

@@ -93,7 +93,7 @@ def verify_provenance(current_codec_revision: bool = False) -> dict:
             selected.add(destination.name)
             assert not re.search(rb"#\s*include\s*[<\"](?:windows\.h|atl|afx|wincodec)", data, re.I)
     assert len(selected) == 51 and len(patches) == 2
-    assert len(current_patches) == 4 * int(current_codec_revision)
+    assert len(current_patches) == 5 * int(current_codec_revision)
     actual = {p.name for p in (CODECS / "upstream").iterdir() if p.is_file()}
     assert actual == selected
     # Exact dependency closure: every local include is in the selected set.
@@ -141,10 +141,10 @@ def verify(report: dict, current_codec_revision: bool = False) -> None:
     codec_revision.verify_report(ROOT, report, current_codec_revision)
     assert report["upstream_commit"] == PIN
     assert report["product_integration"] is False and report["product_files_changed"] is False
-    assert report["source_files"] == 51 and report["patched_upstream_files"] == 2 + 4 * int(current_codec_revision)
+    assert report["source_files"] == 51 and report["patched_upstream_files"] == 2 + 5 * int(current_codec_revision)
     if current_codec_revision:
         assert report["historical_portability_patched_files"] == 2
-        assert report["current_local_png_patched_files"] == 1
+        assert report["current_local_png_patched_files"] == 2
         assert report["current_local_deflate_patched_files"] == 1
         assert report["current_local_gif_patched_files"] == 2
     assert len(report["upstream_tests"]) == 34 and all(row["exit"] == 0 for row in report["upstream_tests"])
@@ -274,8 +274,8 @@ def run(out: Path, arch: str, scalar: bool = False, sanitize: bool = False, jobs
         "product_integration": False, "product_files_changed": False,
         "architecture": arch, "platform": platform.system(), "avx2_objects": use_avx,
         "sanitizers": "undefined (non-recovering)" if sanitize else "none",
-        "source_files": 51, "patched_upstream_files": 2 + 4 * int(current_codec_revision),
-        "historical_portability_patched_files": 2, "current_local_png_patched_files": int(current_codec_revision),
+        "source_files": 51, "patched_upstream_files": 2 + 5 * int(current_codec_revision),
+        "historical_portability_patched_files": 2, "current_local_png_patched_files": 2 * int(current_codec_revision),
         **({"current_local_deflate_patched_files": 1} if current_codec_revision else {}),
         **({"current_local_gif_patched_files": 2} if current_codec_revision else {}),
         "unchanged_tracked_source_files": len(product_paths),
