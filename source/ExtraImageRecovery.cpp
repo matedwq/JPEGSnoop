@@ -860,10 +860,13 @@ ExtraWicThreadState& WicThreadState()
 #endif
 #endif
 
-std::string VerifyImage(const std::wstring& path)
+std::string VerifyImage(const std::wstring& path,
+    [[maybe_unused]] jpegsnoop::app::admission::RasterMemo* repeated)
 {
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
-    return mediaapp::VerifyMedia(path,{mediaapp::ValidationRoute::excluded}).Status();
+    mediaapp::MediaRequest request{mediaapp::ValidationRoute::excluded};
+    request.repeated=repeated;
+    return mediaapp::VerifyMedia(path,request).Status();
 #else
 #ifdef _WIN32
     ExtraWicThreadState& context = WicThreadState();

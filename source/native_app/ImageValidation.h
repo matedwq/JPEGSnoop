@@ -16,6 +16,7 @@
 #include <utility>
 
 namespace jpegsnoop::app {
+namespace admission { class RasterMemo; }
 
 // Recovery counts ANMF chunks. A still has zero ANMF chunks, one visual frame.
 struct WebpExpectation {
@@ -79,7 +80,8 @@ public:
                                                       const moderntiff::Inspection& expected) noexcept;
     NativeValidation Validate(const std::wstring& path, ValidationFamily family,
                               unsigned expectedWidth = 0, unsigned expectedHeight = 0,
-                              std::optional<WebpExpectation> expectedWebp = {}) noexcept;
+                              std::optional<WebpExpectation> expectedWebp = {},
+                              admission::RasterMemo* repeated = nullptr) noexcept;
     template<class OriginalVerifier>
     ImageVerification Verify(const std::wstring& path, ValidationFamily family,
                              OriginalVerifier&& original,
@@ -91,10 +93,12 @@ public:
     ImageVerification Verify(const std::wstring& path, ValidationRoute route,
                              OriginalVerifier&& original,
                              unsigned expectedWidth = 0, unsigned expectedHeight = 0,
-                             std::optional<WebpExpectation> expectedWebp = {}) {
+                             std::optional<WebpExpectation> expectedWebp = {},
+                             admission::RasterMemo* repeated = nullptr) {
         ImageVerification result;
         result.route = route;
-        result.native = Validate(path, RouteInfo(route).family, expectedWidth, expectedHeight, expectedWebp);
+        result.native = Validate(path, RouteInfo(route).family, expectedWidth, expectedHeight, expectedWebp,
+                                 route == ValidationRoute::apng ? nullptr : repeated);
         if (result.native.Complete()) result.status = "DECODE_OK";
         else {
             fallbacks_.fetch_add(1, std::memory_order_relaxed);

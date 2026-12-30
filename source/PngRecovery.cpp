@@ -570,10 +570,13 @@ PngWicThreadState& WicThreadState()
 #endif
 
 bool VerifyDefaultImage(const std::wstring& file, unsigned width,
-	unsigned height, std::string& detail)
+	unsigned height, std::string& detail,
+    [[maybe_unused]] jpegsnoop::app::admission::RasterMemo* repeated)
 {
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
-    const auto proof=mediaapp::VerifyMedia(file,{mediaapp::ValidationRoute::png,width,height});
+    mediaapp::MediaRequest request{mediaapp::ValidationRoute::png,width,height};
+    request.repeated=repeated;
+    const auto proof=mediaapp::VerifyMedia(file,request);
     const bool ok=proof.evidence.complete();
     detail=ok ? "All PNG images decoded natively" : proof.Status();
     return ok;

@@ -29,8 +29,8 @@ from P8CleanSource import verify as verify_source
 
 REPO='matedwq/JPEGSnoop'
 WORKFLOW='.github/workflows/n02-retained-qualification.yml'
-QUALIFICATION='a364dc4a71fe76bb979eb50443babd9ea6571cfb'
-RUN=52752176952
+QUALIFICATION='03becc1d41f9407ab41ea94fbec4bba34a4fe31f'
+RUN=52794507375
 JOBS=64
 VERSION='1.8.7'
 RC='JPEGsnoop-1.8.7-RC'
@@ -130,7 +130,7 @@ def recovery_evidence(media,projection):
 
 def pressure_digest(lane,rows):
     fields=('workers','complete','decoders','scratch','shared','bytes','work','stop_ms','withdrawn')
-    final_fields=('peak_rss','digest','shared_rasters','exclusive_rasters')
+    final_fields=('peak_rss','digest','shared_rasters','exclusive_rasters','repeated_rasters')
     end='\n' if lane=='portable' else '\r\n'
     raw=''.join(json.dumps({k:row[k] for k in (fields if i<8 else final_fields)},
                             separators=(',',':'))+end for i,row in enumerate(rows))
@@ -147,7 +147,7 @@ def admission_evidence(record):
         report=item['report']
         rows=item['pressure']
         assert report['context']==context and report['status']=='PASS' and report['lane']==lane
-        assert report['workers']==pressure.LEVELS and report['requests']==510 and report['controls']==12
+        assert report['workers']==pressure.LEVELS and report['requests']==510 and report['controls']==13
         assert re.fullmatch('[0-9a-f]{64}',report['probe'])
         probes.add(report['probe'])
         pressure.verify(rows)

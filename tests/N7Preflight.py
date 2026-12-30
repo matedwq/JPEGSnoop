@@ -114,17 +114,19 @@ def pressure_checks():
         rows=[dict(workers=n,complete=n,decoders=min(n,8),scratch=(8<<20)+n*192*1024,
                    shared=min(n,8),bytes=768<<20,work=512<<20,stop_ms=0,withdrawn=int(n==128))
               for n in pressure.LEVELS]
-        rows.append(dict(peak_rss=1<<24,digest=1378516849572223712,shared_rasters=7,exclusive_rasters=1))
-        report=dict(context=context,status='PASS',lane=lane,requests=510,controls=12,
+        rows.append(dict(peak_rss=1<<24,digest=1378516849572223712,shared_rasters=7,
+                         exclusive_rasters=1,repeated_rasters=7))
+        report=dict(context=context,status='PASS',lane=lane,requests=510,controls=13,
                     workers=pressure.LEVELS,probe=str(i+1)*64,trace=gate.pressure_digest(lane,rows))
         record['results'][lane]=dict(report=report,pressure=rows)
     gate.admission_evidence(record)
     for lane in record['results']:
-        for key,value in (('controls',10),('requests',509),('trace','a'*64),('lane','other')):
+        for key,value in (('controls',10),('controls',12),('requests',509),('trace','a'*64),('lane','other')):
             broken=deepcopy(record)
             broken['results'][lane]['report'][key]=value
             reject(gate.admission_evidence,broken)
-        for row,key,value in ((7,'stop_ms',2000),(8,'shared_rasters',6),(8,'exclusive_rasters',0)):
+        for row,key,value in ((7,'stop_ms',2000),(8,'shared_rasters',6),(8,'exclusive_rasters',0),
+                              (8,'repeated_rasters',6)):
             broken=deepcopy(record)
             item=broken['results'][lane]
             item['pressure'][row][key]=value

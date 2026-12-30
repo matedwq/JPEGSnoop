@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+namespace jpegsnoop::app::admission { class RasterMemo; }
+
 namespace modernpng {
 
 struct CrcCorrection {
@@ -82,7 +84,8 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 
 // The native verifier checks the default PNG image and every APNG frame.
 bool VerifyDefaultImage(const std::wstring& file, unsigned width,
-	unsigned height, std::string& detail);
+	unsigned height, std::string& detail,
+    jpegsnoop::app::admission::RasterMemo* repeated = nullptr);
 
 // Lossless-only attempts: correct CRC metadata and/or append an absent IEND.
 // Never modify source files; verify a new candidate before keeping it.

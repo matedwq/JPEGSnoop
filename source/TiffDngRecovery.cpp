@@ -612,10 +612,13 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefixTiff,
 }
 
 std::string VerifyImage(const std::wstring& path, unsigned width,
-	unsigned height, [[maybe_unused]] bool dng)
+	unsigned height, [[maybe_unused]] bool dng,
+    [[maybe_unused]] jpegsnoop::app::admission::RasterMemo* repeated)
 {
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
-    return mediaapp::VerifyMedia(path,{mediaapp::TiffRoute(dng),width,height}).Status();
+    mediaapp::MediaRequest request{mediaapp::TiffRoute(dng),width,height};
+    request.repeated=repeated;
+    return mediaapp::VerifyMedia(path,request).Status();
 #else
 #ifdef _WIN32
 	const HRESULT initialized = ::CoInitializeEx(NULL, COINIT_MULTITHREADED);

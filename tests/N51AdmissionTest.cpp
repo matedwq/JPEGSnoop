@@ -1,6 +1,11 @@
 // Native process admission, FIFO, Stop and immutable JPEG stress.
 #include "../source/native_app/Admission.h"
+#include "../source/native_app/ImageValidation.h"
 #include "../source/native_app/RecoveredMedia.h"
+#include "../source/ExtraImageRecovery.h"
+#include "../source/PngRecovery.h"
+#include "../source/TiffDngRecovery.h"
+#include "../source/WebpRecovery.h"
 #include "../source/native_app/NativePaths.h"
 #include "../source/JpegIntegrity.h"
 #include "../source/SafeExport.h"
@@ -225,14 +230,15 @@ void duplicateEvidence(const fs::path& root,std::uint64_t digest) {
           "duplicate verification did not preserve admission");
 }
 
+using R=app::ValidationRoute;
+struct RasterCase {const char* name; R route;};
+constexpr RasterCase samples[]={{"bmp",R::bmp},{"gif",R::gif},{"png",R::png},
+    {"webp",R::webp},{"tiff",R::tiff},{"psd",R::psd},{"psb",R::psb}};
+
 // Leave exactly one small reservation available. All seven complete
 // rasters must fit. The last BMP fits the input limit, but its decoded
 // frame exceeds the 8 MiB profile by a single row.
 void rasterAdmission(const fs::path& root) {
-    using R=app::ValidationRoute;
-    struct Case {const char* name; R route;};
-    constexpr Case samples[]={{"bmp",R::bmp},{"gif",R::gif},{"png",R::png},
-        {"webp",R::webp},{"tiff",R::tiff},{"psd",R::psd},{"psb",R::psb}};
     auto& pool=ad::Decoders();
     const auto before=pool.Snapshot();
     check(empty(before),"prior raster reservation");
@@ -269,6 +275,80 @@ void rasterAdmission(const fs::path& root) {
     check(empty(pool.Snapshot()),"raster admission leak");
 }
 
+unsigned repeatedRasters(const fs::path& root) {
+    constexpr auto digest=7320174212428729014ull;
+    auto& pool=ad::Decoders();
+    unsigned checked=0;
+    for (auto [name,route]:samples) {
+        check(empty(pool.Snapshot()),"cross-input raster charge");
+        const auto src=root/(std::string(name)+".raster");
+        const auto other=root.parent_path()/src.filename();
+        check(fs::copy_file(src,other),"copy independent raster output");
+        const auto valid=app::Wide(src.c_str()),copy=app::Wide(other.c_str());
+        const auto size=fs::file_size(src);
+        const auto family=app::RouteInfo(route).family;
+        const auto webp=route==R::webp ? std::optional<app::WebpExpectation>({false,0}) : std::nullopt;
+        app::ImageValidation primary;
+        ad::RasterMemo same;
+        app::MediaRequest request{route,71,47};
+        request.repeated=&same;
+        const auto first=app::VerifyMedia(valid,request);
+        check(first.route==route && first.evidence.complete() && first.evidence.canvas_digest==digest &&
+              !same.Hits(),"first raster decode");
+        const auto held=pool.Snapshot();
+        check(held.held.bytes>=size && held.held.bytes<=8*ad::MiB && !held.active,"raster charge");
+        const auto second=primary.Validate(copy,family,71,47,webp,&same);
+        check(second.admitted && second.Complete() && second.evidence.canvas_digest==digest &&
+              same.Hits()==1 && primary.Statistics().inputBytesRead==size,"second raster inspection");
+        {
+            std::fstream file(other,std::ios::binary|std::ios::in|std::ios::out);
+            file.put('\0');
+            check(file.good(),"raster mutation");
+        }
+        check(fs::file_size(other)==size && !primary.Validate(copy,family,71,47,webp,&same).Complete() &&
+              primary.Statistics().inputBytesRead==2*size && same.Hits()==1,"same-length raster change");
+        check(!primary.Validate(valid,family,72,47,webp,&same).Complete() && same.Hits()==1,
+              "changed raster geometry");
+        const auto wrong=app::RouteInfo(route==R::bmp ? R::gif : R::bmp).family;
+        check(!primary.Validate(valid,wrong,71,47,{},&same).Complete() && same.Hits()==1,"wrong family");
+        if (webp)
+            check(!primary.Validate(valid,family,71,47,app::WebpExpectation{true,1},&same).Complete() &&
+                  same.Hits()==1,"changed timeline");
+        {
+            ad::Permit full;
+            check(full.Try(pool,ad::DecodeLimit),"raster blocked exclusive admission");
+        }
+        check(empty(pool.Snapshot()),"raster eviction leak");
+        // Use the exact Batch arguments in the opposite direction.
+        const bool extra=route!=R::tiff && route!=R::webp && route!=R::png;
+        const auto third=primary.Validate(valid,family,extra ? 0 : 71,extra ? 0 : 47,webp,&same);
+        check(third.Complete() && third.evidence.canvas_digest==digest && same.Hits()==1,
+              "raster decode after eviction");
+        std::string detail;
+        const bool ok=route==R::png ? modernpng::VerifyDefaultImage(valid,71,47,detail,&same)
+                    : route==R::tiff ? moderntiff::VerifyImage(valid,71,47,false,&same)=="DECODE_OK"
+                    : route==R::webp ? modernwebp::VerifyImage(valid,71,47,false,0,&same)=="DECODE_OK"
+                    : modernextra::VerifyImage(valid,&same)=="DECODE_OK";
+        check(ok && same.Hits()==2,"recovered raster verification");
+        ad::RasterMemo independent;
+        request.repeated=&independent;
+        const auto fresh=app::VerifyMedia(valid,request);
+        check(fresh.evidence.complete() && fresh.evidence.canvas_digest==digest && !independent.Hits(),
+              "proof reused for another input");
+        ++checked;
+    }
+    check(empty(pool.Snapshot()),"raster proof memory leak");
+    ad::RasterMemo sequence;
+    app::MediaRequest gif{R::gif,71,47};
+    gif.repeated=&sequence;
+    for (int i=0;i<2;++i) {
+        const auto result=app::VerifyMedia(app::Wide((root/"two.gif").c_str()),gif);
+        check(result.evidence.complete() && result.evidence.coverage.decoded_frames==2 &&
+              !sequence.Hits() && empty(pool.Snapshot()),"animated GIF reused a still proof");
+    }
+    return checked;
+}
+
 int main(int argc,char** argv) {
     try {
         check(argc==2,"original fixture path");
@@ -279,6 +359,7 @@ int main(int argc,char** argv) {
         for (unsigned n:{1u,2u,4u,8u,16u,32u,64u,128u}) group(n,root,proof.evidence.canvas_digest);
         duplicateEvidence(root,proof.evidence.canvas_digest);
         rasterAdmission(root);
+        const auto repeated=repeatedRasters(root);
 #ifdef _WIN32
         PROCESS_MEMORY_COUNTERS info{};
         check(GetProcessMemoryInfo(GetCurrentProcess(),&info,sizeof(info))!=0,"memory measurement");
@@ -290,7 +371,7 @@ int main(int argc,char** argv) {
 #endif
         check(peak && peak<2ull*1024*1024*1024,"process memory");
         std::cout << "{\"peak_rss\":" << peak << ",\"digest\":" << proof.evidence.canvas_digest
-                  << ",\"shared_rasters\":7,\"exclusive_rasters\":1}\n";
+                  << ",\"shared_rasters\":7,\"exclusive_rasters\":1,\"repeated_rasters\":" << repeated << "}\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';return 1;
     }

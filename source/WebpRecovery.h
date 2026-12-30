@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+namespace jpegsnoop::app::admission { class RasterMemo; }
+
 namespace modernwebp {
 
 struct Inspection {
@@ -68,7 +70,8 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 // Require RIFF geometry and all animation frames to agree with the decoder.
 // Returns DECODE_OK, DECODE_FAILED, CODEC_UNAVAILABLE or DECODE_SKIPPED_SIZE.
 std::string VerifyImage(const std::wstring& path, unsigned width,
-	unsigned height, bool animated = false, unsigned expectedFrames = 0);
+	unsigned height, bool animated = false, unsigned expectedFrames = 0,
+    jpegsnoop::app::admission::RasterMemo* repeated = nullptr);
 
 // Repair only RIFF length and an absent odd-byte chunk pad; never rewrite
 // compressed VP8/VP8L payload. Originals are preserved.

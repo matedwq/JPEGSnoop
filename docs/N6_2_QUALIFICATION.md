@@ -116,3 +116,42 @@ and both test translation units as well as the three codec archives and
 the bounds harness. This also covers the header-only Batch template in the
 translation unit instantiating it. Record the actual compiler flags for
 every selected translation unit and verify the abort handlers at link time.
+
+## Repeatable ARM64 Shell initialization
+
+In [52752176952](https://github.com/matedwq/JPEGSnoop/actions/runs/52752176952)
+the first reference process for control A in the ARM64 LTCG cohort failed
+before the paired product could run. The two Opens both reported 12 tree
+items, 11 visible entries and scroll anchor zero. The selected item changed
+from Home to Gallery between Opens. It stayed at its respective index before
+and after the single fixed refresh. The six original desktop records formed
+two internally identical triples. Exactly 6,193 RGB pixels differed between
+the Opens at x=58..194, y=212..259. The frame before and after was identical.
+The [archived records](https://github.com/matedwq/JPEGSnoop/actions/runs/52787335348)
+agree with the failure PNGs. The same pixel changes also occurred in the
+earlier reference Edit New and File Drop observations from 52727855190.
+Both attempts stay rejected.
+
+[Independent controls](https://github.com/matedwq/JPEGSnoop/actions/runs/52787545697)
+enumerated the real Quick Access namespace in the parent before creating
+any dialog. Four Windows 11 ARM64 environments each produced the same
+selection in 20 Open and 20 Save processes. Neither pinning an input folder
+nor moving it under Documents changed the selection. Keep the original
+fixture path and the ordinary visible tree, without pinning or automatic
+expansion. Set the Explorer start location to This PC on the disposable
+ARM64 runner. Retain the enumerated Shell objects across the whole cohort,
+with no product or dialog operation during initialization.
+
+Verify the exact parent script and complete namespace enumeration on Linux.
+Check DWORD values before and after the run and restore the initial state,
+including absent keys. The preflight exercises all 135 starting combinations
+for ARM64, all nine for AMD64, interruptions and individual drifts. No new
+desktop captures, retries, tree commands or icon dispositions enter the
+product test. The existing first stable observations, 324 navigation traces
+and full RGB comparisons remain mandatory. Diagnostic dialogs cannot
+qualify a candidate. User systems never receive these runner settings.
+
+The [ARM64 initialization check](https://github.com/matedwq/JPEGSnoop/actions/runs/52790627628)
+also exercised this exact helper on a disposable runner. All 24 Open pairs
+and 24 Save pairs matched across the full screen. Retain all 96 diagnostic
+captures separately from the product test.
