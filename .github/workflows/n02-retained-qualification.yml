@@ -380,7 +380,13 @@ jobs:
       shell: pwsh
       working-directory: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}
       run: |
-        python -B tests/N02ShellNavigation.py collect --arch ${{ matrix.target.arch }} --product ${{ matrix.product }}
+        if ('${{ matrix.target.arch }}' -ceq 'ARM64') {
+          & ./tests/N62ShellRoot.ps1 -Collect {
+            python -B tests/N02ShellNavigation.py collect --arch ARM64 --product ${{ matrix.product }}
+          }
+        } else {
+          python -B tests/N02ShellNavigation.py collect --arch ${{ matrix.target.arch }} --product ${{ matrix.product }}
+        }
         if ($LASTEXITCODE -ne 0) { throw 'Exact ordinary UI failed or is incomplete; preserve all raw captures' }
         git diff --exit-code HEAD --
         if ($LASTEXITCODE -ne 0) { throw 'UI collection changed tracked source' }
