@@ -114,3 +114,12 @@ the actual desktop identities, four bound Shell folders, original JPEG
 fixtures, system icons and restored host state. Recheck the navigation
 rejection controls during the publication preflight. Standalone dialog
 measurements remain outside the release evidence.
+
+## Automated verification of commit 4fee5bb
+
+The [first attempt](https://github.com/matedwq/JPEGSnoop/actions/runs/52822099558)
+finished successfully. Verify the complete 64-job response, compare the
+downloaded archives to their individual GitHub digests, and confirm the
+production source tree is `2b0c24f8ec21dd0110c43780c6f3f8ab2de40c91`.
+Retain the exact Windows candidate identity in every owner report.
+The automated result still requires the separate local decision.
