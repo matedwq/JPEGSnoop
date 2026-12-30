@@ -1,0 +1,59 @@
+name: Read qualification job inventory and compare preserved Shell captures
+'on':
+  push:
+    branches: [N6_2_STATUS]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Collect all jobs from each original qualification
+        run: |
+          set -euo pipefail
+          mkdir -p sealed/jobs
+          for id in 52716207968 52720014994 52727855190 52729017762 52747799373 52752176952; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/attempts/1/jobs?per_page=100" > "sealed/jobs/$id.json"
+            jq -er --argjson id "$id" '.total_count == (.jobs|length) and all(.jobs[]; .run_id == $id and .run_attempt == 1)' "sealed/jobs/$id.json"
+            jq -r '.jobs[] | [.run_id,.id,(.conclusion // .status),.name] | @tsv' "sealed/jobs/$id.json"
+          done
+      - name: Preserve the original controls from the failed Windows observation
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18248034894/zip" > raw.zip
+          echo "6d0cf8b8f2a4f60ab32fc6e118b0ccb401d6dfd496ae17db5a0809180be534a2  raw.zip" | sha256sum -c -
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib, json, re, zipfile
+          z=zipfile.ZipFile('raw.zip')
+          assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+          report=json.loads(z.read('report.json'))
+          assert report['commit']=='95cd2f68179125d1e3ccd23b982620f5dc84c0e7'
+          assert report['arch']=='x64' and report['product']=='pgo'
+          for name in ('control-load-initial','control-load-filename','control-open-0-initial','control-save-0-initial'):
+              values=[]
+              for slot in ('a','b'):
+                  loc='ui/native/shell-control-'+slot+'/'
+                  row=json.loads(z.read(loc+'report.json'))['states'][name]
+                  assert len(row['samples'])==3
+                  frames=[]
+                  for s in row['samples']:
+                      assert re.fullmatch(r'records/p7-desktop-[0-9]{6}\.bin',s['file'])
+                      data=z.read(loc+s['file'])
+                      assert s['raw']==dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
+                      frames.append(data)
+                  assert frames[0]==frames[1]==frames[2]
+                  values.append(frames[0])
+                  Path('sealed',name+'-'+slot+'.bin').write_bytes(frames[0])
+              print(name,len(values[0]),sum(a!=b for a,b in zip(*values,strict=True)))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-job-index
+          path: sealed/
+          if-no-files-found: error
