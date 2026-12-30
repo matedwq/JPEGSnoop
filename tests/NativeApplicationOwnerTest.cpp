@@ -81,6 +81,17 @@ void SignatureCases(const std::filesystem::path& root) {
     Require(store.Load(reloaded, false).ok() && reloaded.GetNumSigsExtra() == 1,
             "filesystem reload preserves entry");
     Require(Read(app::FilePath(store.Path())) == database.EncodeLegacy().bytes, "submit bytes unchanged");
+    const std::uint32_t keep[]{0}, invalidIndex[]{1};
+    const auto original = database.EncodeLegacy().bytes;
+    Require(store.ApplySelection(reloaded, keep) && reloaded.GetNumSigsExtra() == 1 &&
+            Read(app::FilePath(store.Path())) == original, "unchanged selection immediately readable");
+    Require(!store.ApplySelection(reloaded, invalidIndex) && reloaded.EncodeLegacy().bytes == original &&
+            Read(app::FilePath(store.Path())) == original, "invalid selection changed database");
+    Require(!app::SignatureStore().ApplySelection(reloaded, {}) && reloaded.EncodeLegacy().bytes == original,
+            "failed publication changed live selection");
+    Require(store.ApplySelection(reloaded, {}) && reloaded.GetNumSigsExtra() == 0 &&
+            Read(app::FilePath(store.Path())) == forensic::SignatureDatabase().EncodeLegacy().bytes,
+            "empty selection immediately readable");
     const std::vector<std::uint8_t> invalid{0x42,0x41,0x44,0,0};
     {
         std::ofstream file(app::FilePath(store.Path()), std::ios::binary | std::ios::trunc);

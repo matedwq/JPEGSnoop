@@ -249,6 +249,8 @@ jobs:
       run: python -B tests/N02ShellNavigation.py preflight
     - name: Exercise real Win32 child destruction and strict failure paths
       run: python -B tests/P7DialogReadinessTest.py
+    - name: Require the database commit before the modal owner is re-enabled
+      run: python -B tests/N62DatabaseDialog.py
     - name: Verify the historical Batch fixtures and all 512 file reads
       run: python -B tests/P44BatchFixtureTest.py
   runtime_native:

@@ -155,3 +155,47 @@ The [ARM64 initialization check](https://github.com/matedwq/JPEGSnoop/actions/ru
 also exercised this exact helper on a disposable runner. All 24 Open pairs
 and 24 Save pairs matched across the full screen. Retain all 96 diagnostic
 captures separately from the product test.
+
+## Dialog completion and isolated desktops
+
+[Run 52794507375](https://github.com/matedwq/JPEGSnoop/actions/runs/52794507375)
+passed the fresh 49-case functional join. Its four UI cohorts failed and
+the run cannot qualify. The native AMD64 LTCG document exercise read
+JPEGsnoop_db.dat immediately after OK and encountered a sharing violation.
+The window had already restored the owner while the serializing operation
+was still outstanding. Two same-input controls of the same native
+AMD64 PGO executable also differed in small file and folder
+icons. On ARM64, Home changed to Gallery between Opens in control B of
+the reference LTCG test and in the native PGO test.
+
+Commit the database selection and close both file handles synchronously
+from the modal OK handler before EndDialog enables the owner. Work on
+a copy until replacement succeeds. Cancel performs no write. Verify
+invalid indexes, write failure, exact legacy bytes and immediate readback.
+The [separate Win32 test](https://github.com/matedwq/JPEGSnoop/actions/runs/52818248409)
+uses the real template and procedure on both architectures and checks
+the callback count, retained row indexes, owner state and WM_ENABLE order
+for Cancel, unchanged OK, one deletion and full removal.
+
+The controller creates eight different desktops per cohort. The parent
+initialization on the original desktop alone was insufficient. Resolve
+the actual input folder and its two JPEG icons in the phase process as
+well. Parse Home, Gallery, Quick Access and This PC in its COM apartment.
+Bind the Shell folders and retain their real small icons until the phase
+exits. No application or dialog is run by the preparation code. Verify the
+exact script, architecture, distinct created and active desktop names,
+all four root identifiers, icon sizes, input bytes and resource teardown
+on Windows and again during independent replay. Keep the full observer,
+the original tree traces, refresh policy, frozen icon rules and all pixel
+comparisons. A missing phase receipt prevents admission.
+
+The first [isolated probe](https://github.com/matedwq/JPEGSnoop/actions/runs/52819345621)
+kept the tree selection fixed but had divergent first Open pixels.
+[Runtime-only caret settings](https://github.com/matedwq/JPEGSnoop/actions/runs/52820793704)
+did not give full RGB equality either. With both existing P7 caret
+settings and the four real root icons the [controlled measurement](https://github.com/matedwq/JPEGSnoop/actions/runs/52821217313)
+produced twelve identical Open and twelve identical Save images on each
+host. Linux independently checked the full 1024 by 768 RGB bytes, desktop
+identity, script, icon receipts and restored settings. These are separate
+diagnostic processes. Only the existing ordinary-product comparisons
+can qualify the exact candidate binaries.

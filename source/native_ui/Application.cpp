@@ -805,12 +805,14 @@ struct Application::State {
             model.rows.push_back({software ? entry.strMSwDisp : entry.strXMake,
                                   software ? L"" : entry.strXModel, entry.strUmQual});
         }
-        if (jpeg_ui::show_database_manage(Context(), model).accepted()) {
-            for (unsigned index = 0; index < signatures.DatabaseExtraGetNum(); ++index) signatures.SetEntryValid(index, false);
-            for (const auto index : model.remaining_indices) signatures.SetEntryValid(index, true);
-            if (!signatures.Store(signatureStore.Services()).ok() || !signatures.Load(signatureStore.Services()).ok())
-                Error(L"Unable to store the local signature database.");
-        }
+        // Closing the modal is the visible completion signal. Finish the
+        // atomic replacement and release all DB handles before that point.
+        bool stored = false;
+        model.on_accept = [&] {
+            stored = signatureStore.ApplySelection(signatures, model.remaining_indices);
+        };
+        if (jpeg_ui::show_database_manage(Context(), model).accepted() && !stored)
+            Error(L"Unable to store the local signature database.");
     }
     bool Submit(const forensic::SignatureSubmission& entry) {
         const auto result = signatures.Submit(entry, signatureStore.Services());
