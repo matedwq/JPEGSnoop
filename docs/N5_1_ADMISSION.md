@@ -9,7 +9,9 @@ No external restore is required by the new integration build.
 
 A worker acquires its process slot before creating the legacy decoder or
 claiming work. Up to 128 slots are available across Batch owners. Each
-reserves 128 KiB of export copy space and two 64 KiB equality buffers.
+reserves a 64 KiB spill buffer and two 64 KiB equality buffers. The eight
+shared copy buffers preserve the ordinary 1 MiB transaction size and the
+existing allocation-failure cleanup test. Each has a nonblocking lease.
 This bounds those buffers to 32 MiB for active workers. The slots do not
 include the thread stacks, object graphs or OS filesystem cache.
 

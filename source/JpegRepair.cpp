@@ -122,7 +122,7 @@ bool LocateBaselineSos(FILE* f, std::uint64_t& sos)
 
 bool CopyBytes(FILE* input, FILE* output, std::uint64_t length)
 {
-	std::vector<unsigned char>& buffer = safeexport::detail::CopyScratch();
+	safeexport::detail::CopyScratch buffer;
 	while (length) {
 		const size_t count = static_cast<size_t>(std::min<std::uint64_t>(length, buffer.size()));
 		if (std::fread(buffer.data(), 1, count, input) != count ||

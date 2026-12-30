@@ -638,7 +638,7 @@ bool CopyPart(FILE* source,U64 start,U64 bytes,const std::wstring& wanted,
         if(error!=EEXIST)return false;
     }
     if(!output)return false;
-    auto& buffer=safeexport::detail::CopyScratch();
+    safeexport::detail::CopyScratch buffer;
     U64 copied=0;
     while(copied<bytes) {
         const auto n=static_cast<std::size_t>(std::min<U64>(buffer.size(),bytes-copied));

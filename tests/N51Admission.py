@@ -18,9 +18,9 @@ def verify(rows):
     peak=0
     for r in rows[:-1]:
         n=r['workers']
-        assert set(r)=={'workers','complete','decoders','scratch','bytes','work','stop_ms','withdrawn'}
+        assert set(r)=={'workers','complete','decoders','scratch','shared','bytes','work','stop_ms','withdrawn'}
         assert all(type(x)==int for x in r.values())
-        assert r['complete']==n and r['scratch']==n*256*1024
+        assert r['complete']==n and r['scratch']==(8<<20)+n*192*1024 and r['shared']==min(n,8)
         assert 1<=r['decoders']<=min(n,8) and peak<=r['decoders']
         peak=r['decoders']
         assert r['bytes']==768<<20 and r['work']==512<<20

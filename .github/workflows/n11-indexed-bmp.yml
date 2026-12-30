@@ -21,6 +21,7 @@ on:
       - N4_2_1_8_6_9_8_JXL
       - N4_3_1_8_6_9_8_MEDIA
       - N5_1_1_8_6_9_9_ADMISSION
+      - N5_1_1_8_6_9_9_BUFFERS
   workflow_dispatch:
 permissions:
   contents: read

@@ -56,7 +56,8 @@ public:
 inline constexpr Charge DecodeLimit{768*MiB,512*MiB};
 inline constexpr unsigned DecoderCount=8;
 inline constexpr Charge Primary{192*MiB,64*MiB};
-inline constexpr Charge Worker{256*1024,1};
+inline constexpr Size SharedCopy=8*MiB;
+inline constexpr Charge Worker{192*1024,1};
 inline constexpr Charge WorkerLimit{128*Worker.bytes,128};
 Pool& Workers() noexcept;
 Pool& Decoders() noexcept;

@@ -1483,7 +1483,8 @@ unsigned RunBatchChild(void* parameter)
 	RetainThreadCodecApartment();
 	BatchPool& pool = *static_cast<BatchPool*>(parameter);
 	try {
-    static_assert(safeexport::detail::copyScratchBytes+2*safeexport::detail::compareScratchBytes==
+    static_assert(safeexport::detail::copySlots*safeexport::detail::copyScratchBytes==admission::SharedCopy);
+    static_assert(safeexport::detail::smallScratchBytes+2*safeexport::detail::compareScratchBytes==
                   admission::Worker.bytes);
     // Only unclaimed work is cancellable. A file already accepted must
     // still produce the same complete exports, repairs and per-input log.

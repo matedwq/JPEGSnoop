@@ -45,7 +45,7 @@ void ordering() {
         !invalid.Try(pool,{UINT64_MAX,1}) && !invalid.Wait(pool,{1,UINT64_MAX}),"cost overflow");
     std::atomic<unsigned> order{0};
     std::atomic<bool> bypass{false},first{false},second{false};
-    std::jthread large,small;
+    std::jthread large,smallerJob;
     {
         ad::Permit held,reentrant;
         check(held.Try(pool,{32,32}) && !held.Try(pool,{1,1}) &&
@@ -55,14 +55,14 @@ void ordering() {
             first=ticket.Wait(pool,{64,96}) && ++order==1;
         });
         check(until([&]{return pool.Snapshot().waiting==1;}),"large job absent");
-        small=std::jthread([&] {
+        smallerJob=std::jthread([&] {
             ad::Permit ticket;
             bypass=ticket.Try(pool,{1,1});
             second=ticket.Wait(pool,{1,1}) && ++order==2;
         });
         check(until([&]{return pool.Snapshot().waiting==2;}),"small job bypass");
     }
-    large.join();small.join();
+    large.join();smallerJob.join();
     check(!bypass && first && second && empty(pool.Snapshot()),"FIFO order or release");
     // Independently exhaust each dimension while leaving slots available.
     for (ad::Charge cost: {ad::Charge{64,1},ad::Charge{1,96}}) {
@@ -102,7 +102,7 @@ void group(unsigned count,const fs::path& root,std::uint64_t expected) {
     const auto valid=app::Wide((root/"valid.jpg").c_str());
     const auto dht=app::Wide((root/"missing_dht.jpg").c_str());
     std::latch start{1},release{1};
-    std::atomic<unsigned> ready{0},success{0};
+    std::atomic<unsigned> ready{0},success{0},largeBuffers{0};
     std::vector<std::jthread> threads;
     const auto oldWorkers=ad::Workers().Snapshot();
     const auto oldMedia=ad::Decoders().Snapshot();
@@ -110,9 +110,12 @@ void group(unsigned count,const fs::path& root,std::uint64_t expected) {
     auto body=[&] {
         ad::Permit worker;
         if (!worker.Wait(ad::Workers(),ad::Worker)) return;
-        auto& buffer=safeexport::detail::CopyScratch();
-        if (buffer.size()!=128*1024) return;
-        ++ready;
+        safeexport::detail::CopyScratch buffer;
+        if (buffer.size()==1024*1024) ++largeBuffers;
+        else if (buffer.size()!=64*1024) return;
+        auto marker=static_cast<unsigned char>(ready.fetch_add(1));
+        buffer.data()[0]=marker;
+        buffer.data()[buffer.size()-1]=static_cast<unsigned char>(marker^0xff);
         start.wait();
         app::MediaRequest request{app::ValidationRoute::jpeg,93,71,0,false,1};
         auto proof=app::VerifyMedia(valid,request);
@@ -120,7 +123,8 @@ void group(unsigned count,const fs::path& root,std::uint64_t expected) {
         if (proof.evidence.complete() && proof.evidence.canvas_digest==expected &&
             modernjpeg::AnalyzeIntegrity(dht,original) && original.structureComplete &&
             !original.huffmanTables && original.decoder=="NATIVE_MJPEG_OK" &&
-            original.decoderAcceptedAllRows && original.decodedRows==71) ++success;
+            original.decoderAcceptedAllRows && original.decodedRows==71 &&
+            buffer[0]==marker && buffer[buffer.size()-1]==(marker^0xff)) ++success;
         release.wait();
     };
     bool full=false,cancelled=false;
@@ -150,14 +154,16 @@ void group(unsigned count,const fs::path& root,std::uint64_t expected) {
     release.count_down();
     for (auto& t:threads) t.join();
     auto w=ad::Workers().Snapshot(),d=ad::Decoders().Snapshot();
-    check(full && decoded && success==count && empty(w) && empty(d),"incomplete worker or decoder");
+    check(full && decoded && success==count && empty(w) && empty(d) &&
+          largeBuffers==(std::min)(8u,count),"incomplete worker, buffer or decoder");
     check(w.granted-oldWorkers.granted==count && d.granted-oldMedia.granted==count*2 &&
           w.withdrawn-oldWorkers.withdrawn==unsigned(count==128),"reservation accounting");
     check(w.maximum==count && w.peak.bytes<=ad::WorkerLimit.bytes &&
           d.maximum<=ad::DecoderCount && d.peak.bytes<=ad::DecodeLimit.bytes &&
           d.peak.work<=ad::DecodeLimit.work,"process limits");
     std::cout << "{\"workers\":" << count << ",\"complete\":" << success.load()
-              << ",\"decoders\":" << d.maximum << ",\"scratch\":" << w.peak.bytes
+              << ",\"decoders\":" << d.maximum << ",\"scratch\":" << w.peak.bytes+ad::SharedCopy
+              << ",\"shared\":" << largeBuffers.load()
               << ",\"bytes\":" << d.peak.bytes << ",\"work\":" << d.peak.work
               << ",\"stop_ms\":" << elapsed << ",\"withdrawn\":" << w.withdrawn << "}\n";
 }

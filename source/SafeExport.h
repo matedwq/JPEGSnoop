@@ -256,14 +256,47 @@ inline std::wstring FitComponentName(const std::wstring& wanted)
     return NativePath(wanted.substr(0, begin) + leaf.substr(0, keep) + L"~" + hex + leaf.substr(tail));
 }
 
-constexpr std::size_t copyScratchBytes = 128 * 1024;
+constexpr unsigned copySlots = 8;
+constexpr std::size_t copyScratchBytes = 1024 * 1024;
+constexpr std::size_t smallScratchBytes = 64 * 1024;
 constexpr std::size_t compareScratchBytes = 64 * 1024;
-inline std::vector<unsigned char>& CopyScratch()
-{
-    // One allocation per worker, shared by its sequential exports.
-    static thread_local std::vector<unsigned char> buffer(copyScratchBytes);
-    return buffer;
-}
+// Keep the established 1 MiB transaction size for ordinary copies. Under
+// contention use smaller independent transfers without blocking callbacks
+// or waiting while holding the exact-content index lock.
+class CopyScratch final {
+    struct Slot {
+        std::atomic_flag busy = ATOMIC_FLAG_INIT;
+        std::vector<unsigned char> bytes;
+    };
+    Slot* held_ = nullptr;
+    std::vector<unsigned char>* bytes_ = nullptr;
+public:
+    CopyScratch() {
+        static Slot slots[copySlots];
+        for (auto& slot : slots) {
+            if (slot.busy.test_and_set(std::memory_order_acquire)) continue;
+            try {
+                if (slot.bytes.empty()) slot.bytes.resize(copyScratchBytes);
+            } catch (...) {
+                slot.busy.clear(std::memory_order_release);
+                throw;
+            }
+            held_ = &slot;
+            bytes_ = &slot.bytes;
+            return;
+        }
+        static thread_local std::vector<unsigned char> overflowBuffer(smallScratchBytes);
+        bytes_ = &overflowBuffer;
+    }
+    ~CopyScratch() {
+        if (held_) held_->busy.clear(std::memory_order_release);
+    }
+    CopyScratch(const CopyScratch&) = delete;
+    CopyScratch& operator=(const CopyScratch&) = delete;
+    unsigned char* data() noexcept { return bytes_->data(); }
+    unsigned char operator[](std::size_t i) const noexcept { return (*bytes_)[i]; }
+    std::size_t size() const noexcept { return bytes_->size(); }
+};
 
 inline File OpenRead(const std::wstring& path)
 {
@@ -363,7 +396,7 @@ inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
 		detail::RecordFailure(failure, "create_temp", createError, start, requested, 0);
 		return false;
 	}
-	std::vector<unsigned char>& buffer = detail::CopyScratch();
+	detail::CopyScratch buffer;
 	bool okay = true;
 	while (bytes) {
 		const std::size_t take = static_cast<std::size_t>(
@@ -476,7 +509,7 @@ private:
     static bool Hash(FILE* file, std::uint64_t start, std::uint64_t bytes,
         std::uint64_t& hash) {
         if (!detail::Seek(file, start)) return false;
-        auto& data = detail::CopyScratch();
+        detail::CopyScratch data;
         hash = 14695981039346656037ULL;
         while (bytes) {
             const std::size_t take = static_cast<std::size_t>(
