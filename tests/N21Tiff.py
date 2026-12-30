@@ -93,7 +93,7 @@ def verify(out,samples):
         totals['shared'] += c.shared
     assert totals==dict(complete_pages=288,complete_pixels=241272,edges=84,shared=4,
                         partial_pages=52,partial_pixels=43524)
-    return {'cases':len(samples),'observations':dict(totals),'repair_sha256':repairs(out/'repair',samples),
+    return {'cases':len(samples),'observations':dict(totals),'repair_sha256':repairs(out/'repair-checks',samples),
             'captures':captures,'inputs':{k:sha(c.data) for k,c in samples.items()}},results
 
 
