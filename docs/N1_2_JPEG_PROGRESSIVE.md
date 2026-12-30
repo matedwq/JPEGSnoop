@@ -84,6 +84,7 @@ offsets with the frozen names, sizes, bytes and reports. Repair mode also
 checks all 32 original integrity verdicts. The separate ownership workflow
 retains Stop at one and 128 workers and both 5% performance gates.
 
-The [roadmap](FULL_NATIVE_ROADMAP.md) keeps N1.2 open for CMYK/YCCK and
-other accepted profiles, preview and repair verification. Existing preview,
+[CMYK and YCCK](N1_2_JPEG_CMYK_YCCK.md) extend the tests to four components.
+The [roadmap](FULL_NATIVE_ROADMAP.md) keeps N1.2 open for other
+accepted profiles, preview and repair verification. Existing preview,
 integrity and repair routes remain in place until qualified.

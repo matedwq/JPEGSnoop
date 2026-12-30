@@ -57,6 +57,7 @@ Public release names, archive filenames, About and visible architecture labels f
 - Freeze candidate and select PGO/LTCG per architecture using held-out corpus; qualify exact binary, no rebuild after selection.
 
 The raster work through [APNG](N1_1_APNG.md) is followed by
-[N1.2 JPEG Baseline](N1_2_JPEG_BASELINE.md) and
-[JPEG Progressive](N1_2_JPEG_PROGRESSIVE.md). The remaining JPEG profiles,
+[N1.2 JPEG Baseline](N1_2_JPEG_BASELINE.md),
+[JPEG Progressive](N1_2_JPEG_PROGRESSIVE.md) and
+[JPEG CMYK and YCCK](N1_2_JPEG_CMYK_YCCK.md). The remaining JPEG profiles,
 preview and repair qualification keep N1.2 open.

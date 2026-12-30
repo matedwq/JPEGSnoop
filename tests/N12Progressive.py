@@ -7,6 +7,9 @@ from N12ProgressiveFixtures import EOI, LAYOUTS, SAMPLING, cases
 
 
 def verify(out, samples):
+    # Preserve every SOF2 observation from run 52568470818.
+    assert sha((out / 'results.jsonl').read_bytes()) == (
+        'b4814914da99851d5e618ce51b2fc0c9d0e57457f3d3be80e7111b2956ecde4e')
     records, captures, results = verify_pixels(out, samples, 'progressive',
         {FULL: 231, BAD: 68, LATER: 7, LIMIT: 3, PARTIAL: 3})
     for row in records:

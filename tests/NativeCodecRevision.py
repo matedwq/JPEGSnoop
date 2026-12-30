@@ -36,6 +36,7 @@ APNG_PLAYBACK = 'source/native_codecs/ApngPlayback.h'
 JPEG = 'source/native_codecs/upstream/jpeg.cpp'
 JPEG_HEADER = 'source/native_codecs/upstream/jpeg.hpp'
 PROGRESSIVE_JPEG = 'source/native_codecs/ProgressiveJpeg.h'
+CMYK_JPEG = 'source/native_codecs/CmykJpeg.h'
 BASELINE_JPEG = 'source/native_codecs/BaselineJpeg.h'
 LOCAL_PATCHES = {
     JPEG: ('source/native_codecs/patches/originals/jpeg.cpp', 'source/native_codecs/patches/jpeg.cpp.patch'),
@@ -100,7 +101,7 @@ def _patched_provenance(root):
     # Replay is shallow. Verify each delta, reconstruct the pinned historical
     # manifest and require its complete byte identity, including row order.
     old = json.loads(current_raw)
-    lengths = {JPEG: (26145, 29430), JPEG_HEADER: (649, 1108),
+    lengths = {JPEG: (26145, 30398), JPEG_HEADER: (649, 1108),
                APNG: (7608, 8214), APNG_HEADER: (1032, 1463),
                PNG: (7160, 7541), PNG_HEADER: (268, 516),
                DEFLATE: (11899, 12104), GIF: (6506, 7015), GIF_HEADER: (930, 1425)}
@@ -180,7 +181,7 @@ def current(root):
     support = {}
     assert set(ownership.CODEC_LOCAL_SUPPORT) == {
         ORIGINAL, PATCH, DEFLATE_ORIGINAL, DEFLATE_PATCH, INDEXED_BMP, BITFIELD_BMP, RLE_BMP, OS2_BMP,
-        BASELINE_JPEG, PROGRESSIVE_JPEG, *LOCAL_PATCHES[JPEG], *LOCAL_PATCHES[JPEG_HEADER],
+        BASELINE_JPEG, PROGRESSIVE_JPEG, CMYK_JPEG, *LOCAL_PATCHES[JPEG], *LOCAL_PATCHES[JPEG_HEADER],
         APNG_PLAYBACK, *LOCAL_PATCHES[APNG], *LOCAL_PATCHES[APNG_HEADER],
         *LOCAL_PATCHES[PNG_HEADER], *LOCAL_PATCHES[GIF], *LOCAL_PATCHES[GIF_HEADER]}
     for path, expected in HISTORICAL_SUPPORT.items():

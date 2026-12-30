@@ -11,14 +11,18 @@ if not __debug__:
     raise RuntimeError('Assertions required')
 
 
-def ref(data, reader):
-    raw = subprocess.check_output([reader], input=data, timeout=10)
+def read_coefficients(data, reader, *, four=False):
+    raw = subprocess.check_output([reader, '--cmyk'] if four else [reader], input=data, timeout=10)
     lines = iter(raw.splitlines())
 
     def numbers():
         return list(map(int, next(lines).split()))
 
-    w, h, n, rgb, scans = numbers()
+    w, h, n, color, scans = numbers()
+    if four:
+        assert n == 4 and color in (2, 3, 4)
+    else:
+        assert n in (1, 3) and color in (0, 1)
     factors, quantizers, coefficients = [], [], []
     for _ in range(n):
         a, b, cols, rows = numbers()
@@ -28,8 +32,13 @@ def ref(data, reader):
         assert len(quantizers[-1]) == 64 and all(len(v) == 64 for v in blocks.values())
         coefficients.append(blocks)
     assert not list(lines)
+    return w, h, color, scans, factors, quantizers, coefficients, sha(raw)
+
+
+def ref(data, reader):
+    w, h, rgb, scans, factors, quantizers, coefficients, fingerprint = read_coefficients(data, reader)
     pixels = render((w, h), factors, quantizers, coefficients, bool(rgb))
-    return w, h, pixels, sha(raw), sum(map(len, coefficients)), scans
+    return w, h, pixels, fingerprint, sum(map(len, coefficients)), scans
 
 
 def verify(root, reader):

@@ -34,7 +34,7 @@ def scan(ids, selectors, ss, se, ah, al):
 
 
 def encode_dc(units, ah, al):
-    predictors, bits = [0]*3, []
+    predictors, bits = [0]*4, []
     for unit in units:
         for c, values in unit:
             value = values[0] >> al
@@ -106,7 +106,7 @@ def script(count, depth, groups=None, bands=((1, 5), (6, 63))):
 
 
 def encode(size=(8, 8), sampling=GRAY, source=pattern, *, depth=1, scans=None,
-           restart=(0,), ids=None, metadata=JFIF, rgb=False, varied=False):
+           restart=(0,), ids=None, metadata=JFIF, rgb=False, varied=False, render_pixels=render):
     w, h = size
     count = len(sampling)
     ids = ids or list(range(1, count+1))
@@ -160,7 +160,7 @@ def encode(size=(8, 8), sampling=GRAY, source=pattern, *, depth=1, scans=None,
 
     visible = [{key: [project(k, v, precision[i][k]) for k, v in enumerate(block)]
                 for key, block in plane.items()} for i, plane in enumerate(planes)]
-    pixels = render(size, sampling, quant, visible, rgb)
+    pixels = render_pixels(size, sampling, quant, visible, rgb)
     return Progressive(data+EOI, size=size, pixels=pixels, scans=len(plan))
 
 

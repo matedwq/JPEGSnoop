@@ -1,4 +1,4 @@
-"""Reference SOF0 and SOF2 pixels from natural-order frequency planes, without parsing JPEG.
+"""Reference JPEG pixels from natural-order frequency planes, without parsing JPEG.
 
 T.81 Annex A, direct 2-D inverse transform. Build a 64 by 64 matrix using
 half-angle radicals, independent of the codec's separable floating-point IDCT.
@@ -66,13 +66,18 @@ def plane(size, sampling, blocks, maximum):
                  for yy in ys for xx in xs)
 
 
-def render(size, sampling, quantizers, coefficients, rgb):
+def reconstruct(size, sampling, quantizers, coefficients):
     maximum = tuple(map(max, zip(*sampling)))
     planes = []
     for factors, table, grid in zip(sampling, quantizers, coefficients, strict=True):
         blocks = {key: inverse(tuple(c*q for c, q in zip(values, table, strict=True)))
                   for key, values in grid.items()}
         planes.append(plane(size, factors, blocks, maximum))
+    return planes
+
+
+def render(size, sampling, quantizers, coefficients, rgb):
+    planes = reconstruct(size, sampling, quantizers, coefficients)
     result = bytearray()
     for pixel in zip(*planes, strict=True):
         if len(pixel) == 1:

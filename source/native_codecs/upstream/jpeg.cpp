@@ -89,7 +89,6 @@ struct Huffman {
 };
 using Block=std::array<int,64>;
 using Samples=std::array<Byte,64>;
-Byte sample(double v){return static_cast<Byte>(std::lround(std::clamp(v,0.0,255.0)));}
 Samples idct(const Block& c){
     // At frequencies 0 and 4 each normalized basis value is exactly
     // +/-1/sqrt(2). Their products give signed eighths after scaling.
@@ -127,11 +126,33 @@ struct Decoder {
     std::array<unsigned,4> order{};
     unsigned width=0,height=0,ncomp=0,maxh=0,maxv=0,restart=0;
     int adobe=-1;
+    bool shortAdobe=false,conflictingAdobe=false;
     bool jfif=false,progressive=false,extended=false;
     // Tables may precede SOF. Check their destinations once the coding
     // process is known, and on each subsequent redefinition.
     bool nonBaselineTable=false,wideDefinition=false;
     bool baseline() const{return !tiff&&!progressive&&!extended;}
+    bool extendedFour() const{return extended&&ncomp==4;}
+    void checkFourColor() const{
+        if(shortAdobe)invalid("JPEG truncated Adobe APP14");
+        if(conflictingAdobe)invalid("JPEG conflicting Adobe transforms");
+        const bool named=comp[0].id=='C'&&comp[1].id=='M'&&comp[2].id=='Y'&&comp[3].id=='K';
+        if(adobe!=0&&adobe!=2&&!(adobe==-1&&named))
+            throw JpegProfileError("JPEG unsupported four-component color layout");
+    }
+    void app14(View p){
+        if(p.size()<5||p[0]!='A'||p[1]!='d'||p[2]!='o'||p[3]!='b'||p[4]!='e')return;
+        // APP14 may precede SOF. Remember damage even if a later marker
+        // supplies a plausible transform. Never reinterpret earlier scans.
+        if(p.size()<12)shortAdobe=true;
+        else{
+            if(ncomp==4&&scans&&adobe==-1)
+                throw JpegProfileError("JPEG late Adobe transform");
+            if(adobe!=-1&&adobe!=p[11])conflictingAdobe=true;
+            adobe=p[11];
+        }
+        if(ncomp==4&&scans)checkFourColor();
+    }
     void extendedTable(){
         nonBaselineTable=true;
         if(ncomp&&baseline())invalid("JPEG non-baseline table definition");
@@ -152,6 +173,7 @@ struct Decoder {
                 // even if this destination is overwritten before use.
                 wideDefinition=true;
                 if(progressive)invalid("JPEG progressive 16-bit quantization table");
+                if(extendedFour())invalid("JPEG four-component 16-bit quantization table");
             }
             if(tiff){
                 if(precision||(!loadingTables&&(globalQ&(1u<<id))))fail("TIFF JPEG quantization table");
@@ -191,6 +213,7 @@ struct Decoder {
         Cursor s{payload};
         if(s.byte()!=8)fail("JPEG sample precision");
         height=s.word();width=s.word();ncomp=s.byte();
+        if(extendedFour()&&wideDefinition)invalid("JPEG four-component 16-bit quantization table");
         if(!width||!height||std::uint64_t(width)*height>budget/4||(ncomp!=1&&ncomp!=3&&ncomp!=4))
             fail("JPEG frame dimensions or components");
         unsigned blocks=0;
@@ -203,7 +226,7 @@ struct Decoder {
         }
         // T.81 B.2.3 limits blocks in an interleaved MCU. A separate
         // component scan always carries one block per MCU.
-        if(!s.done()||(!baseline()&&!progressive&&blocks>10))invalid("JPEG frame layout");
+        if(!s.done()||(!baseline()&&!progressive&&!extendedFour()&&blocks>10))invalid("JPEG frame layout");
         if(tiff){
             const unsigned expectedComponents=tiffPhoto==5?4:tiffPhoto==2||tiffPhoto==6?3:1;
             if(width!=tiffWidth||height!=tiffHeight||ncomp!=expectedComponents)fail("TIFF JPEG frame mismatch");
@@ -219,7 +242,7 @@ struct Decoder {
         auto n=dc[p.dc].decode(b);if(n>11)invalid("JPEG DC category");
         p.predictor+=b.receive(n);
         // Bound predictor on corrupt input before multiplication.
-        const int limit=baseline()?1024:2048;
+        const int limit=(baseline()||extendedFour())?1024:2048;
         if(p.predictor< -limit||p.predictor>=limit)invalid("JPEG DC predictor range");
         block[0]=p.predictor*int(quant[p.q][0]);
         unsigned k=1;
@@ -460,8 +483,8 @@ struct Decoder {
             auto id=s.byte();auto selector=s.byte();unsigned j=0;
             while(j<ncomp&&comp[j].id!=id)++j;
             if(j==ncomp||seen[j]||(selector>>4)>3||(selector&15)>3)invalid("JPEG scan selector");
-            if(baseline()){
-                if(selector&0xee)invalid("JPEG baseline Huffman selector");
+            if(baseline()||extendedFour()){
+                if(baseline()&&(selector&0xee))invalid("JPEG baseline Huffman selector");
                 if(i&&j<=order[i-1])invalid("JPEG scan component order");
                 blocks+=comp[j].h*comp[j].v;
                 if(ns>1&&blocks>10)invalid("JPEG interleaved MCU exceeds ten blocks");
@@ -506,13 +529,14 @@ struct Decoder {
     static Byte multiply(Byte a,Byte b){
         return static_cast<Byte>((unsigned(a)*b+127)/255);
     }
+    static Byte ycckChannel(Byte y,int offset,Byte k){
+        // Match the 16.16 YCbCr conversion used by libjpeg. Round once
+        // after both chroma terms, clamp the ink, then apply inverted K.
+        const int ink=std::clamp(int(y)+((offset+32768)>>16),0,255);
+        return multiply(static_cast<Byte>(255-ink),k);
+    }
     Image render(){
         const bool rgb=rgbColor();
-        if(ncomp==4&&!tiff){
-            const bool named=comp[0].id=='C'&&comp[1].id=='M'&&comp[2].id=='Y'&&comp[3].id=='K';
-            if(adobe!=0&&adobe!=2&&!(adobe==-1&&named))
-                fail("JPEG unsupported four-component color layout");
-        }
         Image out{width,height,std::vector<Byte>(std::size_t(width)*height*4)};
         if(ncomp==3&&!rgb){
             // Full-resolution planes are converted directly. Subsampled
@@ -542,22 +566,18 @@ struct Decoder {
                     if(ncomp==1)d[0]=d[1]=d[2]=a;
                     else if(ncomp==4){
                         auto b=at(comp[1],x,y),z=at(comp[2],x,y),k=at(comp[3],x,y);
-                        if(tiff&&tiffPhoto==5){
-                            // TIFF Separated uses normal ink amounts, independent of APP14.
-                            const auto black=static_cast<Byte>(255-k);
-                            d[2]=multiply(static_cast<Byte>(255-a),black);
-                            d[1]=multiply(static_cast<Byte>(255-b),black);
-                            d[0]=multiply(static_cast<Byte>(255-z),black);
-                        }else if(adobe==2){
+                        if(!tiff&&adobe==2){
                             // Adobe YCCK: YCbCr reconstructs non-inverted
                             // CMY; K is stored inverted.
                             const int cb=int(b)-128,cr=int(z)-128;
-                            d[2]=multiply(static_cast<Byte>(255-sample(a+1.402*cr)),k);
-                            d[1]=multiply(static_cast<Byte>(255-sample(a-0.344136*cb-0.714136*cr)),k);
-                            d[0]=multiply(static_cast<Byte>(255-sample(a+1.772*cb)),k);
-                        }else if(adobe==0){
+                            d[2]=ycckChannel(a,91881*cr,k);
+                            d[1]=ycckChannel(a,-22554*cb-46802*cr,k);
+                            d[0]=ycckChannel(a,116130*cb,k);
+                        }else if(!tiff&&adobe==0){
                             d[2]=multiply(a,k);d[1]=multiply(b,k);d[0]=multiply(z,k);
                         }else{
+                            // Named CMYK and TIFF Separated use normal ink
+                            // amounts. TIFF ignores embedded APP markers.
                             const auto black=static_cast<Byte>(255-k);
                             d[2]=multiply(static_cast<Byte>(255-a),black);
                             d[1]=multiply(static_cast<Byte>(255-b),black);
@@ -609,9 +629,11 @@ struct Decoder {
                 case 0xc1:extended=true;frame(p);break;
                 case 0xc2:progressive=true;frame(p);break;
                 case 0xdd:{Cursor s{p};restart=s.word();if(!s.done())invalid("JPEG DRI length");break;}
-                case 0xda:if(progressive)progressiveScan(p);else sequentialScan(p);break;
+                case 0xda:
+                    if(!tiff&&ncomp==4&&!scans)checkFourColor();
+                    if(progressive)progressiveScan(p);else sequentialScan(p);break;
                 case 0xe0:if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0)jfif=true;break;
-                case 0xee:if(p.size()>=12&&p[0]=='A'&&p[1]=='d'&&p[2]=='o'&&p[3]=='b'&&p[4]=='e')adobe=p[11];break;
+                case 0xee:app14(p);break;
                 default:if(!(m>=0xe0&&m<=0xef)&&m!=0xfe)throw JpegProfileError("JPEG unsupported marker or coding mode");
             }
         }

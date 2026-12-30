@@ -1,5 +1,6 @@
-// N1.2. Capture the bounded SOF0 and SOF2 APIs directly, without a system codec.
+// N1.2. Capture the bounded native JPEG APIs directly, without a system codec.
 #include "../source/native_codecs/BaselineJpeg.h"
+#include "../source/native_codecs/CmykJpeg.h"
 #include "../source/native_codecs/ProgressiveJpeg.h"
 #include "../source/native_app/ValidationEvidence.h"
 #include "P51Fixtures.h"
@@ -66,6 +67,12 @@ void profiles() {
               result.evidence.status == nc::Status::CODEC_UNAVAILABLE &&
               result.evidence.reason == nc::Reason::UNSUPPORTED_VARIANT, "progressive profile isolation");
     }
+    for (const auto& sample : {extended, p51::jpeg(), p51::jpeg(true), p51::png()}) {
+        const auto result = nc::decode_cmyk_jpeg(sample);
+        check(!result.evidence.decode_attempted && result.pixels.empty() && !result.scans &&
+              result.evidence.status == nc::Status::CODEC_UNAVAILABLE &&
+              result.evidence.reason == nc::Reason::UNSUPPORTED_VARIANT, "four-component profile isolation");
+    }
 }
 
 template<auto decode>
@@ -98,6 +105,14 @@ void probe(fs::path path, std::ostream& out) {
     std::size_t prefixes = 0;
     const auto name = path.stem().string();
     if (r.complete()) {
+        if (path.extension() == ".cmyk") {
+            const auto baseline = nc::decode_baseline_jpeg(file);
+            const auto progressive = nc::decode_progressive_jpeg(file);
+            for (const auto* other : {&baseline.evidence, &progressive.evidence})
+                check(!other->decode_attempted && other->status == nc::Status::CODEC_UNAVAILABLE &&
+                      other->reason == nc::Reason::UNSUPPORTED_VARIANT, "CMYK profile isolation");
+            check(baseline.pixels.empty() && progressive.pixels.empty() && !progressive.scans, "CMYK raster escaped");
+        }
         budgets<decode>(file, image);
         for (std::size_t n = file.size() <= 2048 ? 0 : file.size() - 1; n < file.size(); ++n) {
             const auto truncated = decode(file.first(n), {});
@@ -122,13 +137,15 @@ int run(const fs::path& root) {
     profiles();
     std::vector<fs::path> paths;
     for (const auto& f : fs::directory_iterator(root))
-        if (f.path().extension() == ".jpeg" || f.path().extension() == ".progressive") paths.push_back(f.path());
+        if (f.path().extension() == ".jpeg" || f.path().extension() == ".progressive" ||
+            f.path().extension() == ".cmyk") paths.push_back(f.path());
     check(!paths.empty(), "empty fixture set");
     std::sort(paths.begin(), paths.end());
     std::ofstream log(root.parent_path() / "results.jsonl", std::ios::binary);
     for (const auto& path : paths) {
         try {
             if (path.extension() == ".jpeg") probe<nc::decode_baseline_jpeg>(path, log);
+            else if (path.extension() == ".cmyk") probe<nc::decode_cmyk_jpeg>(path, log);
             else probe<nc::decode_progressive_jpeg>(path, log);
         }
         catch (...) { std::cerr << "fixture " << path << '\n'; throw; }

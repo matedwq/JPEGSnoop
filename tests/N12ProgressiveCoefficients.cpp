@@ -1,25 +1,40 @@
 // N1.2 test-only reference reader for the Linux replay. Never linked into JPEGsnoop.
 #include <cstdio>
 #include <cstddef>
+#include <string_view>
 #include <jpeglib.h>
 
-int main() {
+int main(int argc, char** argv) {
+    const bool four = argc == 2 && std::string_view(argv[1]) == "--cmyk";
+    if (argc != 1 && !four) return 1;
     jpeg_decompress_struct frame{};
     jpeg_error_mgr error{};
     frame.err = jpeg_std_error(&error);
     jpeg_create_decompress(&frame);
     jpeg_stdio_src(&frame, stdin);
-    if (jpeg_read_header(&frame, TRUE) != JPEG_HEADER_OK || !frame.progressive_mode || frame.arith_code ||
+    if (jpeg_read_header(&frame, TRUE) != JPEG_HEADER_OK || frame.arith_code ||
         frame.data_precision != 8 || frame.image_width > 8192 || frame.image_height > 8192 ||
-        frame.image_width * frame.image_height > 8u * 1024u * 1024u ||
-        (frame.num_components != 1 && frame.num_components != 3) ||
+        frame.image_width * frame.image_height > 8u * 1024u * 1024u) return 1;
+    int color = frame.jpeg_color_space == JCS_RGB;
+    if (four) {
+        if (frame.num_components != 4) return 1;
+        if (!frame.saw_Adobe_marker && frame.jpeg_color_space == JCS_CMYK) {
+            for (int i = 0; i < 4; ++i)
+                if (frame.comp_info[i].component_id != "CMYK"[i]) return 1;
+            color = 2;
+        } else if (frame.saw_Adobe_marker && frame.Adobe_transform == 0 && frame.jpeg_color_space == JCS_CMYK) {
+            color = 3;
+        } else if (frame.saw_Adobe_marker && frame.Adobe_transform == 2 && frame.jpeg_color_space == JCS_YCCK) {
+            color = 4;
+        } else return 1;
+    } else if (!frame.progressive_mode || (frame.num_components != 1 && frame.num_components != 3) ||
         (frame.jpeg_color_space != JCS_GRAYSCALE && frame.jpeg_color_space != JCS_YCbCr &&
          frame.jpeg_color_space != JCS_RGB)) return 1;
 
     auto* arrays = jpeg_read_coefficients(&frame);
     if (!arrays) return 2;
     std::printf("%u %u %d %d %d\n", frame.image_width, frame.image_height, frame.num_components,
-                frame.jpeg_color_space == JCS_RGB, frame.input_scan_number);
+                color, frame.input_scan_number);
     for (int i = 0; i < frame.num_components; ++i) {
         const auto& p = frame.comp_info[i];
         if (!p.quant_table) return 3;

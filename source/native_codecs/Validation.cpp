@@ -1,6 +1,7 @@
 #include "Validation.h"
 #include "ApngPlayback.h"
 #include "BaselineJpeg.h"
+#include "CmykJpeg.h"
 #include "ProgressiveJpeg.h"
 #include "IndexedBmp.h"
 #include "Os2Bmp.h"
@@ -530,16 +531,16 @@ void gif(Bytes b, Result& r, const Limits& l) {
     malformed("GIF missing trailer");
 }
 
-enum class JpegProcess : std::uint8_t { baseline = 0xc0, progressive = 0xc2 };
+enum class JpegProfile { baseline, progressive, cmyk };
 struct JpegTarget {
-    JpegProcess process;
+    JpegProfile profile;
     std::vector<std::uint8_t>& pixels;
     unsigned scans = 0;
 };
 
 bool jpeg(Bytes b, Result& r, const Limits& l, JpegTarget* target) {
     std::size_t p = 2;
-    bool frame = false, supported = false, progressive = false;
+    bool frame = false, supported = false, progressive = false, four = false;
     unsigned scans = 0;
     while (p < b.size()) {
         if (b[p++] != 255) malformed("JPEG marker framing");
@@ -567,11 +568,17 @@ bool jpeg(Bytes b, Result& r, const Limits& l, JpegTarget* target) {
             if (!r.height) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG DNL height profile deferred");
             if (!data[5] || data.size() != 6u + 3u * data[5]) malformed("JPEG frame component list");
             progressive = marker == 194;
-            supported = (marker == 192 || progressive) && (data[5] == 1 || data[5] == 3);
-            if (target && (!supported || marker != static_cast<std::uint8_t>(target->process)))
-                unavailable(Reason::UNSUPPORTED_VARIANT, target->process == JpegProcess::progressive
-                    ? "Expected grayscale or three-component JPEG progressive"
-                    : "Expected grayscale or three-component JPEG baseline");
+            four = data[5] == 4;
+            supported = four || ((marker == 192 || progressive) && (data[5] == 1 || data[5] == 3));
+            if (target) {
+                if (target->profile == JpegProfile::cmyk) {
+                    if (!four) unavailable(Reason::UNSUPPORTED_VARIANT, "Expected four-component JPEG");
+                } else if (!supported || four || progressive != (target->profile == JpegProfile::progressive)) {
+                    unavailable(Reason::UNSUPPORTED_VARIANT, target->profile == JpegProfile::progressive
+                        ? "Expected grayscale or three-component JPEG progressive"
+                        : "Expected grayscale or three-component JPEG baseline");
+                }
+            }
             if (data[5] != 1 && data[5] != 3 && data[5] != 4)
                 unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG component count profile");
             (void)raster(r.width, r.height, l); frame = true;
@@ -580,8 +587,9 @@ bool jpeg(Bytes b, Result& r, const Limits& l, JpegTarget* target) {
         p += length;
         if (marker == 218) {
             if (!frame) malformed("JPEG scan before frame");
-            if (supported && (data.empty() || !data[0] || data[0] > 3 || data.size() != 4u + 2u * data[0]))
-                malformed(progressive ? "JPEG progressive scan component list" : "JPEG baseline scan component list");
+            if (supported && (data.empty() || !data[0] || data[0] > (four ? 4 : 3) || data.size() != 4u + 2u * data[0]))
+                malformed(four ? "JPEG four-component scan component list" :
+                          progressive ? "JPEG progressive scan component list" : "JPEG baseline scan component list");
             if (++scans > 512) unavailable(Reason::LIMIT_EXCEEDED, "JPEG scan capability is 512");
             // Account for stuffed bytes, fill and restart markers; leave the
             // next segment marker for the bounded marker reader above.
@@ -879,14 +887,22 @@ Result validate(Bytes bytes, const Options& options) noexcept {
 
 BaselineJpeg decode_baseline_jpeg(Bytes bytes, const Options& options) noexcept {
     BaselineJpeg result;
-    JpegTarget target{JpegProcess::baseline, result.pixels};
+    JpegTarget target{JpegProfile::baseline, result.pixels};
     result.evidence = validate_image(bytes, options, &target);
     return result;
 }
 
 ProgressiveJpeg decode_progressive_jpeg(Bytes bytes, const Options& options) noexcept {
     ProgressiveJpeg result;
-    JpegTarget target{JpegProcess::progressive, result.pixels};
+    JpegTarget target{JpegProfile::progressive, result.pixels};
+    result.evidence = validate_image(bytes, options, &target);
+    if (result.evidence.complete()) result.scans = target.scans;
+    return result;
+}
+
+CmykJpeg decode_cmyk_jpeg(Bytes bytes, const Options& options) noexcept {
+    CmykJpeg result;
+    JpegTarget target{JpegProfile::cmyk, result.pixels};
     result.evidence = validate_image(bytes, options, &target);
     if (result.evidence.complete()) result.scans = target.scans;
     return result;

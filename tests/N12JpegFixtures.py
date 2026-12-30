@@ -91,14 +91,14 @@ def pattern(i, x, y):
 
 
 def encode(size=(8, 8), sampling=GRAY, source=pattern, *, scans=None, restart=0,
-           ids=None, metadata=JFIF, rgb=False, length=8, varied=False):
+           ids=None, metadata=JFIF, rgb=False, length=8, varied=False, render_pixels=render):
     w, h = size
     count = len(sampling)
     mh, mv = map(max, zip(*sampling))
     ids = ids or list(range(1, count+1))
     tables = [tuple(1 + (3*n + 5*i) % 13 for n in range(64)) if varied else UNIT
               for i in range(count)]
-    qids = [0, 3, 2][:count]
+    qids = [0, 3, 2, 1][:count]
     dqt = b''.join(bytes([q] + [t[k] for k in ZIG]) for q, t in zip(qids, tables))
     sof = b'\x08' + word(h) + word(w) + bytes([count])
     for c, (a, b) in enumerate(sampling):
@@ -130,7 +130,7 @@ def encode(size=(8, 8), sampling=GRAY, source=pattern, *, scans=None, restart=0,
                     bits += encode_block(values, previous[c], bool(c), length)
                     previous[c] = values[0]
         stream += pack(bits)
-    return Case(stream + EOI, size=size, pixels=render(size, sampling, tables, coefficients, rgb))
+    return Case(stream + EOI, size=size, pixels=render_pixels(size, sampling, tables, coefficients, rgb))
 
 
 def libjpeg(mode, subsampling, optimized):

@@ -79,5 +79,6 @@ job regenerates all fixtures and calls `python tests/N12Jpeg.py cross _cross`.
   Stop with one and 128 workers and both 5% timing gates.
 
 [JPEG Progressive](N1_2_JPEG_PROGRESSIVE.md) extends the same pixel checks
-to SOF2 and adds scan and restart coverage. CMYK/YCCK, preview and repair
-verification remain open. External decoder removal remains gated on full coverage.
+to SOF2 and adds scan and restart coverage. [CMYK and YCCK](N1_2_JPEG_CMYK_YCCK.md)
+cover four-component streams. Preview and repair verification remain open.
+External decoder removal remains gated on full coverage.
