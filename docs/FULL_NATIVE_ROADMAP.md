@@ -78,3 +78,5 @@ thumbnail images and exact recovered spans. Opaque content remains partial.
 [N3.1 and N3.2](N3_2_HEVC.md) cover immutable HEIF and AVIF item ranges,
 HEVC sample reconstruction and Win32 display. The earlier Batch verifier
 remains until independent replacement qualification.
+[N3.3 AVIF](N3_3_AVIF.md) checks the isolated viewer before application
+admission and independently verifies AV1 samples, grids, alpha and transforms.

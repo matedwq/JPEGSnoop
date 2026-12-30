@@ -53,7 +53,7 @@ def taps(pos,n,scale,shift):
     return [(max(0,lower),4-rem),(min(n-1,lower+1),rem)]
 
 
-def render(planes,depth,opacity=None):
+def render(planes,depth,opacity=None,horizontal=0):
     # H.273 matrix 6, studio range, horizontal co-siting, vertical mid-point.
     # Recover Cb/Cr in sixteenths. The three rational channels are independently
     # reduced and rounded only at the final 8-bit code point.
@@ -66,7 +66,7 @@ def render(planes,depth,opacity=None):
         return [[bytes([(v*255+maximum//2)//maximum]*3+[255]) for v in row] for row in planes[0]]
     if len(planes)>1:
         cw,ch=len(planes[1][0]),len(planes[1])
-        xs=[taps(x,cw,w//cw,0) for x in range(w)]
+        xs=[taps(x,cw,w//cw,horizontal) for x in range(w)]
         ys=[taps(y,ch,h//ch,1) for y in range(h)]
     scale=1<<(depth-8)
     def code(luma,delta,div):
@@ -100,7 +100,8 @@ def image(keys,w,h):
 def transformed(pixels,ops):
     for op,value in ops:
         if op=='clap':
-            pixels=[row[4:-4] for row in pixels[4:-4]]
+            origin=4+value
+            pixels=[row[origin:origin+len(row)-8] for row in pixels[origin:origin+len(pixels)-8]]
         elif op=='irot':
             for _ in range(value):
                 pixels=list(zip(*pixels,strict=True))[::-1]
@@ -113,7 +114,7 @@ def transformed(pixels,ops):
 def check(folders):
     totals=dict(images=0,pixels=0,samples=0)
     for key,c in cases().items():
-        if c.outcome!='full':
+        if c.outcome!='full' or c.family=='avif':
             continue
         canvas,planes=image(c.samples,*c.graph['items'][0][4:6])
         bgra,w,h=transformed(canvas,c.ops)

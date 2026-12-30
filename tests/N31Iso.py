@@ -7,9 +7,9 @@ import subprocess
 from N31IsoFixtures import cases
 from N11IndexedBmp import FULL,PARTIAL,BAD,context,digest,sha,save
 
-RECORDS='8aa4eb57b2ba66b071293d52e9e7490f7f119e4032319c35bd95494d0dfff5e2'
+RECORDS='e20fe88ec43815fb3673de42fdbda4596525473e47b87f02f15d4ff58959e2f6'
 EXPECTED={'full':FULL,'partial':PARTIAL,'bad':BAD,'reject':('CODEC_UNAVAILABLE','UPSTREAM_REJECTION_UNCLASSIFIED'),
-          'avif':('STRUCTURE_ONLY','DEFERRED_CODEC')}
+          'unsupported':('CODEC_UNAVAILABLE','UNSUPPORTED_VARIANT')}
 
 
 def prepare(out,samples):
@@ -87,8 +87,11 @@ def verify(out,samples,records_pin=RECORDS):
 
 def heif(out,samples):
     result=verify(out,samples)
+    hevc=b''.join(row for row in (out/'results.jsonl').read_bytes().splitlines(True)
+                  if not json.loads(row)['name'].startswith('avif-'))
+    assert sha(hevc)=='5aa0831e61b8972a7c5462dbce366d6a4bc7976bb15d5e7fd0a79308d5f64408'
     assert len(samples)==111 and result['counts']==dict(items=129,ranges=219,properties=456,references=10,
-        extract=94,partial=94,pixels=527216,samples=961920,full=86)
+        extract=94,partial=94,pixels=632800,samples=1134720,full=94)
     return result
 
 

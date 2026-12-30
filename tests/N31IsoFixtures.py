@@ -63,7 +63,7 @@ def make(sample='420-8',*,wide=False,method=0,split=False,generic=False,ops=(),a
     if tiled:
         samples=[None,sample,'alternate','alternate',sample]
     if alpha:
-        samples+=['400-8']
+        samples+=[alpha if isinstance(alpha,str) else '400-8']
     for n,key in enumerate(samples):
         props=[]
         item_id=base+n
@@ -88,7 +88,7 @@ def make(sample='420-8',*,wide=False,method=0,split=False,generic=False,ops=(),a
             if problem=='length':
                 data=b'\xff'*4+data[4:]
             if problem=='reserved':
-                config=config[:13]+b'\0'+config[14:]
+                config=(b'\0'+config[1:]) if av1 else (config[:13]+b'\0'+config[14:])
             props.append(('av1C' if av1 else 'hvcC',config,True))
         size=pack('III',0,w,h)
         props.append(('ispe',size,False))
@@ -102,11 +102,12 @@ def make(sample='420-8',*,wide=False,method=0,split=False,generic=False,ops=(),a
         if n==0:
             for op,num in ops:
                 if op=='clap':
-                    props.append((op,pack('8I',w-8,1,h-8,1,0,1,0,1),True))
+                    props.append((op,pack('4IiIiI',w-8,1,h-8,1,num,1,num,1),True))
                 else:
                     props.append((op,bytes([num]),True))
         if alpha and n==len(samples)-1:
-            props.append(('auxC',bytes(4)+b'urn:mpeg:hevc:2015:auxid:1\0',True))
+            role=b'urn:mpeg:mpegB:cicp:systems:auxiliary:alpha' if av1 else b'urn:mpeg:hevc:2015:auxid:1'
+            props.append(('auxC',bytes(4)+role+b'\0',True))
             relations.append(('auxl',item_id,[primary]))
         for k,value,essential in props:
             types.append(k)
@@ -202,5 +203,5 @@ def cases():
             for tiled in (False,True):
                 case=make(wide=wide,method=method,tiled=tiled,split=True,ops=[('irot',1),('imir',0)],
                           av1={'420-8':AV,'alternate':AV})
-                result[f'avif-{int(wide)}-{method}-{int(tiled)}']=replace(case,outcome='avif')
+                result[f'avif-{int(wide)}-{method}-{int(tiled)}']=case
     return result

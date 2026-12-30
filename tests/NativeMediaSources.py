@@ -9,7 +9,7 @@ import subprocess
 ROOT=Path(__file__).resolve().parents[1]/'source'/'native_media'
 REV='dbbd90484e1f384b318659153279ef41dc7875a07f3f3cbb50e0ec5a923f9196'
 PROJECT='https://github.com/matedwq/Classic-Photo-Viewer-UI'
-SEEDS=['bmff.cpp','heif_*.cpp','hevc_*.cpp','arch/amd64/yuv_avx2.cpp']
+SEEDS=['bmff.cpp','heif_*.cpp','hevc_*.cpp','av1_*.cpp','avif_*.cpp','arch/amd64/yuv_avx2.cpp']
 PINS=ROOT/'PROVENANCE.json'
 LIST=ROOT/'Sources.cmake'
 
@@ -47,7 +47,7 @@ def inspect(root,copy=False):
         PINS.write_bytes(pin.encode())
         LIST.write_bytes(inputs.encode())
     else:
-        assert sha256(pin.encode()).hexdigest()=='5bdf1589dfd09b0e2afb37c37442d9736c742cf2ee02f5937402d5ec91395636'
+        assert sha256(pin.encode()).hexdigest()=='f6451a128780b02f0072a575696f1699520aecb96c7887c72f802aee54ecc68f'
         assert (PINS.read_bytes(),LIST.read_bytes())==(pin.encode(),inputs.encode())
         assert sorted(p.relative_to(ROOT/'upstream').as_posix()
                       for p in (ROOT/'upstream').rglob('*') if p.is_file())==names

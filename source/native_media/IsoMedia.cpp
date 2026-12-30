@@ -3,16 +3,13 @@
 #include "IsoMedia.h"
 #include "upstream/heif_alpha.hpp"
 #include "upstream/hevc_substreams.hpp"
+#include "upstream/avif_raster.hpp"
 #include "upstream/decode_policy.hpp"
 #include <algorithm>
 #include <map>
 #include <set>
 #include <stdexcept>
 
-#ifdef CPV_ARM64
-// The application owns the worker pool. Permit no nested decoder workers.
-namespace cpv { unsigned arm_decode_capacity() noexcept { return 1; } }
-#endif
 
 namespace jpegsnoop::media {
 namespace {
@@ -49,7 +46,7 @@ struct Decoder {
     Graph& graph;
     Result& result;
     View bytes;
-    Size frame,work;
+    Size frame,work,initialWork;
     bool partial=false;
     std::map<U32,std::size_t> items;
     Item& get(U32 id) {
@@ -194,6 +191,24 @@ struct Decoder {
                 out.components.insert(out.components.end(),p.samples.begin(),p.samples.end());
         }
     }
+    cpv::Image avif(const cpv::HeifTyped& typed,bool capture) {
+        const auto plan=cpv::inspect_avif_image(bytes);
+        support(!plan.base_preview && !plan.associated,"AVIF surrogate or premultiplied image");
+        need(plan.primary_id==graph.primary && plan.alpha_id==graph.alpha &&
+             plan.width==result.width && plan.height==result.height,"AVIF graph disagreement");
+        limit(plan.decode_work_pixels<=initialWork/4 && plan.max_decoded_item_pixels<=frame/4);
+        auto image=cpv::decode_avif_image_primary(bytes);
+        need(plan.output_width==image.width && plan.output_height==image.height,"AVIF display geometry");
+        if (capture) {
+            for (const auto& item:typed.graph.items.items) if (item.type==av01) {
+                auto src=cpv::parse_avif_item(bytes,typed.graph,item.id,item.id==graph.alpha);
+                auto raster=cpv::decode_avif_item_raster(src);
+                for (const auto& plane:raster.planes)
+                    out.components.insert(out.components.end(),plane.samples.begin(),plane.samples.end());
+            }
+        }
+        return image;
+    }
     void run(const Options& o,bool capture) {
         auto& c=result.coverage;
         c.supplied_bytes=bytes.size();
@@ -205,10 +220,9 @@ struct Decoder {
         result.inspection=Inspection::FRAMING;
         const auto typed=cpv::parse_heif_typed(bytes);
         index(file,typed);
-        if (!o.decode_pixels || partial || graph.timed || file.av1_brand) {
+        if (!o.decode_pixels || partial || graph.timed) {
             result.status=Status::STRUCTURE_ONLY;
-            result.reason=!o.decode_pixels ? Reason::STRUCTURE_REQUESTED :
-                partial || graph.timed ? Reason::PARTIAL_IMAGE_COVERAGE : Reason::DEFERRED_CODEC;
+            result.reason=!o.decode_pixels ? Reason::STRUCTURE_REQUESTED : Reason::PARTIAL_IMAGE_COVERAGE;
             return;
         }
         limit(o.limits.frames>0);
@@ -216,10 +230,10 @@ struct Decoder {
         cpv::ScopedDecodePolicy policy({true,false,false});
         // Use the strict typed graph. The viewer's permissive poster, proxy
         // and thumbnail selectors are intentionally absent from this path.
-        auto image=cpv::decode_heif_image(bytes,typed,graph.primary,1);
+        auto image=file.av1_brand ? avif(typed,capture) : cpv::decode_heif_image(bytes,typed,graph.primary,1);
         need(image.width && image.height && image.pixels.size()==Size(image.width)*image.height*4,"Truncated display raster");
         limit(image.pixels.size()<=frame);
-        if (capture) captureHevc(typed);
+        if (capture && !file.av1_brand) captureHevc(typed);
         result.width=image.width;result.height=image.height;
         result.rectangle_digest=result.canvas_digest=digest(image);
         result.decoded_pixel_bytes=result.composited_pixel_bytes=image.pixels.size();
@@ -243,11 +257,14 @@ IsoImage DecodeIso(View bytes,Options o,bool capture) noexcept {
     try {
         Decoder decoder{out,out.graph,out.evidence,bytes,
             (std::min)(o.limits.frame_bytes,Limits{}.frame_bytes),
+            (std::min)(o.limits.composited_bytes,Limits{}.composited_bytes),
             (std::min)(o.limits.composited_bytes,Limits{}.composited_bytes),false,{}};
         decoder.run(o,capture);
     } catch (const Stop& s) {
         fail(out,s.status,s.reason,s.detail);
     } catch (const cpv::HeifUnsupported& ex) {
+        fail(out,Status::CODEC_UNAVAILABLE,Reason::UNSUPPORTED_VARIANT,ex.what());
+    } catch (const cpv::AvifUnsupported& ex) {
         fail(out,Status::CODEC_UNAVAILABLE,Reason::UNSUPPORTED_VARIANT,ex.what());
     } catch (const std::bad_alloc&) {
         fail(out,Status::CODEC_UNAVAILABLE,Reason::RESOURCE_UNAVAILABLE,"Allocation");
