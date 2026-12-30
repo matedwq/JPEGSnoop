@@ -104,3 +104,13 @@ thirteen rejection controls and all Stop and memory limits. Require all
 seven bounded rasters, repeated verification across both paths on each
 format and the larger raster that acquired the whole pool. Verify three
 distinct test executables in each build.
+
+## Isolated desktop records
+
+Require the exact N6.2 test and workflow files, apart from the separate
+N7 scripts and workflows. For both products on both platforms verify
+the version 7 navigation policy, all eight phase records per cohort,
+the actual desktop identities, four bound Shell folders, original JPEG
+fixtures, system icons and restored host state. Recheck the navigation
+rejection controls during the publication preflight. Standalone dialog
+measurements remain outside the release evidence.

@@ -228,6 +228,7 @@ if __name__=='__main__':
         owner_checks(folder)
         recovery_checks()
         pressure_checks()
+        gate.final.navigation.preflight()
         action_checks()
         archive_checks(folder)
         kit_checks(folder)

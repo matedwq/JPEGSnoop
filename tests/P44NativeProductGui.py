@@ -910,6 +910,17 @@ def observe(executable, mode, folder, work, fixture, expected_dpi):
 
 
 def observe_pair(original, native, out, arch, expected_dpi, phase):
+    # The N6.2 host creates a new desktop per phase. Initialize its Shell
+    # before either application starts, preserving the exact observer.
+    if 'JPS_PHASE_SHELL' in os.environ:
+        import N62DesktopShell as desktop
+        assert os.environ['JPS_PHASE_SHELL'] == desktop.identity()['sha256']
+        return desktop.prepared(out, arch, phase, lambda: _observe_pair(
+            original, native, out, arch, expected_dpi, phase))
+    return _observe_pair(original, native, out, arch, expected_dpi, phase)
+
+
+def _observe_pair(original, native, out, arch, expected_dpi, phase):
     import ctypes as C
     from ctypes import wintypes as W
     import P122RuntimeBaseline as g

@@ -93,6 +93,20 @@ forensic::SignaturePersistence SignatureStore::Services() const {
     return services;
 }
 
+bool SignatureStore::ApplySelection(forensic::SignatureDatabase& database,
+                                    std::span<const std::uint32_t> retained) const {
+    auto selected = database;
+    for (unsigned i = 0; i < selected.DatabaseExtraGetNum(); ++i)
+        selected.SetEntryValid(i, false);
+    for (const auto index : retained)
+        if (!selected.SetEntryValid(index, true)) return false;
+    const auto services = Services();
+    if (!selected.Store(services).ok()) return false;
+    // Preserve the original store-then-reload semantics of the legacy codec.
+    database = std::move(selected);
+    return database.Load(services).ok();
+}
+
 forensic::SignatureResult SignatureStore::Load(forensic::SignatureDatabase& database, bool firstRun,
         const std::function<void(std::wstring_view)>& notice) const {
     const auto services = Services();

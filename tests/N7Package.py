@@ -29,8 +29,8 @@ from P8CleanSource import verify as verify_source
 
 REPO='matedwq/JPEGSnoop'
 WORKFLOW='.github/workflows/n02-retained-qualification.yml'
-QUALIFICATION='03becc1d41f9407ab41ea94fbec4bba34a4fe31f'
-RUN=52794507375
+QUALIFICATION='4fee5bb342fd515cb148850552a4d96b8294d84d'
+RUN=52822099558
 JOBS=64
 VERSION='1.8.7'
 RC='JPEGsnoop-1.8.7-RC'
@@ -97,6 +97,10 @@ def verify_tree(clean):
     # actual ZIP, selected files and every development input to that N6.2 commit.
     git('merge-base','--is-ancestor',QUALIFICATION,'HEAD')
     git('diff','--exit-code',QUALIFICATION,'--','source','third_party','res','tests/N61SourceReadme.md')
+    # The publication verifier may add N7 tooling, but all observation,
+    # fixture and replay code must be the exact code from the measured run.
+    git('diff','--exit-code',QUALIFICATION,'--','tests',':(exclude)tests/N7*.py',
+        '.github/workflows',':(exclude).github/workflows/n7-*.yml')
     report=verify_source(clean)
     assert report['commit']==QUALIFICATION and report['stable']==STABLE
     assert report['version']==offline.version()==VERSION and report['numeric_version']==[1,8,7,0]
@@ -163,6 +167,7 @@ def evidence(candidate,folder,clean):
     assert record['receipts']==manifest(folder)
     assert record['native_application']==final.ownership.PASS and record['r5']==final.R5_PASS
     assert record['frame_evidence']==final.frame_check()
+    assert record['navigation']==final.navigation.POLICY=='N02-NATIVE-SHELL-ENVIRONMENT-7'
     assert record['functional']==dict(status=final.FUNCTIONAL_PASS,cases_per_matrix=49,
                                        references=['1.8.6.6','1.8.6.8','1.8.6.9'])
     assert final.verify(candidate,record)['status']=='PASS_FINAL_PACKAGE_REPLAY'
