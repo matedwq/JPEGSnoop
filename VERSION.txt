@@ -1,1 +1,4 @@
 1.8.6.9.2 AMD64 / ARM64
+
+Historical MFC comparison build
+1.8.6.8 x64 / ARM64

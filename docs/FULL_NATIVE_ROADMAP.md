@@ -60,5 +60,7 @@ The raster work through [APNG](N1_1_APNG.md) is followed by
 [N1.2 JPEG Baseline](N1_2_JPEG_BASELINE.md),
 [JPEG Progressive](N1_2_JPEG_PROGRESSIVE.md),
 [JPEG CMYK and YCCK](N1_2_JPEG_CMYK_YCCK.md) and
-[extended sequential JPEG and DNL](N1_2_JPEG_EXTENDED.md). The remaining JPEG profiles,
-preview and repair qualification keep N1.2 open.
+[extended sequential JPEG and DNL](N1_2_JPEG_EXTENDED.md). The
+[display and repair checks](N1_2_JPEG_PRODUCT.md) cover the document and
+both Batch repair routes. Retain Windows verification pending complete
+accepted-profile and dispatch qualification.

@@ -166,6 +166,76 @@ codecs::Reason TiffStorageBudget(std::span<const std::uint8_t> bytes,
 }
 }
 
+codecs::Jpeg ImageValidation::DecodeJpeg(core::RandomAccessReader& input,
+                                         const codecs::Options& options) noexcept {
+    codecs::Jpeg result;
+    auto& r = result.evidence;
+    r.coverage.supplied_bytes = input.Size();
+    if (r.coverage.supplied_bytes > (std::min)(options.limits.input_bytes, codecs::Limits{}.input_bytes)) {
+        Diagnostic(r, codecs::Reason::LIMIT_EXCEEDED, "JPEG file admission limit");
+        return result;
+    }
+    if (nativeBusy.test_and_set(std::memory_order_acquire)) {
+        Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Native JPEG admission busy");
+        return result;
+    }
+    struct Release {
+        ~Release() { nativeBusy.clear(std::memory_order_release); }
+    } release;
+    try {
+        std::array<std::uint8_t, 2> prefix{};
+        const auto first = input.ReadAt(0, prefix);
+        if (first.error != core::IoError::none || first.bytes != prefix.size() ||
+            prefix[0] != 255 || prefix[1] != 216) {
+            Diagnostic(r, first.error == core::IoError::none ? codecs::Reason::UNKNOWN_FORMAT :
+                       codecs::Reason::RESOURCE_UNAVAILABLE, "JPEG signature unavailable");
+            return result;
+        }
+        const auto length = r.coverage.supplied_bytes;
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
+        const auto read = input.ReadAt(0, bytes);
+        if (read.error != core::IoError::none || read.bytes != length || input.Size() != length) {
+            Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Incomplete JPEG input");
+            return result;
+        }
+        result = codecs::decode_jpeg(bytes, options);
+        if (r.complete() && (!HasCompletePixelEvidence(r) || r.format != codecs::Format::JPEG ||
+            !r.coverage.container_extent_known || r.coverage.expected_frames != 1 ||
+            r.decoded_pixel_bytes != result.pixels.size() || !result.scans ||
+            std::uint64_t(r.width)*r.height*4 != result.pixels.size())) {
+            result = {};
+            Diagnostic(r, codecs::Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "Inconsistent JPEG pixel proof");
+        }
+    } catch (...) {
+        Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "JPEG input or allocation unavailable");
+    }
+    return result;
+}
+
+modernjpeg::PixelProof ImageValidation::VerifyJpegCandidate(const std::wstring& path,
+        const modernjpeg::IntegrityResult& expected) noexcept {
+    using Proof = modernjpeg::PixelProof;
+    if (!expected.structureComplete || !expected.hasEndMarker || !expected.bytes ||
+        !expected.scans || !expected.width || !expected.height) return Proof::failed;
+    try {
+        core::ReadOnlyFileReader file;
+        core::IoError error{};
+        if (!file.Open({path, expected.bytes}, error)) return Proof::failed;
+        codecs::Options options;
+        options.limits.input_bytes = InputLimit;
+        options.limits.frame_bytes = RasterLimit;
+        options.limits.composited_bytes = RasterWorkLimit;
+        const auto decoded = DecodeJpeg(file, options);
+        const auto& r = decoded.evidence;
+        if (r.status == codecs::Status::CODEC_UNAVAILABLE) return Proof::unavailable;
+        return r.complete() && r.width == expected.width && r.height == expected.height &&
+            decoded.scans == expected.scans && r.coverage.container_bytes == expected.bytes
+            ? Proof::complete : Proof::failed;
+    } catch (...) {
+        return Proof::unavailable;
+    }
+}
+
 NativeValidation ImageValidation::Finish(const std::wstring& path, NativeValidation value) noexcept {
     switch (value.evidence.status) {
     case codecs::Status::FULL_DECODE: complete_.fetch_add(1, std::memory_order_relaxed); break;

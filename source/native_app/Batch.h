@@ -51,6 +51,7 @@ struct BatchObserver {
     void (*validation)(void*, std::wstring_view, const NativeValidation&) noexcept = nullptr;
     void (*validationCall)(void*, const ValidationCall&) noexcept = nullptr;
     modernrepair::Observer repairVerification{};
+    void (*jpegCandidate)(void*, const modernjpeg::RepairResult&) noexcept = nullptr;
 };
 
 enum class BatchCompletion { completed, stopped, failed, invalid_request, platform_unavailable };

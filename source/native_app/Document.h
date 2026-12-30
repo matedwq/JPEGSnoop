@@ -43,8 +43,12 @@ public:
 
     bool Open(std::wstring path, std::uint64_t viewStart = 0,
               std::uint64_t viewBytes = 0);
-    void AnalyzeOpenInput(std::uint32_t offset);
-    bool Analyze(std::wstring path);
+    void AnalyzeOpenInput(std::uint32_t offset, bool requestPreview = false);
+    bool Analyze(std::wstring path, bool requestPreview = false);
+    // Borrowed UI-thread view. A supplementary display raster has no
+    // forensic MCU map or channel buffers. Never retain it across analysis.
+    forensic::PreviewSnapshot Preview() const noexcept;
+    bool HasDisplayRaster() const noexcept { return !display_.empty(); }
     bool AnalyzeConfigured(std::wstring path);
     bool Reprocess();
     void Close() noexcept;
@@ -87,6 +91,10 @@ public:
     const forensic::JpegDecoder& Decoder() const noexcept { return *decoder_; }
 
 private:
+    void PrepareDisplay() noexcept;
+    void ClearDisplay() noexcept;
+    forensic::RasterHeader displayHeader_;
+    std::vector<std::uint8_t> display_;
     bool Reopen();
     Configuration& configuration_;
     forensic::DecodeOptions options_;

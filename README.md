@@ -4,10 +4,17 @@ N1.1 includes [native BMP validation for CORE, Windows and OS/2 DIB headers](doc
 [frame-by-frame GIF decoding and compositing](docs/N1_1_GIF.md),
 [static PNG across all legal sample depths, transparency and Adam7](docs/N1_1_PNG.md)
 and [APNG posters, frames, compositing, disposal and loops](docs/N1_1_APNG.md).
-The [roadmap](docs/FULL_NATIVE_ROADMAP.md) tracks raster and JPEG coverage.
+N1.2 covers [Baseline](docs/N1_2_JPEG_BASELINE.md),
+[Progressive](docs/N1_2_JPEG_PROGRESSIVE.md),
+[CMYK and YCCK](docs/N1_2_JPEG_CMYK_YCCK.md),
+[SOF1 and DNL](docs/N1_2_JPEG_EXTENDED.md) and
+[interactive display and repair verification](docs/N1_2_JPEG_PRODUCT.md).
+The [roadmap](docs/FULL_NATIVE_ROADMAP.md) tracks remaining coverage.
 Stable is 1.8.6.9. The [1.8.6.9.1 release candidate](https://github.com/matedwq/JPEGSnoop/actions/runs/52160770602)
 remains separate and awaits owner DPI review. The development Windows resource
 uses numeric version 1.8.6.902 and public names AMD64 and ARM64.
+The legacy MFC project and Build_1.8.6.8.ps1 retain JPEGsnoop Modern 1.8.6.8
+as the historical comparison build. The Win32 product uses NativeJPEGsnoop.rc.
 
 JPEGsnoop Modern is a native Windows C++ application for JPEG forensic analysis, image and video carving, and recovery from damaged or embedded media data. Modern version by **matedwq**, based on JPEGsnoop by Calvin Hass.
 

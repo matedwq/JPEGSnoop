@@ -1233,8 +1233,11 @@ modernjpeg::RepairResult TryAutoRepair(BatchPool& pool,
 	BuildBatchDirectoryPath(stem + L".jpg");
 	modernjpeg::RepairResult repair;
 	if (!modernjpeg::RepairExistingJpeg(forensic::TextPointer(exported), forensic::TextPointer(stem),
-		repair, &inspection, ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification))
+		repair, &inspection, ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification,
+		ImageValidation::VerifyJpegCandidate))
 		++pool.failures;
+	if (pool.job.observer.jpegCandidate && repair.pixels != modernjpeg::PixelProof::not_requested)
+		pool.job.observer.jpegCandidate(pool.job.observer.context, repair);
 	if (repair.status == "SKIPPED_SIZE_LIMIT") ++pool.repairedSizeSkipped;
 	// The recovery report refers to the extracted JPEG, NOT the raw disk
 	// image, so every attempt can be traced to its exact exported bytes.
@@ -1542,12 +1545,14 @@ unsigned RunBatchChild(void* parameter)
 				{
 					modernjpeg::ScopedMilliseconds timer(measure.perf.repairMs);
 					if (!modernjpeg::RepairExistingJpeg(forensic::TextPointer(file), forensic::TextPointer(stem), result,
-                        nullptr, 0, 0, pool.job.observer.repairVerification)) {
+                        nullptr, 0, 0, pool.job.observer.repairVerification, ImageValidation::VerifyJpegCandidate)) {
 						MarkBatchFileError(measure.perf, L"Standalone JPEG repair",
 							Wide(result.detail.c_str()));
 						++pool.failures;
 					}
 				}
+				if (pool.job.observer.jpegCandidate && result.pixels != modernjpeg::PixelProof::not_requested)
+					pool.job.observer.jpegCandidate(pool.job.observer.context, result);
 				measure.perf.repairWriteMs += result.writeMs;
 				measure.perf.structureMs += result.before.structureMs + result.after.structureMs;
 				measure.perf.wicMs += result.before.decoderMs + result.after.decoderMs;

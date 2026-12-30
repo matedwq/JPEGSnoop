@@ -47,6 +47,8 @@ jobs:
       - run: python -m pip install pillow==11.3.0 pypng==0.20220715.0
       - name: Reject altered codec sources and evidence
         run: python tests/NativeCodecRevisionPreflight.py --out _evidence/guards.json
+      - name: Verify both historical MFC and current native version resources
+        run: python tests/BuildVersionSmoke.py
       - name: Rebuild and execute the upstream and adapter suites
         run: python tests/P51NativeCodecs.py --arch ${{ matrix.arch }} --jobs 3 --current-codec-revision --out _p51 ${{ runner.os == 'Linux' && '--scalar' || '' }}
       - run: python tests/P51NativeCodecs.py --verify _p51/report.json --current-codec-revision
@@ -57,7 +59,7 @@ jobs:
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF \
             -DCMAKE_CXX_FLAGS_RELEASE="-O1 -g0 -DNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -no-pie"
-          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest --parallel 3
       - name: Build native Win32 product and test drivers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -66,7 +68,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Fallback restore failed' }
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Runtime configure failed' }
-          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest NativeApplicationBatchCli --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest NativeApplicationBatchCli --parallel 3
           if ($LASTEXITCODE) { throw 'Test build failed' }
           cmake -G Ninja -S source/native_ui -B _gui -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Product configure failed' }
@@ -95,6 +97,8 @@ jobs:
         run: python tests/N12Cmyk.py run --build _build --lane ${{ matrix.lane }} --out _evidence/cmyk
       - name: Check extended JPEG, DNL geometry, exact pixels, damage and both extraction engines
         run: python tests/N12Extended.py run --build _build --lane ${{ matrix.lane }} --out _evidence/extended
+      - name: Check native display, forensic isolation and private JPEG repair candidate verification
+        run: python tests/N12Product.py run --build _build --lane ${{ matrix.lane }} --out _evidence/product
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
         if: always()
@@ -128,6 +132,7 @@ jobs:
       - run: python tests/N12Progressive.py cross _cross
       - run: python tests/N12Cmyk.py cross _cross
       - run: python tests/N12Extended.py cross _cross
+      - run: python tests/N12Product.py cross _cross
       - name: Decode SOF2 coefficients with libjpeg and compare every pixel on all lanes
         run: |
           if [ ! -f /usr/include/jpeglib.h ]; then
@@ -155,4 +160,5 @@ jobs:
             _cross/cmyk-coefficients.json
             _cross/extended-cross.json
             _cross/extended-coefficients.json
+            _cross/product-cross.json
           if-no-files-found: error

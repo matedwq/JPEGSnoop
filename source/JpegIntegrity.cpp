@@ -192,6 +192,7 @@ bool InspectMarkers(Reader& reader, IntegrityResult& result)
 	while (reader.Pos() < reader.Length()) {
 		std::uint64_t markerOffset = reader.Pos();
 		int marker = -1;
+		const bool endsScan = inScan;
 		if (inScan) {
 			while (reader.Pos() < reader.Length()) {
 				const int found = reader.NextEntropyFF();
@@ -271,12 +272,13 @@ bool InspectMarkers(Reader& reader, IntegrityResult& result)
 			inScan = true;
 			expectedRestart = 0;
 		} else if (marker == 0xDC) {
-			if (length != 4 || !hasFrame || !r.scans)
+			if (length != 4 || !hasFrame || !endsScan || r.scans != 1)
 				return Fail(r, markerOffset, "Invalid DNL segment");
 			const int height = reader.Get16();
 			if (height <= 0) return Fail(r, markerOffset, "Invalid DNL height");
 			r.height = static_cast<unsigned>(height);
-			inScan = true;
+			// DNL terminates the first scan. Only another SOS can
+			// start an entropy segment (T.81 B.2.5).
 		} else if (marker == 0xDD && length != 4) {
 			return Fail(r, markerOffset, "Invalid restart interval segment");
 		}

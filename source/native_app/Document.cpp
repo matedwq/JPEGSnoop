@@ -2,6 +2,7 @@
 // Derived from JPEGsnoopCore.cpp / JPEGsnoopDoc.cpp, Copyright (C) 2017 Calvin Hass.
 #include "Document.h"
 #include "FileDiagnostics.h"
+#include "ImageValidation.h"
 #include "ThreadRuntime.h"
 #include "../native_forensic/Text.h"
 #include "../native_forensic/TiffExport.h"
@@ -48,6 +49,7 @@ void Document::Close() noexcept {
 }
 
 void Document::Reset() {
+    ClearDisplay();
     Close();
     size_ = viewStart_ = viewBytes_ = 0;
     state_ = {};
@@ -64,6 +66,7 @@ void Document::SetInputView(std::uint64_t start, std::uint64_t bytes) noexcept {
 }
 
 void Document::ResetGuiDocument() {
+    ClearDisplay();
     decoder_->ImgSrcChanged();
     log_.Clear();
 }
@@ -109,7 +112,47 @@ bool Document::Reopen() {
     return true;
 }
 
-void Document::AnalyzeOpenInput(std::uint32_t offset) {
+void Document::ClearDisplay() noexcept {
+    displayHeader_ = {};
+    std::vector<std::uint8_t>().swap(display_);
+}
+
+void Document::PrepareDisplay() noexcept {
+    // Preserve the original forensic view, channel controls, histogram
+    // and report whenever the scan decoder produced a raster.
+    if (!options_.bInteractive || !options_.bDecodeScanImg || state_.nPosStart ||
+        viewStart_ || viewBytes_ || window_.OverlayGetNum() || image_->GetPreviewSnapshot().imageReady)
+        return;
+    auto decoded = ImageValidation::DecodeJpeg(file_, {});
+    const auto& evidence = decoded.evidence;
+    if (!evidence.complete()) return;
+    // Win32 DIB rows are bottom-up. Reorder the decoder's buffer in place.
+    const auto stride = static_cast<std::size_t>(evidence.width) * 4;
+    for (std::size_t y = 0; y < evidence.height / 2; ++y) {
+        auto* row = decoded.pixels.data() + y * stride;
+        std::swap_ranges(row, row + stride, decoded.pixels.data() + (evidence.height - y - 1) * stride);
+    }
+    displayHeader_.width = static_cast<std::int32_t>(evidence.width);
+    displayHeader_.height = static_cast<std::int32_t>(evidence.height);
+    display_.swap(decoded.pixels);
+}
+
+forensic::PreviewSnapshot Document::Preview() const noexcept {
+    const auto scan = image_->GetPreviewSnapshot();
+    if (!HasDisplayRaster() || scan.imageReady) return scan;
+    forensic::PreviewSnapshot result;
+    result.image = {displayHeader_, display_};
+    result.imageBase = {0, 0, displayHeader_.width, displayHeader_.height};
+    result.validWidth = static_cast<std::uint32_t>(displayHeader_.width);
+    result.validHeight = static_cast<std::uint32_t>(displayHeader_.height);
+    result.zoomMode = scan.zoomMode;
+    result.zoom = scan.zoom;
+    result.imageReady = true;
+    return result;
+}
+
+void Document::AnalyzeOpenInput(std::uint32_t offset, bool requestPreview) {
+    ClearDisplay();
     if (!file_.IsOpen()) throw std::logic_error("analysis requires an open input");
     options_ = DecodeOptionsFrom(configuration_);
     state_.nPosStart = configuration_.nPosStart = offset;
@@ -135,13 +178,16 @@ void Document::AnalyzeOpenInput(std::uint32_t offset) {
     } else {
         decoder_->ProcessFile();
         analyzed_ = true;
+        if (requestPreview) PrepareDisplay();
     }
 }
 
-bool Document::Analyze(std::wstring path) {
+bool Document::Analyze(std::wstring path, bool requestPreview) {
+    ClearDisplay();
+    if (requestPreview && state_.strCurFname != path) decoder_->ImgSrcChanged();
     state_.strCurFname = std::move(path);
     if (!Reopen()) { Close(); return false; }
-    try { AnalyzeOpenInput(configuration_.nPosStart); }
+    try { AnalyzeOpenInput(configuration_.nPosStart, requestPreview); }
     catch (...) { Close(); throw; }
     Close();
     return true;

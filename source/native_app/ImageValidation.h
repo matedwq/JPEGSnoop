@@ -2,6 +2,9 @@
 // GPL-2.0-or-later.
 #pragma once
 #include "../native_codecs/Validation.h"
+#include "../native_codecs/Jpeg.h"
+#include "../native_core/RandomAccess.h"
+#include "../JpegRepair.h"
 #include "ValidationRoutes.h"
 #include <atomic>
 #include <cstdint>
@@ -55,6 +58,12 @@ public:
     static constexpr unsigned MaximumNativeConcurrency = 1;
 
     explicit ImageValidation(ValidationObserver observer = {}) noexcept : observer_(observer) {}
+    // Shares the process-wide permit with Batch. The caller owns the
+    // already-open input. No reopening by pathname for a document preview.
+    static codecs::Jpeg DecodeJpeg(core::RandomAccessReader& input,
+                                   const codecs::Options& options) noexcept;
+    static modernjpeg::PixelProof VerifyJpegCandidate(const std::wstring& path,
+                                                      const modernjpeg::IntegrityResult& expected) noexcept;
     NativeValidation Validate(const std::wstring& path, ValidationFamily family,
                               unsigned expectedWidth = 0, unsigned expectedHeight = 0) noexcept;
     template<class OriginalVerifier>

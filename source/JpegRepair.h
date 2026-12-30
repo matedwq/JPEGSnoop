@@ -9,9 +9,13 @@
 
 namespace modernjpeg {
 
+enum class PixelProof { not_requested, unavailable, failed, complete };
+using CandidateVerifier = PixelProof (*)(const std::wstring&, const IntegrityResult&) noexcept;
+
 struct RepairResult {
 	IntegrityResult before;
 	IntegrityResult after;
+	PixelProof pixels = PixelProof::not_requested;
 	std::string status; // REPAIRED, NO_CHANGE, UNSUPPORTED, UNVERIFIED, IO_ERROR.
 	std::string method; // APPEND_EOI, INSERT_STANDARD_DHT, or both.
 	std::string detail;
@@ -33,6 +37,7 @@ bool RepairExistingJpeg(const std::wstring& source,
 	const IntegrityResult* priorIntegrity = nullptr,
 	std::uint64_t maxExportBytes = 0,
 	std::uint64_t minExportBytes = 0,
-    modernrepair::Observer verification = {});
+    modernrepair::Observer verification = {},
+    CandidateVerifier verifyPixels = nullptr);
 
 } // namespace modernjpeg

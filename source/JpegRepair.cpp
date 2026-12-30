@@ -173,7 +173,8 @@ bool PublishCandidate(const std::wstring& temporary, const std::wstring& preferr
 bool RepairExistingJpeg(const std::wstring& source,
 	const std::wstring& desiredStem, RepairResult& result,
 	const IntegrityResult* priorIntegrity, std::uint64_t maxExportBytes,
-	std::uint64_t minExportBytes, modernrepair::Observer verification)
+	std::uint64_t minExportBytes, modernrepair::Observer verification,
+	CandidateVerifier verifyPixels)
 {
 	result = RepairResult();
 	ScopedMilliseconds totalTimer(result.totalMs);
@@ -296,12 +297,17 @@ bool RepairExistingJpeg(const std::wstring& source,
 		result.after.scans == result.before.scans &&
 		(!insertDht || result.after.huffmanTables == 4) &&
 		(!appendEoi || result.after.hasEndMarker);
+	// Check the private, closed candidate before publication. Keep the
+	// original Windows verifier mandatory during the transition. A decoder
+	// that accepts truncated entropy cannot override proven native damage.
+	if (structureBetter && verifyPixels)
+		result.pixels = verifyPixels(candidate, result.after);
 #if defined(_WIN32)
 	// Never advertise structural-only fixes as recovered photos on Windows.
-	const bool verified = structureBetter && result.after.decoderAcceptedAllRows;
+	const bool verified = structureBetter && result.after.decoderAcceptedAllRows &&
+		result.pixels != PixelProof::failed;
 #else
-	// Portable tests have no WIC. This is explicitly NOT a pixel decode proof.
-	const bool verified = structureBetter;
+	const bool verified = structureBetter && (!verifyPixels || result.pixels == PixelProof::complete);
 #endif
 	if (!analyzed || !structureBetter) {
 		RemoveOwnFile(candidate);
@@ -331,8 +337,13 @@ bool RepairExistingJpeg(const std::wstring& source,
 		"Decoder accepted all rows; missing EOI restored (lost picture data cannot be reconstructed)" :
 		"Decoder accepted all rows after adding baseline Huffman tables";
 #else
-	result.status = "STRUCTURE_ONLY";
-	result.detail = "Marker syntax verified; full pixel decoding unavailable on this platform";
+	if (result.pixels == PixelProof::complete) {
+		result.status = "REPAIRED";
+		result.detail = "Marker syntax and all native JPEG pixels verified";
+	} else {
+		result.status = "STRUCTURE_ONLY";
+		result.detail = "Marker syntax verified; full pixel decoding unavailable on this platform";
+	}
 #endif
 	return true;
 }

@@ -552,7 +552,7 @@ struct Application::State {
         if (changed) document->Decoder().ImgSrcChanged();
         const HCURSOR previous = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
         bool result = false;
-        try { result = document->Analyze(documentPath); }
+        try { result = document->Analyze(documentPath, true); }
         catch (...) { SetCursor(previous); throw; }
         SetCursor(previous);
         FlushLog(true);
@@ -686,7 +686,7 @@ struct Application::State {
         frame.ClearLog();
         const HCURSOR previous = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
         bool okay = false;
-        try { okay = document->Analyze(path); }
+        try { okay = document->Analyze(path, true); }
         catch (...) { SetCursor(previous); throw; }
         SetCursor(previous);
         FlushLog(true);
@@ -734,7 +734,7 @@ struct Application::State {
         jpeg_ui::OffsetModel offset{configuration.nPosStart};
         if (jpeg_ui::show_offset(Context(), offset).accepted()) {
             configuration.nPosStart = offset.value;
-            document->AnalyzeOpenInput(offset.value);
+            document->AnalyzeOpenInput(offset.value, true);
             FlushLog(true); document->Decoder().ImgSrcChanged(); image.Refresh();
         }
         document->Close();
@@ -1010,6 +1010,10 @@ struct Application::State {
     FrameCommandState Query(UINT id) {
         auto& scan = document->Image();
         const bool analyzed = document->IsAnalyzed();
+        if (document->HasDisplayRaster()) {
+            if (id >= ID_PREVIEW_RGB && id <= ID_PREVIEW_CR) return {false, id == ID_PREVIEW_RGB};
+            if (id == ID_OVERLAYS_MCUGRID || id == ID_TOOLS_LOOKUPMCUOFFSET) return {false};
+        }
         if (id >= ID_PREVIEW_RGB && id <= ID_PREVIEW_CR) return {true, scan.GetPreviewMode() == id - ID_PREVIEW_RGB + forensic::PREVIEW_RGB};
         if (id >= ID_IMAGEZOOM_12 && id <= ID_IMAGEZOOM_800) return {true, scan.GetPreviewZoomMode() == id - ID_IMAGEZOOM_12 + forensic::PRV_ZOOM_12};
         switch (id) {
@@ -1035,6 +1039,8 @@ struct Application::State {
         }
     }
     void Command(UINT id) {
+        if (document->HasDisplayRaster() && ((id >= ID_PREVIEW_RGB && id <= ID_PREVIEW_CR) ||
+            id == ID_OVERLAYS_MCUGRID || id == ID_TOOLS_LOOKUPMCUOFFSET)) return;
         if (id >= ID_PREVIEW_RGB && id <= ID_PREVIEW_CR) {
             document->Image().SetPreviewMode(id - ID_PREVIEW_RGB + forensic::PREVIEW_RGB); image.Refresh(); return;
         }
@@ -1173,7 +1179,7 @@ struct Application::State {
     }
     ImageViewHost ImageHost() {
         ImageViewHost host;
-        host.preview = [this] { return document->Image().GetPreviewSnapshot(); };
+        host.preview = [this] { return document->Preview(); };
         host.inspect = [this](forensic::Point pixel, ImageReadout& output) {
             auto& scan = document->Image();
             const auto mcu = scan.PixelToMcu(pixel), block = scan.PixelToBlk(pixel);
