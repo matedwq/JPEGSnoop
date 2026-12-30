@@ -6,7 +6,8 @@
 
 int main(int argc, char** argv) {
     const bool four = argc == 2 && std::string_view(argv[1]) == "--cmyk";
-    if (argc != 1 && !four) return 1;
+    const bool sequential = argc == 2 && std::string_view(argv[1]) == "--sequential";
+    if (argc != 1 && !four && !sequential) return 1;
     jpeg_decompress_struct frame{};
     jpeg_error_mgr error{};
     frame.err = jpeg_std_error(&error);
@@ -27,7 +28,7 @@ int main(int argc, char** argv) {
         } else if (frame.saw_Adobe_marker && frame.Adobe_transform == 2 && frame.jpeg_color_space == JCS_YCCK) {
             color = 4;
         } else return 1;
-    } else if (!frame.progressive_mode || (frame.num_components != 1 && frame.num_components != 3) ||
+    } else if (bool(frame.progressive_mode) == sequential || (frame.num_components != 1 && frame.num_components != 3) ||
         (frame.jpeg_color_space != JCS_GRAYSCALE && frame.jpeg_color_space != JCS_YCbCr &&
          frame.jpeg_color_space != JCS_RGB)) return 1;
 

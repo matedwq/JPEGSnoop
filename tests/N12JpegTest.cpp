@@ -1,6 +1,7 @@
 // N1.2. Capture the bounded native JPEG APIs directly, without a system codec.
 #include "../source/native_codecs/BaselineJpeg.h"
 #include "../source/native_codecs/CmykJpeg.h"
+#include "../source/native_codecs/Jpeg.h"
 #include "../source/native_codecs/ProgressiveJpeg.h"
 #include "../source/native_app/ValidationEvidence.h"
 #include "P51Fixtures.h"
@@ -53,6 +54,13 @@ void profiles() {
     // never be decoded through a mismatched process-specific entry point.
     auto extended = p51::jpeg();
     extended[72] = 193;
+    for (const auto& sample : {extended, p51::jpeg(), p51::jpeg(true)}) {
+        const auto decoded = nc::decode_jpeg(sample);
+        check(decoded.evidence.complete() && decoded.scans && !decoded.pixels.empty(), "JPEG profile");
+    }
+    const auto other = nc::decode_jpeg(p51::png());
+    check(!other.evidence.decode_attempted && other.pixels.empty() && !other.scans &&
+          other.evidence.reason == nc::Reason::UNSUPPORTED_VARIANT, "JPEG profile isolation");
     for (const auto& sample : {extended, p51::jpeg(true), p51::png()}) {
         check(nc::validate(sample).complete(), "existing profile");
         const auto result = nc::decode_baseline_jpeg(sample);
@@ -84,6 +92,9 @@ void probe(fs::path path, std::ostream& out) {
     const auto image = decode(file, {});
     const auto& r = image.evidence;
     check(r.format == nc::Format::JPEG && report(nc::validate(file)) == report(r), "validator disagreement");
+    const auto general = nc::decode_jpeg(file);
+    check(report(general.evidence) == report(r) && general.pixels == image.pixels, "general JPEG API");
+    if constexpr (requires { image.scans; }) check(general.scans == image.scans, "general scan count");
     check(jpegsnoop::app::HasCompletePixelEvidence(r) == r.complete(), "coverage gate");
     check(r.complete() == !image.pixels.empty(), "partial raster escaped");
     nc::Options structure;
@@ -105,6 +116,16 @@ void probe(fs::path path, std::ostream& out) {
     std::size_t prefixes = 0;
     const auto name = path.stem().string();
     if (r.complete()) {
+        if (path.extension() == ".extended" && !name.starts_with("dnl-")) {
+            const auto baseline = nc::decode_baseline_jpeg(file);
+            const auto progressive = nc::decode_progressive_jpeg(file);
+            const auto cmyk = nc::decode_cmyk_jpeg(file);
+            for (const auto* other : {&baseline.evidence, &progressive.evidence, &cmyk.evidence})
+                check(!other->decode_attempted && other->status == nc::Status::CODEC_UNAVAILABLE &&
+                      other->reason == nc::Reason::UNSUPPORTED_VARIANT, "extended profile isolation");
+            check(baseline.pixels.empty() && progressive.pixels.empty() && cmyk.pixels.empty() &&
+                  !progressive.scans && !cmyk.scans, "extended raster escaped");
+        }
         if (path.extension() == ".cmyk") {
             const auto baseline = nc::decode_baseline_jpeg(file);
             const auto progressive = nc::decode_progressive_jpeg(file);
@@ -138,13 +159,14 @@ int run(const fs::path& root) {
     std::vector<fs::path> paths;
     for (const auto& f : fs::directory_iterator(root))
         if (f.path().extension() == ".jpeg" || f.path().extension() == ".progressive" ||
-            f.path().extension() == ".cmyk") paths.push_back(f.path());
+            f.path().extension() == ".cmyk" || f.path().extension() == ".extended") paths.push_back(f.path());
     check(!paths.empty(), "empty fixture set");
     std::sort(paths.begin(), paths.end());
     std::ofstream log(root.parent_path() / "results.jsonl", std::ios::binary);
     for (const auto& path : paths) {
         try {
             if (path.extension() == ".jpeg") probe<nc::decode_baseline_jpeg>(path, log);
+            else if (path.extension() == ".extended") probe<nc::decode_jpeg>(path, log);
             else if (path.extension() == ".cmyk") probe<nc::decode_cmyk_jpeg>(path, log);
             else probe<nc::decode_progressive_jpeg>(path, log);
         }

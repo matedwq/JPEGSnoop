@@ -37,6 +37,7 @@ JPEG = 'source/native_codecs/upstream/jpeg.cpp'
 JPEG_HEADER = 'source/native_codecs/upstream/jpeg.hpp'
 PROGRESSIVE_JPEG = 'source/native_codecs/ProgressiveJpeg.h'
 CMYK_JPEG = 'source/native_codecs/CmykJpeg.h'
+GENERAL_JPEG = 'source/native_codecs/Jpeg.h'
 BASELINE_JPEG = 'source/native_codecs/BaselineJpeg.h'
 LOCAL_PATCHES = {
     JPEG: ('source/native_codecs/patches/originals/jpeg.cpp', 'source/native_codecs/patches/jpeg.cpp.patch'),
@@ -50,10 +51,15 @@ LOCAL_PATCHES = {
 }
 SOURCE_PATHS = {'source/native_codecs/Validation.cpp', PNG, PNG_HEADER, DEFLATE, GIF, GIF_HEADER, APNG, APNG_HEADER, JPEG, JPEG_HEADER, PROVENANCE}
 DRIVER_REVISIONS = {
+    'tests/P51Tests.cmake': {
+        'historical_sha256': '4f912b03e7d8f91363ef8e95e177195a456b79b0f15c422934a243d569848821',
+        'candidate_sha256': '99e69ac94ce7ee376d3aa4530ba444fd82afef6625d7e6c1da76a21c7db81982',
+        'change': 'Rename the additional checked JPEG entry point in the independent scalar object',
+    },
     'tests/P51NativeCodecs.py': {
         'historical_sha256': '1fec02b286c5f827d3058d9a84b5c66ba11731a5f256fe4d20e20f7d03dc4063',
-        'candidate_sha256': 'a716f733fd1f5d51824fd7a26cf090187f25950a3013a805222c8c92f22bf52a',
-        'change': 'Current JPEG, PNG, APNG, DEFLATE and GIF provenance and reports. Original vectors and build flags unchanged',
+        'candidate_sha256': '2d6136abcd3f9dae5430ce7fe4e37ff031ff61f2f38b877f42d6457ef54e1b03',
+        'change': 'Current JPEG, PNG, APNG, DEFLATE and GIF provenance and reports. Original vectors and scalar flags unchanged. Rename the additional checked JPEG symbol in the scalar copy',
     },
     'tests/P51FoundationEvidence.py': {
         'historical_sha256': 'fa150a33e5753c12454bbdd5b6f46c377af5fc2a876931689217546276bccd0f',
@@ -101,7 +107,7 @@ def _patched_provenance(root):
     # Replay is shallow. Verify each delta, reconstruct the pinned historical
     # manifest and require its complete byte identity, including row order.
     old = json.loads(current_raw)
-    lengths = {JPEG: (26145, 30398), JPEG_HEADER: (649, 1108),
+    lengths = {JPEG: (26145, 31595), JPEG_HEADER: (649, 1323),
                APNG: (7608, 8214), APNG_HEADER: (1032, 1463),
                PNG: (7160, 7541), PNG_HEADER: (268, 516),
                DEFLATE: (11899, 12104), GIF: (6506, 7015), GIF_HEADER: (930, 1425)}
@@ -162,10 +168,10 @@ def current(root):
     assert Path(__file__).resolve() == root / 'tests/NativeCodecRevision.py'
     assert Path(ownership.__file__).resolve() == root / 'tests/NativeApplicationIntegration.py'
     assert set(ownership.CODEC_REVISIONS) == SOURCE_PATHS
-    assert set(DRIVER_REVISIONS) == {'tests/P51NativeCodecs.py', 'tests/P51FoundationEvidence.py'}
+    assert set(DRIVER_REVISIONS) == {'tests/P51NativeCodecs.py', 'tests/P51FoundationEvidence.py', 'tests/P51Tests.cmake'}
     baseline = _baseline(root)
     revisions = {**ownership.CODEC_REVISIONS, **DRIVER_REVISIONS}
-    assert len(revisions) == 13
+    assert len(revisions) == 14
     observed = {}
     for path, historical in baseline['files'].items():
         assert not Path(path).is_absolute() and '..' not in Path(path).parts
@@ -181,7 +187,7 @@ def current(root):
     support = {}
     assert set(ownership.CODEC_LOCAL_SUPPORT) == {
         ORIGINAL, PATCH, DEFLATE_ORIGINAL, DEFLATE_PATCH, INDEXED_BMP, BITFIELD_BMP, RLE_BMP, OS2_BMP,
-        BASELINE_JPEG, PROGRESSIVE_JPEG, CMYK_JPEG, *LOCAL_PATCHES[JPEG], *LOCAL_PATCHES[JPEG_HEADER],
+        BASELINE_JPEG, PROGRESSIVE_JPEG, CMYK_JPEG, GENERAL_JPEG, *LOCAL_PATCHES[JPEG], *LOCAL_PATCHES[JPEG_HEADER],
         APNG_PLAYBACK, *LOCAL_PATCHES[APNG], *LOCAL_PATCHES[APNG_HEADER],
         *LOCAL_PATCHES[PNG_HEADER], *LOCAL_PATCHES[GIF], *LOCAL_PATCHES[GIF_HEADER]}
     for path, expected in HISTORICAL_SUPPORT.items():
@@ -197,7 +203,7 @@ def current(root):
         'source_changes': ownership.CODEC_REVISIONS,
         'qualification_driver_changes': DRIVER_REVISIONS,
         'baseline_sha256': BASELINE_SHA256, 'baseline_paths': 106,
-        'exact_revision_paths': 13, 'unchanged_baseline_paths': 93,
+        'exact_revision_paths': 14, 'unchanged_baseline_paths': 92,
         'observed_baseline_manifest_sha256': digest(json.dumps(observed, sort_keys=True).encode('utf-8')),
         'provenance': _patched_provenance(root), 'support_files': support,
         'source_revision': subprocess.check_output(

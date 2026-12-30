@@ -30,15 +30,15 @@ CODEC_PINS = {
 CODEC_REVISIONS = {
     'source/native_codecs/upstream/jpeg.cpp': {
         'historical_sha256': '51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394',
-        'candidate_sha256': '322c746d969249d7c11163ac6b4a17ebed142d62ab15eedd919d1f3262043580',
+        'candidate_sha256': 'a4bb4bcd24b97911ca85146b8315a62e696d26a0652b1893e54f6213a2408dca',
         'kind': 'upstream-local-patch',
-        'change': 'JPEG table, scan and MCU checks, coefficient bounds, APP14 polarity, CMYK and fixed-point YCCK',
+        'change': 'JPEG table, scan, MCU and DNL checks, coefficient bounds, APP14 polarity, CMYK and fixed-point YCCK',
     },
     'source/native_codecs/upstream/jpeg.hpp': {
         'historical_sha256': 'a66124552ace83edb7c2e5653f03e6e46a62d914a83d1006b1127e9da21b3cfd',
-        'candidate_sha256': 'aa6dff2ad251c39ab114d00d9da40b424e140f137ff93ec8438aba2275bf8707',
+        'candidate_sha256': 'f8158032293d5ac42609cd80a0818dc3dadaf2336fcbbf58e66c486f034d3cba',
         'kind': 'upstream-local-patch',
-        'change': 'Typed JPEG data, profile and admission errors',
+        'change': 'Strict JPEG raster interface and typed data, profile and admission errors',
     },
     'source/native_codecs/upstream/apng.cpp': {
         'historical_sha256': 'd3e75bee5ea09a299df5032f61f44a59c5f955362a90028c2fdafefc9c84c397',
@@ -72,9 +72,9 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/Validation.cpp': {
         'historical_sha256': 'f42144ad39f5dc387ea67e210dfdfa6cbd5edc056e0ab618f2d0657098bb95ce',
-        'candidate_sha256': 'aaf9b4e764536b378988267a6de36d148468832eb1f94c6f59bfee7b24c32915',
+        'candidate_sha256': '7cb1282853c9b88fd46882a99bd2ac95ca83d1967001b179bce13e8618374dff',
         'kind': 'application-adapter',
-        'change': 'Baseline, Progressive and four-component JPEG admission and raster transfer, PNG and APNG bounds, ordered animations, Windows and OS/2 BMP and shared digest',
+        'change': 'SOF0/1/2 and DNL JPEG admission and raster transfer, PNG and APNG bounds, ordered animations, Windows and OS/2 BMP and shared digest',
     },
     'source/native_codecs/upstream/png.cpp': {
         'historical_sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865',
@@ -90,12 +90,14 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/PROVENANCE.json': {
         'historical_sha256': '2151c3578086e47ee44d4873a8a1bd579ef55c70061f0172c1b9b02dd690eb59',
-        'candidate_sha256': 'a5062a713e014e1a5e892bb65d104404a4da8d5037efd446e8974de9bd123cdd',
+        'candidate_sha256': '48df312416303103f86a68d3b30ebf3b20e5f2ccc816728575ff737993ae95c8',
         'kind': 'provenance-metadata',
         'change': 'Only JPEG, PNG, APNG, DEFLATE and GIF rows declare their local hashes, patches and original snapshots',
     },
 }
 CODEC_LOCAL_SUPPORT = {
+    'source/native_codecs/Jpeg.h': {
+        'bytes': 546, 'sha256': '9d9fb0c9a6d1dfd2d2783afb4bedf2de3d9188e1e36f738a8e22350d65163e31'},
     'source/native_codecs/CmykJpeg.h': {
         'bytes': 655, 'sha256': '3297f4a1a03590299cb96c426efe82789e0610cf35b7b418b9724c507e08e901'},
     'source/native_codecs/ProgressiveJpeg.h': {
@@ -103,11 +105,11 @@ CODEC_LOCAL_SUPPORT = {
     'source/native_codecs/BaselineJpeg.h': {
         'bytes': 704, 'sha256': '1e8f209c207e2d3966f1cc322728a071f6a4931a5eb34fe07732b996f75cb6b2'},
     'source/native_codecs/patches/jpeg.cpp.patch': {
-        'bytes': 29801, 'sha256': '87b71d8d24acc3219eef614356171cbe105d510985ceec36cdb1e5525b4c8cb8'},
+        'bytes': 31689, 'sha256': 'f499a21fcec38e16907737ed046b5792ad0464cf8b42905ce37094c5fcfa3a2a'},
     'source/native_codecs/patches/originals/jpeg.cpp': {
         'bytes': 26145, 'sha256': '51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394'},
     'source/native_codecs/patches/jpeg.hpp.patch': {
-        'bytes': 840, 'sha256': '0ffd76baf2fbae28c9bca2c162eccb42b26916616ed819ab10bbd0fb3615b162'},
+        'bytes': 1406, 'sha256': '37c9fc1554733cb4877af934538fcb73ba38019175345b674b14488ae033c931'},
     'source/native_codecs/patches/originals/jpeg.hpp': {
         'bytes': 649, 'sha256': 'a66124552ace83edb7c2e5653f03e6e46a62d914a83d1006b1127e9da21b3cfd'},
     'source/native_codecs/ApngPlayback.h': {

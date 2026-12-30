@@ -234,6 +234,7 @@ def run(out: Path, arch: str, scalar: bool = False, sanitize: bool = False, jobs
     shim = compile_one(ROOT / "tests/P51DispatchShim.cpp")
     trap = None if use_avx else compile_one(ROOT / "tests/P51ScalarOnlyKernelStubs.cpp")
     rename = ["CPV_JPEG_FORCE_SCALAR=1", "decode_jpeg=decode_jpeg_scalar", "decode_jpeg_tiff=decode_jpeg_tiff_scalar",
+              "decode_checked_jpeg=decode_checked_jpeg_scalar",
               "jpeg_idct=jpeg_idct_scalar", "jpeg_color=jpeg_color_scalar"]
     extra = [("/D" if windows else "-D") + x for x in rename]
     scalar_objects = [compile_one(CODECS / "upstream" / name, "scalar-" + Path(name).stem, extra)

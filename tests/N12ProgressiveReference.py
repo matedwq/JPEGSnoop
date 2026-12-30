@@ -11,8 +11,10 @@ if not __debug__:
     raise RuntimeError('Assertions required')
 
 
-def read_coefficients(data, reader, *, four=False):
-    raw = subprocess.check_output([reader, '--cmyk'] if four else [reader], input=data, timeout=10)
+def read_coefficients(data, reader, *, four=False, sequential=False):
+    assert not (four and sequential)
+    args = ['--cmyk'] if four else ['--sequential'] if sequential else []
+    raw = subprocess.check_output([reader, *args], input=data, timeout=10)
     lines = iter(raw.splitlines())
 
     def numbers():

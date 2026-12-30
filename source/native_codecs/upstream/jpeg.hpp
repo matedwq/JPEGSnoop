@@ -11,6 +11,9 @@ struct JpegLimitError final : std::runtime_error { using std::runtime_error::run
 // Grayscale, RGB/YCbCr, Adobe CMYK/YCCK and named non-Adobe CMYK.
 // Returns top-down opaque BGRA; unsupported or malformed input throws.
 Image decode_jpeg(std::span<const std::uint8_t> bytes);
+// Strict application profile. A nonzero DNL height from the bounded
+// marker walk must be confirmed immediately after the first scan.
+Image decode_checked_jpeg(std::span<const std::uint8_t> bytes,unsigned lines);
 // TIFF baseline segment: explicit container color/sampling and independent global tables.
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
                        unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub);

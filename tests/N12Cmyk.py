@@ -8,6 +8,8 @@ from N12Jpeg import JpegSuite, other_stream, verify_pixels
 
 
 def verify(out, samples):
+    assert sha((out / 'results.jsonl').read_bytes()) == (
+        '1ddc749548210bd62f36ed4783190bda71aacd7df05fe8a03df2a82c62419c6c')
     records, captures, results = verify_pixels(out, samples, 'cmyk',
         {FULL: 239, BAD: 67, LATER: 15, LIMIT: 5, PARTIAL: 3})
     for row in records:

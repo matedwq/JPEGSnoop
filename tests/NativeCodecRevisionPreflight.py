@@ -32,10 +32,10 @@ REQUIRED_NEGATIVES = (
     'unknown-PNG', 'unknown-PNG-interface', 'changed-PNG-header-snapshot', 'changed-PNG-header-patch',
     'unauthorized-APNG', 'unknown-APNG-interface', 'unknown-APNG-playback', 'unknown-APNG-canvas',
     'changed-APNG-snapshot', 'changed-APNG-patch', 'changed-APNG-header-snapshot', 'changed-APNG-header-patch',
-    'unknown-JPEG-decoder', 'unknown-JPEG-interface', 'unknown-JPEG-adapter', 'unknown-JPEG-CMYK-adapter', 'unknown-JPEG-progressive-adapter',
+    'unknown-JPEG-decoder', 'unknown-JPEG-interface', 'unknown-JPEG-adapter', 'unknown-JPEG-general-adapter', 'unknown-JPEG-CMYK-adapter', 'unknown-JPEG-progressive-adapter',
     'changed-JPEG-snapshot', 'changed-JPEG-patch', 'changed-JPEG-header-snapshot', 'changed-JPEG-header-patch',
     'unknown-current-manifest', 'changed-PNG-snapshot', 'changed-PNG-patch',
-    'changed-historical-portability-patch', 'changed-P51-driver', 'changed-P51-evidence-driver',
+    'changed-historical-portability-patch', 'changed-P51-driver', 'changed-P51-cmake', 'changed-P51-evidence-driver',
     'changed-historical-baseline', 'missing-baseline-path', 'current-report-without-opt-in',
     'missing-revision', 'stale-source-commit', 'wrong-current-record', 'false-frozen-change',
     'obsolete-adapter-record',
@@ -51,7 +51,7 @@ def verify_guards(report, current):
     assert report['positive_component_provenance_checks'] == 3
     rows = report['negative_controls']
     expected = Counter(REQUIRED_NEGATIVES)
-    assert len(expected) == len(REQUIRED_NEGATIVES) == 49
+    assert len(expected) == len(REQUIRED_NEGATIVES) == 51
     actual = Counter(row['case'] for row in rows)
     assert actual == expected, ('missing or excess admission controls', expected - actual, actual - expected)
     assert all(row['result'] == 'REJECTED' for row in rows)
@@ -149,6 +149,7 @@ def run(out):
         ('unknown-JPEG-decoder', revision.JPEG),
         ('unknown-JPEG-interface', revision.JPEG_HEADER),
         ('unknown-JPEG-adapter', revision.BASELINE_JPEG),
+        ('unknown-JPEG-general-adapter', revision.GENERAL_JPEG),
         ('unknown-JPEG-CMYK-adapter', revision.CMYK_JPEG),
         ('unknown-JPEG-progressive-adapter', revision.PROGRESSIVE_JPEG),
         ('changed-JPEG-snapshot', revision.LOCAL_PATCHES[revision.JPEG][0]),
@@ -160,6 +161,7 @@ def run(out):
         ('changed-PNG-patch', revision.PATCH),
         ('changed-historical-portability-patch', 'source/native_codecs/patches/arm64-portability.patch'),
         ('changed-P51-driver', 'tests/P51NativeCodecs.py'),
+        ('changed-P51-cmake', 'tests/P51Tests.cmake'),
         ('changed-P51-evidence-driver', 'tests/P51FoundationEvidence.py'),
         ('changed-historical-baseline', 'tests/P52Baseline.json'),
     ):

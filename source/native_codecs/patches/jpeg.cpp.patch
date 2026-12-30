@@ -103,7 +103,7 @@
  };
  struct Decoder {
      Cursor c;
-@@ -110,33 +126,76 @@
+@@ -110,33 +126,89 @@
      std::array<unsigned,4> order{};
      unsigned width=0,height=0,ncomp=0,maxh=0,maxv=0,restart=0;
      int adobe=-1;
@@ -113,10 +113,23 @@
 +    // process is known, and on each subsequent redefinition.
 +    bool nonBaselineTable=false,wideDefinition=false;
 +    bool baseline() const{return !tiff&&!progressive&&!extended;}
-+    bool extendedFour() const{return extended&&ncomp==4;}
-+    void checkFourColor() const{
++    bool checked=false;
++    unsigned lines=0;
++    void checkExtendedPrecision() const{
++        if(!extended||!wideDefinition)return;
++        if(ncomp==4)invalid("JPEG four-component 16-bit quantization table");
++        // Keep the raw IDCT compatibility tests independent of the
++        // application's 8-bit precision admission rule (T.81 B.2.4.1).
++        if(checked)invalid("JPEG extended 16-bit quantization table");
++    }
++    void checkAdobe() const{
 +        if(shortAdobe)invalid("JPEG truncated Adobe APP14");
 +        if(conflictingAdobe)invalid("JPEG conflicting Adobe transforms");
++        if(ncomp==3&&jfif&&adobe==0)
++            throw JpegProfileError("JPEG ambiguous JFIF and Adobe RGB");
++        if(ncomp==1&&adobe>0)
++            throw JpegProfileError("JPEG unsupported grayscale transform");
++        if(ncomp!=4)return;
 +        const bool named=comp[0].id=='C'&&comp[1].id=='M'&&comp[2].id=='Y'&&comp[3].id=='K';
 +        if(adobe!=0&&adobe!=2&&!(adobe==-1&&named))
 +            throw JpegProfileError("JPEG unsupported four-component color layout");
@@ -127,12 +140,12 @@
 +        // supplies a plausible transform. Never reinterpret earlier scans.
 +        if(p.size()<12)shortAdobe=true;
 +        else{
-+            if(ncomp==4&&scans&&adobe==-1)
++            if((ncomp==4||checked)&&scans&&adobe==-1)
 +                throw JpegProfileError("JPEG late Adobe transform");
 +            if(adobe!=-1&&adobe!=p[11])conflictingAdobe=true;
 +            adobe=p[11];
 +        }
-+        if(ncomp==4&&scans)checkFourColor();
++        if((ncomp==4||checked)&&scans)checkAdobe();
 +    }
 +    void extendedTable(){
 +        nonBaselineTable=true;
@@ -156,7 +169,7 @@
 +                // even if this destination is overwritten before use.
 +                wideDefinition=true;
 +                if(progressive)invalid("JPEG progressive 16-bit quantization table");
-+                if(extendedFour())invalid("JPEG four-component 16-bit quantization table");
++                checkExtendedPrecision();
 +            }
              if(tiff){
                  if(precision||(!loadingTables&&(globalQ&(1u<<id))))fail("TIFF JPEG quantization table");
@@ -185,7 +198,7 @@
              if(tiff){
                  auto& mask=(spec&16)?globalAC:globalDC;
                  const auto bit=1u<<(spec&3);
-@@ -148,20 +207,26 @@
+@@ -148,20 +220,27 @@
          }
      }
      void frame(View payload){
@@ -196,7 +209,8 @@
          Cursor s{payload};
          if(s.byte()!=8)fail("JPEG sample precision");
          height=s.word();width=s.word();ncomp=s.byte();
-+        if(extendedFour()&&wideDefinition)invalid("JPEG four-component 16-bit quantization table");
++        checkExtendedPrecision();
++        if(lines)height=lines;
          if(!width||!height||std::uint64_t(width)*height>budget/4||(ncomp!=1&&ncomp!=3&&ncomp!=4))
              fail("JPEG frame dimensions or components");
          unsigned blocks=0;
@@ -212,11 +226,11 @@
 -        if(!s.done()||blocks>10)fail("JPEG frame layout");
 +        // T.81 B.2.3 limits blocks in an interleaved MCU. A separate
 +        // component scan always carries one block per MCU.
-+        if(!s.done()||(!baseline()&&!progressive&&!extendedFour()&&blocks>10))invalid("JPEG frame layout");
++        if(!s.done()||(tiff&&blocks>10))invalid("JPEG frame layout");
          if(tiff){
              const unsigned expectedComponents=tiffPhoto==5?4:tiffPhoto==2||tiffPhoto==6?3:1;
              if(width!=tiffWidth||height!=tiffHeight||ncomp!=expectedComponents)fail("TIFF JPEG frame mismatch");
-@@ -174,10 +239,11 @@
+@@ -174,10 +253,11 @@
      }
      void readBlock(Bits& b,Component& p,Samples& out){
          Block block{};
@@ -225,12 +239,12 @@
          p.predictor+=b.receive(n);
          // Bound predictor on corrupt input before multiplication.
 -        if(p.predictor< -2048||p.predictor>2047)fail("JPEG DC predictor range");
-+        const int limit=(baseline()||extendedFour())?1024:2048;
++        const int limit=tiff?2048:1024;
 +        if(p.predictor< -limit||p.predictor>=limit)invalid("JPEG DC predictor range");
          block[0]=p.predictor*int(quant[p.q][0]);
          unsigned k=1;
          while(k<64){
-@@ -185,10 +251,10 @@
+@@ -185,10 +265,10 @@
              if(!sym)break;
              auto run=sym>>4,size=sym&15;
              if(!size){
@@ -243,7 +257,7 @@
              k+=run;auto pos=zigzag[k++];
              block[pos]=b.receive(size)*int(quant[p.q][pos]);
          }
-@@ -226,25 +292,28 @@
+@@ -226,25 +306,28 @@
          for(unsigned i=0;i<ncomp;++i){
              auto& p=comp[i];
              p.sw=(width*p.h+maxh-1)/maxh;p.sh=(height*p.v+maxv-1)/maxv;
@@ -281,7 +295,7 @@
          }
      }
      void progressiveBlock(Bits& bits,Component& p,Block& block,
-@@ -252,13 +321,14 @@
+@@ -252,13 +335,14 @@
          const int step=1<<al;
          if(!ss){
              if(!ah){
@@ -301,7 +315,7 @@
              }
              return;
          }
-@@ -269,11 +339,11 @@
+@@ -269,11 +353,11 @@
                  const auto symbol=ac[p.ac].decode(bits);
                  const unsigned run=symbol>>4,size=symbol&15;
                  if(!size){
@@ -316,7 +330,7 @@
              }
              return;
          }
-@@ -283,8 +353,8 @@
+@@ -283,8 +367,8 @@
                  unsigned run=symbol>>4,size=symbol&15;
                  int fresh=0;
                  if(size){
@@ -327,7 +341,7 @@
                  }else if(run!=15){
                      eob=(1u<<run)+bits.get(run);break;
                  }else run=16;
-@@ -296,9 +366,9 @@
+@@ -296,9 +380,9 @@
                      else if(run){--run;++k;if(!run&&!fresh)break;}
                      else break;
                  }
@@ -339,7 +353,7 @@
                      block[zigzag[k++]]=fresh;
                  }
              }
-@@ -309,33 +379,37 @@
+@@ -309,33 +393,37 @@
          }
      }
      void progressiveScan(View payload){
@@ -389,7 +403,7 @@
          const bool interleaved=ns>1;
          const auto& single=comp[order[0]];
          const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.sw+7)/8;
-@@ -343,8 +417,8 @@
+@@ -343,8 +431,8 @@
          Bits bits{c};unsigned mcu=0,rst=0,eob=0;
          for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
              if(restart&&mcu&&mcu%restart==0){
@@ -400,7 +414,7 @@
                  rst=(rst+1)&7;for(auto& p:comp)p.predictor=0;
              }
              for(unsigned i=0;i<ns;++i){
-@@ -356,13 +430,15 @@
+@@ -356,13 +444,15 @@
                  }
              }
          }
@@ -419,7 +433,7 @@
              for(unsigned by=0;by<(p.sh+7)/8;++by)for(unsigned bx=0;bx<(p.sw+7)/8;++bx){
                  Block dequant=p.coefficients[std::size_t(by)*p.bw+bx];
                  for(unsigned k=0;k<64;++k)dequant[k]*=static_cast<int>(p.progressiveQuant[k]);
-@@ -380,10 +456,10 @@
+@@ -380,10 +470,10 @@
              const bool yccIds=comp[0].id==1&&comp[1].id==2&&comp[2].id==3;
              if(adobe==0)rgb=true;
              else if(adobe==1)rgb=false;
@@ -432,7 +446,7 @@
          }
          return rgb;
      }
-@@ -394,26 +470,33 @@
+@@ -394,26 +484,33 @@
              p.sw=(width*p.h+maxh-1)/maxh;p.sh=(height*p.v+maxv-1)/maxv;
              total+=std::uint64_t(p.sw)*p.sh;
          }
@@ -454,7 +468,7 @@
              while(j<ncomp&&comp[j].id!=id)++j;
 -            if(j==ncomp||seen[j]||(selector>>4)>3||(selector&15)>3)fail("JPEG scan selector");
 +            if(j==ncomp||seen[j]||(selector>>4)>3||(selector&15)>3)invalid("JPEG scan selector");
-+            if(baseline()||extendedFour()){
++            if(!tiff){
 +                if(baseline()&&(selector&0xee))invalid("JPEG baseline Huffman selector");
 +                if(i&&j<=order[i-1])invalid("JPEG scan component order");
 +                blocks+=comp[j].h*comp[j].v;
@@ -474,7 +488,7 @@
          const bool interleaved=ns>1;
          const auto& single=comp[order[0]];
          const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.sw+7)/8;
-@@ -421,7 +504,7 @@
+@@ -421,7 +518,7 @@
          Bits bits{c};unsigned mcu=0,rst=0;
          for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
              if(restart&&mcu&&mcu%restart==0){
@@ -483,7 +497,7 @@
                  rst=(rst+1)&7;
                  for(unsigned i=0;i<ns;++i)comp[order[i]].predictor=0;
              }
-@@ -438,21 +521,22 @@
+@@ -438,21 +535,22 @@
          for(unsigned i=0;i<ns;++i)comp[order[i]].sequentialDone=true;
      }
      Image finishSequential(){
@@ -513,7 +527,7 @@
          Image out{width,height,std::vector<Byte>(std::size_t(width)*height*4)};
          if(ncomp==3&&!rgb){
              // Full-resolution planes are converted directly. Subsampled
-@@ -482,22 +566,18 @@
+@@ -482,22 +580,18 @@
                      if(ncomp==1)d[0]=d[1]=d[2]=a;
                      else if(ncomp==4){
                          auto b=at(comp[1],x,y),z=at(comp[2],x,y),k=at(comp[3],x,y);
@@ -543,7 +557,12 @@
                              const auto black=static_cast<Byte>(255-k);
                              d[2]=multiply(static_cast<Byte>(255-a),black);
                              d[1]=multiply(static_cast<Byte>(255-b),black);
-@@ -538,7 +618,7 @@
+@@ -534,11 +628,12 @@
+         if(c.marker()!=0xd8)fail("JPEG missing SOI");
+         while(!c.done()){
+             auto m=c.marker();
++            if(lines&&scans==1&&m!=0xdc)invalid("JPEG missing DNL after first scan");
+             if(m==0xd9){
                  if(tiff&&!c.done())fail("TIFF JPEG trailing segment data");
                  return progressive?finishProgressive():finishSequential();
              }
@@ -552,21 +571,43 @@
              auto p=c.segment();
              if(tiff&&((m>=0xe0&&m<=0xef)||m==0xfe))continue;
              if(tiff&&(m==0xc1||m==0xc2))fail("TIFF JPEG nonbaseline frame");
-@@ -548,11 +628,13 @@
+@@ -548,11 +643,22 @@
                  case 0xc0:frame(p);break;
                  case 0xc1:extended=true;frame(p);break;
                  case 0xc2:progressive=true;frame(p);break;
 -                case 0xdd:{Cursor s{p};restart=s.word();if(!s.done())fail("JPEG DRI length");break;}
 -                case 0xda:if(progressive)progressiveScan(p);else sequentialScan(p);break;
-+                case 0xdd:{Cursor s{p};restart=s.word();if(!s.done())invalid("JPEG DRI length");break;}
-+                case 0xda:
-+                    if(!tiff&&ncomp==4&&!scans)checkFourColor();
-+                    if(progressive)progressiveScan(p);else sequentialScan(p);break;
-                 case 0xe0:if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0)jfif=true;break;
+-                case 0xe0:if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0)jfif=true;break;
 -                case 0xee:if(p.size()>=12&&p[0]=='A'&&p[1]=='d'&&p[2]=='o'&&p[3]=='b'&&p[4]=='e')adobe=p[11];break;
 -                default:if(!(m>=0xe0&&m<=0xef)&&m!=0xfe)fail("JPEG unsupported marker or coding mode");
++                case 0xdc:
++                    if(!lines||scans!=1||p.size()!=2||256u*p[0]+p[1]!=lines)invalid("JPEG invalid DNL");
++                    lines=0;
++                    break;
++                case 0xdd:{Cursor s{p};restart=s.word();if(!s.done())invalid("JPEG DRI length");break;}
++                case 0xda:
++                    if(!tiff&&(ncomp==4||checked)&&!scans)checkAdobe();
++                    if(progressive)progressiveScan(p);else sequentialScan(p);break;
++                case 0xe0:
++                    if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0){
++                        if(checked&&scans&&!jfif&&ncomp==3)throw JpegProfileError("JPEG late JFIF color");
++                        jfif=true;
++                    }
++                    break;
 +                case 0xee:app14(p);break;
 +                default:if(!(m>=0xe0&&m<=0xef)&&m!=0xfe)throw JpegProfileError("JPEG unsupported marker or coding mode");
              }
          }
          fail("JPEG missing scan");
+@@ -562,6 +668,11 @@
+ Image decode_jpeg(std::span<const std::uint8_t> bytes){
+     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
+     return Decoder(bytes).run();
++}
++Image decode_checked_jpeg(std::span<const std::uint8_t> bytes,unsigned lines){
++    if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8||lines>65535)fail("JPEG input");
++    Decoder d(bytes);d.checked=true;d.lines=lines;
++    return d.run();
+ }
+ Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
+                        unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub){

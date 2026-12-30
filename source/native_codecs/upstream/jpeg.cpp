@@ -132,10 +132,23 @@ struct Decoder {
     // process is known, and on each subsequent redefinition.
     bool nonBaselineTable=false,wideDefinition=false;
     bool baseline() const{return !tiff&&!progressive&&!extended;}
-    bool extendedFour() const{return extended&&ncomp==4;}
-    void checkFourColor() const{
+    bool checked=false;
+    unsigned lines=0;
+    void checkExtendedPrecision() const{
+        if(!extended||!wideDefinition)return;
+        if(ncomp==4)invalid("JPEG four-component 16-bit quantization table");
+        // Keep the raw IDCT compatibility tests independent of the
+        // application's 8-bit precision admission rule (T.81 B.2.4.1).
+        if(checked)invalid("JPEG extended 16-bit quantization table");
+    }
+    void checkAdobe() const{
         if(shortAdobe)invalid("JPEG truncated Adobe APP14");
         if(conflictingAdobe)invalid("JPEG conflicting Adobe transforms");
+        if(ncomp==3&&jfif&&adobe==0)
+            throw JpegProfileError("JPEG ambiguous JFIF and Adobe RGB");
+        if(ncomp==1&&adobe>0)
+            throw JpegProfileError("JPEG unsupported grayscale transform");
+        if(ncomp!=4)return;
         const bool named=comp[0].id=='C'&&comp[1].id=='M'&&comp[2].id=='Y'&&comp[3].id=='K';
         if(adobe!=0&&adobe!=2&&!(adobe==-1&&named))
             throw JpegProfileError("JPEG unsupported four-component color layout");
@@ -146,12 +159,12 @@ struct Decoder {
         // supplies a plausible transform. Never reinterpret earlier scans.
         if(p.size()<12)shortAdobe=true;
         else{
-            if(ncomp==4&&scans&&adobe==-1)
+            if((ncomp==4||checked)&&scans&&adobe==-1)
                 throw JpegProfileError("JPEG late Adobe transform");
             if(adobe!=-1&&adobe!=p[11])conflictingAdobe=true;
             adobe=p[11];
         }
-        if(ncomp==4&&scans)checkFourColor();
+        if((ncomp==4||checked)&&scans)checkAdobe();
     }
     void extendedTable(){
         nonBaselineTable=true;
@@ -173,7 +186,7 @@ struct Decoder {
                 // even if this destination is overwritten before use.
                 wideDefinition=true;
                 if(progressive)invalid("JPEG progressive 16-bit quantization table");
-                if(extendedFour())invalid("JPEG four-component 16-bit quantization table");
+                checkExtendedPrecision();
             }
             if(tiff){
                 if(precision||(!loadingTables&&(globalQ&(1u<<id))))fail("TIFF JPEG quantization table");
@@ -213,7 +226,8 @@ struct Decoder {
         Cursor s{payload};
         if(s.byte()!=8)fail("JPEG sample precision");
         height=s.word();width=s.word();ncomp=s.byte();
-        if(extendedFour()&&wideDefinition)invalid("JPEG four-component 16-bit quantization table");
+        checkExtendedPrecision();
+        if(lines)height=lines;
         if(!width||!height||std::uint64_t(width)*height>budget/4||(ncomp!=1&&ncomp!=3&&ncomp!=4))
             fail("JPEG frame dimensions or components");
         unsigned blocks=0;
@@ -226,7 +240,7 @@ struct Decoder {
         }
         // T.81 B.2.3 limits blocks in an interleaved MCU. A separate
         // component scan always carries one block per MCU.
-        if(!s.done()||(!baseline()&&!progressive&&!extendedFour()&&blocks>10))invalid("JPEG frame layout");
+        if(!s.done()||(tiff&&blocks>10))invalid("JPEG frame layout");
         if(tiff){
             const unsigned expectedComponents=tiffPhoto==5?4:tiffPhoto==2||tiffPhoto==6?3:1;
             if(width!=tiffWidth||height!=tiffHeight||ncomp!=expectedComponents)fail("TIFF JPEG frame mismatch");
@@ -242,7 +256,7 @@ struct Decoder {
         auto n=dc[p.dc].decode(b);if(n>11)invalid("JPEG DC category");
         p.predictor+=b.receive(n);
         // Bound predictor on corrupt input before multiplication.
-        const int limit=(baseline()||extendedFour())?1024:2048;
+        const int limit=tiff?2048:1024;
         if(p.predictor< -limit||p.predictor>=limit)invalid("JPEG DC predictor range");
         block[0]=p.predictor*int(quant[p.q][0]);
         unsigned k=1;
@@ -483,7 +497,7 @@ struct Decoder {
             auto id=s.byte();auto selector=s.byte();unsigned j=0;
             while(j<ncomp&&comp[j].id!=id)++j;
             if(j==ncomp||seen[j]||(selector>>4)>3||(selector&15)>3)invalid("JPEG scan selector");
-            if(baseline()||extendedFour()){
+            if(!tiff){
                 if(baseline()&&(selector&0xee))invalid("JPEG baseline Huffman selector");
                 if(i&&j<=order[i-1])invalid("JPEG scan component order");
                 blocks+=comp[j].h*comp[j].v;
@@ -614,6 +628,7 @@ struct Decoder {
         if(c.marker()!=0xd8)fail("JPEG missing SOI");
         while(!c.done()){
             auto m=c.marker();
+            if(lines&&scans==1&&m!=0xdc)invalid("JPEG missing DNL after first scan");
             if(m==0xd9){
                 if(tiff&&!c.done())fail("TIFF JPEG trailing segment data");
                 return progressive?finishProgressive():finishSequential();
@@ -628,11 +643,20 @@ struct Decoder {
                 case 0xc0:frame(p);break;
                 case 0xc1:extended=true;frame(p);break;
                 case 0xc2:progressive=true;frame(p);break;
+                case 0xdc:
+                    if(!lines||scans!=1||p.size()!=2||256u*p[0]+p[1]!=lines)invalid("JPEG invalid DNL");
+                    lines=0;
+                    break;
                 case 0xdd:{Cursor s{p};restart=s.word();if(!s.done())invalid("JPEG DRI length");break;}
                 case 0xda:
-                    if(!tiff&&ncomp==4&&!scans)checkFourColor();
+                    if(!tiff&&(ncomp==4||checked)&&!scans)checkAdobe();
                     if(progressive)progressiveScan(p);else sequentialScan(p);break;
-                case 0xe0:if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0)jfif=true;break;
+                case 0xe0:
+                    if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0){
+                        if(checked&&scans&&!jfif&&ncomp==3)throw JpegProfileError("JPEG late JFIF color");
+                        jfif=true;
+                    }
+                    break;
                 case 0xee:app14(p);break;
                 default:if(!(m>=0xe0&&m<=0xef)&&m!=0xfe)throw JpegProfileError("JPEG unsupported marker or coding mode");
             }
@@ -644,6 +668,11 @@ struct Decoder {
 Image decode_jpeg(std::span<const std::uint8_t> bytes){
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     return Decoder(bytes).run();
+}
+Image decode_checked_jpeg(std::span<const std::uint8_t> bytes,unsigned lines){
+    if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8||lines>65535)fail("JPEG input");
+    Decoder d(bytes);d.checked=true;d.lines=lines;
+    return d.run();
 }
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
                        unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub){

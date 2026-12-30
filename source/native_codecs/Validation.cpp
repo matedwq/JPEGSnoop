@@ -2,6 +2,7 @@
 #include "ApngPlayback.h"
 #include "BaselineJpeg.h"
 #include "CmykJpeg.h"
+#include "Jpeg.h"
 #include "ProgressiveJpeg.h"
 #include "IndexedBmp.h"
 #include "Os2Bmp.h"
@@ -531,25 +532,32 @@ void gif(Bytes b, Result& r, const Limits& l) {
     malformed("GIF missing trailer");
 }
 
-enum class JpegProfile { baseline, progressive, cmyk };
+enum class JpegProfile { any, baseline, progressive, cmyk };
 struct JpegTarget {
     JpegProfile profile;
     std::vector<std::uint8_t>& pixels;
     unsigned scans = 0;
 };
 
-bool jpeg(Bytes b, Result& r, const Limits& l, JpegTarget* target) {
+bool jpeg(Bytes b, Result& r, const Limits& l, JpegTarget* target, unsigned& lines) {
     std::size_t p = 2;
-    bool frame = false, supported = false, progressive = false, four = false;
+    bool frame = false, progressive = false, extended = false, four = false;
     unsigned scans = 0;
+    bool after_first_scan = false;
     while (p < b.size()) {
         if (b[p++] != 255) malformed("JPEG marker framing");
         while (p < b.size() && b[p] == 255) ++p;
         require_range(b, p, 1); const auto marker = b[p++];
+        // T.81 B.2.5. Only the marker terminating the first entropy
+        // segment can define or redefine Y. Ignore marker-like APP data.
+        if (after_first_scan && marker != 220) {
+            if (!r.height) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG DNL height profile deferred");
+            (void)raster(r.width, r.height, l);
+        }
         if (marker == 217) {
             if (!frame || !scans) malformed("JPEG missing frame or scan");
             if (target) target->scans = scans;
-            one_frame(r); framed(r, p); return supported;
+            one_frame(r); framed(r, p); return true;
         }
         if (marker == 0 || marker == 216 || (marker >= 208 && marker <= 215)) malformed("JPEG unexpected standalone marker");
         if (marker == 1) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG TEM profile deferred");
@@ -557,6 +565,13 @@ bool jpeg(Bytes b, Result& r, const Limits& l, JpegTarget* target) {
         const auto length = be(b, p, 2);
         if (length < 2) malformed("JPEG segment length");
         require_range(b, p, length); const auto data = b.subspan(p + 2, length - 2);
+        if (marker == 220) {
+            if (!after_first_scan || data.size() != 2 || !be(data, 0, 2))
+                malformed("JPEG invalid DNL");
+            lines = r.height = be(data, 0, 2);
+            (void)raster(r.width, r.height, l);
+        }
+        after_first_scan = false;
         if (marker >= 192 && marker <= 207 && marker != 196 && marker != 200 && marker != 204) {
             if (frame) malformed("JPEG duplicate frame");
             if (marker != 192 && marker != 193 && marker != 194)
@@ -565,15 +580,15 @@ bool jpeg(Bytes b, Result& r, const Limits& l, JpegTarget* target) {
             if (marker == 192 && data[0] != 8) malformed("JPEG baseline precision must be eight bits");
             if (data[0] != 8) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG sample precision profile");
             r.height = be(data, 1, 2); r.width = be(data, 3, 2); r.inspection = Inspection::HEADER;
-            if (!r.height) unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG DNL height profile deferred");
             if (!data[5] || data.size() != 6u + 3u * data[5]) malformed("JPEG frame component list");
             progressive = marker == 194;
+            extended = marker == 193;
             four = data[5] == 4;
-            supported = four || ((marker == 192 || progressive) && (data[5] == 1 || data[5] == 3));
-            if (target) {
+            if (target && target->profile != JpegProfile::any) {
                 if (target->profile == JpegProfile::cmyk) {
                     if (!four) unavailable(Reason::UNSUPPORTED_VARIANT, "Expected four-component JPEG");
-                } else if (!supported || four || progressive != (target->profile == JpegProfile::progressive)) {
+                } else if ((data[5] != 1 && data[5] != 3) || extended ||
+                           progressive != (target->profile == JpegProfile::progressive)) {
                     unavailable(Reason::UNSUPPORTED_VARIANT, target->profile == JpegProfile::progressive
                         ? "Expected grayscale or three-component JPEG progressive"
                         : "Expected grayscale or three-component JPEG baseline");
@@ -581,16 +596,19 @@ bool jpeg(Bytes b, Result& r, const Limits& l, JpegTarget* target) {
             }
             if (data[5] != 1 && data[5] != 3 && data[5] != 4)
                 unavailable(Reason::UNSUPPORTED_VARIANT, "JPEG component count profile");
-            (void)raster(r.width, r.height, l); frame = true;
+            if (!r.width) malformed("zero raster dimension");
+            frame = true;
         }
         if (marker == 226 && literal(data, 0, "MPF\0", 4)) r.coverage.untraversed_image_graph = true;
         p += length;
         if (marker == 218) {
             if (!frame) malformed("JPEG scan before frame");
-            if (supported && (data.empty() || !data[0] || data[0] > (four ? 4 : 3) || data.size() != 4u + 2u * data[0]))
+            if (data.empty() || !data[0] || data[0] > (four ? 4 : 3) || data.size() != 4u + 2u * data[0])
                 malformed(four ? "JPEG four-component scan component list" :
+                          extended ? "JPEG extended scan component list" :
                           progressive ? "JPEG progressive scan component list" : "JPEG baseline scan component list");
             if (++scans > 512) unavailable(Reason::LIMIT_EXCEEDED, "JPEG scan capability is 512");
+            after_first_scan = scans == 1;
             // Account for stuffed bytes, fill and restart markers; leave the
             // next segment marker for the bounded marker reader above.
             while (p < b.size()) {
@@ -772,12 +790,13 @@ static Result validate_image(Bytes bytes, const Options& options, JpegTarget* ta
             unavailable(Reason::DEFERRED_CODEC, "upstream codec exists; not imported/qualified in P5.1");
         cpv::WebpContainer parsed;
         BmpPlan bitmap;
+        unsigned lines = 0;
         std::uint32_t plays = 0;
         switch (r.format) {
         case Format::BMP: bitmap = bmp(bytes, r, l); break;
         case Format::GIF: gif(bytes, r, l); break;
         case Format::PNG: plays = png(bytes, r, l); break;
-        case Format::JPEG: typed_jpeg = jpeg(bytes, r, l, target); break;
+        case Format::JPEG: typed_jpeg = jpeg(bytes, r, l, target, lines); break;
         case Format::TIFF: tiff(bytes, r, l); break;
         case Format::WEBP: parsed = webp(bytes, r, l); break;
         default: unavailable(Reason::UNKNOWN_FORMAT, "unhandled codec format");
@@ -822,7 +841,7 @@ static Result validate_image(Bytes bytes, const Options& options, JpegTarget* ta
             still(r, cpv::decode_png(bytes.first(static_cast<std::size_t>(r.coverage.container_bytes))));
             break;
         case Format::JPEG: {
-            auto image = cpv::decode_jpeg(bytes.first(static_cast<std::size_t>(r.coverage.container_bytes)));
+            auto image = cpv::decode_checked_jpeg(bytes.first(static_cast<std::size_t>(r.coverage.container_bytes)), lines);
             if (image.width != r.width || image.height != r.height)
                 unavailable(Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "JPEG dimensions disagree with frame");
             still(r, image);
@@ -883,6 +902,14 @@ static Result validate_image(Bytes bytes, const Options& options, JpegTarget* ta
 
 Result validate(Bytes bytes, const Options& options) noexcept {
     return validate_image(bytes, options, nullptr);
+}
+
+Jpeg decode_jpeg(Bytes bytes, const Options& options) noexcept {
+    Jpeg result;
+    JpegTarget target{JpegProfile::any, result.pixels};
+    result.evidence = validate_image(bytes, options, &target);
+    if (result.evidence.complete()) result.scans = target.scans;
+    return result;
 }
 
 BaselineJpeg decode_baseline_jpeg(Bytes bytes, const Options& options) noexcept {

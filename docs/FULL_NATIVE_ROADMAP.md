@@ -58,6 +58,7 @@ Public release names, archive filenames, About and visible architecture labels f
 
 The raster work through [APNG](N1_1_APNG.md) is followed by
 [N1.2 JPEG Baseline](N1_2_JPEG_BASELINE.md),
-[JPEG Progressive](N1_2_JPEG_PROGRESSIVE.md) and
-[JPEG CMYK and YCCK](N1_2_JPEG_CMYK_YCCK.md). The remaining JPEG profiles,
+[JPEG Progressive](N1_2_JPEG_PROGRESSIVE.md),
+[JPEG CMYK and YCCK](N1_2_JPEG_CMYK_YCCK.md) and
+[extended sequential JPEG and DNL](N1_2_JPEG_EXTENDED.md). The remaining JPEG profiles,
 preview and repair qualification keep N1.2 open.
