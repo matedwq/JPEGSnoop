@@ -1086,8 +1086,7 @@ void InspectAndRepairCameraRaw(BatchPool& pool,
 	RecordCameraRaw(pool, source, image, decoded, repair);
 }
 
-// HEIC/HEIF/AVIF use an independent ISO BMFF scanner. WIC has priority;
-// the bundled decoder verifies primary pixels if WIC cannot decode them.
+// Keep the ISO BMFF scanner and primary image verdicts distinct.
 void RecordHeifAvif(BatchPool& pool, const std::wstring& source,
 	const modernheif::Recovered& image, const std::string& decoded,
 	const std::string& backend, const modernheif::RepairResult& repair)

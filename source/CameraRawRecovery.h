@@ -98,7 +98,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0,
     ProgressCallback progress = nullptr, void* progressContext = nullptr);
 
-// WIC checks pixel decoding when a camera RAW codec is installed.
+// Report camera structure and available preview evidence separately.
 // CODEC_UNAVAILABLE is distinct from an invalid file.
 std::string VerifyImage(const std::wstring& path, unsigned width, unsigned height);
 

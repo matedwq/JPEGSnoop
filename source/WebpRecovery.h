@@ -65,8 +65,7 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 	const modernscan::Index* signatures = nullptr,
 	std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
 
-// Release x64 statically links Google's libwebp to decode every animation
-// frame, with no system codec dependency. Other builds may fall back to WIC.
+// Require RIFF geometry and all animation frames to agree with the decoder.
 // Returns DECODE_OK, DECODE_FAILED, CODEC_UNAVAILABLE or DECODE_SKIPPED_SIZE.
 std::string VerifyImage(const std::wstring& path, unsigned width,
 	unsigned height, bool animated = false, unsigned expectedFrames = 0);

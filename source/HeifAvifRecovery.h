@@ -92,13 +92,13 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0,
     ProgressCallback progress = nullptr, void* progressContext = nullptr);
 
-// WIC is tried first. If not usable, a bundled libheif codec is tried.
-// backend receives "WIC", "LIBHEIF" or "NONE" for report diagnostics.
+// Inspect the ISO item graph and verify the primary image.
+// backend receives the actual verification route for report diagnostics.
 std::string VerifyImage(const std::wstring& path, std::string* backend = nullptr);
 
 // Repair an invalid or open-ended last mdat size in a separate copy.
 // An underestimated size requires an explicit iloc extent beyond the box;
-// revalidate the reconstructed container and optionally decode with WIC.
+// revalidate the reconstructed container and check the supported image profile.
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
     RepairResult& result, std::uint64_t maxExportBytes = 0,
     std::uint64_t minExportBytes = 0,

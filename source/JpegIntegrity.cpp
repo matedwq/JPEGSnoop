@@ -421,7 +421,7 @@ bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r)
 		r.errorOffset = reader.Pos();
 		return false;
 	}
-	// WIC is a second opinion on the complete JPEG bitstream: marker syntax
+	// Verify the complete JPEG bitstream. Marker syntax
 	// alone cannot establish that the compressed pixel data is decodable.
 	if (r.structureComplete) {
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION

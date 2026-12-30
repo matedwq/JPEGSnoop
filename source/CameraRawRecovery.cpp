@@ -1372,13 +1372,17 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
     }
     const std::string check = VerifyImage(saved, after.width, after.height);
     verification.Emit(info.format.c_str(), modernrepair::Phase::candidate, original.path, saved, check.c_str());
-    // WIC codec availability and sensor-data support vary with Windows.
+    // Preview evidence alone cannot establish sensor decoding.
     // The validated IFD correction is useful even without decoded pixels.
     repair.status = check == "DECODE_OK" ? "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";
     repair.method = "ZERO_DANGLING_NEXT_IFD";
     repair.outputPath = saved;
     repair.detail = check == "DECODE_OK" ?
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+        "Dangling NextIFD removed; pixels decoded" :
+#else
         "Dangling NextIFD removed; WIC decoded first frame" :
+#endif
         "Dangling NextIFD removed; directory structure verified without RAW codec";
     if (check == "DECODE_FAILED")
         repair.detail = "Dangling NextIFD removed; directory structure verified; pixel decoding failed";

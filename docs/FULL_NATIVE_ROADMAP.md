@@ -90,3 +90,5 @@ configuration alongside the original verification controls.
 resource limits, exact recovery under pressure and Stop before work claims.
 [N5.2 product PGO](N5_2_PROFILE.md) compares fresh native GUI links and
 retains independent dependency and timing evidence on each architecture.
+[N6.1 offline source](N6_1_OFFLINE.md) isolates a reproducible production
+tree and audits the actual object archives, imports, dispatch and build inputs.

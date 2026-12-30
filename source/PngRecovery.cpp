@@ -641,13 +641,13 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	const bool addIend = !initial.complete && initial.hasImageData &&
         (!initial.truncatedChunk || initial.repairPrefixBytes != 0);
     // A partial next-chunk header is kept in the original. A separate repair
-    // may use only complete preceding chunks, then must pass Parse and WIC.
+    // may use only complete preceding chunks, then must pass Parse and pixel verification.
     const std::uint64_t repairBytes = addIend && initial.repairPrefixBytes ?
         initial.repairPrefixBytes : initial.bytes;
 	if ((!fixCrc && !addIend) || !initial.pngHeader ||
 		(initial.animated && !initial.apngSequenceOk)) return true;
 	if (initial.animationDataCrcErrors) {
-		// WIC only verifies the default image; rewriting a damaged fdAT CRC
+		// Rewriting a damaged fdAT CRC
 		// would conceal potentially corrupt animation pixels. Leave it alone.
 		result.status = "UNSUPPORTED";
 		result.detail = "APNG frame payload CRC is damaged; full frame decode unavailable";

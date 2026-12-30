@@ -69,7 +69,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefixTiff,
 	const modernscan::Index* signatures = nullptr,
 	std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
 
-// Native Windows WIC generally supports TIFF. DNG requires a codec;
+// A DNG index alone does not establish full pixel decoding, and
 // missing decode support is reported, never silently marked DECODE_OK.
 std::string VerifyImage(const std::wstring& path, unsigned width,
 	unsigned height, bool dng=false);

@@ -27,7 +27,7 @@ struct RepairResult {
 // desiredStem is a full path WITHOUT suffix: ".../filename.recovered.export".
 // The function creates unique .eoi.jpg / .dht.jpg files and never modifies
 // or overwrites the original, even across repeated or concurrent runs.
-// A structurally improved copy rejected by WIC is retained as .unverified.jpg;
+// A structurally improved copy rejected by the verifier is retained as .unverified.jpg;
 // failed writes/structural regressions are not published.
 // Optional priorIntegrity avoids running the expensive decoder twice when
 // this is called immediately after JPEG Automatic Repair's Deep inspection.

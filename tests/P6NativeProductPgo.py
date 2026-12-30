@@ -571,15 +571,14 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
     product_source = ROOT
     clean_manifest = None
     if clean_source is not None:
-        from P8CleanSource import verify
+        from N61OfflineSource import verify
         clean_source = clean_source.resolve()
         clean_manifest = verify(clean_source)
         product_source = clean_source / 'source'
         assert clean_manifest['commit'] == subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-        for name, expected in clean_manifest['files'].items():
-            if (ROOT / name).is_file() and 'clean release build documentation' not in expected['reasons']:
-                assert info(ROOT / name) == {key: expected[key] for key in ('bytes', 'sha256')}
+        # verify() binds every development input and the exact, reproducible
+        # production projection independently, including generated files.
         # Preserve the exact manifest bytes prepared on the Linux host. JSON
         # reserialization on Windows would translate LF to CRLF and break the
         # source identity carried through selection and final aggregation.
@@ -731,8 +730,7 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
         assert manifest(product_source)=={k:v for k,v in sources.items()
                                          if k.startswith(('source/','res/')) or k=='VERSION.txt'}
     if clean_manifest is not None:
-        assert all(info(product_source / name) == {key: row[key] for key in ('bytes', 'sha256')}
-                   for name, row in clean_manifest['files'].items())
+        assert verify(clean_source)==clean_manifest
     assert train == load(out / 'training-input/fixtures.json') and held == load(out / 'holdout-input/fixtures.json')
     for corpus in ('jpeg', 'mixed'):
         assert train[corpus]['inputs'] == manifest(out / 'training-input' / corpus)
@@ -771,9 +769,8 @@ def replay(out):
                                    (out / 'OFF-dependencies.txt').read_text(encoding='utf-8-sig'))
         assert closure == report['clean_source_closure']
         assert set(closure['translation_units'] + closure['headers']) <= set(clean_manifest['files'])
-        for name, row in clean_manifest['files'].items():
-            if 'clean release build documentation' not in row['reasons']:
-                assert info(ROOT / name) == {key: row[key] for key in ('bytes', 'sha256')}
+        from N61OfflineSource import bind
+        bind(clean_manifest)
     for role in ROLES: assert info(out / role / 'JPEGsnoop.exe') == report['executables'][role]
     for role, mode in (('reference', 'OFF'), ('optimized', 'USE')):
         dependency = report['dependencies'][role]

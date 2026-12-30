@@ -24,16 +24,16 @@ struct IntegrityResult {
 	bool structureComplete = false;
 	bool decoderAcceptedAllRows = false;
 	std::string verdict; // DECODE_OK, STRUCTURE_OK, SUSPECT, TRUNCATED, CORRUPT, IO_ERROR.
-	std::string decoder; // WIC_OK, WIC_FAILED_0x..., WIC_UNAVAILABLE, or NOT_RUN.
+	std::string decoder; // Verification result or NOT_RUN.
 	std::string detail;
 	double structureMs = 0; // Streaming structural marker analysis.
-	double decoderMs = 0; // WIC scanline pixel decoding, when available.
+	double decoderMs = 0; // Complete pixel verification.
 	double totalMs = 0;
 };
 
 // Opens the extracted JPEG read-only. Does not change, transcode, or repair it.
-// No bitmap-sized allocation is made by our code; the WIC decoder is called
-// with bounded scanline strips. Returns false only for source I/O errors.
+// Pixel admission bounds the frame, work and scratch space.
+// Returns false only for source I/O errors.
 bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& result);
 
 } // namespace modernjpeg

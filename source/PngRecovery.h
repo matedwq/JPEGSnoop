@@ -30,7 +30,7 @@ struct Inspection {
 	unsigned frames = 0;
 	unsigned declaredFrames = 0;
 	unsigned crcErrors = 0;
-	unsigned animationDataCrcErrors = 0; // fdAT isn't decoded by WIC.
+	unsigned animationDataCrcErrors = 0; // Protect fdAT payloads from CRC-only repairs.
 	std::uint64_t bytes = 0;
     // Optional complete-chunk prefix for a separately verified IEND repair.
     // The raw export still includes a surviving short next-chunk header.
@@ -79,8 +79,7 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 	const modernscan::Index* signatures = nullptr,
 	std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0);
 
-// WIC decodes the default PNG image completely on Windows. APNG animation
-// frames receive structural/CRC checks; WIC does not verify every frame.
+// The native verifier checks the default PNG image and every APNG frame.
 bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 	unsigned height, std::string& detail);
 

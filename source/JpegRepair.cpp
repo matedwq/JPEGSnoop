@@ -22,7 +22,7 @@ namespace {
 
 // Standard MJPEG Huffman tables as used by JPEGsnoop's legacy MJPEG decoder.
 // They are safe to inject ONLY into baseline (SOF0) JPEGs with zero DHT tables;
-// final acceptance is still determined by a complete Windows WIC decode.
+// final acceptance is still determined by a complete pixel decode.
 const unsigned char kStandardDht[] = {
 	0xFF,0xC4,0x01,0xA2,
 	0x00,0x00,0x01,0x05,0x01,0x01,0x01,0x01,0x01,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
@@ -207,7 +207,7 @@ bool RepairExistingJpeg(const std::wstring& source,
 	const bool insertDht = result.before.huffmanTables == 0 &&
 		result.before.scans > 0 && result.before.quantizationTables > 0 &&
 		(result.before.structureComplete || appendEoi);
-	// Some WIC versions implicitly supply the standard tables. Still write
+	// Some decoders implicitly supply the standard tables. Still write
 	// the explicit tables for baseline streams so other decoders can open them.
 	if (originalDecodes && !insertDht) {
 		result.detail = "Original fully decodes; no repair necessary";
@@ -307,8 +307,7 @@ bool RepairExistingJpeg(const std::wstring& source,
 		result.after.scans == result.before.scans &&
 		(!insertDht || result.after.huffmanTables == 4) &&
 		(!appendEoi || result.after.hasEndMarker);
-	// Check the private, closed candidate before publication. Keep the
-	// original Windows verifier mandatory during the transition. A decoder
+	// Check the private, closed candidate before publication. A decoder
 	// that accepts truncated entropy cannot override proven native damage.
 	if (structureBetter && verifyPixels)
 		result.pixels = verifyPixels(candidate, result.after);

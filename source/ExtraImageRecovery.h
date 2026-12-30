@@ -58,7 +58,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0,
     safeexport::ExactContentIndex* exactIndex = nullptr);
 
-// WIC check of the first frame, when a matching Windows codec is installed.
+// Identify the actual family and validate the recovered image.
 std::string VerifyImage(const std::wstring& path);
 
 // Only changes an unambiguous BMP size header or appends a missing GIF trailer.

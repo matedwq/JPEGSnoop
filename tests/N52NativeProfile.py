@@ -16,7 +16,7 @@ EXTERNAL = re.compile(
     r'(?ix)(?<![a-z0-9_])(?:'
     r'windowscodecs(?:ext)?|heifbuiltindecoder|restore_webp|third_party[/\\]+libwebp|'
     r'(?:lib)?(?:webp(?:decoder|demux|mux)?|sharpyuv|heif|de265|dav1d|aom|jxl|avif|tiff|'
-    r'openjp2|turbojpeg|jpeg|png(?:16)?|gif|avcodec)(?:[-_]\d+)?(?=[:.]?(?:lib|dll|so|:))'
+    r'openjp2|turbojpeg|jpeg|png(?:16)?|gif|avcodec)(?:[-_]\d+)?(?=\.(?:lib|dll|so)\b|:[^\s:]+\.obj\b)'
     r')(?![a-z0-9_])')
 
 
@@ -38,7 +38,7 @@ def check_compile(rows, arch):
         no_external([row['file'], row['command']])
     required = {'Admission.cpp', 'ImageValidation.cpp', 'Still.cpp', 'IsoMedia.cpp',
                 'WebpRecovery.cpp', 'HeifAvifRecovery.cpp', 'jpeg_idct.cpp', 'NativeMain.cpp'}
-    avx = {'WebpAvx2.cpp','JpegAvx2.cpp','jpeg_idct_avx2.cpp','jpeg_color_avx2.cpp','yuv_avx2.cpp'}
+    avx = {'WebpAvx2.cpp','JpegAvx2.cpp','JpegIdctAvx2.cpp','jpeg_idct_avx2.cpp','jpeg_color_avx2.cpp','yuv_avx2.cpp'}
     if arch == 'x64':
         assert 'WebpNeon.cpp' not in targets
         required |= avx
