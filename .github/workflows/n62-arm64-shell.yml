@@ -1,206 +1,57 @@
-name: Observe native ARM64 selection with a known folder, automatic expansion and a normal Explorer start location
+name: Verify the fixed ARM64 Shell setup and paired opens on a disposable GUI runner
 'on':
   push:
     branches: [N6_2_ARM64_SHELL]
 permissions:
   contents: read
-  actions: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
 jobs:
-  inspect:
-    strategy:
-      fail-fast: false
-      matrix:
-        location: [documents, pinned, thispc, home]
-    runs-on: windows-11-arm
+  verify:
     timeout-minutes: 15
+    runs-on: windows-11-arm
     steps:
-    - name: Compare the initial native Shell selection with the same literal inputs folder
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+        architecture: arm64
+    - run: python -m pip install Pillow==11.3.0
+    - name: Test the complete setup and both restorations with the same scripts
       shell: pwsh
       run: |
-        $ErrorActionPreference = 'Stop'
-        if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable runner required' }
-        Add-Type -AssemblyName UIAutomationClient
-        Add-Type -AssemblyName UIAutomationTypes
-        Add-Type -AssemblyName System.Windows.Forms
-        Add-Type -AssemblyName System.Drawing
-        Add-Type @'
-        using System;
-        using System.Runtime.InteropServices;
-        using System.Collections.Generic;
-        using System.Text;
-        public static class WindowReadback {
-          private delegate bool Callback(IntPtr h, IntPtr l);
-          [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr w, Callback cb, IntPtr param);
-          [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder s,int n);
-          [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
-          [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
-          public static string Tree(IntPtr w) {
-            var found = new List<string>();
-            EnumChildWindows(w, (h,l) => {
-              var s = new StringBuilder(100);
-              GetClassName(h,s,100);
-              if (s.ToString() == "SysTreeView32" && IsWindowVisible(h)) {
-                var root=SendMessage(h,0x110a,IntPtr.Zero,IntPtr.Zero);
-                var n=SendMessage(h,0x110a,(IntPtr)5,IntPtr.Zero);
-                int count=(int)SendMessage(h,0x1105,IntPtr.Zero,IntPtr.Zero);
-                var caret=SendMessage(h,0x110a,(IntPtr)9,IntPtr.Zero);
-                int height=(int)SendMessage(h,0x111c,IntPtr.Zero,IntPtr.Zero);
-                int capacity=(int)SendMessage(h,0x1110,IntPtr.Zero,IntPtr.Zero);
-                int top=0,index=-1,selected=-1,prefix=0;
-                var first=n;
-                while(n!=IntPtr.Zero && prefix<100) {
-                  var before=SendMessage(h,0x110a,(IntPtr)7,n);
-                  if (before==IntPtr.Zero) break;
-                  n=before;
-                  prefix++;
-                }
-                while(n!=IntPtr.Zero && top<100) {
-                  if (n==caret) index=top;
-                  if ((int)SendMessage(h,0x1127,n,(IntPtr)2)==2) selected=top;
-                  n=SendMessage(h,0x110a,(IntPtr)6,n);
-                  top++;
-                }
-                found.Add("count="+count+" height="+height+" rows="+capacity+" prefix="+prefix+" visible="+top+" index="+index+" selected="+selected+" caret="+caret.ToInt64());
-              }
-              return true;
-            }, IntPtr.Zero);
-            return String.Join(",",found);
-          }
-          [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string title);
-          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-          [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
+        & ./tests/N62ShellRoot.ps1 -Collect {
+          if (-not $env:JPS_ROOT_ENUMERATION) { throw 'Missing namespace' }
+          Write-Host $env:JPS_ROOT_ENUMERATION
+          python -B tests/N02ShellNavigation.py preflight
         }
-        '@
-        $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-        $name = 'NavPaneExpandToCurrentFolder'
-        $all = 'NavPaneShowAllFolders'
-        $compact = 'UseCompactMode'
-        $old = (Get-Item $path).GetValue($compact)
-        $before = (Get-Item $path).GetValue($name)
-        $prev = (Get-Item $path).GetValue($all)
-        $location = '${{ matrix.location }}'
-        $launch = 'LaunchTo'
-        $priorLaunch = (Get-Item $path).GetValue($launch)
-        $env:TEST_DIR = "C:\jps-test-$env:GITHUB_RUN_ID\_ui_evidence\ui\workspace\inputs"
-        if ($location -eq 'documents') {
-          $docroot = [Environment]::GetFolderPath('MyDocuments')
-          $env:TEST_DIR = Join-Path $docroot "jps-test-$env:GITHUB_RUN_ID\_ui_evidence\ui\workspace\inputs"
-        }
-        New-Item -ItemType Directory -Path $env:TEST_DIR | Out-Null
-        New-Item -ItemType Directory captures | Out-Null
-        $dialog = @'
-        Add-Type -AssemblyName System.Windows.Forms
-        $dialog = if ($env:DIALOG_KIND -eq 'Save') { [Windows.Forms.SaveFileDialog]::new() } else { [Windows.Forms.OpenFileDialog]::new() }
-        $dialog.Title = "Observe Shell $PID"
-        $dialog.InitialDirectory = $env:TEST_DIR
-        $dialog.Filter = 'JPEG Image (*.jpg;*.jpeg)|*.jpg;*.jpeg'
-        [void]$dialog.ShowDialog()
-        '@
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($dialog))
-        function Inspect-Dialog($index) {
-          $p = Start-Process pwsh -WindowStyle Hidden -ArgumentList @('-NoProfile','-STA','-EncodedCommand',$encoded) -PassThru
-          $h=[IntPtr]::Zero
-          try {
-            $watch = [Diagnostics.Stopwatch]::StartNew()
-            do {
-              Start-Sleep -Milliseconds 10
-              $p.Refresh()
-              $h=[WindowReadback]::FindWindow('#32770',"Observe Shell $($p.Id)")
-            } while (!$p.HasExited -and $h -eq [IntPtr]::Zero -and $watch.Elapsed.TotalSeconds -lt 15)
-            [uint32]$owner = 0
-            if ($p.HasExited -or !$h -or ![WindowReadback]::GetWindowThreadProcessId($h,[ref]$owner) -or $owner -ne $p.Id) { throw 'No dialog' }
-            Write-Host "$index $($p.MainWindowTitle)"
-            $start=[Diagnostics.Stopwatch]::StartNew()
-            $last=$null
-            while ($start.ElapsedMilliseconds -lt 1350) {
-              $sample=[WindowReadback]::Tree($h)
-              if ($last -cne $sample) { Write-Host "TREE $index $($start.ElapsedMilliseconds) ms $sample" }
-              $last=$sample
-              Start-Sleep -Milliseconds 40
-            }
-            Write-Host "FINAL $index $last"
-            $bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bmp=[Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
-            $g=[Drawing.Graphics]::FromImage($bmp)
-            try {
-              $g.CopyFromScreen(0,0,0,0,$bounds.Size)
-              $bmp.Save("$PWD\captures\$index.png",[Drawing.Imaging.ImageFormat]::Png)
-            } finally { $g.Dispose();$bmp.Dispose() }
-            $element=[Windows.Automation.AutomationElement]::FromHandle($h)
-            $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TreeItem)
-            foreach ($item in $element.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)) {
-              $pattern=$null
-              if ($item.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern) -and $pattern.Current.IsSelected) {
-                Write-Host "Selected in $index = $($item.Current.Name)"
-              }
-            }
-          } finally {
-            if (!$p.HasExited -and $h -and $owner -eq $p.Id) { [void][WindowReadback]::PostMessage($h,16,0,0) }
-            if (!$p.WaitForExit(10000)) { throw 'Dialog still running' }
-          }
-        }
-        # The folder is unique to this job and never contains user files.
-        $pin = $location -eq 'pinned'
-        $application = New-Object -ComObject Shell.Application
-        $quick = $application.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}')
-        if ($null -eq $quick) { throw 'Quick Access unavailable' }
-        function Get-FixtureItem {
-          @($quick.Items()) | Where-Object { $_.Path -eq $env:TEST_DIR }
-        }
-        function Assert-FixtureItem([int]$expected) {
-          foreach ($n in 1..50) {
-            if (@(Get-FixtureItem).Count -eq $expected) { return }
-            Start-Sleep -Milliseconds 100
-          }
-          throw 'Unexpected fixture membership in Quick Access'
-        }
-        Assert-FixtureItem 0
-        try {
-          if ($pin) {
-            $application.Namespace($env:TEST_DIR).Self.InvokeVerb('pintohome')
-            Assert-FixtureItem 1
-          }
-          New-ItemProperty $path $compact -Value 1 -PropertyType DWord -Force | Out-Null
-          if ($location -in @('home','thispc')) {
-            $startWhere = if ($location -eq 'home') { 2 } else { 1 }
-            New-ItemProperty $path $launch -Value $startWhere -PropertyType DWord -Force | Out-Null
-            if (((Get-Item $path).GetValue($launch)) -ne $startWhere) { throw 'Incorrect Explorer launch setting' }
-          }
-          $full = 0
-          New-ItemProperty $path $all -Value $full -PropertyType DWord -Force | Out-Null
-          foreach ($auto in @([int]($location -in @('documents','pinned')))) {
-            New-ItemProperty $path $name -Value $auto -PropertyType DWord -Force | Out-Null
-            if (((Get-Item $path).GetValue($name)) -ne $auto -or ((Get-Item $path).GetValue($all)) -ne $full) { throw 'Bad settings' }
-            foreach ($kind in @('Open','Save')) {
-              $env:DIALOG_KIND=$kind
-              foreach ($i in 1..20) {
-                Inspect-Dialog "expand-$auto-$env:DIALOG_KIND-$i"
-              }
-            }
-          }
-        } finally {
-          if ($location -in @('home','thispc')) {
-            if ($null -eq $priorLaunch) { Remove-ItemProperty $path $launch -ErrorAction SilentlyContinue }
-            else { Set-ItemProperty $path $launch -Value $priorLaunch }
-            if (((Get-Item $path).GetValue($launch)) -ne $priorLaunch) { throw 'Incorrect LaunchTo restore' }
-          }
-          if ($pin) {
-            $fixture = Get-FixtureItem
-            if ($fixture) { $fixture.InvokeVerb('unpinfromhome') }
-          }
-          if ($null -eq $old) { Remove-ItemProperty $path $compact -ErrorAction SilentlyContinue }
-          else { Set-ItemProperty $path $compact -Value $old }
-          if (((Get-Item $path).GetValue($compact)) -ne $old) { throw 'Restore failed' }
-          if ($null -eq $before) { Remove-ItemProperty $path $name -ErrorAction SilentlyContinue }
-          else { Set-ItemProperty $path $name -Value $before }
-          if ($null -eq $prev) { Remove-ItemProperty $path $all -ErrorAction SilentlyContinue }
-          else { Set-ItemProperty $path $all -Value $prev }
-          if (((Get-Item $path).GetValue($name)) -ne $before -or ((Get-Item $path).GetValue($all)) -ne $prev) { throw 'Restore failed' }
-          if ($pin) { Assert-FixtureItem 0 }
+        if ($env:JPS_ROOT_ENUMERATION) { throw 'Incomplete cleanup' }
+    - name: Observe paired Open and Save without selecting any node
+      shell: pwsh
+      run: |
+        @'
+        import os,json,subprocess,sys
+        from pathlib import Path
+        import N02ShellNavigation as nav
+        root=nav.check_root('ARM64',json.loads(os.environ['JPS_ROOT_ENUMERATION']))
+        receipt={'namespace':root}
+        def probe():
+            subprocess.run(['pwsh','-NoProfile','-File','./pairs.ps1'],check=True)
+        nav.run_owned(nav.Explorer('ARM64'),probe,receipt,nav.configuration('ARM64'))
+        nav.save(Path('captures/root.json'),receipt)
+        print(receipt)
+        '@ | Set-Content test-root.py
+        & ./tests/N62ShellRoot.ps1 -Collect {
+          $env:PYTHONPATH = "$PWD\tests"
+          python -B test-root.py
         }
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: navigation-${{ matrix.location }}
+        name: observed-pairs
         path: captures/
         if-no-files-found: error

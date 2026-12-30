@@ -12,7 +12,9 @@ import N02RetainedUi as ui
 from P7ProductBatch import info, save
 
 KEY = r'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-5'
+POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-6'
+ROOT_ENUMERATION = Path(__file__).with_name('N62ShellRoot.ps1')
+QUICK_ACCESS = 'shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}'
 
 
 def configuration(arch):
@@ -21,13 +23,32 @@ def configuration(arch):
     config = {'NavPaneShowAllFolders': 0, 'NavPaneExpandToCurrentFolder': 0}
     if arch == 'ARM64':
         config['UseCompactMode'] = 1
+        config['LaunchTo'] = 1  # Explorer starts at This PC. File dialogs keep their explicit path.
     return config
+
+
+def previous_values(name):
+    return (None, 0, 1, 2, 3) if name == 'LaunchTo' else (None, 0, 1)
 
 
 def checked(values, config):
     assert set(values) == set(config)
-    assert all(v is None or (type(v) is int and v in (0, 1)) for v in values.values())
+    assert all(v is None or (type(v) is int and v in previous_values(k)) for k, v in values.items())
     return dict(values)
+
+
+def check_root(arch, root):
+    assert arch in ui.ARCHES
+    if arch == 'x64':
+        assert root is None
+        return None
+    assert isinstance(root, dict)
+    assert set(root) == {'namespace', 'count', 'enumerated', 'script_sha256'}
+    assert root['namespace'] == QUICK_ACCESS
+    assert root['script_sha256'] == info(ROOT_ENUMERATION)['sha256']
+    assert type(root['count']) is type(root['enumerated']) is int
+    assert 0 < root['count'] == root['enumerated']
+    return root
 
 
 class Explorer:
@@ -197,6 +218,7 @@ def verify(value, replay):
     verify_icons(value)
     assert value == {
         'icon_inputs': value['icon_inputs'], 'system_icons': value['system_icons'], 'icons_released': True,
+        'namespace': check_root(replay['arch'], value['namespace']),
         'policy': POLICY, 'script': info(Path(__file__)), 'key': KEY,
         'run': replay['run'], 'arch': replay['arch'], 'product': replay['product'],
         'before': checked(value['before'], config), 'applied': config, 'after': config,
@@ -218,6 +240,7 @@ def collect(out, arch, product):
     receipt = {'policy': POLICY, 'script': info(Path(__file__)), 'key': KEY,
                'run': run, 'arch': arch, 'product': product}
     try:
+        receipt['namespace'] = check_root(arch, json.loads(os.environ.get('JPS_ROOT_ENUMERATION', 'null')))
         def ordinary():
             return ui.collect(out, Path('_assets').resolve(), Path('tests').resolve(), arch, product)
 
@@ -317,8 +340,30 @@ def preflight():
 
     for arch in ui.ARCHES:
         check_restore(Fake, configuration(arch))
+    root = dict(namespace=QUICK_ACCESS, count=6, enumerated=6,
+                script_sha256=info(ROOT_ENUMERATION)['sha256'])
+    assert check_root('ARM64', root) == root and check_root('x64', None) is None
+    for wrong in (None, {}, dict(root, count=0, enumerated=0), dict(root, count=7),
+                  dict(root, count=True, enumerated=True), dict(root, enumerated=6.0),
+                  dict(root, namespace=''), dict(root, path='unknown'), dict(root, script_sha256='0'*64)):
+        try:
+            check_root('ARM64', wrong)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('unbound or incomplete Shell namespace accepted')
+    arm = configuration('ARM64')
+    for name, value in (('UseCompactMode', 2), ('NavPaneShowAllFolders', 3), ('LaunchTo', True), ('LaunchTo', 4)):
+        try:
+            checked({**arm, name: value}, arm)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('invalid Explorer setting accepted')
     if os.name == 'nt':
         arch = {'X64': 'x64', 'ARM64': 'ARM64'}[os.environ['RUNNER_ARCH'].upper()]
+        if arch == 'ARM64' and 'JPS_ROOT_ENUMERATION' in os.environ:
+            check_root(arch, json.loads(os.environ['JPS_ROOT_ENUMERATION']))
         actual = Explorer(arch)
         before = actual.read()
         receipt = {}
@@ -331,7 +376,7 @@ def preflight():
 
 
 def check_restore(Fake, config):
-    for previous in product((None, 0, 1), repeat=len(config)):
+    for previous in product(*(previous_values(name) for name in config)):
         before = dict(zip(config, previous, strict=True))
         settings = Fake(before)
         receipt = {}
