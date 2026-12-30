@@ -101,6 +101,23 @@ void check(const fs::path& root) {
     require(list.eof() && !name.empty() && out.good(),"Verifier evidence");
 }
 void repairs(const fs::path& root) {
+    // Each row of these grayscale controls has four DC=0 / EOB pairs.
+    // The prefix proof is independent of the public decoder verdict.
+    std::ofstream prefix(root/"prefix.tsv",std::ios::binary);
+    for (const auto* sample:{"short","half","code","excess","long","whole"}) {
+        const auto file=root/(std::string(sample)+".jpeg");
+        const auto path=app::Wide(file.c_str());
+        const auto length=fs::file_size(file);
+        const auto strict=app::VerifyMedia(path,{R::jpeg,32,64});
+        const auto damage=app::InspectJpegDamage(path,length,32,64,true);
+        require(!app::InspectJpegDamage(path,length,32,64,false).prefixRows &&
+                !app::InspectJpegDamage(path,length+1,32,64,true).prefixRows &&
+                !app::InspectJpegDamage(path,length,32,65,true).prefixRows,
+                "prefix accepted without matching identity");
+        prefix<<sample<<'\t'<<strict.evidence.complete()<<'\t'<<damage.prefixRows<<'\n';
+    }
+    prefix.close();
+    require(prefix.good(),"prefix evidence");
     std::ifstream manifest(root/"cases.txt");
     std::ofstream out(root/"outcomes.tsv",std::ios::binary);
     std::string name;

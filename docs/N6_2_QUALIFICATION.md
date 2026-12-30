@@ -102,5 +102,6 @@ multiplicities to Stable artifact 18235561580. Test all five diagnostic
 messages, including the single-pass DNL warning. The separate two-pass
 decoder still accepts well-formed DNL streams. Replay the 100 records
 with the platform's original line endings. Require four additional
-damaged PNG/APNG rejections and the strict 5,975-record media trace
+damaged PNG/APNG rejections, six JPEG row and suffix boundary controls,
+and the strict 5,975-record media trace
 in both the ordinary and the isolated build on all three platforms.

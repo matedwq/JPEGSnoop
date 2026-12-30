@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import zlib
 from PIL import Image
 from DeepExtractionAudit import make_corpus
+from N12JpegFixtures import compact
 from P7HistoricalContracts import DIAGNOSTIC_COUNTS, STANDARD_DHT, stream_inventory
 
 # SHA-256 of the sorted raw SHA-256 multiplicities. The retained Stable
@@ -16,7 +17,15 @@ from P7HistoricalContracts import DIAGNOSTIC_COUNTS, STANDARD_DHT, stream_invent
 ORIGINALS = 'b98870c5447002e269309f7e9bfce5723a9f37fc4ecf2ba3eea406fcffb95317'
 OUTPUTS = '1295d95dadde74f789b2a9688e6e114f8169e9f376a5030b8998d1863cf06d72'
 TOTALS = dict(inputs=563, verified=52, damaged_jpeg=28, damaged_png=3,
-              diagnostics=100, rejected_controls=4, originals=ORIGINALS, outputs=OUTPUTS)
+              diagnostics=100, rejected_controls=4, prefix_controls=6, originals=ORIGINALS, outputs=OUTPUTS)
+
+
+def profiles():
+    def rows(n, extra=b''):
+        whole = compact(size=(32,64), bits='00'*(4*n))
+        return whole[:-2]+extra+whole[-2:]
+    return {'short':rows(3), 'half':rows(4), 'code':rows(4,b'\xff\0'*2),
+            'excess':rows(8,b'surplus'), 'long':rows(8,b'a'*65537), 'whole':rows(8)}
 
 
 def digest(files):
@@ -96,6 +105,8 @@ def fixture(root):
 
 def verify(folder, lane, expected):
     inputs, copies, states, guards = expected
+    assert (folder/'prefix.tsv').read_bytes()==(
+        b'short\t0\t0\nhalf\t0\t32\ncode\t0\t0\nexcess\t0\t64\nlong\t0\t0\nwhole\t1\t0\n')
     trace = (folder/'outcomes.tsv').read_bytes()
     lines = [s.split('\t') for s in trace.decode('ascii').splitlines()]
     assert [k[0] for k in lines]==[*inputs,*guards]
@@ -126,6 +137,8 @@ def run(exe, folder, lane):
         base = Path(tmp)
         expected = fixture(base/'deep')
         inputs = {**expected[0], **expected[3]}
+        for name, data in profiles().items():
+            (base/(name+'.jpeg')).write_bytes(data)
         for name in ('inputs','raw','copies'):
             (base/name).mkdir()
         for name, raw in inputs.items():
@@ -135,11 +148,13 @@ def run(exe, folder, lane):
         if result.returncode:
             raise AssertionError((result.returncode,result.stderr[-1000:]))
         assert {p.name:p.read_bytes() for p in (base/'inputs').iterdir()}==inputs
+        assert {p.stem:p.read_bytes() for p in base.glob('*.jpeg')}==profiles()
         folder.mkdir(parents=True)
         (folder/'copies').mkdir()
         for p in (base/'copies').iterdir():
             (folder/'copies'/p.name).write_bytes(p.read_bytes())
         (folder/'outcomes.tsv').write_bytes((base/'outcomes.tsv').read_bytes())
+        (folder/'prefix.tsv').write_bytes((base/'prefix.tsv').read_bytes())
         (folder/'stdout.log').write_bytes(result.stdout)
         (folder/'stderr.log').write_bytes(result.stderr)
         return verify(folder,lane,expected)
