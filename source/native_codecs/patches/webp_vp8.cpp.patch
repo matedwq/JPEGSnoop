@@ -1,0 +1,33 @@
+--- a/upstream/webp_vp8.cpp
++++ b/upstream/webp_vp8.cpp
+@@ -1,10 +1,11 @@
++#include "webp_container.hpp"
+ #include "webp_vp8.hpp"
+ #include "webp_vp8_tables.hpp"
+ #include <utility>
+ #include <stdexcept>
+ namespace cpv {
+ namespace {
+-[[noreturn]] void fail(const char* why){throw std::runtime_error(why);}
++[[noreturn]] void fail(const char* why){throw WebpDataError(why);}
+ unsigned little(std::span<const std::uint8_t> b,std::size_t at,unsigned n){
+     if(at>b.size()||n>b.size()-at||n>3)fail("VP8 little-endian bounds");
+     unsigned v=0;for(unsigned i=0;i<n;++i)v|=unsigned(b[at+i])<<(8*i);return v;
+@@ -45,7 +46,7 @@
+     const auto x=little(b,6,2),y=little(b,8,2);
+     h.width=x&0x3fff;h.height=y&0x3fff;h.horizontal_scale=x>>14;h.vertical_scale=y>>14;
+     if(!h.width||!h.height||std::uint64_t(h.width)*h.height>256u*1024u*1024u/4)
+-        fail("VP8 canvas budget");
++        throw WebpLimitError("VP8 canvas budget");
+     const std::size_t control_size=tag>>5;
+     if(!control_size||control_size>b.size()-10)fail("VP8 control partition bounds");
+     h.control={10,control_size};
+@@ -114,7 +115,7 @@
+     out.mb_width=(out.header.width+15)/16;
+     out.mb_height=(out.header.height+15)/16;
+     const std::size_t count=std::size_t(out.mb_width)*out.mb_height;
+-    if(count>524288)fail("VP8 macroblock budget");
++    if(count>524288)throw WebpLimitError("VP8 macroblock budget");
+     out.macroblocks.reserve(count);
+     constexpr std::array<int,8> ytree{-4,2,4,6,0,-1,-2,-3};
+     constexpr std::array<std::uint8_t,4> yp{145,156,163,128};

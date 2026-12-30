@@ -1,3 +1,4 @@
+#include "webp_container.hpp"
 #include "webp_lossless.hpp"
 #include <algorithm>
 #include <array>
@@ -8,7 +9,7 @@ namespace cpv {
 namespace {
 using Bytes=std::span<const std::uint8_t>;
 constexpr std::size_t limit=256u*1024u*1024u;
-[[noreturn]] void bad(const char* s){throw std::runtime_error(s);}
+[[noreturn]] void bad(const char* s){throw WebpDataError(s);}
 class Bits {
     Bytes data_;
     std::size_t pos_{};
@@ -141,7 +142,7 @@ struct PrefixGroup {
 };
 Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     const std::size_t total=std::size_t(w)*h;
-    if(!w||!h||total>limit/4)bad("VP8L raster budget");
+    if(!w||!h||total>limit/4)throw WebpLimitError("VP8L raster budget");
     unsigned cache_bits=0;
     if(bits.read(1)){
         cache_bits=bits.read(4);
@@ -171,7 +172,7 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     constexpr std::uint64_t max_alphabet_work=16u*1024u*1024u;
     if(group_count>max_groups||
        std::uint64_t(group_count)*(280+cache_size+3*256+40)>max_alphabet_work)
-        bad("VP8L prefix group budget");
+        throw WebpLimitError("VP8L prefix group budget");
     std::vector<PrefixGroup> groups;
     groups.reserve(group_count);
     for(unsigned i=0;i<group_count;++i)groups.emplace_back(bits,cache_size);
@@ -307,7 +308,7 @@ void inverse(Image& im,const Transform& tr){
 namespace {
 Image decode_stream(Bits& bits,unsigned w,unsigned h){
     if(!w||!h||w>16384||h>16384)bad("VP8L stream geometry");
-    if(std::uint64_t(w)*h>limit/4)bad("VP8L canvas budget");
+    if(std::uint64_t(w)*h>limit/4)throw WebpLimitError("VP8L canvas budget");
     std::vector<Transform> transforms;
     unsigned current_width=w,seen=0;
     while(bits.read(1)){

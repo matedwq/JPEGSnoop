@@ -1,4 +1,4 @@
-name: 1.8.6.9.2 N1.1 raster and N1.2 JPEG SOF0, SOF1, SOF2, DNL, CMYK and YCCK verification
+name: 1.8.6.9.3 N1 raster, JPEG and WebP verification
 on:
   push:
     branches:
@@ -10,6 +10,7 @@ on:
       - N1_2_1_8_6_9_2_JPEG_PROGRESSIVE
       - N1_2_1_8_6_9_2_JPEG_CMYK_YCCK
       - N1_2_1_8_6_9_2_JPEG_SEQUENTIAL
+      - N1_3_1_8_6_9_3_WEBP
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +21,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   bmp:
-    name: BMP, GIF, PNG, APNG, JPEG Baseline, Extended, Progressive, DNL, CMYK and YCCK / ${{ matrix.label }}
+    name: BMP, GIF, PNG, APNG, JPEG, WebP / ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +60,7 @@ jobs:
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF \
             -DCMAKE_CXX_FLAGS_RELEASE="-O1 -g0 -DNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -no-pie"
-          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest --parallel 3
       - name: Build native Win32 product and test drivers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -68,16 +69,16 @@ jobs:
           if ($LASTEXITCODE) { throw 'Fallback restore failed' }
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Runtime configure failed' }
-          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest NativeApplicationBatchCli --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest NativeApplicationBatchCli --parallel 3
           if ($LASTEXITCODE) { throw 'Test build failed' }
           cmake -G Ninja -S source/native_ui -B _gui -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Product configure failed' }
           cmake --build _gui --target JPEGsnoopNativeGUI --parallel 3
           if ($LASTEXITCODE) { throw 'Product build failed' }
           $version = (Get-Item _gui/product/JPEGsnoop.exe).VersionInfo
-          $name = 'JPEGsnoop-1.8.6.9.2-${{ matrix.label }}.exe'
-          if ($version.FileVersion -cne '1.8.6.9.2' -or $version.ProductVersion -cne '1.8.6.9.2' -or
-              $version.FileVersionRaw.ToString() -cne '1.8.6.902' -or $version.ProductVersionRaw.ToString() -cne '1.8.6.902' -or
+          $name = 'JPEGsnoop-1.8.6.9.3-${{ matrix.label }}.exe'
+          if ($version.FileVersion -cne '1.8.6.9.3' -or $version.ProductVersion -cne '1.8.6.9.3' -or
+              $version.FileVersionRaw.ToString() -cne '1.8.6.903' -or $version.ProductVersionRaw.ToString() -cne '1.8.6.903' -or
               $version.InternalName -cne $name -or $version.OriginalFilename -cne $name) { throw 'Wrong product identity' }
           $version | Select-Object FileVersion,ProductVersion,FileVersionRaw,ProductVersionRaw,InternalName,OriginalFilename |
             ConvertTo-Json | Set-Content _evidence/version.json -Encoding utf8
@@ -99,6 +100,8 @@ jobs:
         run: python tests/N12Extended.py run --build _build --lane ${{ matrix.lane }} --out _evidence/extended
       - name: Check native display, forensic isolation and private JPEG repair candidate verification
         run: python tests/N12Product.py run --build _build --lane ${{ matrix.lane }} --out _evidence/product
+      - name: Check WebP VP8L, VP8 partitions, alpha, animation, metadata, damage and native Batch
+        run: python tests/N13Webp.py run --build _build --lane ${{ matrix.lane }} --out _evidence/webp
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
         if: always()
@@ -107,7 +110,7 @@ jobs:
           path: _evidence
           if-no-files-found: error
   replay:
-    name: Independent BMP, GIF, PNG, APNG, JPEG and Batch replay
+    name: Independent BMP, GIF, PNG, APNG, JPEG, WebP and Batch replay
     needs: bmp
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -133,6 +136,7 @@ jobs:
       - run: python tests/N12Cmyk.py cross _cross
       - run: python tests/N12Extended.py cross _cross
       - run: python tests/N12Product.py cross _cross
+      - run: python tests/N13Webp.py cross _cross
       - name: Decode SOF2 coefficients with libjpeg and compare every pixel on all lanes
         run: |
           if [ ! -f /usr/include/jpeglib.h ]; then
@@ -145,6 +149,14 @@ jobs:
         run: python tests/N12CmykReference.py _cross ./_coefficients
       - name: Decode SOF1 coefficients independently and replay DNL-free equivalents
         run: python tests/N12ExtendedReference.py _cross ./_coefficients
+      - name: Compare every WebP rectangle, canvas, YUV plane and timeline against libwebp and demux
+        run: |
+          if [ ! -f /usr/include/webp/demux.h ]; then
+            sudo apt-get update
+            sudo apt-get install -y libwebp-dev
+          fi
+          g++ -std=c++23 -O2 -Wall -Wextra -Werror tests/N13WebpReference.cpp -lwebp -lwebpdemux -o _webp_reference
+          python tests/N13WebpReference.py _cross ./_webp_reference
       - uses: actions/upload-artifact@v4
         with:
           name: n11-cross
@@ -161,4 +173,6 @@ jobs:
             _cross/extended-cross.json
             _cross/extended-coefficients.json
             _cross/product-cross.json
+            _cross/webp-cross.json
+            _cross/webp-reference.json
           if-no-files-found: error

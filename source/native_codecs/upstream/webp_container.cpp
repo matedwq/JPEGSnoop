@@ -6,20 +6,22 @@ namespace {
 using Bytes=std::span<const std::uint8_t>;
 constexpr std::size_t limit=256u*1024u*1024u;
 constexpr unsigned max_chunks=65536,max_frames=4096;
-[[noreturn]] void fail(const char* msg){throw std::runtime_error(msg);}
+[[noreturn]] void fail(const char* msg){throw WebpDataError(msg);}
 bool tag(Bytes b,std::size_t p,const char* name){return p<=b.size()&&b.size()-p>=4&&std::memcmp(b.data()+p,name,4)==0;}
 std::uint32_t le(Bytes b,std::size_t p,unsigned n){
     if(p>b.size()||n>b.size()-p||n>4)fail("WebP integer bounds");
     std::uint32_t v=0;for(unsigned i=0;i<n;++i)v|=std::uint32_t(b[p+i])<<(8*i);return v;
 }
 void canvas(std::uint32_t w,std::uint32_t h){
-    if(!w||!h||std::uint64_t(w)*h>limit/4)fail("WebP canvas budget");
+    if(!w||!h)fail("WebP empty canvas");
+    if(std::uint64_t(w)*h>limit/4)throw WebpLimitError("WebP canvas budget");
 }
 struct Chunk{std::size_t header;WebpRange payload;};
 struct Parser {
     Bytes b;unsigned chunks=0;
     Chunk next(std::size_t& p,std::size_t end){
-        if(++chunks>max_chunks||p>end||end-p<8)fail("WebP chunk header");
+        if(++chunks>max_chunks)throw WebpLimitError("WebP chunk limit");
+        if(p>end||end-p<8)fail("WebP chunk header");
         const auto start=p;const auto n=std::size_t(le(b,p+4,4));p+=8;
         if(n>end-p)fail("WebP chunk bounds");
         const Chunk c{start,{p,n}};p+=n;
@@ -38,7 +40,7 @@ struct Parser {
         if(is(c,"VP8L")){
             if(d.size()<6||d[0]!=0x2f)fail("WebP VP8L header");
             const auto bits=le(d,1,4);
-            if(bits>>29)fail("WebP VP8L version");
+            if(bits>>29)throw WebpProfileError("WebP VP8L version");
             w=(bits&0x3fff)+1;h=((bits>>14)&0x3fff)+1;
             f.alpha_hint=((bits>>28)&1)!=0;f.codec=WebpCodec::vp8l;
             if(f.alpha)fail("WebP ALPH with VP8L");
@@ -84,7 +86,8 @@ struct Parser {
         return f;
     }
     WebpContainer run(){
-        if(b.size()>limit||!has_webp_signature(b)||le(b,4,4)!=b.size()-8||(b.size()&1))fail("WebP RIFF size/signature");
+        if(b.size()>limit)throw WebpLimitError("WebP byte limit");
+        if(!has_webp_signature(b)||le(b,4,4)!=b.size()-8||(b.size()&1))fail("WebP RIFF size/signature");
         WebpContainer out;WebpFrame still;bool anim=false,seen_image=false;
         std::uint8_t flags=0;std::size_t p=12;
         while(p<b.size()){
@@ -104,7 +107,8 @@ struct Parser {
                 if(!out.extended||!out.animated||anim||seen_image||d.size()!=6)fail("WebP ANIM order");
                 anim=true;for(unsigned i=0;i<4;++i)out.background_bgra[i]=d[i];out.loop_count=static_cast<std::uint16_t>(le(d,4,2));
             }else if(is(c,"ANMF")){
-                if(!anim||!out.animated||out.frames.size()>=max_frames)fail("WebP ANMF order/count");
+                if(!anim||!out.animated)fail("WebP ANMF order");
+                if(out.frames.size()>=max_frames)throw WebpLimitError("WebP frame limit");
                 out.frames.push_back(frame(c,out));seen_image=true;
             }else if(is(c,"ALPH")){
                 if(!out.extended||out.animated)fail("WebP unexpected ALPH");

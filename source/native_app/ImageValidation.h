@@ -8,11 +8,18 @@
 #include "ValidationRoutes.h"
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace jpegsnoop::app {
+
+// Recovery counts ANMF chunks. A still has zero ANMF chunks, one visual frame.
+struct WebpExpectation {
+    bool animated;
+    unsigned frames;
+};
 
 struct NativeValidation {
     ValidationFamily family = ValidationFamily::excluded;
@@ -65,7 +72,8 @@ public:
     static modernjpeg::PixelProof VerifyJpegCandidate(const std::wstring& path,
                                                       const modernjpeg::IntegrityResult& expected) noexcept;
     NativeValidation Validate(const std::wstring& path, ValidationFamily family,
-                              unsigned expectedWidth = 0, unsigned expectedHeight = 0) noexcept;
+                              unsigned expectedWidth = 0, unsigned expectedHeight = 0,
+                              std::optional<WebpExpectation> expectedWebp = {}) noexcept;
     template<class OriginalVerifier>
     ImageVerification Verify(const std::wstring& path, ValidationFamily family,
                              OriginalVerifier&& original,
@@ -76,10 +84,11 @@ public:
     template<class OriginalVerifier>
     ImageVerification Verify(const std::wstring& path, ValidationRoute route,
                              OriginalVerifier&& original,
-                             unsigned expectedWidth = 0, unsigned expectedHeight = 0) {
+                             unsigned expectedWidth = 0, unsigned expectedHeight = 0,
+                             std::optional<WebpExpectation> expectedWebp = {}) {
         ImageVerification result;
         result.route = route;
-        result.native = Validate(path, RouteInfo(route).family, expectedWidth, expectedHeight);
+        result.native = Validate(path, RouteInfo(route).family, expectedWidth, expectedHeight, expectedWebp);
         if (result.native.Complete()) result.status = "DECODE_OK";
         else {
             fallbacks_.fetch_add(1, std::memory_order_relaxed);

@@ -28,6 +28,30 @@ CODEC_PINS = {
 # These exact current source/metadata revisions require fresh execution below.
 # They do not extend any historical foundation qualification to changed bytes.
 CODEC_REVISIONS = {
+    'source/native_codecs/upstream/webp_vp8.cpp': {
+        'historical_sha256': '367ea29d52d040f2c5ee29ecb59ba70cdc274e6d1c3724960a8f9320e91f2498',
+        'candidate_sha256': '10cfa66bd687f89feb56d01b7a27078536904bf54a68b78e921063459316f238',
+        'kind': 'upstream-local-patch',
+        'change': 'Separate VP8 partition errors from raster and macroblock budgets',
+    },
+    'source/native_codecs/upstream/webp_lossless.cpp': {
+        'historical_sha256': '989ced8fb208f3777589f1e69cf38f19d9a8dce9a3a46626c3da5796ffa3ee18',
+        'candidate_sha256': '2a9eaa9ab3a11311a0c611fbe13c32e17d59b6120d23d554f742f75fae5a4bda',
+        'kind': 'upstream-local-patch',
+        'change': 'Separate malformed VP8L codes from raster and prefix group budgets',
+    },
+    'source/native_codecs/upstream/webp_container.cpp': {
+        'historical_sha256': 'f9d480bf31ae131068124112094f95915b616aaa5b1172ab1ffb4abb07316f7d',
+        'candidate_sha256': 'c00dc2386c32b4a5ea599ae4dfeaaf287ac7e943202979a67bcf2eb532f01ce4',
+        'kind': 'upstream-local-patch',
+        'change': 'Separate malformed RIFF and frame claims from resource limits and profiles',
+    },
+    'source/native_codecs/upstream/webp_container.hpp': {
+        'historical_sha256': '61b1600cfa9dd75d5979c18a47506ccb8d0856835b9344715157323f467bbaf5',
+        'candidate_sha256': '2425b14a2576608c9ef131c0a64a01c0ccf7d5a7bf0ede4e3a22e0ee0f589718',
+        'kind': 'upstream-local-patch',
+        'change': 'Typed WebP data, profile and resource errors',
+    },
     'source/native_codecs/upstream/jpeg.cpp': {
         'historical_sha256': '51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394',
         'candidate_sha256': 'a4bb4bcd24b97911ca85146b8315a62e696d26a0652b1893e54f6213a2408dca',
@@ -72,9 +96,9 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/Validation.cpp': {
         'historical_sha256': 'f42144ad39f5dc387ea67e210dfdfa6cbd5edc056e0ab618f2d0657098bb95ce',
-        'candidate_sha256': '7cb1282853c9b88fd46882a99bd2ac95ca83d1967001b179bce13e8618374dff',
+        'candidate_sha256': '7e321d3ab378b46f1ed7d0a4f793d7315ccea1b5a590243aa874db128906998f',
         'kind': 'application-adapter',
-        'change': 'SOF0/1/2 and DNL JPEG admission and raster transfer, PNG and APNG bounds, ordered animations, Windows and OS/2 BMP and shared digest',
+        'change': 'Streaming WebP, SOF0/1/2 and DNL JPEG admission and raster transfer, PNG and APNG bounds, ordered animations, Windows and OS/2 BMP and shared digest',
     },
     'source/native_codecs/upstream/png.cpp': {
         'historical_sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865',
@@ -90,12 +114,30 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/PROVENANCE.json': {
         'historical_sha256': '2151c3578086e47ee44d4873a8a1bd579ef55c70061f0172c1b9b02dd690eb59',
-        'candidate_sha256': '48df312416303103f86a68d3b30ebf3b20e5f2ccc816728575ff737993ae95c8',
+        'candidate_sha256': '58360c0baf0d65b102e37a2b86b52a817924d6c4fab44ad395ad550733c1c33e',
         'kind': 'provenance-metadata',
-        'change': 'Only JPEG, PNG, APNG, DEFLATE and GIF rows declare their local hashes, patches and original snapshots',
+        'change': 'Only WebP, JPEG, PNG, APNG, DEFLATE and GIF rows declare their local hashes, patches and original snapshots',
     },
 }
 CODEC_LOCAL_SUPPORT = {
+    'source/native_codecs/patches/webp_vp8.cpp.patch': {
+        'bytes': 1557, 'sha256': 'ac93240af1430ebfd69b0985db7af1ccd6e007657747a5b676ebe75bc9160e3b'},
+    'source/native_codecs/patches/originals/webp_vp8.cpp': {
+        'bytes': 6981, 'sha256': '367ea29d52d040f2c5ee29ecb59ba70cdc274e6d1c3724960a8f9320e91f2498'},
+    'source/native_codecs/patches/webp_lossless.cpp.patch': {
+        'bytes': 1688, 'sha256': '6e40eb880ece1b9c4ace0771f478257f1f1a5b09324cad2312caa8ae62978b9d'},
+    'source/native_codecs/patches/originals/webp_lossless.cpp': {
+        'bytes': 14813, 'sha256': '989ced8fb208f3777589f1e69cf38f19d9a8dce9a3a46626c3da5796ffa3ee18'},
+    'source/native_codecs/patches/webp_container.cpp.patch': {
+        'bytes': 3174, 'sha256': '29faaa709e940dae9434f0106aaf75847bdfe97f5e4fada84779794deb9f9788'},
+    'source/native_codecs/patches/originals/webp_container.cpp': {
+        'bytes': 7018, 'sha256': 'f9d480bf31ae131068124112094f95915b616aaa5b1172ab1ffb4abb07316f7d'},
+    'source/native_codecs/patches/webp_container.hpp.patch': {
+        'bytes': 661, 'sha256': '468e752a10824eb77a3628057bfc8c7802e4ab539bcdb066825fb12bc2f0aad1'},
+    'source/native_codecs/patches/originals/webp_container.hpp': {
+        'bytes': 1054, 'sha256': '61b1600cfa9dd75d5979c18a47506ccb8d0856835b9344715157323f467bbaf5'},
+    'source/native_codecs/Webp.h': {
+        'bytes': 870, 'sha256': 'bfb565811927ca66475b17f078793cd5ddde9791963e427c4a78e8fa6258d11a'},
     'source/native_codecs/Jpeg.h': {
         'bytes': 546, 'sha256': '9d9fb0c9a6d1dfd2d2783afb4bedf2de3d9188e1e36f738a8e22350d65163e31'},
     'source/native_codecs/CmykJpeg.h': {
@@ -166,6 +208,10 @@ def run(command, log, timeout=1200):
 def imported_identity():
     result = {}
     assert set(CODEC_REVISIONS) == {
+        'source/native_codecs/upstream/webp_vp8.cpp',
+        'source/native_codecs/upstream/webp_lossless.cpp',
+        'source/native_codecs/upstream/webp_container.cpp',
+        'source/native_codecs/upstream/webp_container.hpp',
         'source/native_codecs/Validation.cpp', 'source/native_codecs/upstream/png.cpp',
         'source/native_codecs/upstream/deflate.cpp', 'source/native_codecs/PROVENANCE.json',
         'source/native_codecs/upstream/gif.cpp', 'source/native_codecs/upstream/gif.hpp',

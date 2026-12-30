@@ -910,7 +910,8 @@ void InspectAndRepairWebp(BatchPool& pool,
         auto verified = pool.validation.Verify(image.path, ValidationRoute::webp, [&] {
             return modernwebp::VerifyImage(image.path, image.inspection.width,
                 image.inspection.height, image.inspection.animated, image.inspection.frames);
-        }, image.inspection.width, image.inspection.height);
+        }, image.inspection.width, image.inspection.height,
+            WebpExpectation{image.inspection.animated, image.inspection.frames});
         ObserveServiceCall(pool, image.path, verified);
         decoded = std::move(verified.status);
 	}

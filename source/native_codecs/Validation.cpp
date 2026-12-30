@@ -1,4 +1,5 @@
 #include "Validation.h"
+#include "Webp.h"
 #include "ApngPlayback.h"
 #include "BaselineJpeg.h"
 #include "CmykJpeg.h"
@@ -21,6 +22,7 @@
 #include <exception>
 #include <new>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace jpegsnoop::codecs {
@@ -674,17 +676,17 @@ void tiff(Bytes b, Result& r, const Limits& l) {
 
 cpv::WebpContainer webp(Bytes b, Result& r, const Limits& l) {
     require_range(b, 0, 12);
-    if (le(b, 4) > b.size() - 8) malformed("truncated WebP RIFF extent");
-    // Upstream's parser distinguishes no formal invalid/unsupported taxonomy;
-    // any exception here remains unclassified, even before pixel decoding.
-    auto parsed = cpv::parse_webp(b);
+    const auto extent = std::uint64_t(le(b, 4)) + 8;
+    if (extent < 12 || extent > b.size() || (extent & 1))
+        malformed("invalid WebP RIFF extent");
+    auto parsed = cpv::parse_webp(b.first(static_cast<std::size_t>(extent)));
     r.width = parsed.width; r.height = parsed.height;
     r.coverage.expected_frames = static_cast<std::uint32_t>(parsed.frames.size());
     count(r.coverage.expected_frames, l); (void)raster(r.width, r.height, l);
     std::uint64_t retained = 0;
     for (const auto& f : parsed.frames)
         add(retained, raster(f.width, f.height, l), parsed.animated ? l.retained_animation_bytes : l.frame_bytes);
-    framed(r, std::uint64_t(le(b, 4)) + 8);
+    framed(r, extent);
     if (parsed.animated) composite_budget(r, l);
     return parsed;
 }
@@ -773,7 +775,8 @@ void finish(Result& r) noexcept {
 }
 } // namespace
 
-static Result validate_image(Bytes bytes, const Options& options, JpegTarget* target) noexcept {
+static Result validate_image(Bytes bytes, const Options& options, JpegTarget* target,
+                             cpv::WebpContainer* webp_info = nullptr, WebpSink* sink = nullptr) noexcept {
     Result r; r.coverage.supplied_bytes = bytes.size(); r.format = sniff(bytes);
     bool typed_jpeg = false;
     try {
@@ -786,6 +789,8 @@ static Result validate_image(Bytes bytes, const Options& options, JpegTarget* ta
         if (r.format == Format::UNKNOWN) unavailable(Reason::UNKNOWN_FORMAT, "unrecognized format signature");
         if (target && r.format != Format::JPEG)
             unavailable(Reason::UNSUPPORTED_VARIANT, "Expected a JPEG signature");
+        if (webp_info && r.format != Format::WEBP)
+            unavailable(Reason::UNSUPPORTED_VARIANT, "Expected a WebP signature");
         if (r.format == Format::HEIF || r.format == Format::AVIF)
             unavailable(Reason::DEFERRED_CODEC, "upstream codec exists; not imported/qualified in P5.1");
         cpv::WebpContainer parsed;
@@ -863,17 +868,39 @@ static Result validate_image(Bytes bytes, const Options& options, JpegTarget* ta
             break;
         }
         case Format::WEBP: {
-            if (!parsed.animated) { still(r, cpv::decode_webp_frame(bytes, parsed.frames.front())); break; }
-            const auto animation = cpv::decode_webp_animation(bytes);
-            cpv::WebpCanvas composed(animation.width, animation.height);
-            for (const auto& f : animation.frames) { rectangle(r, f.image); canvas(r, composed.show(f)); }
-            break;
+            const auto object = bytes.first(static_cast<std::size_t>(r.coverage.container_bytes));
+            std::optional<cpv::WebpCanvas> screen;
+            if (parsed.animated) screen.emplace(parsed.width, parsed.height);
+            for (std::size_t i = 0; i < parsed.frames.size(); ++i) {
+                const auto& f = parsed.frames[i];
+                auto image = cpv::decode_webp_frame(object, f);
+                if (!screen) {
+                    still(r, image);
+                    if (sink) sink->frame(parsed, i, image.pixels, image.pixels);
+                    break;
+                }
+                cpv::WebpAnimationFrame frame{std::move(image), f.x, f.y, f.duration_ms,
+                    f.dispose_background, f.no_blend, f.codec, f.alpha_hint};
+                rectangle(r, frame.image);
+                const auto& shown = screen->show(frame);
+                canvas(r, shown);
+                if (sink) sink->frame(parsed, i, frame.image.pixels, shown.pixels);
+            }
+            finish(r);
+            if (webp_info && r.complete()) *webp_info = std::move(parsed);
+            return r;
         }
         default: unavailable(Reason::UNKNOWN_FORMAT, "unhandled pixel decoder");
         }
         finish(r);
     } catch (const Stop& s) {
         r.status = s.status; r.reason = s.reason; message(r, s.text);
+    } catch (const cpv::WebpDataError& e) {
+        r.status = Status::DECODE_FAILED; r.reason = Reason::MALFORMED_STRUCTURE; message(r, e.what());
+    } catch (const cpv::WebpLimitError& e) {
+        r.status = Status::CODEC_UNAVAILABLE; r.reason = Reason::LIMIT_EXCEEDED; message(r, e.what());
+    } catch (const cpv::WebpProfileError& e) {
+        r.status = Status::CODEC_UNAVAILABLE; r.reason = Reason::UNSUPPORTED_VARIANT; message(r, e.what());
     } catch (const cpv::JpegDataError& e) {
         r.status = typed_jpeg ? Status::DECODE_FAILED : Status::CODEC_UNAVAILABLE;
         r.reason = typed_jpeg ? Reason::MALFORMED_STRUCTURE : Reason::UPSTREAM_REJECTION_UNCLASSIFIED;
@@ -902,6 +929,12 @@ static Result validate_image(Bytes bytes, const Options& options, JpegTarget* ta
 
 Result validate(Bytes bytes, const Options& options) noexcept {
     return validate_image(bytes, options, nullptr);
+}
+
+Webp decode_webp(Bytes bytes, const Options& options, WebpSink* sink) noexcept {
+    Webp out;
+    out.evidence = validate_image(bytes, options, nullptr, &out.info, sink);
+    return out;
 }
 
 Jpeg decode_jpeg(Bytes bytes, const Options& options) noexcept {

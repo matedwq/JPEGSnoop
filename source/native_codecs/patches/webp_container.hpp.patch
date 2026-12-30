@@ -1,0 +1,15 @@
+--- a/upstream/webp_container.hpp
++++ b/upstream/webp_container.hpp
+@@ -5,7 +5,12 @@
+ #include <optional>
+ #include <span>
+ #include <vector>
++#include <stdexcept>
++
+ namespace cpv {
++struct WebpDataError final : std::runtime_error { using std::runtime_error::runtime_error; };
++struct WebpProfileError final : std::runtime_error { using std::runtime_error::runtime_error; };
++struct WebpLimitError final : std::runtime_error { using std::runtime_error::runtime_error; };
+ enum class WebpCodec : std::uint8_t { vp8, vp8l };
+ // Offsets are relative to the original immutable input. No owned bitstream copies.
+ struct WebpRange { std::size_t offset{},size{}; };

@@ -490,8 +490,9 @@
       "upstream_git_blob_sha256": "757d1258b8b004e2540b77f7e4c0e76cbf3875d79fec21cbe1f90496b98d800d",
       "upstream_bytes": 7018,
       "upstream_sha256": "f9d480bf31ae131068124112094f95915b616aaa5b1172ab1ffb4abb07316f7d",
-      "local_sha256": "f9d480bf31ae131068124112094f95915b616aaa5b1172ab1ffb4abb07316f7d",
-      "patch": null
+      "local_sha256": "c00dc2386c32b4a5ea599ae4dfeaaf287ac7e943202979a67bcf2eb532f01ce4",
+      "patch": "source/native_codecs/patches/webp_container.cpp.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/webp_container.cpp"
     },
     {
       "upstream_path": "src/webp_container.hpp",
@@ -500,8 +501,9 @@
       "upstream_git_blob_sha256": "6df20824c3d81c88c628b5b41eac7ce8032f6b64fa75ec157ad76624bf0c79fd",
       "upstream_bytes": 1054,
       "upstream_sha256": "61b1600cfa9dd75d5979c18a47506ccb8d0856835b9344715157323f467bbaf5",
-      "local_sha256": "61b1600cfa9dd75d5979c18a47506ccb8d0856835b9344715157323f467bbaf5",
-      "patch": null
+      "local_sha256": "2425b14a2576608c9ef131c0a64a01c0ccf7d5a7bf0ede4e3a22e0ee0f589718",
+      "patch": "source/native_codecs/patches/webp_container.hpp.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/webp_container.hpp"
     },
     {
       "upstream_path": "src/webp_lossless.cpp",
@@ -510,8 +512,9 @@
       "upstream_git_blob_sha256": "83cf4a3f7226a54878af9a9fc581a981d56b9d715b1b2b37290258c033d028df",
       "upstream_bytes": 14813,
       "upstream_sha256": "989ced8fb208f3777589f1e69cf38f19d9a8dce9a3a46626c3da5796ffa3ee18",
-      "local_sha256": "989ced8fb208f3777589f1e69cf38f19d9a8dce9a3a46626c3da5796ffa3ee18",
-      "patch": null
+      "local_sha256": "2a9eaa9ab3a11311a0c611fbe13c32e17d59b6120d23d554f742f75fae5a4bda",
+      "patch": "source/native_codecs/patches/webp_lossless.cpp.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/webp_lossless.cpp"
     },
     {
       "upstream_path": "src/webp_lossless.hpp",
@@ -530,8 +533,9 @@
       "upstream_git_blob_sha256": "e90c44cd7d5670c548d2616e31e9edd0ebe8d4a1282a87699361df76562a33f5",
       "upstream_bytes": 6981,
       "upstream_sha256": "367ea29d52d040f2c5ee29ecb59ba70cdc274e6d1c3724960a8f9320e91f2498",
-      "local_sha256": "367ea29d52d040f2c5ee29ecb59ba70cdc274e6d1c3724960a8f9320e91f2498",
-      "patch": null
+      "local_sha256": "10cfa66bd687f89feb56d01b7a27078536904bf54a68b78e921063459316f238",
+      "patch": "source/native_codecs/patches/webp_vp8.cpp.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/webp_vp8.cpp"
     },
     {
       "upstream_path": "src/webp_vp8.hpp",

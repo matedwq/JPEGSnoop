@@ -37,9 +37,18 @@ JPEG = 'source/native_codecs/upstream/jpeg.cpp'
 JPEG_HEADER = 'source/native_codecs/upstream/jpeg.hpp'
 PROGRESSIVE_JPEG = 'source/native_codecs/ProgressiveJpeg.h'
 CMYK_JPEG = 'source/native_codecs/CmykJpeg.h'
+WEBP = 'source/native_codecs/Webp.h'
 GENERAL_JPEG = 'source/native_codecs/Jpeg.h'
 BASELINE_JPEG = 'source/native_codecs/BaselineJpeg.h'
+WEBP_ERRORS = 'source/native_codecs/upstream/webp_container.hpp'
+WEBP_CONTAINER = 'source/native_codecs/upstream/webp_container.cpp'
+WEBP_LOSSLESS = 'source/native_codecs/upstream/webp_lossless.cpp'
+WEBP_VP8 = 'source/native_codecs/upstream/webp_vp8.cpp'
 LOCAL_PATCHES = {
+    WEBP_VP8: ('source/native_codecs/patches/originals/webp_vp8.cpp', 'source/native_codecs/patches/webp_vp8.cpp.patch'),
+    WEBP_LOSSLESS: ('source/native_codecs/patches/originals/webp_lossless.cpp', 'source/native_codecs/patches/webp_lossless.cpp.patch'),
+    WEBP_CONTAINER: ('source/native_codecs/patches/originals/webp_container.cpp', 'source/native_codecs/patches/webp_container.cpp.patch'),
+    WEBP_ERRORS: ('source/native_codecs/patches/originals/webp_container.hpp', 'source/native_codecs/patches/webp_container.hpp.patch'),
     JPEG: ('source/native_codecs/patches/originals/jpeg.cpp', 'source/native_codecs/patches/jpeg.cpp.patch'),
     JPEG_HEADER: ('source/native_codecs/patches/originals/jpeg.hpp', 'source/native_codecs/patches/jpeg.hpp.patch'),
     APNG: ('source/native_codecs/patches/originals/apng.cpp', 'source/native_codecs/patches/apng.cpp.patch'),
@@ -49,7 +58,7 @@ LOCAL_PATCHES = {
     GIF: ('source/native_codecs/patches/originals/gif.cpp', 'source/native_codecs/patches/gif.cpp.patch'),
     GIF_HEADER: ('source/native_codecs/patches/originals/gif.hpp', 'source/native_codecs/patches/gif.hpp.patch'),
 }
-SOURCE_PATHS = {'source/native_codecs/Validation.cpp', PNG, PNG_HEADER, DEFLATE, GIF, GIF_HEADER, APNG, APNG_HEADER, JPEG, JPEG_HEADER, PROVENANCE}
+SOURCE_PATHS = {WEBP_VP8, WEBP_LOSSLESS, WEBP_CONTAINER, WEBP_ERRORS, 'source/native_codecs/Validation.cpp', PNG, PNG_HEADER, DEFLATE, GIF, GIF_HEADER, APNG, APNG_HEADER, JPEG, JPEG_HEADER, PROVENANCE}
 DRIVER_REVISIONS = {
     'tests/P51Tests.cmake': {
         'historical_sha256': '4f912b03e7d8f91363ef8e95e177195a456b79b0f15c422934a243d569848821',
@@ -58,8 +67,8 @@ DRIVER_REVISIONS = {
     },
     'tests/P51NativeCodecs.py': {
         'historical_sha256': '1fec02b286c5f827d3058d9a84b5c66ba11731a5f256fe4d20e20f7d03dc4063',
-        'candidate_sha256': '2d6136abcd3f9dae5430ce7fe4e37ff031ff61f2f38b877f42d6457ef54e1b03',
-        'change': 'Current JPEG, PNG, APNG, DEFLATE and GIF provenance and reports. Original vectors and scalar flags unchanged. Rename the additional checked JPEG symbol in the scalar copy',
+        'candidate_sha256': 'c0f05ceb528daf96dc0b577323c72c526a1a8fedc530b7cd5106c40688816455',
+        'change': 'Current WebP, JPEG, PNG, APNG, DEFLATE and GIF provenance and reports. Original vectors and scalar flags unchanged. Rename the additional checked JPEG symbol in the scalar copy',
     },
     'tests/P51FoundationEvidence.py': {
         'historical_sha256': 'fa150a33e5753c12454bbdd5b6f46c377af5fc2a876931689217546276bccd0f',
@@ -107,7 +116,11 @@ def _patched_provenance(root):
     # Replay is shallow. Verify each delta, reconstruct the pinned historical
     # manifest and require its complete byte identity, including row order.
     old = json.loads(current_raw)
-    lengths = {JPEG: (26145, 31595), JPEG_HEADER: (649, 1323),
+    lengths = {WEBP_VP8: (6981, 7038),
+               WEBP_LOSSLESS: (14813, 14889),
+               WEBP_CONTAINER: (7018, 7237),
+               WEBP_ERRORS: (1054, 1362),
+               JPEG: (26145, 31595), JPEG_HEADER: (649, 1323),
                APNG: (7608, 8214), APNG_HEADER: (1032, 1463),
                PNG: (7160, 7541), PNG_HEADER: (268, 516),
                DEFLATE: (11899, 12104), GIF: (6506, 7015), GIF_HEADER: (930, 1425)}
@@ -142,7 +155,7 @@ def _patched_provenance(root):
         original_path, patch_path = LOCAL_PATCHES[path]
         row.update(local_sha256=ownership.CODEC_REVISIONS[path]['candidate_sha256'],
                    patch=patch_path, original_snapshot=original_path)
-    assert actual == old, 'only exact JPEG, PNG, APNG, DEFLATE and GIF row transitions allowed'
+    assert actual == old, 'only exact WebP, JPEG, PNG, APNG, DEFLATE and GIF row transitions allowed'
     assert len(actual['files']) == 88 and len(actual['production_cpp']) == 27 and len(actual['upstream_tests']) == 34
     return {
         'upstream_commit': UPSTREAM_PIN, 'upstream_path': verified[PNG]['upstream_path'],
@@ -159,7 +172,8 @@ def _patched_provenance(root):
         'current_local_deflate_patched_files': 1, 'current_local_gif_patched_files': 2,
         'apng_sources': [verified[APNG], verified[APNG_HEADER]], 'current_local_apng_patched_files': 2,
         'jpeg_sources': [verified[JPEG], verified[JPEG_HEADER]], 'current_local_jpeg_patched_files': 2,
-        'patched_upstream_files': 11, 'source_files': 51, 'manifest_rows': 88,
+        'webp_sources': [verified[WEBP_ERRORS], verified[WEBP_CONTAINER], verified[WEBP_LOSSLESS], verified[WEBP_VP8]],
+        'current_local_webp_patched_files': 4, 'patched_upstream_files': 15, 'source_files': 51, 'manifest_rows': 88,
     }
 
 
@@ -171,7 +185,7 @@ def current(root):
     assert set(DRIVER_REVISIONS) == {'tests/P51NativeCodecs.py', 'tests/P51FoundationEvidence.py', 'tests/P51Tests.cmake'}
     baseline = _baseline(root)
     revisions = {**ownership.CODEC_REVISIONS, **DRIVER_REVISIONS}
-    assert len(revisions) == 14
+    assert len(revisions) == 18
     observed = {}
     for path, historical in baseline['files'].items():
         assert not Path(path).is_absolute() and '..' not in Path(path).parts
@@ -188,7 +202,11 @@ def current(root):
     assert set(ownership.CODEC_LOCAL_SUPPORT) == {
         ORIGINAL, PATCH, DEFLATE_ORIGINAL, DEFLATE_PATCH, INDEXED_BMP, BITFIELD_BMP, RLE_BMP, OS2_BMP,
         BASELINE_JPEG, PROGRESSIVE_JPEG, CMYK_JPEG, GENERAL_JPEG, *LOCAL_PATCHES[JPEG], *LOCAL_PATCHES[JPEG_HEADER],
-        APNG_PLAYBACK, *LOCAL_PATCHES[APNG], *LOCAL_PATCHES[APNG_HEADER],
+        *LOCAL_PATCHES[WEBP_ERRORS],
+        *LOCAL_PATCHES[WEBP_CONTAINER],
+        *LOCAL_PATCHES[WEBP_LOSSLESS],
+        *LOCAL_PATCHES[WEBP_VP8],
+        WEBP, APNG_PLAYBACK, *LOCAL_PATCHES[APNG], *LOCAL_PATCHES[APNG_HEADER],
         *LOCAL_PATCHES[PNG_HEADER], *LOCAL_PATCHES[GIF], *LOCAL_PATCHES[GIF_HEADER]}
     for path, expected in HISTORICAL_SUPPORT.items():
         raw = (root / path).read_bytes()
@@ -203,7 +221,7 @@ def current(root):
         'source_changes': ownership.CODEC_REVISIONS,
         'qualification_driver_changes': DRIVER_REVISIONS,
         'baseline_sha256': BASELINE_SHA256, 'baseline_paths': 106,
-        'exact_revision_paths': 14, 'unchanged_baseline_paths': 92,
+        'exact_revision_paths': 18, 'unchanged_baseline_paths': 88,
         'observed_baseline_manifest_sha256': digest(json.dumps(observed, sort_keys=True).encode('utf-8')),
         'provenance': _patched_provenance(root), 'support_files': support,
         'source_revision': subprocess.check_output(

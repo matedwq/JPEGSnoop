@@ -1,6 +1,7 @@
 // Bounded product use of qualified P5 validators, with the original fallback.
 // GPL-2.0-or-later.
 #include "ImageValidation.h"
+#include "../native_codecs/Webp.h"
 #include "ValidationEvidence.h"
 #include "../native_core/ReadOnlyInput.h"
 #include "../native_codecs/tiff_pages/TiffPages.h"
@@ -248,7 +249,8 @@ NativeValidation ImageValidation::Finish(const std::wstring& path, NativeValidat
 }
 
 NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationFamily family,
-                                          unsigned expectedWidth, unsigned expectedHeight) noexcept {
+                                          unsigned expectedWidth, unsigned expectedHeight,
+                                          std::optional<WebpExpectation> expectedWebp) noexcept {
     requests_.fetch_add(1, std::memory_order_relaxed);
     NativeValidation value; value.family = family;
     auto& result = value.evidence;
@@ -319,7 +321,16 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
             options.limits.retained_animation_bytes = RetainedAnimationLimit;
             options.limits.composited_bytes = RasterWorkLimit;
             options.limits.frames = FrameLimit;
-            result = codecs::validate(bytes, options);
+            if (expectedWebp) {
+                const auto decoded = codecs::decode_webp(bytes, options);
+                result = decoded.evidence;
+                if (result.complete() && (decoded.info.animated != expectedWebp->animated ||
+                    (decoded.info.animated ? decoded.info.frames.size() : 0u) != expectedWebp->frames))
+                    Diagnostic(result, codecs::Reason::UNSUPPORTED_VARIANT,
+                               "Native WebP timeline differs from the recovered container");
+            } else {
+                result = codecs::validate(bytes, options);
+            }
             if (!Matches(family, result.format))
                 Diagnostic(result, codecs::Reason::UNSUPPORTED_VARIANT, "Native image identity differs from the recovered family");
         }
