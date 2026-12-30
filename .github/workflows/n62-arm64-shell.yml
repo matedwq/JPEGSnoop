@@ -1,4 +1,4 @@
-name: Observe AMD64 Shell cache population and complete native dialogs in fresh Windows processes
+name: Verify synchronous signature management on native AMD64 and ARM64
 'on':
   push:
     branches: [N6_2_ARM64_SHELL]
@@ -9,13 +9,19 @@ env:
   GIT_CONFIG_KEY_0: core.autocrlf
   GIT_CONFIG_VALUE_0: 'false'
 jobs:
-  verify:
+  dialog:
     strategy:
       fail-fast: false
       matrix:
-        mode: [original, settled]
-    timeout-minutes: 15
-    runs-on: windows-2025-vs2026
+        include:
+          - os: windows-2025-vs2026
+            arch: amd64
+            python: x64
+          - os: windows-11-arm
+            arch: arm64
+            python: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
     - uses: actions/checkout@v4
       with:
@@ -23,20 +29,9 @@ jobs:
     - uses: actions/setup-python@v6
       with:
         python-version: '3.13'
-        architecture: x64
-    - run: python -m pip install Pillow==11.3.0
-    - name: Record small system icons and independent paired native dialogs
-      shell: pwsh
-      env:
-        MODE: ${{ matrix.mode }}
-      run: |
-        $env:TEST_DIR="C:\jps-test-$env:GITHUB_RUN_ID\_ui_evidence\ui\workspace\inputs"
-        $env:PYTHONPATH="$PWD\tests"
-        New-Item -ItemType Directory captures | Out-Null
-        python -B glyphs.py
-    - uses: actions/upload-artifact@v4
-      if: always()
+        architecture: ${{ matrix.python }}
+    - uses: ilammy/msvc-dev-cmd@v1
       with:
-        name: glyphs-${{ matrix.mode }}
-        path: captures/
-        if-no-files-found: error
+        arch: ${{ matrix.arch }}
+    - name: Test OK and Cancel using the production dialog and resource templates
+      run: python -B tests/N62DatabaseDialog.py

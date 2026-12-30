@@ -238,6 +238,10 @@ public:
 private:
     DatabaseManageModel& model_;
     HWND list_ = nullptr;
+    bool accept() override {
+        model_.on_accept();
+        return true;
+    }
     bool initialize() override {
         list_ = detail::control(window_, IDC_LIST);
         const std::array<int, 3> tabs{150, 250, 300};
@@ -306,7 +310,7 @@ ModalResult show_lookup(const DialogContext& context, LookupModel& model, const 
 
 ModalResult show_database_manage(const DialogContext& context, DatabaseManageModel& model) noexcept
 {
-    if (model.rows.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
+    if (!model.on_accept || model.rows.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
         return {-1, ERROR_INVALID_PARAMETER};
     DatabaseManageSession session(context, model);
     return session.run(IDD_DBMANAGEDLG);

@@ -5,6 +5,7 @@
 // qualification claim or change the production project.
 #pragma once
 #include "Dialogs.h"
+#include <functional>
 #include <string_view>
 #include <vector>
 
@@ -66,6 +67,8 @@ struct DatabaseManageModel {
     // Original positional indices, matching GetRemainIndices. The old
     // InsertEntry ignored its separate index/signature arguments.
     std::vector<std::uint32_t> remaining_indices;
+    // Called synchronously on OK before EndDialog can enable the owner.
+    std::function<void()> on_accept;
 };
 
 ModalResult show_settings(const DialogContext&, SettingsModel&, const SettingsActions&) noexcept;
