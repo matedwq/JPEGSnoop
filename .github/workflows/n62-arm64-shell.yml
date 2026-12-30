@@ -1,4 +1,4 @@
-name: Resolve four Shell icons and verify repeated Open and Save on a new isolated AMD64 and ARM64 desktop
+name: Use the established caret policy and verify repeated full desktop RGB on a new isolated AMD64 and ARM64 desktop
 'on':
   push:
     branches: [N6_2_ARM64_SHELL]

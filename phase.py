@@ -9,6 +9,22 @@ if len(sys.argv)==1:
     folder.mkdir()
     env={}
     def collect():
+        import P7CaretEnvironment as ce
+        host=ce.Win32()
+        initial=host.snapshot()
+        ce.validate_restorable_value(initial['value'])
+        try:
+            host.write_value(ce.TARGET)
+            assert host.set_runtime(ce.INFINITE)['readback']==ce.INFINITE
+            assert host.snapshot()==dict(value=ce.TARGET,runtime=ce.INFINITE)
+            launch()
+            assert host.snapshot()==dict(value=ce.TARGET,runtime=ce.INFINITE)
+        finally:
+            host.set_runtime(initial['runtime'])
+            host.write_value(initial['value'])
+            assert host.snapshot()==initial
+        nav.save(folder/'caret.json',dict(before=initial,restored=host.snapshot(),target=ce.TARGET))
+    def launch():
         subprocess.run([Path('controller.exe').resolve(),desktop,'540','--',sys.executable,
                         '-B',Path(__file__).resolve(),'isolated'],timeout=570,check=True)
     def run():
