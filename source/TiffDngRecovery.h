@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+namespace jpegsnoop::app::admission { class RasterMemo; }
+
 namespace moderntiff {
 
 struct Inspection {
@@ -72,7 +74,8 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefixTiff,
 // A DNG index alone does not establish full pixel decoding, and
 // missing decode support is reported, never silently marked DECODE_OK.
 std::string VerifyImage(const std::wstring& path, unsigned width,
-	unsigned height, bool dng=false);
+	unsigned height, bool dng=false,
+    jpegsnoop::app::admission::RasterMemo* repeated = nullptr);
 
 // Conservative repair: remove one impossible trailing NextIFD link in a
 // separate copy, structurally reparse, then optionally decode pixels.

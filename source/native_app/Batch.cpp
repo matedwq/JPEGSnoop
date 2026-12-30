@@ -836,7 +836,7 @@ void RecordPng(BatchPool& pool, const std::wstring& source,
 
 void InspectAndRepairPng(BatchPool& pool,
 	const std::wstring& source, const modernpng::Recovered& image,
-	BatchPerformance& perf)
+	BatchPerformance& perf, admission::RasterMemo& repeated)
 {
 	++pool.pngChecked;
 	std::string decodeDetail;
@@ -845,8 +845,8 @@ void InspectAndRepairPng(BatchPool& pool,
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.pngIntegrityMs);
 		const auto verified = pool.validation.Verify(image.path, PngRoute(image.inspection.animated), [&] {
             return modernpng::VerifyDefaultImage(image.path, image.inspection.width,
-                image.inspection.height, decodeDetail) ? "DECODE_OK" : "DECODE_FAILED";
-        }, image.inspection.width, image.inspection.height);
+                image.inspection.height, decodeDetail, &repeated) ? "DECODE_OK" : "DECODE_FAILED";
+        }, image.inspection.width, image.inspection.height, {}, &repeated);
         ObserveServiceCall(pool, image.path, verified);
         decoded = verified.status == "DECODE_OK";
         if (!verified.usedFallback) decodeDetail = "Native PNG/APNG complete visual content decoded";
@@ -905,7 +905,7 @@ void RecordWebp(BatchPool& pool, const std::wstring& source,
 
 void InspectAndRepairWebp(BatchPool& pool,
 	const std::wstring& source, const modernwebp::Recovered& image,
-	BatchPerformance& perf)
+	BatchPerformance& perf, admission::RasterMemo& repeated)
 {
 	++pool.webpChecked;
 	std::string decoded;
@@ -913,9 +913,9 @@ void InspectAndRepairWebp(BatchPool& pool,
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.webpIntegrityMs);
         auto verified = pool.validation.Verify(image.path, ValidationRoute::webp, [&] {
             return modernwebp::VerifyImage(image.path, image.inspection.width,
-                image.inspection.height, image.inspection.animated, image.inspection.frames);
+                image.inspection.height, image.inspection.animated, image.inspection.frames, &repeated);
         }, image.inspection.width, image.inspection.height,
-            WebpExpectation{image.inspection.animated, image.inspection.frames});
+            WebpExpectation{image.inspection.animated, image.inspection.frames}, &repeated);
         ObserveServiceCall(pool, image.path, verified);
         decoded = std::move(verified.status);
 	}
@@ -977,7 +977,7 @@ void RecordTiffDng(BatchPool& pool, const std::wstring& source,
 
 void InspectAndRepairTiffDng(BatchPool& pool,
 	const std::wstring& source, const moderntiff::Recovered& image,
-	BatchPerformance& perf)
+	BatchPerformance& perf, admission::RasterMemo& repeated)
 {
 	++pool.tiffChecked;
 	std::string decoded;
@@ -985,8 +985,8 @@ void InspectAndRepairTiffDng(BatchPool& pool,
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.tiffIntegrityMs);
         auto verified = pool.validation.Verify(image.path,
             TiffRoute(image.inspection.dng), [&] {
-                return moderntiff::VerifyImage(image.path, image.inspection.width, image.inspection.height, image.inspection.dng);
-            }, image.inspection.width, image.inspection.height);
+                return moderntiff::VerifyImage(image.path, image.inspection.width, image.inspection.height, image.inspection.dng, &repeated);
+            }, image.inspection.width, image.inspection.height, {}, &repeated);
         ObserveServiceCall(pool, image.path, verified);
         decoded = std::move(verified.status);
 	}
@@ -1179,7 +1179,7 @@ void RecordExtraImage(BatchPool& pool, const std::wstring& source,
 
 void InspectAndRepairExtraImage(BatchPool& pool,
 	const std::wstring& source, const modernextra::Recovered& image,
-	BatchPerformance& perf)
+	BatchPerformance& perf, admission::RasterMemo& repeated)
 {
 	++pool.extraChecked;
 	std::string decoded;
@@ -1188,8 +1188,8 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 		const auto& format = image.inspection.format;
         const auto route = ExtraImageRoute(format);
         auto verified = pool.validation.Verify(image.path, route, [&] {
-            return modernextra::VerifyImage(image.path);
-        });
+            return modernextra::VerifyImage(image.path, &repeated);
+        }, 0, 0, {}, &repeated);
         ObserveServiceCall(pool, image.path, verified);
         decoded = std::move(verified.status);
 	}
@@ -1616,6 +1616,8 @@ unsigned RunBatchChild(void* parameter)
             // Only these two independent JPEG routes share evidence, and
             // only for byte-identical outputs from this particular input.
             admission::JpegMemo sameInput;
+            // One separate proof for repeated raster exports of this input.
+            admission::RasterMemo repeatedRaster;
 			// Only a completed, non-saturated index can prove that an image
 			// family has no candidates. Retain both JPEG engines unconditionally:
 			// the legacy forensic decoder has independent recovery semantics.
@@ -1771,7 +1773,7 @@ unsigned RunBatchChild(void* parameter)
 						++pool.pngExtracted; ++measure.perf.pngFiles;
 					}
 					if (pool.job.autoRepair)
-						ContinueRecoveryStage(pool, measure.perf, L"PNG repair", [&]() { InspectAndRepairPng(pool, file, entry, measure.perf); });
+						ContinueRecoveryStage(pool, measure.perf, L"PNG repair", [&]() { InspectAndRepairPng(pool, file, entry, measure.perf, repeatedRaster); });
 				}
 				unifiedOutputs.pngApng = static_cast<unsigned>(pngOutputs.size());
 			}
@@ -1802,7 +1804,7 @@ unsigned RunBatchChild(void* parameter)
 					++pool.webpExtracted; ++measure.perf.webpFiles;
 					if (entry.inspection.animated) ++pool.webpAnimated;
 					if (pool.job.autoRepair)
-						ContinueRecoveryStage(pool, measure.perf, L"WebP repair", [&]() { InspectAndRepairWebp(pool, file, entry, measure.perf); });
+						ContinueRecoveryStage(pool, measure.perf, L"WebP repair", [&]() { InspectAndRepairWebp(pool, file, entry, measure.perf, repeatedRaster); });
 				}
 				unifiedOutputs.webp = static_cast<unsigned>(webpOutputs.size());
 			}
@@ -1843,7 +1845,7 @@ unsigned RunBatchChild(void* parameter)
 						++pool.tiffExtracted; ++measure.perf.tiffFiles;
 					}
 					if (pool.job.autoRepair)
-						ContinueRecoveryStage(pool, measure.perf, L"TIFF repair", [&]() { InspectAndRepairTiffDng(pool, file, entry, measure.perf); });
+						ContinueRecoveryStage(pool, measure.perf, L"TIFF repair", [&]() { InspectAndRepairTiffDng(pool, file, entry, measure.perf, repeatedRaster); });
 				}
 				unifiedOutputs.tiffDng = static_cast<unsigned>(tiffOutputs.size());
 			}
@@ -1959,7 +1961,7 @@ unsigned RunBatchChild(void* parameter)
 					++pool.extraExtracted; ++measure.perf.extraFiles;
 					if (pool.job.autoRepair)
 						ContinueRecoveryStage(pool, measure.perf, L"Additional image repair", [&]() { InspectAndRepairExtraImage(pool, file,
-							entry, measure.perf); });
+							entry, measure.perf, repeatedRaster); });
 				}
 				unifiedOutputs.extra = static_cast<unsigned>(extraOutputs.size());
 			}

@@ -150,3 +150,8 @@ desktop captures, retries, tree commands or icon dispositions enter the
 product test. The existing first stable observations, 324 navigation traces
 and full RGB comparisons remain mandatory. Diagnostic dialogs cannot
 qualify a candidate. User systems never receive these runner settings.
+
+The [ARM64 initialization check](https://github.com/matedwq/JPEGSnoop/actions/runs/52790627628)
+also exercised this exact helper on a disposable runner. All 24 Open pairs
+and 24 Save pairs matched across the full screen. Retain all 96 diagnostic
+captures separately from the product test.

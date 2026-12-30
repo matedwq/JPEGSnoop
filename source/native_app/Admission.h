@@ -1,13 +1,14 @@
 // Process-wide recovery resource admission. GPL-2.0-or-later.
 #pragma once
 #include "../native_codecs/Validation.h"
+#include "ValidationRoutes.h"
 #include <atomic>
 #include <array>
 #include <cstdint>
 #include <mutex>
 #include <vector>
 
-namespace jpegsnoop::app { struct JpegVerification; }
+namespace jpegsnoop::app { struct JpegVerification; struct RasterVerification; }
 namespace jpegsnoop::app::admission {
 using Size=std::uint64_t;
 using codecs::MiB;
@@ -22,10 +23,10 @@ struct Statistics {
 };
 
 class Permit;
-class JpegMemo;
+class StoredInput;
 class Pool final {
     friend class Permit;
-    friend class JpegMemo;
+    friend class StoredInput;
     struct Waiter;
     Waiter *head_=nullptr,*tail_=nullptr;
     const Charge capacity_;
@@ -36,7 +37,7 @@ class Pool final {
     // discarded before a decoder would have to wait for them.
     Size retained_=0;
     struct Slot {
-        const JpegMemo* owner=nullptr;
+        const StoredInput* owner=nullptr;
         std::vector<std::uint8_t> bytes;
     };
     std::array<Slot,8> saved_{};
@@ -48,22 +49,41 @@ public:
     Statistics Snapshot();
 };
 
+// A single worker owns each key and proof. Only the compressed bytes
+// live in the shared pool, which can evict them at any admission.
+class StoredInput {
+    bool used_=false;
+    unsigned hits_=0;
+    void RemoveLocked(Pool& pool) noexcept;
+protected:
+    StoredInput()=default;
+    StoredInput(const StoredInput&)=delete;
+    StoredInput& operator=(const StoredInput&)=delete;
+    ~StoredInput();
+    bool Equal(const std::vector<std::uint8_t>& bytes) noexcept;
+    bool Save(std::vector<std::uint8_t>&& bytes) noexcept;
+public:
+    unsigned Hits() const noexcept {return hits_;}
+};
+
+class RasterMemo final : private StoredInput {
+    friend struct jpegsnoop::app::RasterVerification;
+    ValidationRoute route_=ValidationRoute::excluded;
+    unsigned width_=0,height_=0;
+    codecs::Result proof_{};
+public:
+    using StoredInput::Hits;
+};
+
 // One JPEG proof per input. Reuse requires a fresh immutable read,
 // complete byte equality and the same frame budget.
-class JpegMemo final {
+class JpegMemo final : private StoredInput {
     friend struct jpegsnoop::app::JpegVerification;
     codecs::Result proof_{};
     unsigned scans_=0;
     Size frameLimit_=0;
-    bool used_=false;
-    unsigned hits_=0;
-    void RemoveLocked(Pool& pool) noexcept;
 public:
-    JpegMemo()=default;
-    JpegMemo(const JpegMemo&)=delete;
-    JpegMemo& operator=(const JpegMemo&)=delete;
-    ~JpegMemo();
-    unsigned Hits() const noexcept {return hits_;}
+    using StoredInput::Hits;
 private:
     bool Match(const std::vector<std::uint8_t>& input,Size limit,
                codecs::Result& proof,unsigned& scans) noexcept;

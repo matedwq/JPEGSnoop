@@ -453,10 +453,13 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 }
 
 std::string VerifyImage(const std::wstring& path, unsigned width,
-	unsigned height, bool animated, unsigned expectedFrames)
+	unsigned height, bool animated, unsigned expectedFrames,
+    [[maybe_unused]] jpegsnoop::app::admission::RasterMemo* repeated)
 {
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
-    return mediaapp::VerifyMedia(path,{mediaapp::ValidationRoute::webp,width,height,expectedFrames,animated}).Status();
+    mediaapp::MediaRequest request{mediaapp::ValidationRoute::webp,width,height,expectedFrames,animated};
+    request.repeated=repeated;
+    return mediaapp::VerifyMedia(path,request).Status();
 #else
 #ifdef WEBP_BUNDLED_CODEC
 	File source = Open(path, L"rb");

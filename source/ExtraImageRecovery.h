@@ -10,6 +10,8 @@
 
 namespace safeexport { class ExactContentIndex; }
 
+namespace jpegsnoop::app::admission { class RasterMemo; }
+
 namespace modernextra {
 
 struct Inspection {
@@ -59,7 +61,8 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     safeexport::ExactContentIndex* exactIndex = nullptr);
 
 // Identify the actual family and validate the recovered image.
-std::string VerifyImage(const std::wstring& path);
+std::string VerifyImage(const std::wstring& path,
+    jpegsnoop::app::admission::RasterMemo* repeated = nullptr);
 
 // Only changes an unambiguous BMP size header or appends a missing GIF trailer.
 // The original is always kept, and the copy must pass a structural recheck.

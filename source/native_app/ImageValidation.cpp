@@ -381,9 +381,46 @@ NativeValidation ImageValidation::Finish(const std::wstring& path, NativeValidat
     return value;
 }
 
+// Only matching, single-image proofs from the same bounded decoding
+// profile are interchangeable. Unsupported families, animated timelines,
+// repairs and large-profile retries always take their own verification path.
+struct RasterVerification {
+    using R = ValidationRoute;
+    using Buffer = std::vector<std::uint8_t>;
+    using Memo = admission::RasterMemo;
+
+    static bool Extra(R route) noexcept {
+        return route==R::bmp || route==R::gif || route==R::psd || route==R::psb;
+    }
+    static bool Match(Memo* memo,const Buffer& bytes,R& route,unsigned width,unsigned height,
+                      codecs::Result& result) noexcept {
+        if (!memo || memo->width_!=width || memo->height_!=height) return false;
+        // The generic extra-image API derives the family from the bytes.
+        if (memo->route_!=route && !(route==R::excluded && Extra(memo->route_))) return false;
+        if (!memo->Equal(bytes)) return false;
+        result=memo->proof_;
+        route=memo->route_;
+        return true;
+    }
+    static void Remember(Memo* memo,Buffer&& bytes,R route,unsigned width,unsigned height,
+                         const codecs::Result& result) noexcept {
+        if (!memo || !(Extra(route) || route==R::webp || route==R::tiff ||
+            (route==R::png && result.format==codecs::Format::PNG))) return;
+        if (!HasCompletePixelEvidence(result) || result.coverage.expected_frames!=1 ||
+            result.coverage.poster_present || result.coverage.supplied_bytes!=bytes.size()) return;
+        if (memo->Save(std::move(bytes))) {
+            memo->proof_=result;
+            memo->route_=route;
+            memo->width_=width;
+            memo->height_=height;
+        }
+    }
+};
+
 NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationFamily family,
                                           unsigned expectedWidth, unsigned expectedHeight,
-                                          std::optional<WebpExpectation> expectedWebp) noexcept {
+                                          std::optional<WebpExpectation> expectedWebp,
+                                          admission::RasterMemo* repeated) noexcept {
     requests_.fetch_add(1, std::memory_order_relaxed);
     NativeValidation value; value.family = family;
     auto& result = value.evidence;
@@ -416,6 +453,11 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
             return Finish(path, value);
         }
         inputBytesRead_.fetch_add(bytes.size(), std::memory_order_relaxed);
+        auto route = DefaultRoute(family);
+        if (expectedWebp ? (route!=ValidationRoute::webp || expectedWebp->animated || expectedWebp->frames)
+                         : route==ValidationRoute::webp) repeated=nullptr;
+        if (RasterVerification::Match(repeated,bytes,route,expectedWidth,expectedHeight,result))
+            return Finish(path,value);
         if (family == ValidationFamily::tiff) {
             auto options = TiffProfile();
             options.decode_pixels = false;
@@ -464,6 +506,7 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
                                 ((expectedWidth && result.width != expectedWidth) ||
                                  (expectedHeight && result.height != expectedHeight)))
             Diagnostic(result, codecs::Reason::UNSUPPORTED_VARIANT, "Native dimensions differ from the recovered container");
+        RasterVerification::Remember(repeated,std::move(bytes),route,expectedWidth,expectedHeight,result);
     } catch (const std::bad_alloc&) {
         Diagnostic(result, codecs::Reason::RESOURCE_UNAVAILABLE, "Native validation allocation unavailable");
     } catch (const std::exception&) {
@@ -720,18 +763,28 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
             bool bounded=length<=ImageValidation::InputLimit && HasBoundedProfile(request.route);
             for (;;) {
                 admission::Permit lease;
-                const auto cost=bounded ? admission::Primary : admission::DecodeLimit;
+                auto cost=bounded ? admission::Primary : admission::DecodeLimit;
+                // The full verifier knows the input length before admission.
+                // Replace only the 8 MiB input allowance by the exact vector
+                // size. All pixel, scratch and work allowances stay intact.
+                if (bounded) cost.bytes-=ImageValidation::InputLimit-length;
                 if (!lease.Wait(admission::Decoders(),cost)) {
                     Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Recovered image admission busy");
                     return proof;
                 }
                 std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
                 const auto read=file.ReadAt(0,bytes);
-                if (read.bytes!=length || read.error!=core::IoError::none) {
+                if (read.bytes!=length || read.error!=core::IoError::none || file.Size()!=length) {
                     Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Incomplete read of recovered image");
                     return proof;
                 }
+                auto* repeated=bounded && !request.animated && !request.frames &&
+                    !request.scans && !request.detectIso && !request.sos && request.defaultTables.empty()
+                    ? request.repeated : nullptr;
+                if (RasterVerification::Match(repeated,bytes,proof.route,request.width,request.height,result)) break;
                 CheckRaster(proof,request,bytes,bounded);
+                RasterVerification::Remember(repeated,std::move(bytes),proof.route,
+                                             request.width,request.height,result);
                 if (!bounded || result.complete()) break;
                 proof=MediaProof{};
                 proof.route=request.route;

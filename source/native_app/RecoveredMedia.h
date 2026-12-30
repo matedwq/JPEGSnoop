@@ -11,7 +11,7 @@ std::span<const unsigned char> BaselineDefaults(std::FILE*,std::uint64_t& sos) n
 }
 
 namespace jpegsnoop::app {
-namespace admission { class JpegMemo; }
+namespace admission { class JpegMemo; class RasterMemo; }
 
 struct MediaRequest {
     ValidationRoute route;
@@ -24,6 +24,7 @@ struct MediaRequest {
     std::uint64_t sos=0;
     std::span<const unsigned char> defaultTables{};
     admission::JpegMemo* sameInput=nullptr;
+    admission::RasterMemo* repeated=nullptr;
 };
 
 struct MediaProof {

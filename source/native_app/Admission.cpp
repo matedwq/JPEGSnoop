@@ -2,6 +2,7 @@
 #include "Admission.h"
 #include <chrono>
 #include <condition_variable>
+#include <utility>
 
 namespace jpegsnoop::app::admission {
 Pool& Workers() noexcept {
@@ -43,50 +44,59 @@ void Pool::Discard(Slot& slot) noexcept {
     std::vector<std::uint8_t>().swap(slot.bytes);
     slot.owner=nullptr;
 }
-void JpegMemo::RemoveLocked(Pool& pool) noexcept {
+void StoredInput::RemoveLocked(Pool& pool) noexcept {
     for (auto& slot:pool.saved_) if (slot.owner==this) pool.Discard(slot);
 }
-JpegMemo::~JpegMemo() {
+StoredInput::~StoredInput() {
     if (!used_) return;
     auto& pool=Decoders();
     std::lock_guard lock(pool.mutex_);
     RemoveLocked(pool);
 }
-bool JpegMemo::Match(const std::vector<std::uint8_t>& input,Size limit,
-                     codecs::Result& proof,unsigned& scans) noexcept {
-    if (!used_ || input.empty() || frameLimit_!=limit) return false;
+bool StoredInput::Equal(const std::vector<std::uint8_t>& input) noexcept {
+    if (!used_ || input.empty()) return false;
     auto& pool=Decoders();
     std::lock_guard lock(pool.mutex_);
     for (const auto& slot:pool.saved_) if (slot.owner==this && slot.bytes==input) {
-        proof=proof_;
-        scans=scans_;
         ++hits_;
         return true;
     }
     return false;
 }
-void JpegMemo::Remember(std::vector<std::uint8_t>&& input,Size limit,
-                        const codecs::Result& proof,unsigned scans) noexcept {
-    if (!proof.complete() || proof.format!=codecs::Format::JPEG || !scans ||
-        input.empty() || input.size()!=proof.coverage.supplied_bytes || input.capacity()>2*MiB) return;
+bool StoredInput::Save(std::vector<std::uint8_t>&& input) noexcept {
+    if (input.empty() || input.capacity()>2*MiB) return false;
     auto& pool=Decoders();
     std::lock_guard lock(pool.mutex_);
     RemoveLocked(pool);
     const auto needed=input.capacity();
     auto& stats=pool.counters_;
     if (stats.waiting || needed>8*MiB-pool.retained_ ||
-        needed>pool.capacity_.bytes-stats.held.bytes-pool.retained_) return;
+        needed>pool.capacity_.bytes-stats.held.bytes-pool.retained_) return false;
     for (auto& slot:pool.saved_) if (!slot.owner) {
         slot.owner=this;
         slot.bytes.swap(input);
-        proof_=proof;
-        scans_=scans;
-        frameLimit_=limit;
         used_=true;
         pool.retained_+=needed;
         const auto total=stats.held.bytes+pool.retained_;
         if (total>stats.peak.bytes) stats.peak.bytes=total;
-        return;
+        return true;
+    }
+    return false;
+}
+bool JpegMemo::Match(const std::vector<std::uint8_t>& input,Size limit,
+                     codecs::Result& proof,unsigned& scans) noexcept {
+    if (frameLimit_!=limit || !Equal(input)) return false;
+    proof=proof_;
+    scans=scans_;
+    return true;
+}
+void JpegMemo::Remember(std::vector<std::uint8_t>&& input,Size limit,
+                        const codecs::Result& proof,unsigned scans) noexcept {
+    if (proof.complete() && proof.format==codecs::Format::JPEG && scans &&
+        input.size()==proof.coverage.supplied_bytes && Save(std::move(input))) {
+        proof_=proof;
+        scans_=scans;
+        frameLimit_=limit;
     }
 }
 

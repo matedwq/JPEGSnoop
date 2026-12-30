@@ -46,7 +46,7 @@ workers, checks all 510 native JPEG calls and tests Stop behind a full
 cohort. Waiting for an unclaimed slot must end within two seconds in this
 probe. This is separate from the full Batch Stop deadline. N51Admission.py
 verifies the unchanged fixtures, every balance, the JPEG pixel digest,
-the 2 GiB process peak guard and ten negative controls on every lane.
+the 2 GiB process peak guard and thirteen negative controls on every lane.
 
 ## Concurrent verification of small recovered rasters
 
@@ -74,3 +74,32 @@ but exceeds the allowed frame by one row. Check the pending exclusive
 request, release the other capacity and require a full decode with its
 own digest. Reject inconsistent geometry and animation metadata. Retain
 every previous JPEG request, admission guard and Stop test.
+
+## Repeated raster exports in one accepted file
+
+In [52752176952](https://github.com/matedwq/JPEGSnoop/actions/runs/52752176952)
+the ordinary AMD64 PGO executable exceeded the mixed repair limit with
+a median 5.97% above Stable. Repeated compressed images in one input
+were each decoded from scratch. Every export must still be opened, read
+in full and checked before its verdict is recorded.
+
+A worker can retain one complete bounded still result for this input.
+It compares every byte from the new export with the original compressed
+bytes. Require the same format, requested dimensions and still timeline.
+Both the primary and full services use the same bounded profiles.
+Check each reservation before use and count each read normally. Skip
+retention on incomplete results, multiple frames, APNG, animated WebP
+and full-profile retries. Repairs use independent checks.
+
+The JPEG and raster proofs together use up to eight compressed buffers,
+at most 2 MiB each and 8 MiB in total within the existing 768 MiB.
+A pending reservation can evict them immediately. The bounded full
+verifier charges the known byte length of its input in place of the
+8 MiB maximum. Keep all other scratch, pixel and work budgets unchanged.
+The primary reservation remains 192 MiB. The proof owner dies at the
+end of the current Batch input, even on exception.
+
+Exercise both verification orders, all seven formats, another filename,
+a one-byte change at constant length, metadata changes, an exclusive
+reservation, another input and a two-frame GIF. Check the count on every
+platform and reject a record with any family missing.
