@@ -1,4 +1,4 @@
-name: Verify all qualification job identities after the 1.8.7 profile freeze
+name: Identify changed ARM64 navigation rows and the interrupted earlier AMD64 observation
 'on':
   push:
     branches: [N6_2_STATUS]
@@ -37,6 +37,54 @@ jobs:
                   assert sum(j['name'].startswith('runtime_native (') for j in jobs)==8
                   assert sum(j['name'].startswith('ui_native (') for j in jobs)==4
                   assert sum(j['name'].startswith('functional_native (') for j in jobs)==4
+          PY
+      - name: Verify the retained ARM64 reference and the stopped AMD64 measurement
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18254204408/zip" > arm.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18254710976/zip" > runtime.zip
+          echo "a82e2d26bde269ba1378e3723cbe00e91f97012e4b5c255c6866fe8c026242c3  arm.zip" | sha256sum -c -
+          echo "0da1d0fde111d883ef09c506d088de79cc72829f4356c8e889e2a660e6d0d2c4  runtime.zip" | sha256sum -c -
+          python - <<'PY'
+          import json,hashlib,re,zipfile
+          from pathlib import Path
+          folder=Path('sealed')
+          with zipfile.ZipFile('arm.zip') as z:
+              root='ui/original/shell-control-a/shell-preparation/'
+              main=json.loads(z.read('report.json'))
+              assert main['commit']=='a364dc4a71fe76bb979eb50443babd9ea6571cfb' and main['arch']=='ARM64'
+              assert main['run']['run_id']==52752176952 and main['product']=='ltcg'
+              m=json.loads(z.read(root+'report.json'))
+              for key,node in m['states'].items():
+                  frames=[]
+                  for sample in node['samples']:
+                      file=sample['file']
+                      assert re.fullmatch(r'records/p7-desktop-[0-9]{6}\.bin',file)
+                      frame=z.read(root+file)
+                      assert sample['raw']==dict(bytes=len(frame),sha256=hashlib.sha256(frame).hexdigest())
+                      frames.append(frame)
+                  assert len(frames)==3 and frames[0]==frames[1]==frames[2]
+                  (folder/(key+'.bin')).write_bytes(frames[0])
+          with zipfile.ZipFile('runtime.zip') as z:
+              rep=json.loads(z.read('mode-report.json'))
+              assert rep['commit']=='060ae9f09e54e71141b06f556b5fabcc33606c2a'
+              assert rep['arch']=='x64' and rep['mode']=='jpeg-128'
+              print('observations',len(rep['rows']))
+              fail=rep['rows'][-1]
+              assert fail['sequence']==160 and fail['relative']=='timing/b5-p3-s1' and fail['status']=='FAIL_PRODUCT_OR_OBSERVER'
+              data=z.read(fail['relative']+'.runtime.json')
+              assert fail['receipt']==dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
+              fail=json.loads(data)
+              print(fail['role'],fail['invocation_error'])
+              (folder/'stopped.json').write_text(json.dumps(fail))
+              for n in z.namelist():
+                  if not n.startswith(fail['relative']+'/') or n.endswith('/'):continue
+                  print(n,z.getinfo(n).file_size)
+                  if n.rsplit('/',1)[1] in ['observation.json','controller.log','runner.log','stdout.log','stderr.log','desktop.log']:
+                      value=z.read(n)
+                      (folder/n.rsplit('/',1)[1]).write_bytes(value)
+                      if n.endswith('/observation.json'):
+                          doc=json.loads(value);print(doc.get('error'),doc.get('failure'))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
