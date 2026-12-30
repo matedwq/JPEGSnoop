@@ -84,6 +84,28 @@ def owner_checks(folder):
         reject(verify,files,record)
 
 
+def recovery_checks():
+    from N62Damage import TOTALS
+    from N43Media import PIN
+    damage=dict(**TOTALS,trace='b820cfcf8c0a9c6c7003424725806828b5275d796d6e4be5ee684d9427dfc961')
+    checks=dict(trace=PIN,damage=damage)
+    record=dict(status='PASS',checks=checks,context=dict(
+        commit=gate.QUALIFICATION,run=str(gate.RUN),attempt='1'))
+    projection=dict(status='PASS',results={arch:dict(arch=arch,commit=gate.QUALIFICATION,
+        media=deepcopy(checks)) for arch in ('x64','ARM64','portable')})
+    gate.recovery_evidence(record,projection)
+    for k in damage:
+        broken=deepcopy(record)
+        broken['checks']['damage'][k]=0
+        reject(gate.recovery_evidence,broken,projection)
+    for arch in projection['results']:
+        broken=deepcopy(projection)
+        broken['results'][arch]['media']['damage']['verified']=83
+        reject(gate.recovery_evidence,record,broken)
+        del broken['results'][arch]
+        reject(gate.recovery_evidence,record,broken)
+
+
 def action_checks():
     run=dict(id=gate.RUN,head_branch='RC_1_8_7_N62',head_sha=gate.QUALIFICATION,
              event='push',path=gate.WORKFLOW,status='completed',conclusion='success',
@@ -174,6 +196,7 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory() as tmp:
         folder=Path(tmp)
         owner_checks(folder)
+        recovery_checks()
         action_checks()
         archive_checks(folder)
         kit_checks(folder)

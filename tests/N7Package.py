@@ -28,8 +28,8 @@ from P8CleanSource import verify as verify_source
 
 REPO='matedwq/JPEGSnoop'
 WORKFLOW='.github/workflows/n02-retained-qualification.yml'
-QUALIFICATION='ea311e6834f60de9727e5381154a5b909441e221'
-RUN=52729017762
+QUALIFICATION='060ae9f09e54e71141b06f556b5fabcc33606c2a'
+RUN=52747799373
 JOBS=64
 VERSION='1.8.7'
 RC='JPEGsnoop-1.8.7-RC'
@@ -99,7 +99,7 @@ def verify_tree(clean):
     report=verify_source(clean)
     assert report['commit']==QUALIFICATION and report['stable']==STABLE
     assert report['version']==offline.version()==VERSION and report['numeric_version']==[1,8,7,0]
-    assert len(report['files'])==495 and set(report['files'])==offline.file_set()
+    assert len(report['files'])==496 and set(report['files'])==offline.file_set()
     for name,record in report['files'].items():
         body=offline.payload(safe(name),VERSION)
         assert body==(clean/'source'/name).read_bytes()
@@ -109,6 +109,22 @@ def verify_tree(clean):
     assert report['archive']==info(clean/final.ARCHIVE)
     final.check_zip(clean/final.ARCHIVE,{n:{k:row[k] for k in ('bytes','sha256')} for n,row in report['files'].items()})
     return report
+
+
+def recovery_evidence(media,projection):
+    # This is a separately pinned record of the disposition and row count
+    # for each damaged input, including all four deliberately rejected copies.
+    from N62Damage import TOTALS
+    from N43Media import PIN
+    expected=dict(**TOTALS,trace='b820cfcf8c0a9c6c7003424725806828b5275d796d6e4be5ee684d9427dfc961')
+    assert media['status']==projection['status']=='PASS'
+    assert media['context']==dict(commit=QUALIFICATION,run=str(RUN),attempt='1')
+    assert media['checks']['trace']==PIN
+    assert media['checks']['damage']==expected
+    assert set(projection['results'])=={'portable','x64','ARM64'}
+    for arch,item in projection['results'].items():
+        assert item['arch']==arch and item['commit']==QUALIFICATION
+        assert item['media']==media['checks']
 
 
 def evidence(candidate,folder,clean):
@@ -127,6 +143,7 @@ def evidence(candidate,folder,clean):
                                            manifest=info(clean/'manifest.json'),**report['archive'])
     assert info(clean/'manifest.json')==info(folder/'profiles/clean-source-manifest.json')
     verify_receipt(read(folder/'fuzz/replay.json'),EXPECTED)
+    recovery_evidence(read(folder/'pixels/media-cross.json'),read(folder/'offline/offline-cross.json'))
     app=read(folder/'ownership/qualification.json')
     assert app['status']==final.ownership.PASS and app['source_sha']==QUALIFICATION
     assert app['context']==dict(repository=REPO,source_sha=QUALIFICATION,run_id=str(RUN),run_attempt='1')

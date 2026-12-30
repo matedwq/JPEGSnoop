@@ -82,3 +82,14 @@ previous tags. Check the remote main and tag, final download hashes,
 EXE-only ZIP contents, source tree, public release state and Latest pointer.
 Archive the final evidence on the development side. Private input paths,
 photos and raw owner protocols must stay out of these records.
+
+## Recovery receipts
+
+The 496-file production tree includes the bounded damaged-image reader.
+Verify that the native recovery comparison and all three independent
+offline results carry the same original 5,975-record digest and the
+additional damaged-image receipt. The receipt binds both Stable byte
+inventories, the 52 verified outputs, 28 damaged JPEG prefixes, three
+damaged PNG/APNG copies, 100 diagnostic lines, four rejected PNG cases
+and six JPEG boundary controls. Reclassifying a damaged copy or missing
+an architecture blocks staging.
