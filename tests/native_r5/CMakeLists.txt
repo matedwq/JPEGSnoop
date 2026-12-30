@@ -47,13 +47,17 @@ if(R5_BOUNDS_UBSAN)
   if(MSVC)
     message(FATAL_ERROR "UBSan gate is separate from native MSVC qualification")
   endif()
-  foreach(target NativeR5CodecBounds JpegsnoopNativeCodecs JpegsnoopNativeTiffPages JpegsnoopNativePsd)
+  # The linker only extracts referenced archive members. Instrument the
+  # recovery code exercised by Batch and RAW directly, even when no codec
+  # object is needed for those two historical probes.
+  set(instrumented_archives JpegsnoopNativeCodecs JpegsnoopNativeTiffPages
+                            JpegsnoopNativePsd JpegsnoopRecoveryModules)
+  foreach(target NativeR5CodecBounds ${instrumented_archives})
     target_compile_options(${target} PRIVATE -fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
   endforeach()
-  # Static archives do not perform their own link. Recovery probes now
-  # also reach instrumented JPEG objects through JpegsnoopRecoveryModules.
+  # Static archives do not perform their own link.
   # Every consumer of an instrumented archive needs the UBSan runtime.
-  foreach(archive JpegsnoopNativeCodecs JpegsnoopNativeTiffPages JpegsnoopNativePsd)
+  foreach(archive ${instrumented_archives})
     target_link_options(${archive} INTERFACE -fsanitize=undefined -fno-sanitize-recover=all)
   endforeach()
   target_link_options(NativeR5CodecBounds PRIVATE -fsanitize=undefined -fno-sanitize-recover=all)
@@ -90,6 +94,14 @@ r5_probe(jpeg_automatic_repair_smoke JpegAutomaticRepairSmoke)
 r5_probe(batch_active_stages BatchActiveStagesRegression)
 r5_probe(recovery_traversal_store RecoveryTraversalStoreRegression)
 r5_probe(raw_progress_regression RawProgressRegression)
+if(R5_BOUNDS_UBSAN)
+  # Include the probe translation units themselves. BatchActiveStages is
+  # a header-only template instantiated here, outside the recovery archive.
+  foreach(probe R5_batch_active_stages R5_raw_progress_regression)
+    target_compile_options(${probe} PRIVATE -fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    target_link_options(${probe} PRIVATE -fsanitize=undefined -fno-sanitize-recover=all)
+  endforeach()
+endif()
 r5_probe(video VideoRecoveryCli)
 r5_probe(video_core VideoRecoveryCore)
 r5_probe(jpeg_repair JpegRepairCli)

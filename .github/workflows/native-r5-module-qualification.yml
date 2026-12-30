@@ -201,6 +201,21 @@ jobs:
           git worktree add --detach _r5_reference a3b71686340c479512bf4e1a47ba5fc873fcc6d7
           cmake -S tests/native_r5 -B _native_r5/build -DCMAKE_BUILD_TYPE=Release -DR5_REFERENCE_ROOT="$PWD/_r5_reference" -DR5_BOUNDS_UBSAN=ON > _native_r5/configure.log 2>&1
           cmake --build _native_r5/build --parallel 3 > _native_r5/build.log 2>&1 || { tail -100 _native_r5/build.log; exit 1; }
+          python - <<'PY'
+          import json, pathlib, shlex
+          root = pathlib.Path('_native_r5')
+          commands = json.loads((root/'build/compile_commands.json').read_bytes())
+          flags = {'-fsanitize=undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer'}
+          checked = {}
+          for target in ('JpegsnoopNativeCodecs','JpegsnoopNativeTiffPages','JpegsnoopNativePsd',
+                         'JpegsnoopRecoveryModules','NativeR5CodecBounds','R5_batch_active_stages',
+                         'R5_raw_progress_regression'):
+              units = [c for c in commands if 'CMakeFiles/'+target+'.dir/' in c['command']]
+              assert units and all(flags <= set(shlex.split(c['command'])) for c in units), target
+              checked[target] = sorted(pathlib.Path(c['file']).name for c in units)
+          assert {'JpegIntegrity.cpp','JpegRepair.cpp','CameraRawRecovery.cpp'} <= set(checked['JpegsnoopRecoveryModules'])
+          (root/'instrumented.json').write_text(json.dumps(checked,indent=2)+'\n')
+          PY
           for probe in batch_active_stages raw_progress_regression NativeR5CodecBounds; do
             readelf -Ws "_native_r5/build/bin/$probe" > "_native_r5/$probe.symbols"
             grep -E '__ubsan_handle_.*_abort' "_native_r5/$probe.symbols" > "_native_r5/$probe.ubsan"
