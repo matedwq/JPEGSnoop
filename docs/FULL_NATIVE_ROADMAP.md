@@ -88,3 +88,5 @@ sequences with frozen and live independent reconstruction.
 configuration alongside the original verification controls.
 [N5.1 worker and decode admission](N5_1_ADMISSION.md) exercises shared
 resource limits, exact recovery under pressure and Stop before work claims.
+[N5.2 product PGO](N5_2_PROFILE.md) compares fresh native GUI links and
+retains independent dependency and timing evidence on each architecture.

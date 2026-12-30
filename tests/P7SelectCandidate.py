@@ -25,6 +25,7 @@ def select(profile, out):
         role, mode = 'optimized', 'FRESH_PGO'
     else:
         assert report['decision'] == 'RETAIN_LTCG_OR_REVIEW' and not replayed['pgo_eligible']
+        assert report['arch']=='ARM64', 'AMD64 LTCG is a measurement control only'
         role, mode = 'reference', 'LTCG'
     exe = profile / role / 'JPEGsnoop.exe'
     identity = info(exe)

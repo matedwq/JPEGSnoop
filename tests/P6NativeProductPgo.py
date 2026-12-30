@@ -393,12 +393,10 @@ def link_inputs(build, product_source):
     result = {p.relative_to(build).as_posix(): info(p) for p in sorted(build.rglob('*'))
               if p.is_file() and p.suffix.lower() in ('.obj', '.res', '.pch', '.lib')}
     assert len(result) > 30 and any(name.endswith('.res') for name in result)
-    # The preserved fallback archives live outside the CMake binary folder.
-    # They are real link inputs and must be identical across all three links.
-    external = {p.relative_to(product_source).as_posix(): info(p)
-                for p in sorted((product_source / 'third_party/libwebp/lib').rglob('*.lib'))}
-    assert external and any(name.endswith('/libwebp.lib') for name in external)
-    result.update({'external/' + name: value for name, value in external.items()})
+    # N5.2 starts from a fresh checkout with no restored decoder archives.
+    assert not list((product_source / 'third_party/libwebp/lib').rglob('*.lib'))
+    from N52NativeProfile import no_external
+    no_external(result)
     return result
 
 
@@ -469,6 +467,7 @@ def build_mode(out, mode, database, product_source, arch):
     build = out / 'build'
     run(['cmake', '-G', 'Ninja', '-S', product_source / 'source/native_ui', '-B', build,
          '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
+         '-DJPEGSNOOP_NATIVE_VERIFICATION=ON',
          '-DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON', '-DJPEGSNOOP_LINK_EVIDENCE=ON',
          '-DJPEGSNOOP_PGO_MODE=' + mode,
          '-DJPEGSNOOP_PGO_DATABASE=' + str(database)], out / (mode + '-configure.log'))
@@ -490,6 +489,8 @@ def build_mode(out, mode, database, product_source, arch):
     shutil.copyfile(build / 'product/JPEGsnoop.map', out / (mode + '-product.map'))
     retained_profile_link_options(out, mode, arch, database)
     compiler = load(build / 'compile_commands.json')
+    assert 'JPEGSNOOP_NATIVE_VERIFICATION:BOOL=ON' in (build/'CMakeCache.txt').read_text()
+    shutil.copyfile(build/'CMakeCache.txt',out/(mode+'-cache.txt'))
     assert compiler and all('/GL' in row['command'] for row in compiler if '/source/native_' in row['file'].replace('\\', '/'))
     save(out / (mode + '-compiler.json'), compiler)
     inputs = link_inputs(build, product_source); save(out / (mode + '-inputs.json'), inputs)
@@ -588,6 +589,16 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
     names = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
     sources = {name: info(ROOT / name) for name in names if name}
     save(out / 'sources.json', sources)
+    if clean_manifest is None:
+        # Build the development profile from a separate directory, without
+        # even the tracked historical demux archive or the restore scripts.
+        product_source=out/'native-source'
+        for name in sources:
+            if name.startswith(('source/','res/')) or name=='VERSION.txt':
+                dst=product_source/name
+                dst.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(ROOT/name,dst)
+                assert info(dst)==sources[name]
     database = out / 'JPEGsnoop.pgd'
     report = {'status': 'RUNNING', 'scope': 'FRESH_UNMODIFIED_NATIVE_PRODUCT_PGO', 'arch': arch,
               'commit': revision, 'release_ready': False, 'training_seed': TRAIN_SEED, 'holdout_seed': HOLD_SEED,
@@ -599,7 +610,7 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
               'completion_limits': {'instrumented_training': TRAINING_COMPLETION_SECONDS,
                                     'ordinary_reference_and_optimized': PRODUCT_COMPLETION_SECONDS}}
     save(out / 'report.json', report)
-    run(['pwsh', '-NoProfile', '-File', product_source / 'Restore_WebP.ps1', '-Platform', arch], out / 'restore.log')
+    assert not list((product_source/'third_party/libwebp/lib').rglob('*.lib'))
     runner = out / 'NativeUiDesktopRunner.exe'
     run(['cl', '/nologo', '/std:c++latest', '/EHsc', '/MT', '/W4', '/WX', '/utf-8', '/permissive-',
          '/DJPEGSNOOP_PROFILE_COLLECTION_DESKTOP=1',
@@ -716,6 +727,9 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
         timing.update(analyze(timing['blocks']))
         save(out / 'report.json', report)
     assert sources == {name: info(ROOT / name) for name in sources}
+    if clean_manifest is None:
+        assert manifest(product_source)=={k:v for k,v in sources.items()
+                                         if k.startswith(('source/','res/')) or k=='VERSION.txt'}
     if clean_manifest is not None:
         assert all(info(product_source / name) == {key: row[key] for key in ('bytes', 'sha256')}
                    for name, row in clean_manifest['files'].items())

@@ -19,6 +19,7 @@ N4.1 adds [JPEG 2000 tile, codestream and pixel verification](docs/N4_1_JPEG2000
 N4.2 adds [JPEG XL display, frame blending and conformance](docs/N4_2_JXL.md).
 N4.3 checks [native recovery verification and remaining media paths](docs/N4_3_MEDIA.md).
 N5.1 adds [process-wide resource admission and Stop tests](docs/N5_1_ADMISSION.md).
+N5.2 measures [native GUI PGO and LTCG controls](docs/N5_2_PROFILE.md).
 The [roadmap](docs/FULL_NATIVE_ROADMAP.md) tracks remaining coverage.
 Stable is 1.8.6.9. The [1.8.6.9.1 release candidate](https://github.com/matedwq/JPEGSnoop/actions/runs/52160770602)
 remains separate and awaits owner DPI review. The development Windows resource
