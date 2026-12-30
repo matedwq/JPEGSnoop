@@ -24,6 +24,7 @@
 #include "../UnifiedSignatureScanner.h"
 #include "../ExportSizeRange.h"
 #include "../SafeExport.h"
+#include "Admission.h"
 #include "../LegacyLargeInput.h"
 #include <algorithm>
 #include <atomic>
@@ -1482,6 +1483,15 @@ unsigned RunBatchChild(void* parameter)
 	RetainThreadCodecApartment();
 	BatchPool& pool = *static_cast<BatchPool*>(parameter);
 	try {
+    static_assert(safeexport::detail::copyScratchBytes+2*safeexport::detail::compareScratchBytes==
+                  admission::Worker.bytes);
+    // Only unclaimed work is cancellable. A file already accepted must
+    // still produce the same complete exports, repairs and per-input log.
+    admission::Permit worker;
+    if (!worker.Wait(admission::Workers(),admission::Worker,pool.job.stopRequested)) {
+        if (!pool.job.stopRequested || !pool.job.stopRequested->load()) ++pool.failures;
+        return 0;
+    }
 	// Non-JPEG batches only use standalone carvers. Allocating the legacy
 	// parser, its window buffer, pixel decoder, and thread-local log for each
 	// PNG/RAW/HEIF worker adds no output and wastes RAM/initialization time.

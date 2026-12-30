@@ -84,7 +84,8 @@ jobs:
       - name: Build all real native libraries and compare ownership
         run: |
           mkdir -p _native_app
-          cmake -S source/native_runtime -B _native_app/build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF > _native_app/configure.log
+          cmake -S source/native_runtime -B _native_app/build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF -DJPEGSNOOP_NATIVE_VERIFICATION=ON > _native_app/configure.log
+          grep -Fx 'JPEGSNOOP_NATIVE_VERIFICATION:BOOL=ON' _native_app/build/CMakeCache.txt
           cmake --build _native_app/build --parallel 3 > _native_app/build.log 2>&1
           python tests/NativeApplicationIntegration.py --build _native_app/build --out _native_app/evidence
           python tests/NativeCodecRevisionPreflight.py --out _native_app/codec-guards.json
@@ -178,15 +179,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Fresh pre-build ownership binding failed' }
           New-Item -ItemType Directory -Force _native_app/runner-storage | Out-Null
           Copy-Item -LiteralPath runner-storage-before.json -Destination _native_app/runner-storage/before.json
-      - name: Restore unchanged codec fallback and compile actual runtime
+      - name: Build the actual runtime with native recovery verification
         shell: pwsh
         working-directory: ${{ env.NATIVE_WORK_ROOT }}
         run: |
           New-Item -ItemType Directory -Force _native_app | Out-Null
-          pwsh -NoProfile -File ./Restore_WebP.ps1 -Platform ${{ matrix.arch }} *> _native_app/restore.log
-          if ($LASTEXITCODE -ne 0) { Get-Content _native_app/restore.log -Tail 120; throw 'Preserved libwebp fallback restore failed' }
-          cmake -G Ninja -S source/native_runtime -B _native_app/build -DCMAKE_BUILD_TYPE=Release *> _native_app/configure.log
+          cmake -G Ninja -S source/native_runtime -B _native_app/build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_NATIVE_VERIFICATION=ON *> _native_app/configure.log
           if ($LASTEXITCODE -ne 0) { Get-Content _native_app/configure.log -Tail 120; throw 'Native runtime configuration failed' }
+          if (-not (Select-String -Path _native_app/build/CMakeCache.txt -Pattern '^JPEGSNOOP_NATIVE_VERIFICATION:BOOL=ON$' -CaseSensitive)) { throw 'Incorrect media verifier' }
           cmake --build _native_app/build --parallel 3 *> _native_app/build.log
           if ($LASTEXITCODE -ne 0) { Get-Content _native_app/build.log -Tail 160; throw 'Native runtime build failed' }
       - name: Compare native owners and complete Batch against frozen MFC product

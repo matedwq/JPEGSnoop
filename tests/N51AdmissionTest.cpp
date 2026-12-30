@@ -1,0 +1,187 @@
+// Native process admission, FIFO, Stop and immutable JPEG stress.
+#include "../source/native_app/Admission.h"
+#include "../source/native_app/RecoveredMedia.h"
+#include "../source/native_app/NativePaths.h"
+#include "../source/JpegIntegrity.h"
+#include "../source/SafeExport.h"
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+#include <latch>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
+#endif
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
+#error The recovery module under test must be the native configuration
+#endif
+
+namespace app=jpegsnoop::app;
+namespace ad=app::admission;
+namespace fs=std::filesystem;
+using Clock=std::chrono::steady_clock;
+using namespace std::chrono_literals;
+void check(bool ok,const char* message) {if (!ok) throw std::runtime_error(message);}
+template<class Test> bool until(Test condition) {
+    const auto end=Clock::now()+15s;
+    while (!condition()) {
+        if (Clock::now()>=end) return false;
+        std::this_thread::sleep_for(1ms);
+    }
+    return true;
+}
+bool empty(const ad::Statistics& s) {
+    return !s.held.bytes && !s.held.work && !s.active && !s.waiting;
+}
+void ordering() {
+    ad::Pool pool({64,96},3);
+    ad::Permit invalid;
+    check(!invalid.Try(pool,{0,1}) && !invalid.Try(pool,{1,0}) &&
+        !invalid.Try(pool,{UINT64_MAX,1}) && !invalid.Wait(pool,{1,UINT64_MAX}),"cost overflow");
+    std::atomic<unsigned> order{0};
+    std::atomic<bool> bypass{false},first{false},second{false};
+    std::jthread large,small;
+    {
+        ad::Permit held,reentrant;
+        check(held.Try(pool,{32,32}) && !held.Try(pool,{1,1}) &&
+              !reentrant.Wait(pool,{1,1}),"duplicate reservation");
+        large=std::jthread([&] {
+            ad::Permit ticket;
+            first=ticket.Wait(pool,{64,96}) && ++order==1;
+        });
+        check(until([&]{return pool.Snapshot().waiting==1;}),"large job absent");
+        small=std::jthread([&] {
+            ad::Permit ticket;
+            bypass=ticket.Try(pool,{1,1});
+            second=ticket.Wait(pool,{1,1}) && ++order==2;
+        });
+        check(until([&]{return pool.Snapshot().waiting==2;}),"small job bypass");
+    }
+    large.join();small.join();
+    check(!bypass && first && second && empty(pool.Snapshot()),"FIFO order or release");
+    // Independently exhaust each dimension while leaving slots available.
+    for (ad::Charge cost: {ad::Charge{64,1},ad::Charge{1,96}}) {
+        ad::Permit full;
+        check(full.Wait(pool,cost),"single budget");
+        std::jthread attempt([&]{ad::Permit t; bypass=t.Try(pool,{1,1});});
+        attempt.join();
+        check(!bypass,"single budget bypass");
+    }
+    // Removing a blocked head must admit the now-eligible next job
+    // even while the original reservation is still held.
+    std::atomic<bool> stop{false},withdrawn{false},next{false};
+    std::jthread head,tail;
+    {
+        ad::Permit firstJob;
+        check(firstJob.Wait(pool,{32,32}),"head control");
+        head=std::jthread([&]{ad::Permit t;withdrawn=!t.Wait(pool,{64,96},&stop);});
+        check(until([&]{return pool.Snapshot().waiting==1;}),"missing cancellable head");
+        tail=std::jthread([&]{ad::Permit t;next=t.Wait(pool,{1,1});});
+        check(until([&]{return pool.Snapshot().waiting==2;}),"missing follower");
+        stop=true;
+        check(until([&]{return withdrawn && next;}),"did not remove cancelled head");
+    }
+    head.join();tail.join();
+    ad::Permit cancelled;
+    check(!cancelled.Wait(pool,{1,1},&stop) && pool.Snapshot().withdrawn==2 && empty(pool.Snapshot()),
+          "Stop did not withdraw");
+    try {
+        ad::Permit unwind;
+        check(unwind.Wait(pool,{64,96}),"exception control");
+        throw 1;
+    } catch (int) {}
+    check(empty(pool.Snapshot()),"exception leaked capacity");
+}
+
+void group(unsigned count,const fs::path& root,std::uint64_t expected) {
+    const auto valid=app::Wide((root/"valid.jpg").c_str());
+    const auto dht=app::Wide((root/"missing_dht.jpg").c_str());
+    std::latch start{1},release{1};
+    std::atomic<unsigned> ready{0},success{0};
+    std::vector<std::jthread> threads;
+    const auto oldWorkers=ad::Workers().Snapshot();
+    const auto oldMedia=ad::Decoders().Snapshot();
+    check(empty(oldWorkers) && empty(oldMedia),"cross-cohort leak");
+    auto body=[&] {
+        ad::Permit worker;
+        if (!worker.Wait(ad::Workers(),ad::Worker)) return;
+        auto& buffer=safeexport::detail::CopyScratch();
+        if (buffer.size()!=128*1024) return;
+        ++ready;
+        start.wait();
+        app::MediaRequest request{app::ValidationRoute::jpeg,93,71,0,false,1};
+        auto proof=app::VerifyMedia(valid,request);
+        modernjpeg::IntegrityResult original;
+        if (proof.evidence.complete() && proof.evidence.canvas_digest==expected &&
+            modernjpeg::AnalyzeIntegrity(dht,original) && original.structureComplete &&
+            !original.huffmanTables && original.decoder=="NATIVE_MJPEG_OK" &&
+            original.decoderAcceptedAllRows && original.decodedRows==71) ++success;
+        release.wait();
+    };
+    bool full=false,cancelled=false;
+    std::int64_t elapsed=0;
+    try {
+        for (unsigned i=0;i<count;++i) threads.emplace_back(body);
+        check(until([&]{return ready==count;}),"workers never entered");
+        const auto current=ad::Workers().Snapshot();
+        full=current.active==count && current.held.bytes==ad::Worker.bytes*count && current.held.work==count;
+        if (count==128) {
+            std::atomic<bool> stop{false},done{false};
+            std::jthread waiter([&]{
+                ad::Permit extra;
+                cancelled=!extra.Wait(ad::Workers(),ad::Worker,&stop);
+                done=true;
+            });
+            const auto queued=until([&]{return ad::Workers().Snapshot().waiting==1;});
+            const auto then=Clock::now();
+            stop=true;
+            waiter.join();
+            elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-then).count();
+            check(queued && done && cancelled && elapsed<2000,"Stop behind 128 workers");
+        }
+    } catch (...) {start.count_down();release.count_down();throw;}
+    start.count_down();
+    const auto decoded=until([&]{return success==count;});
+    release.count_down();
+    for (auto& t:threads) t.join();
+    auto w=ad::Workers().Snapshot(),d=ad::Decoders().Snapshot();
+    check(full && decoded && success==count && empty(w) && empty(d),"incomplete worker or decoder");
+    check(w.granted-oldWorkers.granted==count && d.granted-oldMedia.granted==count*2 &&
+          w.withdrawn-oldWorkers.withdrawn==unsigned(count==128),"reservation accounting");
+    check(w.maximum==count && w.peak.bytes<=ad::WorkerLimit.bytes &&
+          d.maximum<=ad::DecoderCount && d.peak.bytes<=ad::DecodeLimit.bytes &&
+          d.peak.work<=ad::DecodeLimit.work,"process limits");
+    std::cout << "{\"workers\":" << count << ",\"complete\":" << success.load()
+              << ",\"decoders\":" << d.maximum << ",\"scratch\":" << w.peak.bytes
+              << ",\"bytes\":" << d.peak.bytes << ",\"work\":" << d.peak.work
+              << ",\"stop_ms\":" << elapsed << ",\"withdrawn\":" << w.withdrawn << "}\n";
+}
+
+int main(int argc,char** argv) {
+    try {
+        check(argc==2,"original fixture path");
+        auto root=fs::absolute(argv[1]);
+        ordering();
+        auto proof=app::VerifyMedia(app::Wide((root/"valid.jpg").c_str()),{app::ValidationRoute::jpeg,93,71});
+        check(proof.evidence.complete(),"real JPEG control");
+        for (unsigned n:{1u,2u,4u,8u,16u,32u,64u,128u}) group(n,root,proof.evidence.canvas_digest);
+#ifdef _WIN32
+        PROCESS_MEMORY_COUNTERS info{};
+        check(GetProcessMemoryInfo(GetCurrentProcess(),&info,sizeof(info))!=0,"memory measurement");
+        const auto peak=info.PeakWorkingSetSize;
+#else
+        struct rusage info{};
+        check(getrusage(RUSAGE_SELF,&info)==0,"memory measurement");
+        const auto peak=static_cast<std::uint64_t>(info.ru_maxrss)*1024;
+#endif
+        check(peak && peak<2ull*1024*1024*1024,"process memory");
+        std::cout << "{\"peak_rss\":" << peak << ",\"digest\":" << proof.evidence.canvas_digest << "}\n";
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';return 1;
+    }
+}

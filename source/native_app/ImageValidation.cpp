@@ -1,6 +1,7 @@
 // Bounded product use of qualified P5 validators, with the original fallback.
 // GPL-2.0-or-later.
 #include "ImageValidation.h"
+#include "Admission.h"
 #include "RecoveredMedia.h"
 #include "CameraIndex.h"
 #include "../native_media/IsoMedia.h"
@@ -24,12 +25,17 @@ namespace {
 // the workers of one Batch. It owns no document/config/log/codec object.
 std::atomic_flag nativeBusy = ATOMIC_FLAG_INIT;
 class NativeLease {
+    admission::Permit reservation_;
     bool held_ = false;
     std::atomic<unsigned>& active_;
 public:
     explicit NativeLease(std::atomic<unsigned>& active) noexcept : active_(active) {}
     bool Acquire(std::atomic<unsigned>& maximum) noexcept {
         if (nativeBusy.test_and_set(std::memory_order_acquire)) return false;
+        if (!reservation_.Try(admission::Decoders(),admission::Primary)) {
+            nativeBusy.clear(std::memory_order_release);
+            return false;
+        }
         held_ = true;
         const auto active = active_.fetch_add(1, std::memory_order_relaxed) + 1;
         auto previous = maximum.load(std::memory_order_relaxed);
@@ -215,13 +221,11 @@ codecs::Jpeg ImageValidation::DecodeJpeg(core::RandomAccessReader& input,
         Diagnostic(r, codecs::Reason::LIMIT_EXCEEDED, "JPEG file admission limit");
         return result;
     }
-    if (nativeBusy.test_and_set(std::memory_order_acquire)) {
-        Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Native JPEG admission busy");
+    admission::Permit jpeg;
+    if (!jpeg.Wait(admission::Decoders(),admission::JpegCost(input.Size(),options.limits.frame_bytes))) {
+        Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Native JPEG reservation unavailable");
         return result;
     }
-    struct Release {
-        ~Release() { nativeBusy.clear(std::memory_order_release); }
-    } release;
     try {
         std::array<std::uint8_t, 2> prefix{};
         const auto first = input.ReadAt(0, prefix);
@@ -617,7 +621,13 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
             return proof;
         }
         if (request.route==R::jpeg && request.defaultTables.empty()) {
-            const auto decoded=ImageValidation::DecodeJpeg(file,{});
+            // Use dimensions from the independent marker walk to size
+            // the reservation. Enforce the same cap inside the decoder.
+            Options options;
+            if (request.width && request.height &&
+                request.width<=options.limits.frame_bytes/4/request.height)
+                options.limits.frame_bytes=std::uint64_t(request.width)*request.height*4;
+            const auto decoded=ImageValidation::DecodeJpeg(file,options);
             result=decoded.evidence;
             if (result.complete() && ((request.width && result.width!=request.width) ||
                 (request.height && result.height!=request.height) ||
@@ -628,9 +638,8 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
                 Diagnostic(result,Reason::LIMIT_EXCEEDED,"Recovery input limit");
                 return proof;
             }
-            std::atomic<unsigned> active{0},maximum{0};
-            NativeLease lease(active);
-            if (!lease.Acquire(maximum)) {
+            admission::Permit lease;
+            if (!lease.Wait(admission::Decoders(),admission::DecodeLimit)) {
                 Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Recovered image admission busy");
                 return proof;
             }

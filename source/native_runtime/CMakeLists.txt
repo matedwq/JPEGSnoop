@@ -67,7 +67,7 @@ if(JPEGSNOOP_RUNTIME_TESTS)
     target_compile_options(N33AvifProbe PRIVATE -Wall -Wextra -Werror)
   endif()
   if(JPEGSNOOP_NATIVE_VERIFICATION)
-    set(native_probe N43MediaTest)
+    set(native_probe N43MediaTest N51AdmissionTest)
   endif()
   foreach(probe IN ITEMS ${native_probe} N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test N21TiffTest N22RawTest N23PsdTest N31IsoTest N41StillTest)
     add_executable(${probe} ../../tests/${probe}.cpp)
@@ -92,6 +92,9 @@ if(JPEGSNOOP_RUNTIME_TESTS)
     target_compile_options(NativeApplicationOwnerTest PRIVATE /W4 /utf-8 /fp:precise)
   endif()
   if(WIN32)
+    if(JPEGSNOOP_NATIVE_VERIFICATION)
+      target_link_libraries(N51AdmissionTest PRIVATE psapi)
+    endif()
     add_executable(NativeApplicationBatchCli ../../tests/NativeApplicationBatchCli.cpp)
     target_link_libraries(NativeApplicationBatchCli PRIVATE JpegsnoopNativeRuntime)
     target_compile_definitions(NativeApplicationBatchCli PRIVATE NDEBUG UNICODE _UNICODE NOMINMAX)
@@ -133,11 +136,12 @@ add_library(JpegsnoopNativeRuntime STATIC
   ../native_app/SignatureStore.cpp ../native_app/CommandLine.cpp
   ../native_app/ThreadRuntime.cpp ../native_app/FileDiagnostics.cpp)
 target_sources(JpegsnoopRecoveryModules PRIVATE
+  ../native_app/Admission.cpp
   ../native_app/ImageValidation.cpp ../native_app/CameraIndex.cpp ../native_app/PsdDocument.cpp)
 target_link_libraries(JpegsnoopRecoveryModules PUBLIC JpegsnoopNativeForensic
   JpegsnoopNativeTiffPages JpegsnoopNativePsd JpegsnoopNativeMedia)
 if(NOT MSVC)
-  set_source_files_properties(../native_app/ImageValidation.cpp ../native_app/CameraIndex.cpp
+  set_source_files_properties(../native_app/Admission.cpp ../native_app/ImageValidation.cpp ../native_app/CameraIndex.cpp
     ../native_app/PsdDocument.cpp PROPERTIES COMPILE_OPTIONS -Werror)
 endif()
 target_compile_features(JpegsnoopNativeRuntime PUBLIC cxx_std_23)

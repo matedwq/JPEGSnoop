@@ -61,13 +61,13 @@ public:
     static constexpr std::uint64_t RetainedAnimationLimit = 8 * codecs::MiB;
     static constexpr std::uint64_t RasterWorkLimit = 16 * codecs::MiB;
     static constexpr unsigned FrameLimit = 64;
-    // One process-wide active native decode, independent of the Batch worker
-    // count. Busy workers immediately use their original decoder; no new queue
-    // or hidden worker can delay Stop or multiply native scratch by 128.
+    // The low-latency first pass keeps its original single nonblocking
+    // permit. The full verifier and previews share weighted decoder limits
+    // with this first pass. No separate codec worker threads are created.
     static constexpr unsigned MaximumNativeConcurrency = 1;
 
     explicit ImageValidation(ValidationObserver observer = {}) noexcept : observer_(observer) {}
-    // Shares the process-wide permit with Batch. The caller owns the
+    // Shares the process-wide resource pool with Batch. The caller owns the
     // already-open input. No reopening by pathname for a document preview.
     static codecs::Jpeg DecodeJpeg(core::RandomAccessReader& input,
                                    const codecs::Options& options) noexcept;

@@ -4,6 +4,7 @@
 #include "FileDiagnostics.h"
 #include "ImageValidation.h"
 #include "CameraIndex.h"
+#include "Admission.h"
 #include "../native_media/IsoMedia.h"
 #include "../native_media/Still.h"
 #include "ThreadRuntime.h"
@@ -140,6 +141,8 @@ void Document::PrepareDisplay() noexcept {
             codecs::Options options;
             options.limits.input_bytes=ImageValidation::InputLimit;
             options.limits.frame_bytes=ImageValidation::RasterLimit;
+            admission::Permit display;
+            if (!display.Wait(admission::Decoders(),admission::DecodeLimit)) return;
             auto iso=media::DecodeIso(file_,options);
             if (iso.evidence.complete()) {
                 SetDisplayRaster(iso.pixels,iso.evidence.width,iso.evidence.height);

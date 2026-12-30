@@ -256,10 +256,12 @@ inline std::wstring FitComponentName(const std::wstring& wanted)
     return NativePath(wanted.substr(0, begin) + leaf.substr(0, keep) + L"~" + hex + leaf.substr(tail));
 }
 
+constexpr std::size_t copyScratchBytes = 128 * 1024;
+constexpr std::size_t compareScratchBytes = 64 * 1024;
 inline std::vector<unsigned char>& CopyScratch()
 {
     // One allocation per worker, shared by its sequential exports.
-    static thread_local std::vector<unsigned char> buffer(1024 * 1024);
+    static thread_local std::vector<unsigned char> buffer(copyScratchBytes);
     return buffer;
 }
 
@@ -490,7 +492,7 @@ private:
         std::uint64_t bytes) {
         if (!detail::Seek(source, start)) return -1;
         if (!detail::Seek(previous, 0)) return 0;
-        static thread_local std::vector<unsigned char> left(64 * 1024), right(64 * 1024);
+        static thread_local std::vector<unsigned char> left(detail::compareScratchBytes), right(detail::compareScratchBytes);
         while (bytes) {
             const std::size_t take = static_cast<std::size_t>(
                 std::min<std::uint64_t>(bytes, left.size()));

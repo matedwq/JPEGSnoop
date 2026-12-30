@@ -86,3 +86,5 @@ exact duplicate handling and independent component reconstruction.
 sequences with frozen and live independent reconstruction.
 [N4.3 media audit](N4_3_MEDIA.md) builds the independent recovery
 configuration alongside the original verification controls.
+[N5.1 worker and decode admission](N5_1_ADMISSION.md) exercises shared
+resource limits, exact recovery under pressure and Stop before work claims.

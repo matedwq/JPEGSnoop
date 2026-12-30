@@ -39,12 +39,12 @@ if not __debug__:
     raise RuntimeError('Assertions required')
 native = (root / 'source/NativeJPEGsnoop.rc').read_text(encoding='utf-8-sig')
 definitions = (root / 'source/native_forensic/Definitions.h').read_text(encoding='utf-8-sig')
-current = '1.8.6.9.8'
+current = '1.8.6.9.9'
 assert history.splitlines()[0] == f'{current} AMD64 / ARM64'
 assert readme.splitlines()[0] == f'# JPEGsnoop Modern {current} development'
 assert re.findall(r'^#define VERSION_STR L"([^"]+)"', definitions, re.M) == [current]
 for field in ('FileVersion', 'ProductVersion'):
-    assert re.findall(rf'^\s*{field.upper()}\s+([\d,]+)', native, re.M) == ['1,8,6,908']
+    assert re.findall(rf'^\s*{field.upper()}\s+([\d,]+)', native, re.M) == ['1,8,6,909']
     assert re.findall(rf'VALUE "{field}", "([^"]+)"', native) == [current]
 for field in ('InternalName', 'OriginalFilename'):
     assert re.findall(rf'VALUE "{field}", "([^"]+)"', native) == [
