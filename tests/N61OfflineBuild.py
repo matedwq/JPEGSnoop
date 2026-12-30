@@ -20,6 +20,17 @@ from P8CleanSource import compiler_closure
 from P13ReachabilityCensus import parse_map
 
 
+def extraction_root(temp):
+    # TEMP can be an 8.3 path on Windows. CMake records its spelling while
+    # MSVC may expand it for only a subset of /showIncludes. Pass the actual
+    # long name to every producer before collecting any dependency evidence.
+    parent=Path(temp)
+    canonical=parent.resolve(strict=True)
+    assert canonical.is_dir() and canonical.samefile(parent)
+    assert not any(canonical.iterdir())
+    return canonical/'production'
+
+
 def disabled(root):
     # Two independent controls. A restored archive in the checkout must
     # not be able to satisfy the isolated build.
@@ -135,10 +146,11 @@ def check_link(out,arch,report):
 def build(clean,out,arch):
     report=verify(clean)
     out.mkdir(parents=True)
-    with tempfile.TemporaryDirectory() as temp:
-        root=Path(temp)/'production'
+    with tempfile.TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as temp:
+        root=extraction_root(temp)
         with zipfile.ZipFile(clean/('JPEGsnoop-'+report['version']+'-source.zip')) as z:
             z.extractall(root)
+        assert root.resolve(strict=True)==root
         disabled(root)
         original=manifest(clean/'source')
         assert original==manifest(root)
