@@ -8,6 +8,7 @@ import zipfile
 
 import N7Package as gate
 from N7Kits import compare
+import N7Release as release
 from N7Owner import KINDS, ROLES, SCALES, verify, public
 from owner import protocol
 
@@ -49,6 +50,8 @@ def owner_checks(folder):
         gate.decision_ok(record,decision)
         reject(gate.decision_ok,record,{**decision,'input_path':'private'})
         reject(gate.decision_ok,record,{**decision,'comparison':'DIFFERENCES'})
+        reject(gate.decision_ok,record,{**decision,'visual_ok':1})
+        reject(gate.decision_ok,record,{**decision,'independently_measured_by_ci':0})
         reject(verify,files[:4],record)
         for index,field,value in (
             (1,'schema','foreign'),(0,'phase','scan'),(0,'status','INCOMPLETE'),(2,'commit','a'*40),
@@ -105,6 +108,24 @@ def action_checks():
         reject(gate.actions,run,jobs,[{**artifacts[0],key:value},*artifacts[1:]])
 
 
+def release_checks():
+    files={name:gate.offline.info(name.encode()) for name in release.NAMES}
+    assets=[dict(name=name,id=i+10,size=pin['bytes'],digest='sha256:'+pin['sha256'],state='uploaded')
+            for i,(name,pin) in enumerate(files.items())]
+    row=dict(tag_name=release.TAG,name=release.TITLE,id=1234,prerelease=False,draft=True,assets=assets)
+    release.metadata(row,files,True)
+    final=dict(row,draft=False,published_at='2026-01-01',html_url=release.LOCATION)
+    release.metadata(final,files,False)
+    for k,value in [('tag_name','v1.8.6.9'),('name','foreign'),('id',False),('draft',True),
+                    ('prerelease',True),('published_at',None),('html_url','other'),('assets',assets[:-1]),
+                    ('assets',assets+[assets[0]])]:
+        reject(release.metadata,dict(final,**{k:value}),files,False)
+    for key,value in [('name',assets[1]['name']),('size',0),('digest','sha256:'+'0'*64),
+                      ('id',assets[1]['id']),('state','pending')]:
+        invalid=[dict(assets[0],**{key:value}),*assets[1:]]
+        reject(release.metadata,dict(row,assets=invalid),files,True)
+
+
 def kit_checks(folder):
     sample=folder/'kit'
     (sample/'product').mkdir(parents=True)
@@ -156,4 +177,5 @@ if __name__=='__main__':
         action_checks()
         archive_checks(folder)
         kit_checks(folder)
+        release_checks()
     print('PASS synthetic owner and publication controls, rejected',rejected)

@@ -57,6 +57,24 @@ separate from main. The staged commit has the clean tree as its entire
 content and the current 1.8.6.9 Stable commit as its only parent.
 No command above updates a ref or creates a release.
 
+After local acceptance, preserve only the approved plan in the development
+archive. On the release host, re-fetch the original qualification inputs,
+then run the independent reconstruction. The public author of the previous
+Stable release and the UTC timestamp from the approval reproduce the same
+unreferenced Git object without rewriting any older commit.
+
+    python -B tests/N7Release.py reconstruct "$work/input" "$work/approved/proof/plan.json" "$work/publication"
+
+For each phase save the GitHub release object as proof/draft.json or
+proof/published.json and all six downloads in the corresponding draft or
+published directory. For the latter phase also retain proof/latest.json.
+Run the respective verification immediately after each download.
+
+    python -B tests/N7Release.py draft "$work/publication"
+    python -B tests/N7Release.py published "$work/publication"
+
+These checks are local and cannot change GitHub state.
+
 Refuse any change to the expected previous main, an existing v1.8.7 tag,
 an existing release, a missing check or any drift in the six files.
 Verify uploaded draft assets byte for byte before promotion. Preserve all

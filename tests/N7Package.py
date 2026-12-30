@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import zipfile
 
 if not __debug__:
@@ -178,10 +179,30 @@ def tree(source):
 
 def decision_ok(record,decision):
     public=owner.public(record,decision['arch'])
-    assert decision==dict(status='PASS_LOCAL_OWNER_REVIEW',arch=public['arch'],commit=QUALIFICATION,
+    expected=dict(status='PASS_LOCAL_OWNER_REVIEW',arch=public['arch'],commit=QUALIFICATION,
                           candidate_sha256=public['sha256'],references=[x[1] for x in owner.PUBLIC[public['arch']]],
                           minimum_files=owner.MINIMUM,actual_dpi=list(owner.SCALES),visual_ok=True,
                           comparison='MATCH',independently_measured_by_ci=False)
+    assert json.dumps(decision,sort_keys=True)==json.dumps(expected,sort_keys=True)
+
+
+def clean_commit(source_tree,stamp):
+    # Use the previous Stable release's public author and one timestamp so
+    # the publishing host can independently reconstruct the identical object.
+    assert type(stamp) is int and int(git('show','-s','--format=%ct',STABLE))<stamp<=int(time.time())
+    assert re.fullmatch('[0-9a-f]{40}',source_tree)
+    author,email=git('show','-s','--format=%an%n%ae',STABLE).decode().splitlines()
+    assert (author,email)==('matedwq','matedwq@users.noreply.github.com')
+    env=dict(os.environ)
+    for role in ('AUTHOR','COMMITTER'):
+        env['GIT_'+role+'_NAME']=author
+        env['GIT_'+role+'_EMAIL']=email
+        env['GIT_'+role+'_DATE']=f'@{stamp} +0000'
+    commit=git('commit-tree',source_tree,'-p',STABLE,'-m',
+               'JPEGsnoop 1.8.7 Stable from the verified production archive',env=env).decode().strip()
+    assert git('rev-list','--parents','-n','1',commit).decode().split()==[commit,STABLE]
+    assert git('rev-parse',commit+'^{tree}').decode().strip()==source_tree
+    return commit
 
 
 def distribution(candidate,record,dist):
@@ -220,12 +241,10 @@ def stage(raw,out,protocols):
             assets=distribution(temp/RC,record,out/'dist')
             # Preserve all Stable history. This new commit is deliberately
             # unreachable until an independent publication step verifies it.
-            commit=git('commit-tree',plan['source_tree'],'-p',STABLE,'-m',
-                       'JPEGsnoop 1.8.7 Stable from the verified production archive').decode().strip()
-            assert git('rev-list','--parents','-n','1',commit).decode().split()==[commit,STABLE]
-            assert git('rev-parse',commit+'^{tree}').decode().strip()==plan['source_tree']
+            stamp=int(time.time())
+            commit=clean_commit(plan['source_tree'],stamp)
             plan.update(status='VERIFIED_READY_TO_PUBLISH',owner=decision,assets=assets,
-                        clean_commit=commit,previous_main=STABLE)
+                        clean_commit=commit,commit_epoch=stamp,previous_main=STABLE)
         save(proof/'plan.json',plan)
         for src in (temp/RC/'qualification.json',clean/'manifest.json',raw/'jobs.json',raw/'run.json'):
             shutil.copyfile(src,proof/src.name)
