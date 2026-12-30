@@ -5,7 +5,7 @@ on:
     # Its push must not also start a second independent R5 run.
     # A narrow editing investigation must not duplicate this full module run.
     # The final workflow still invokes the same-source module gate explicitly.
-    branches-ignore: ['P7_Final_Candidate', 'P7_Fresh_Editing_Check']
+    branches-ignore: ['P7_Final_Candidate', 'P7_Fresh_Editing_Check', 'RC_1_8_7_N62']
     paths:
       - 'tests/NativeR5*'
       - 'tests/native_r5/**'
@@ -200,7 +200,12 @@ jobs:
           mkdir -p _native_r5
           git worktree add --detach _r5_reference a3b71686340c479512bf4e1a47ba5fc873fcc6d7
           cmake -S tests/native_r5 -B _native_r5/build -DCMAKE_BUILD_TYPE=Release -DR5_REFERENCE_ROOT="$PWD/_r5_reference" -DR5_BOUNDS_UBSAN=ON > _native_r5/configure.log 2>&1
-          cmake --build _native_r5/build --parallel 3 > _native_r5/build.log 2>&1
+          cmake --build _native_r5/build --parallel 3 > _native_r5/build.log 2>&1 || { tail -100 _native_r5/build.log; exit 1; }
+          for probe in batch_active_stages raw_progress_regression NativeR5CodecBounds; do
+            readelf -Ws "_native_r5/build/bin/$probe" > "_native_r5/$probe.symbols"
+            grep -E '__ubsan_handle_.*_abort' "_native_r5/$probe.symbols" > "_native_r5/$probe.ubsan"
+            test -s "_native_r5/$probe.ubsan"
+          done
       - name: Execute portable production runtime and frozen output comparison
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python tests/NativeR5ModuleQualification.py modules --build _native_r5/build --baseline-bin _native_r5/build/reference-bin --reference-source _r5_reference --out _native_r5/modules --arch x64
