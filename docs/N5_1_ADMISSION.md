@@ -47,3 +47,30 @@ cohort. Waiting for an unclaimed slot must end within two seconds in this
 probe. This is separate from the full Batch Stop deadline. N51Admission.py
 verifies the unchanged fixtures, every balance, the JPEG pixel digest,
 the 2 GiB process peak guard and ten negative controls on every lane.
+
+## Concurrent verification of small recovered rasters
+
+On the first full 1.8.7 measurements with all native decoders, the
+AMD64 PGO mixed repair workload in run 52720014994 took 1.611 times the
+Stable median. Under contention, requests that missed the single
+nonblocking primary service would each reserve the entire decoder pool,
+including small images. That serialized the full verification work.
+
+The primary service still takes one nonblocking permit. The full
+verifier now starts eligible recovered rasters at the same bounded
+profile. This permits up to four such jobs within the existing 768 MiB
+storage and 512 MiB work budgets. It reuses the same limits on decoded
+bytes, animation and graph traversal. A result must still cover the full
+declared raster and match geometry and timeline. When it cannot do so,
+drop the reservation and all temporary data before joining the FIFO for
+the full profile. Read the same open file again. Never promote a partial
+result. ISO images, large sources, compatibility envelopes and unknown
+graphs require the full reservation before decoding outside that profile.
+
+The additional pressure test leaves exactly one 192 MiB and 64 MiB work
+reservation available. Check complete BMP, GIF, PNG, WebP, TIFF, PSD and
+PSB images against a fixed pixel digest. The last BMP fits the input limit
+but exceeds the allowed frame by one row. Check the pending exclusive
+request, release the other capacity and require a full decode with its
+own digest. Reject inconsistent geometry and animation metadata. Retain
+every previous JPEG request, admission guard and Stop test.
