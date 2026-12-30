@@ -1,4 +1,4 @@
-name: Identify changed ARM64 navigation rows and the interrupted earlier AMD64 observation
+name: Validate the retained error log and exact export record of the incomplete Stable launch
 'on':
   push:
     branches: [N6_2_STATUS]
@@ -77,9 +77,17 @@ jobs:
               fail=json.loads(data)
               print(fail['role'],fail['invocation_error'])
               (folder/'stopped.json').write_text(json.dumps(fail))
+              source=json.loads(z.read(fail['relative']+'/observation.json'))
+              assert fail['role']=='stable' and source['status']=='FAIL'
+              issue=source['partial_exports']['recovery_issues.tsv']
+              data=z.read('blobs/'+issue['sha256'])
+              assert len(data)==issue['bytes'] and hashlib.sha256(data).hexdigest()==issue['sha256']
+              (folder/'recovery_issues.tsv').write_bytes(data)
+              log=z.read(fail['relative']+'/failure-log.txt')
+              (folder/'failure-log.txt').write_bytes(log)
+              print(log.decode('utf-8',errors='replace')[-1800:],data)
               for n in z.namelist():
                   if not n.startswith(fail['relative']+'/') or n.endswith('/'):continue
-                  print(n,z.getinfo(n).file_size)
                   if n.rsplit('/',1)[1] in ['observation.json','controller.log','runner.log','stdout.log','stderr.log','desktop.log']:
                       value=z.read(n)
                       (folder/n.rsplit('/',1)[1]).write_bytes(value)
