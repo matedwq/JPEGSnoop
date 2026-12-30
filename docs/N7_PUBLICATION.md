@@ -12,7 +12,7 @@ Use Linux, Git, Python 3.13 with Pillow 11.3.0 and the GitHub CLI with
 Actions read access. Keep all paths below outside the source checkout.
 
     python -B tests/N7Preflight.py
-    python -B tests/N7Fetch.py "$work/input"
+    python -B tests/N7Fetch.py "$work/input" --kits
     python -B tests/N7Package.py "$work/input" "$work/review"
 
 Require the pinned first attempt, its commit, repository, workflow and
@@ -24,6 +24,13 @@ Runtime eligibility retains the 5% spread and regression thresholds.
 AMD64 LTCG is only a control. No executable is rebuilt.
 
 ## Owner checks
+
+Place both pairs of historical EXEs under their original filenames and
+both unmodified Python 3.13.17 embedded ZIPs in a separate assets directory.
+Reconstruct the two kits and compare every file against the actual Windows
+artifacts, including the line endings of both generated text files.
+
+    python -B tests/N7Kits.py "$work/input" "$work/assets" "$work/kits"
 
 Send the unmodified kit for the owner's native architecture only after
 the complete automated run succeeds. The [local instructions](../tests/owner/README.ru.md)

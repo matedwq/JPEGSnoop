@@ -2,10 +2,12 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import zipfile
 
 import N7Package as gate
+from N7Kits import compare
 from N7Owner import KINDS, ROLES, SCALES, verify, public
 from owner import protocol
 
@@ -103,6 +105,35 @@ def action_checks():
         reject(gate.actions,run,jobs,[{**artifacts[0],key:value},*artifacts[1:]])
 
 
+def kit_checks(folder):
+    sample=folder/'kit'
+    (sample/'product').mkdir(parents=True)
+    (sample/'README.txt').write_bytes(b'\xef\xbb\xbfRead me\n')
+    (sample/'product/public.json').write_bytes(b'{}\n')
+    (sample/'product/candidate.exe').write_bytes(b'fixture')
+    received=folder/'windows'
+    shutil.copytree(sample,received)
+    (received/'README.txt').write_bytes(b'\xef\xbb\xbfRead me\r\n')
+    (received/'product/public.json').write_bytes(b'{}\r\n')
+    for i in range(5):
+        scratch=folder/f'copy{i}'
+        shutil.copytree(received,scratch)
+        original=folder/f'ref{i}'
+        shutil.copytree(sample,original)
+        if i==0:
+            assert compare(scratch,original)==3
+            continue
+        if i==1:
+            (scratch/'product/candidate.exe').write_bytes(b'other')
+        if i==2:
+            (scratch/'README.txt').write_bytes(b'\xef\xbb\xbfRead me\n')
+        if i==3:
+            (scratch/'product/public.json').unlink()
+        if i==4:
+            (scratch/'unexpected.cmd').write_bytes(b'unexpected')
+        reject(compare,scratch,original)
+
+
 def archive_checks(folder):
     for name in ('../a','a/./b','/root','a\\.b','a:b','.Git/info','a./b','a\tb'):
         reject(gate.safe,name)
@@ -124,4 +155,5 @@ if __name__=='__main__':
         owner_checks(folder)
         action_checks()
         archive_checks(folder)
+        kit_checks(folder)
     print('PASS synthetic owner and publication controls, rejected',rejected)

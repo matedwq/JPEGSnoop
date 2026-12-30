@@ -7,7 +7,7 @@ import subprocess
 from N7Package import QUALIFICATION, RUN, REPO, WORKFLOW, REQUIRED, actions, info, read, save
 
 
-def fetch(dest):
+def fetch(dest,kits=False):
     dest.mkdir(parents=True,exist_ok=False)
     base=f'repos/{REPO}/actions'
 
@@ -39,7 +39,7 @@ def fetch(dest):
         artifacts.extend(result['artifacts'])
     save(dest/'artifacts.json',artifacts)
     pins=actions(current,jobs,artifacts)
-    for name in REQUIRED[:3]:
+    for name in (REQUIRED if kits else REQUIRED[:3]):
         entry=pins[name]
         path=name+'.zip'
         get('artifacts/'+str(entry['id'])+'/zip',path)
@@ -50,4 +50,6 @@ def fetch(dest):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder',type=Path)
-    fetch(parser.parse_args().folder)
+    parser.add_argument('--kits',action='store_true',help='Include both Windows rehearsal kits for independent verification')
+    args=parser.parse_args()
+    fetch(args.folder,args.kits)
