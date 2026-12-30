@@ -4,6 +4,7 @@ This tool never calls a remote write API and never changes any Git ref.
 A review without the explicit owner decision only checks downloaded files.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -28,8 +29,8 @@ from P8CleanSource import verify as verify_source
 
 REPO='matedwq/JPEGSnoop'
 WORKFLOW='.github/workflows/n02-retained-qualification.yml'
-QUALIFICATION='060ae9f09e54e71141b06f556b5fabcc33606c2a'
-RUN=52747799373
+QUALIFICATION='a364dc4a71fe76bb979eb50443babd9ea6571cfb'
+RUN=52752176952
 JOBS=64
 VERSION='1.8.7'
 RC='JPEGsnoop-1.8.7-RC'
@@ -127,6 +128,34 @@ def recovery_evidence(media,projection):
         assert item['media']==media['checks']
 
 
+def pressure_digest(lane,rows):
+    fields=('workers','complete','decoders','scratch','shared','bytes','work','stop_ms','withdrawn')
+    final_fields=('peak_rss','digest','shared_rasters','exclusive_rasters')
+    end='\n' if lane=='portable' else '\r\n'
+    raw=''.join(json.dumps({k:row[k] for k in (fields if i<8 else final_fields)},
+                            separators=(',',':'))+end for i,row in enumerate(rows))
+    return hashlib.sha256(raw.encode('ascii')).hexdigest()
+
+
+def admission_evidence(record):
+    import N51Admission as pressure
+    context=dict(commit=QUALIFICATION,run=str(RUN),attempt='1')
+    assert record['status']=='PASS' and record['context']==context
+    assert set(record['results'])=={'x64','ARM64','portable'}
+    probes=set()
+    for lane,item in record['results'].items():
+        report=item['report']
+        rows=item['pressure']
+        assert report['context']==context and report['status']=='PASS' and report['lane']==lane
+        assert report['workers']==pressure.LEVELS and report['requests']==510 and report['controls']==12
+        assert re.fullmatch('[0-9a-f]{64}',report['probe'])
+        probes.add(report['probe'])
+        pressure.verify(rows)
+        pressure.guards(rows)
+        assert report['trace']==pressure_digest(lane,rows)
+    assert len(probes)==3
+
+
 def evidence(candidate,folder,clean):
     record=read(candidate/'qualification.json')
     assert record['run']==record['producer']==EXPECTED
@@ -144,6 +173,8 @@ def evidence(candidate,folder,clean):
     assert info(clean/'manifest.json')==info(folder/'profiles/clean-source-manifest.json')
     verify_receipt(read(folder/'fuzz/replay.json'),EXPECTED)
     recovery_evidence(read(folder/'pixels/media-cross.json'),read(folder/'offline/offline-cross.json'))
+    for lane in ('pixels','offline'):
+        admission_evidence(read(folder/lane/'admission-cross.json'))
     app=read(folder/'ownership/qualification.json')
     assert app['status']==final.ownership.PASS and app['source_sha']==QUALIFICATION
     assert app['context']==dict(repository=REPO,source_sha=QUALIFICATION,run_id=str(RUN),run_attempt='1')

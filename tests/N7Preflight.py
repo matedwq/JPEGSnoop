@@ -106,6 +106,34 @@ def recovery_checks():
         reject(gate.recovery_evidence,record,broken)
 
 
+def pressure_checks():
+    import N51Admission as pressure
+    context=dict(commit=gate.QUALIFICATION,run=str(gate.RUN),attempt='1')
+    record=dict(status='PASS',context=context,results={})
+    for i,lane in enumerate(('portable','x64','ARM64')):
+        rows=[dict(workers=n,complete=n,decoders=min(n,8),scratch=(8<<20)+n*192*1024,
+                   shared=min(n,8),bytes=768<<20,work=512<<20,stop_ms=0,withdrawn=int(n==128))
+              for n in pressure.LEVELS]
+        rows.append(dict(peak_rss=1<<24,digest=1378516849572223712,shared_rasters=7,exclusive_rasters=1))
+        report=dict(context=context,status='PASS',lane=lane,requests=510,controls=12,
+                    workers=pressure.LEVELS,probe=str(i+1)*64,trace=gate.pressure_digest(lane,rows))
+        record['results'][lane]=dict(report=report,pressure=rows)
+    gate.admission_evidence(record)
+    for lane in record['results']:
+        for key,value in (('controls',10),('requests',509),('trace','a'*64),('lane','other')):
+            broken=deepcopy(record)
+            broken['results'][lane]['report'][key]=value
+            reject(gate.admission_evidence,broken)
+        for row,key,value in ((7,'stop_ms',2000),(8,'shared_rasters',6),(8,'exclusive_rasters',0)):
+            broken=deepcopy(record)
+            item=broken['results'][lane]
+            item['pressure'][row][key]=value
+            item['report']['trace']=gate.pressure_digest(lane,item['pressure'])
+            reject(gate.admission_evidence,broken)
+    record['results']['x64']['report']['probe']=record['results']['ARM64']['report']['probe']
+    reject(gate.admission_evidence,record)
+
+
 def action_checks():
     run=dict(id=gate.RUN,head_branch='RC_1_8_7_N62',head_sha=gate.QUALIFICATION,
              event='push',path=gate.WORKFLOW,status='completed',conclusion='success',
@@ -197,6 +225,7 @@ if __name__=='__main__':
         folder=Path(tmp)
         owner_checks(folder)
         recovery_checks()
+        pressure_checks()
         action_checks()
         archive_checks(folder)
         kit_checks(folder)

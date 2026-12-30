@@ -93,3 +93,13 @@ inventories, the 52 verified outputs, 28 damaged JPEG prefixes, three
 damaged PNG/APNG copies, 100 diagnostic lines, four rejected PNG cases
 and six JPEG boundary controls. Reclassifying a damaged copy or missing
 an architecture blocks staging.
+
+## Confirming memory use and cancellation
+
+Replay the six independent admission traces from the normal and offline
+builds. Check the current commit, run and architecture, and bind all eight
+worker counts and the peak measurement to each SHA-256 using the original
+platform line endings. Each trace must retain all 510 JPEG requests, the
+twelve rejection controls and all Stop and memory limits. Require seven
+complete bounded rasters and the larger raster that acquired the whole
+pool. Verify three distinct test executables in each build.
