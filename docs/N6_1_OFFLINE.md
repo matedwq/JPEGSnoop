@@ -28,6 +28,11 @@ one entry per file.
 N61OfflineBuild.py extracts the ZIP into a new temporary directory. Its
 build has no codec restore or download step. The Actions job obtains its
 toolchain and independent Python test dependencies before the build.
+Use the canonical path of the empty temporary directory before extraction.
+Windows can expose both an 8.3 alias and a long name in the same build.
+Pass one spelling to CMake, MSVC and the inspectors. Preserve the original
+compiler and Ninja evidence verbatim. The independent inventory must reject
+mixed roots, sibling directories and paths outside the project and SDK.
 The production CMake target uses local sources and SDK inputs only.
 Each Windows lane produces one ordinary GUI, one link map and a complete
 compiler and header inventory. Linux rechecks MSVC and SDK roots, the
