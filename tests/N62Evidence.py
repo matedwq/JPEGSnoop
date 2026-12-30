@@ -88,6 +88,10 @@ def verify_assets(assets,arch,verifier=None):
     assert approval['verdict']==optimization_verdict(report)
     assert all(report[key]==value for key,value in approval['verdict'].items())
     assert report['status']=='PASS_EXPERIMENT'
+    assert set(report['performance'])=={'jpeg-1','jpeg-128','jpeg-repair-4','mixed-repair-4'}
+    for mode in report['performance'].values():
+        assert mode['invocations']==144 and mode['repeats']==4
+        assert mode['control_gate_pass'] and mode['slowdown_gate_pass'] and mode['status']=='PASS'
     assert approval['verdict']['decision']=='PGO_ELIGIBLE' and approval['selectable']
     images={role:info(assets/(role+'.exe')) for role in ('stable','ltcg','pgo')}
     assert images['stable']==stable_id(arch)

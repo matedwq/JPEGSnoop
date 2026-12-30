@@ -113,7 +113,7 @@ jobs:
         - { runner: windows-2025-vs2026, arch: x64, python: x64, developer: amd64 }
         - { runner: windows-11-arm, arch: ARM64, python: arm64, developer: arm64 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
     - uses: actions/checkout@v4
       with:
@@ -147,6 +147,17 @@ jobs:
     - name: Native archive, PE, imports and profile replay
       run: python -B tests/N62Evidence.py native --root _raw/profile --arch ${{ matrix.arch }} --out _raw/native-profile.json
     - run: git diff --exit-code HEAD --
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: n62-profile-receipt-${{ matrix.arch }}
+        path: |
+          _raw/native-profile.json
+          _raw/profile/report.json
+          _raw/profile/original-holdout.json
+          _raw/profile/training-input/fixtures.json
+          _raw/profile/holdout-input/fixtures.json
+        if-no-files-found: error
     - uses: actions/upload-artifact@v4
       if: always()
       with:

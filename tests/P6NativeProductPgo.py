@@ -30,6 +30,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TRAIN_SEED, HOLD_SEED = 186906101, 186906199
 BLOCKS = 8
 REPEATS = 2
+# The historical observers import REPEATS. Keep their schedules unchanged.
+PROFILE_REPEATS = 4
+PROFILE_JPEG = 512
+PROFILE_MIXED = 16
 LIMIT = 768 * 1024**2
 PRODUCT_COMPLETION_SECONDS = 300
 TRAINING_COMPLETION_SECONDS = 900
@@ -527,6 +531,30 @@ def ordered(block):
     return a, b, b, a
 
 
+def profile_inputs(out):
+    from N02PerformanceFrozen import validate_fixture
+    training, held = (out / name for name in ('training-input', 'holdout-input'))
+    train = validate_fixture(load(training / 'fixtures.json'), 128, 4, training)
+    check = validate_fixture(load(held / 'fixtures.json'), PROFILE_JPEG, PROFILE_MIXED, held)
+    assert {r['sha256'] for f in train.values() for r in f['streams']}.isdisjoint(
+        r['sha256'] for f in check.values() for r in f['streams'])
+    original = load(out / 'original-holdout.json')
+    validate_fixture(original, 128, 4)
+    for kind, sample in original.items():
+        assert sample['streams'] == check[kind]['streams'][:len(sample['streams'])]
+        assert all(check[kind]['inputs'][k] == v for k, v in sample['inputs'].items())
+    return train, check
+
+
+def profile_position(name, block, pos, row):
+    assert row['position'] == pos and row['role'] == ordered(block)[pos]
+    assert len(row['observations']) == PROFILE_REPEATS
+    for index, obs in enumerate(row['observations']):
+        assert Path(obs['relative']).as_posix() == f'timing/{name}/b{block}-p{pos}-s{index}'
+        assert math.isfinite(obs['seconds']) and 0 < obs['seconds'] < PRODUCT_COMPLETION_SECONDS
+    assert row['seconds'] == sum(v['seconds'] for v in row['observations'])
+
+
 def analyze(blocks):
     assert len(blocks) == BLOCKS
     samples, controls, ratios = {k: [] for k in ROLES}, {k: [] for k in ROLES}, []
@@ -616,7 +644,14 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
          ROOT / 'tests/NativeUiDesktopRunner.cpp', 'user32.lib', '/Fo' + str(out / 'desktop.obj'),
          '/Fe' + str(runner), '/link', '/SUBSYSTEM:CONSOLE'], out / 'desktop-build.log', 180)
     train = fixtures(out / 'training-input', TRAIN_SEED)
-    held = fixtures(out / 'holdout-input', HOLD_SEED)
+    if feasibility:
+        held = fixtures(out / 'holdout-input', HOLD_SEED)
+    else:
+        with tempfile.TemporaryDirectory() as temp:
+            original = fixtures(Path(temp) / 'original', HOLD_SEED)
+        save(out / 'original-holdout.json', original)
+        held = fixtures(out / 'holdout-input', HOLD_SEED, PROFILE_JPEG, PROFILE_MIXED)
+        assert profile_inputs(out) == (train, held)
     assert set(row['sha256'] for group in train.values() for row in group['streams']).isdisjoint(
         row['sha256'] for group in held.values() for row in group['streams'])
     exe, compiler, objects = build_mode(out, 'OFF', database, product_source, arch)
@@ -703,13 +738,13 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
         report['holdout'][name] = evidence
         save(out / 'report.json', report)
         if feasibility: continue
-        timing = {'blocks': [], 'warmup': [], 'repeats': REPEATS, 'invocations': 0}
+        timing = {'blocks': [], 'warmup': [], 'repeats': PROFILE_REPEATS, 'invocations': 0}
         report['performance'][name] = timing
         for block in range(-1, BLOCKS):
             rows = []
             for position, role in enumerate(ordered(block)):
                 observations = []
-                for repeat in range(REPEATS):
+                for repeat in range(PROFILE_REPEATS):
                     folder = out / 'timing' / name / f'b{block}-p{position}-s{repeat}'
                     observation = invoke(runner, images[role], out / 'holdout-input' / corpus, held[corpus],
                                          out / 'owned-work', folder, workers, repair)
@@ -719,6 +754,7 @@ def pipeline(out, arch, feasibility=False, clean_source=None):
                     timing['invocations'] += 1
                 rows.append({'role': role, 'position': position, 'seconds': sum(row['seconds'] for row in observations),
                              'observations': observations})
+                profile_position(name, block, position, rows[-1])
             if block < 0: timing['warmup'] = rows
             else: timing['blocks'].append(rows)
             save(out / 'report.json', report)
@@ -799,6 +835,13 @@ def replay(out):
         assert 0 < measurement['peak_private_bytes'] <= LIMIT
         assert 0 <= measurement['peak_pagefile_bytes'] <= LIMIT
         assert measurement['samples'] > 0 and measurement['poll_seconds'] == .01
+    if not report['feasibility_only']:
+        train, held = profile_inputs(out)
+        assert report['training_seed'] == TRAIN_SEED and report['holdout_seed'] == HOLD_SEED
+        for name, corpus, _, _ in MODES:
+            assert report['training'][name]['source'] == train[corpus]['inputs']
+            for role in ROLES:
+                assert report['holdout'][name][role]['source'] == held[corpus]['inputs']
     for name, _, workers, repair in MODES:
         reference, optimized = (report['holdout'][name][role] for role in ROLES)
         assert comparable(reference) == comparable(optimized)
@@ -814,12 +857,12 @@ def replay(out):
             assert not report['performance'] and report['status'] == 'PASS_FEASIBILITY'
             continue
         timing = report['performance'][name]
-        assert timing['invocations'] == 4 * (BLOCKS + 1) * REPEATS
+        assert timing['repeats'] == PROFILE_REPEATS
+        assert timing['invocations'] == 4 * (BLOCKS + 1) * PROFILE_REPEATS == 144
         for block, rows in enumerate([timing['warmup']] + timing['blocks'], -1):
             assert tuple(row['role'] for row in rows) == ordered(block)
-            for row in rows:
-                assert len(row['observations']) == REPEATS
-                assert row['seconds'] == sum(value['seconds'] for value in row['observations'])
+            for pos, row in enumerate(rows):
+                profile_position(name, block, pos, row)
                 for value in row['observations']:
                     directory = out / value['relative']
                     assert directory.resolve().is_relative_to(out.resolve())
@@ -922,6 +965,19 @@ def preflight():
     assert analyze(observations())['status'] == 'PASS'
     assert analyze(observations(1.1))['status'] == 'REVIEW_SLOWDOWN'
     assert analyze(observations(1., 1.1))['status'] == 'REVIEW_CONTROL_BIAS'
+    assert analyze(observations(1.05001))['status'] == 'REVIEW_SLOWDOWN'
+    assert analyze(observations(1., 1.05001))['status'] == 'REVIEW_CONTROL_BIAS'
+    sample = dict(role='reference', position=0, seconds=4., observations=[
+        dict(seconds=1., relative=f'timing/jpeg-128/b0-p0-s{i}') for i in range(4)])
+    profile_position('jpeg-128', 0, 0, sample)
+    for update in (dict(position=1), dict(role='optimized'), dict(seconds=3.),
+                   dict(observations=sample['observations'][:2],seconds=2.),
+                   dict(observations=sample['observations'][:1]*4)):
+        try:
+            profile_position('jpeg-128', 0, 0, {**sample, **update})
+        except AssertionError:
+            continue
+        raise AssertionError('incomplete or reassigned timing position')
     print(json.dumps(policy, sort_keys=True))
     print('P6 fixture independence, PSD bytes and timing negative controls PASS')
 
