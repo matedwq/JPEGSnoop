@@ -1,6 +1,9 @@
 // JPEGsnoop Modern 1.8.6 - conservative JPEG stream repair.
 // GPL-2.0-or-later. Does not reconstruct lost compressed pixels.
 #include "JpegRepair.h"
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+#include "native_app/RecoveredMedia.h"
+#endif
 #include "ExportSizeRange.h"
 #include "JpegPerformance.h"
 #include "SafeExport.h"
@@ -170,6 +173,13 @@ bool PublishCandidate(const std::wstring& temporary, const std::wstring& preferr
 
 } // namespace
 
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+std::span<const unsigned char> BaselineDefaults(std::FILE* source,std::uint64_t& sos) noexcept {
+    if (!LocateBaselineSos(source,sos)) return {};
+    return kStandardDht;
+}
+#endif
+
 bool RepairExistingJpeg(const std::wstring& source,
 	const std::wstring& desiredStem, RepairResult& result,
 	const IntegrityResult* priorIntegrity, std::uint64_t maxExportBytes,
@@ -302,7 +312,7 @@ bool RepairExistingJpeg(const std::wstring& source,
 	// that accepts truncated entropy cannot override proven native damage.
 	if (structureBetter && verifyPixels)
 		result.pixels = verifyPixels(candidate, result.after);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(JPEGSNOOP_NATIVE_VERIFICATION)
 	// Never advertise structural-only fixes as recovered photos on Windows.
 	const bool verified = structureBetter && result.after.decoderAcceptedAllRows &&
 		result.pixels != PixelProof::failed;

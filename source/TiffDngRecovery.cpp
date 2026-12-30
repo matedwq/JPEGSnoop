@@ -1,6 +1,10 @@
 // JPEGsnoop Modern - TIFF / BigTIFF / DNG forensic stream carver.
 // References: TIFF 6.0, Adobe DNG 1.7.1, LibTIFF BigTIFF design.
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+#include "native_app/RecoveredMedia.h"
+namespace mediaapp=jpegsnoop::app;
+#endif
 #include "TiffDngRecovery.h"
 #include "ExportSizeRange.h"
 #include "SafeExport.h"
@@ -23,10 +27,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #include <objbase.h>
 #include <wincodec.h>
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "windowscodecs.lib")
+#endif
 #endif
 
 namespace moderntiff {
@@ -606,8 +612,11 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefixTiff,
 }
 
 std::string VerifyImage(const std::wstring& path, unsigned width,
-	unsigned height)
+	unsigned height, [[maybe_unused]] bool dng)
 {
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+    return mediaapp::VerifyMedia(path,{mediaapp::TiffRoute(dng),width,height}).Status();
+#else
 #ifdef _WIN32
 	const HRESULT initialized = ::CoInitializeEx(NULL, COINIT_MULTITHREADED);
 	const bool uninitialize = SUCCEEDED(initialized);
@@ -662,6 +671,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 #else
 	(void)path; (void)width; (void)height;
 	return "CODEC_UNAVAILABLE";
+#endif
 #endif
 }
 
@@ -728,7 +738,7 @@ bool AttemptRepair(const Recovered& original,
 		return true;
 	}
     if (verifyPixels && !after.dng) result.pixels = verifyPixels(candidatePath, after);
-    std::string decode = VerifyImage(candidatePath, after.width, after.height);
+    std::string decode = VerifyImage(candidatePath, after.width, after.height, after.dng);
     if (result.pixels == PixelProof::failed) decode = "DECODE_FAILED";
 #ifndef _WIN32
     if (result.pixels == PixelProof::complete && decode == "CODEC_UNAVAILABLE") decode = "DECODE_OK";
@@ -743,7 +753,7 @@ bool AttemptRepair(const Recovered& original,
 	result.status = decode == "DECODE_OK" ? "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";
 	result.method = "ZERO_DANGLING_NEXT_IFD";
 	result.detail = decode == "DECODE_OK" ?
-		"Invalid NextIFD link removed; WIC decoded first image" :
+		"Invalid NextIFD link removed; image decoded" :
 		"Invalid NextIFD link removed; structure verified, pixel decode unavailable";
 #ifndef _WIN32
     if (result.pixels == PixelProof::complete)

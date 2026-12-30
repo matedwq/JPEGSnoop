@@ -1,6 +1,10 @@
 // JPEGsnoop Modern - streaming PNG/APNG signature carving and conservative repair.
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
 // PNG (Third Edition): https://www.w3.org/TR/png/
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+#include "native_app/RecoveredMedia.h"
+namespace mediaapp=jpegsnoop::app;
+#endif
 #include "PngRecovery.h"
 #include "ExportSizeRange.h"
 #include "SafeExport.h"
@@ -20,10 +24,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #include <objbase.h>
 #include <wincodec.h>
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "windowscodecs.lib")
+#endif
 #endif
 
 namespace modernpng {
@@ -529,6 +535,7 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 	return !report || std::fflush(report.get()) == 0;
 }
 
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #ifdef _WIN32
 namespace {
 // A Batch worker checks many PNGs in sequence. Keep its COM apartment, WIC
@@ -560,10 +567,17 @@ PngWicThreadState& WicThreadState()
 }
 } // namespace
 #endif
+#endif
 
 bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 	unsigned height, std::string& detail)
 {
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+    const auto proof=mediaapp::VerifyMedia(file,{mediaapp::ValidationRoute::png,width,height});
+    const bool ok=proof.evidence.complete();
+    detail=ok ? "All PNG images decoded natively" : proof.Status();
+    return ok;
+#else
 #ifdef _WIN32
 	PngWicThreadState& context = WicThreadState();
 	IWICImagingFactory* factory = context.Factory();
@@ -609,6 +623,7 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 	(void)file; (void)width; (void)height;
 	detail = "STRUCTURE_ONLY (Windows WIC unavailable)";
 	return true;
+#endif
 #endif
 }
 
@@ -709,7 +724,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	}
 	std::string decode;
 	const bool accepted = VerifyDefaultImage(candidatePath, initial.width, initial.height, decode);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(JPEGSNOOP_NATIVE_VERIFICATION)
     verification.Emit(initial.animated ? "APNG" : "PNG", modernrepair::Phase::candidate, original.path,
         candidatePath, accepted ? "DECODE_OK" : "DECODE_FAILED");
 #else
@@ -744,11 +759,16 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	if (fixCrc && addIend) result.method = "FIX_CHUNK_CRC+APPEND_IEND";
 	result.outputPath = published;
 	result.defaultImageDecoded = true;
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+    result.detail=decode;
+#else
 	result.detail = initial.animated ?
 		"APNG structure checked; WIC verified default frame only" : decode;
-    if (repairBytes < initial.bytes)
+#endif
+    if (repairBytes < initial.bytes) {
         result.detail += "; short incomplete next-chunk header excluded from repair; "
             "all original bytes retained in raw export";
+    }
 	return true;
 }
 

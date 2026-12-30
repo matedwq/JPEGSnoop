@@ -1,6 +1,10 @@
 // JPEGsnoop Modern 1.8.6.4.6.3: independent NEF/CR2/ARW/RAF/ORF/RW2/
 // PEF/SRW/CR3 forensic extraction. Copyright (C) 2026 contributors.
 // GPL-2.0-or-later. No previous-format decoder is called or modified here.
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+#include "native_app/RecoveredMedia.h"
+namespace mediaapp=jpegsnoop::app;
+#endif
 #include "CameraRawRecovery.h"
 #include "ExportSizeRange.h"
 #include "SafeExport.h"
@@ -26,10 +30,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #include <objbase.h>
 #include <wincodec.h>
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "windowscodecs.lib")
+#endif
 #endif
 
 namespace modernraw {
@@ -1165,6 +1171,9 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
 
 std::string VerifyImage(const std::wstring& path, unsigned width, unsigned height)
 {
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+    return mediaapp::VerifyMedia(path,{mediaapp::ValidationRoute::camera_raw,width,height}).Status();
+#else
 #ifdef _WIN32
     const HRESULT initialized = ::CoInitializeEx(NULL, COINIT_MULTITHREADED);
     const bool uninitialize = SUCCEEDED(initialized);
@@ -1221,6 +1230,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width, unsigned heigh
 #else
     (void)path; (void)width; (void)height;
     return "CODEC_UNAVAILABLE";
+#endif
 #endif
 }
 

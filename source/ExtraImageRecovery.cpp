@@ -1,5 +1,9 @@
 // JPEGsnoop Modern 1.8.6.4.6.6 - independent image-family carver.
 // GPL-2.0-or-later. Legacy JPEG, PNG, WebP, TIFF and RAW code is unchanged.
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+#include "native_app/RecoveredMedia.h"
+namespace mediaapp=jpegsnoop::app;
+#endif
 #include "ExtraImageRecovery.h"
 #include "ExportSizeRange.h"
 #include "SafeExport.h"
@@ -25,10 +29,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #include <objbase.h>
 #include <wincodec.h>
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "windowscodecs.lib")
+#endif
 #endif
 
 namespace modernextra {
@@ -821,6 +827,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     return !report || std::fflush(report.get()) == 0;
 }
 
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #ifdef _WIN32
 namespace {
 // Every Batch worker verifies many GIF/BMP/PSD/etc. images in sequence.
@@ -851,9 +858,13 @@ ExtraWicThreadState& WicThreadState()
 }
 } // namespace
 #endif
+#endif
 
 std::string VerifyImage(const std::wstring& path)
 {
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+    return mediaapp::VerifyMedia(path,{mediaapp::ValidationRoute::excluded}).Status();
+#else
 #ifdef _WIN32
     ExtraWicThreadState& context = WicThreadState();
     IWICImagingFactory* factory = context.Factory();
@@ -902,6 +913,7 @@ std::string VerifyImage(const std::wstring& path)
 #else
     (void)path;
     return "CODEC_UNAVAILABLE";
+#endif
 #endif
 }
 
@@ -977,7 +989,7 @@ bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
     if (decoded == "DECODE_FAILED") {
         Delete(actual);
         result.status = "UNVERIFIED";
-        result.detail = "Windows pixel decoder rejected corrected image";
+        result.detail = "Pixel decoder rejected corrected image";
         return true;
     }
     result.status = decoded == "DECODE_OK" ? "REPAIRED" :

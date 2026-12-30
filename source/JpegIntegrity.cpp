@@ -1,5 +1,9 @@
 // JPEGsnoop Modern - JPEG structural and full decoder integrity checks.
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+#include "native_app/RecoveredMedia.h"
+namespace mediaapp=jpegsnoop::app;
+#endif
 #include "JpegIntegrity.h"
 #include "JpegPerformance.h"
 
@@ -15,10 +19,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #include <wincodec.h>
 #include <objbase.h>
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
+#endif
 #endif
 
 namespace modernjpeg {
@@ -290,6 +296,7 @@ bool InspectMarkers(Reader& reader, IntegrityResult& result)
 		"TRUNCATED");
 }
 
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #if defined(_WIN32)
 template<typename T> class ComObject {
 public:
@@ -388,6 +395,7 @@ void DecodeScanlines(const std::wstring& path, IntegrityResult& r)
 	}
 }
 #endif
+#endif
 
 } // namespace
 
@@ -416,6 +424,17 @@ bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r)
 	// WIC is a second opinion on the complete JPEG bitstream: marker syntax
 	// alone cannot establish that the compressed pixel data is decodable.
 	if (r.structureComplete) {
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+        ScopedMilliseconds decoderTimer(r.decoderMs);
+        mediaapp::MediaRequest request{mediaapp::ValidationRoute::jpeg,r.width,r.height,0,false,r.scans,r.bytes};
+        if (!r.huffmanTables) request.defaultTables=BaselineDefaults(source.get(),request.sos);
+        const auto proof=mediaapp::VerifyMedia(path,request);
+        r.decoderAcceptedAllRows=proof.evidence.complete();
+        r.decodedRows=r.decoderAcceptedAllRows ? r.height : 0;
+        r.decoder=r.decoderAcceptedAllRows ? (request.defaultTables.empty() ? "NATIVE_OK" : "NATIVE_MJPEG_OK")
+                                          : std::string("NATIVE_")+proof.Status();
+        r.verdict=r.decoderAcceptedAllRows ? "DECODE_OK" : "SUSPECT";
+#else
 #if defined(_WIN32)
 		{
 			ScopedMilliseconds decoderTimer(r.decoderMs);
@@ -427,6 +446,7 @@ bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r)
 			r.verdict = "SUSPECT";
 #else
 		r.decoder = "WIC_UNAVAILABLE";
+#endif
 #endif
 	}
 	return true;

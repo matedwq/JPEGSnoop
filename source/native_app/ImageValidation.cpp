@@ -1,6 +1,10 @@
 // Bounded product use of qualified P5 validators, with the original fallback.
 // GPL-2.0-or-later.
 #include "ImageValidation.h"
+#include "RecoveredMedia.h"
+#include "CameraIndex.h"
+#include "../native_media/IsoMedia.h"
+#include "../native_media/Still.h"
 #include "../native_codecs/Webp.h"
 #include "ValidationEvidence.h"
 #include "PsdDocument.h"
@@ -92,7 +96,8 @@ codecs::Result PsdEvidence(const PsdDocument& document) noexcept {
 // This is only a resource proof: rejection retains the original verifier and
 // cannot declare a file malformed or replace the qualified TIFF parser.
 codecs::Reason TiffStorageBudget(std::span<const std::uint8_t> bytes,
-                                const codecs::tiff_pages::Result& indexed) noexcept {
+                                const codecs::tiff_pages::Result& indexed,
+                                const std::uint64_t budget=ImageValidation::RasterWorkLimit) noexcept {
     const bool little = bytes[0] == 'I', big = little ? bytes[2] == 43 : bytes[3] == 43;
     const unsigned countWidth = big ? 8u : 2u, entryWidth = big ? 20u : 12u, fieldWidth = big ? 8u : 4u;
     const auto integer = [&](std::uint64_t at, unsigned count, std::uint64_t& out) {
@@ -104,7 +109,6 @@ codecs::Reason TiffStorageBudget(std::span<const std::uint8_t> bytes,
     };
     std::uint64_t totalWork = 0, totalFaxWork = 0, totalEncoded = 0;
     std::uint64_t remainingBlocks = 1048576;
-    constexpr auto budget = ImageValidation::RasterWorkLimit;
     for (const auto& page : indexed.pages) {
         std::uint64_t fields = 0, samples = 1, depth = 1, planar = 1, compression = 1;
         std::uint64_t tileWidth = 0, tileHeight = 0, tables = 0, blocks = 0;
@@ -430,6 +434,220 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
         Diagnostic(result, codecs::Reason::UPSTREAM_REJECTION_UNCLASSIFIED,
                    "Native complete pixel evidence is inconsistent");
     return Finish(path, value);
+}
+
+namespace {
+using R=ValidationRoute;
+using Bytes=std::span<const std::uint8_t>;
+
+bool tagAt(Bytes bytes,std::size_t offset,std::string_view name) noexcept {
+    return offset<=bytes.size() && name.size()<=bytes.size()-offset &&
+           std::equal(name.begin(),name.end(),bytes.begin()+offset);
+}
+
+// Older recoveries include a simple VP8/VP8L still followed by metadata
+// without VP8X. Check every chunk, length, pad and duplicate. Decode only
+// the one image, using a private RIFF envelope. Never rewrite the export.
+bool LegacyStill(std::vector<std::uint8_t>& data) noexcept {
+    auto le=[&](std::size_t pos) {
+        return data[pos] | unsigned(data[pos+1])<<8 | unsigned(data[pos+2])<<16 | unsigned(data[pos+3])<<24;
+    };
+    if (data.size()<30 || !tagAt(data,0,"RIFF") || le(4)!=data.size()-8 || !tagAt(data,8,"WEBP") ||
+        (!tagAt(data,12,"VP8 ") && !tagAt(data,12,"VP8L"))) return false;
+    bool exif=false,xmp=false;
+    std::size_t end=0;
+    for (std::size_t pos=12;pos<data.size();) {
+        if (data.size()-pos<8) return false;
+        const auto n=le(pos+4);
+        if (!n || n>data.size()-pos-8) return false;
+        if (pos!=12) {
+            if (!exif && tagAt(data,pos,"EXIF")) exif=true;
+            else if (!xmp && tagAt(data,pos,"XMP ")) xmp=true;
+            else return false;
+        }
+        pos+=8+n;
+        if (n%2 && (pos==data.size() || data[pos++]!=0)) return false;
+        if (!end) end=pos;
+    }
+    if (!exif && !xmp) return false;
+    data.resize(end);
+    for (unsigned i=0;i<4;++i) data[4+i]=static_cast<std::uint8_t>((end-8)>>(8*i));
+    return true;
+}
+
+void CheckRaster(MediaProof& proof,const MediaRequest& request,std::vector<std::uint8_t>& bytes) {
+    using namespace codecs;
+    auto& result=proof.evidence;
+    auto& route=proof.route;
+    const auto mismatch=[&]() {
+        Diagnostic(result,Reason::UNSUPPORTED_VARIANT,"Recovered image identity or geometry changed");
+    };
+    switch (route) {
+    case R::jpeg: {
+        // Abbreviated MJPEG may omit the Annex K tables. Only a complete
+        // SOF0 inspection with zero DHTs supplies the first SOS position.
+        const auto sos=request.sos;
+        const auto tables=request.defaultTables;
+        const auto length=bytes.size();
+        if (sos<2 || sos>=length || bytes[sos]!=255 || tables.size()!=420 ||
+            tables.size()>Limits{}.input_bytes-length) return mismatch();
+        auto at=static_cast<std::size_t>(sos);
+        while (at<length && bytes[at]==255) ++at;
+        if (at==length || bytes[at]!=218) return mismatch();
+        bytes.insert(bytes.begin()+static_cast<std::ptrdiff_t>(sos),tables.begin(),tables.end());
+        const auto decoded=decode_jpeg(bytes);
+        result=decoded.evidence;
+        auto& c=result.coverage;
+        c.supplied_bytes=length;
+        if (result.complete()) {
+            if (decoded.scans!=request.scans || !c.container_extent_known || c.container_bytes!=bytes.size() ||
+                result.format!=Format::JPEG || c.expected_frames!=1 ||
+                result.decoded_pixel_bytes!=decoded.pixels.size() ||
+                std::uint64_t(result.width)*result.height*4!=decoded.pixels.size()) return mismatch();
+            c.container_bytes=length;
+        }
+        break;
+    }
+    case R::tiff: {
+        tiff_pages::Options index;
+        index.decode_pixels=false;
+        const auto graph=tiff_pages::validate_all(bytes,index);
+        result=graph.summary;
+        if (!graph.directory_graph_complete) return;
+        if (graph.pages.empty() ||
+            (request.width && request.width!=graph.pages.front().source_width) ||
+            (request.height && request.height!=graph.pages.front().source_height)) return mismatch();
+        const auto limit=TiffStorageBudget(bytes,graph,index.limits.decoded_work_bytes);
+        if (limit!=Reason::NONE) return Diagnostic(result,limit,"TIFF padded or repeated storage limit");
+        result=tiff_pages::validate_all(bytes).summary;
+        return;
+    }
+    case R::webp: {
+        auto decoded=decode_webp(bytes);
+        if (decoded.evidence.status==Status::CODEC_UNAVAILABLE &&
+            decoded.evidence.reason==Reason::UNSUPPORTED_VARIANT && !request.animated && !request.frames) {
+            const auto length=bytes.size();
+            if (LegacyStill(bytes)) {
+                decoded=decode_webp(bytes);
+                auto& c=decoded.evidence.coverage;
+                c.supplied_bytes=length;
+                if (c.container_extent_known && c.container_bytes==bytes.size()) c.container_bytes=length;
+            }
+        }
+        result=decoded.evidence;
+        if (result.complete() && (decoded.info.animated!=request.animated ||
+            (request.animated ? decoded.info.frames.size() : 0u)!=request.frames)) return mismatch();
+        break;
+    }
+    case R::png: case R::apng: {
+        result=validate(bytes);
+        if (result.format==Format::APNG) route=R::apng;
+        else if (result.format!=Format::PNG || route==R::apng) return mismatch();
+        break;
+    }
+    case R::heic: case R::heif: case R::avif: {
+        result=media::DecodeIso(bytes).evidence;
+        if (request.detectIso && result.format==Format::AVIF) route=R::avif;
+        if (result.complete() && result.format!=(route==R::avif ? Format::AVIF : Format::HEIF))
+            return mismatch();
+        break;
+    }
+    case R::excluded: case R::bmp: case R::gif: case R::psd: case R::psb:
+    case R::jp2: case R::j2k: case R::jxl: {
+        if (tagAt(bytes,0,"BM") || tagAt(bytes,0,"GIF")) {
+            result=validate(bytes);
+            if (result.format==Format::GIF) route=R::gif;
+            else if (result.format==Format::BMP) route=R::bmp;
+            else return mismatch();
+        } else if (tagAt(bytes,0,"8BPS")) {
+            const auto document=DecodePsdDocument(bytes);
+            result=PsdEvidence(document);
+            if (document.merged.format==psd::Format::PSD) route=R::psd;
+            else if (document.merged.format==psd::Format::PSB) route=R::psb;
+            else return mismatch();
+        } else {
+            const auto still=media::DecodeStill(bytes);
+            result=still.evidence;
+            switch (still.kind) {
+            case media::Kind::jp2: route=R::jp2;break;
+            case media::Kind::j2k: route=R::j2k;break;
+            case media::Kind::jxl: route=R::jxl;break;
+            default: return mismatch();
+            }
+        }
+        if (request.route!=R::excluded && request.route!=route) return mismatch();
+        break;
+    }
+    default: return mismatch();
+    }
+    if (result.complete() && ((request.width && result.width!=request.width) ||
+                              (request.height && result.height!=request.height))) mismatch();
+}
+}
+
+MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
+    using namespace codecs;
+    MediaProof proof;
+    proof.route=request.route;
+    auto& result=proof.evidence;
+    try {
+        core::ReadOnlyFileReader file;
+        core::IoError error{};
+        if (!file.Open({path,{}},error)) {
+            Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Cannot open read-only recovered image");
+            return proof;
+        }
+        const auto length=file.Size();
+        result.coverage.supplied_bytes=length;
+        if (!length || (request.bytes && request.bytes!=length)) {
+            Diagnostic(result,Reason::INVALID_REQUEST,"Recovered file length changed");
+            return proof;
+        }
+        if (request.route==R::camera_raw || request.route==R::dng) {
+            const auto index=IndexCamera(file);
+            result.status=index.status;
+            result.reason=index.reason;
+            result.inspection=Inspection::DIRECTORY_INDEX;
+            result.coverage.untraversed_image_graph=true;
+            if (index.Indexed()) {
+                if ((request.route==R::dng)!=(index.family=="DNG"))
+                    Diagnostic(result,Reason::UNSUPPORTED_VARIANT,"Camera identity mismatch");
+                else proof.previews=DecodeCameraPreview(file,index).decoded;
+            }
+            return proof;
+        }
+        if (request.route==R::jpeg && request.defaultTables.empty()) {
+            const auto decoded=ImageValidation::DecodeJpeg(file,{});
+            result=decoded.evidence;
+            if (result.complete() && ((request.width && result.width!=request.width) ||
+                (request.height && result.height!=request.height) ||
+                (request.scans && decoded.scans!=request.scans)))
+                Diagnostic(result,Reason::INVALID_REQUEST,"JPEG marker and pixel evidence disagree");
+        } else {
+            if (length>Limits{}.input_bytes) {
+                Diagnostic(result,Reason::LIMIT_EXCEEDED,"Recovery input limit");
+                return proof;
+            }
+            std::atomic<unsigned> active{0},maximum{0};
+            NativeLease lease(active);
+            if (!lease.Acquire(maximum)) {
+                Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Recovered image admission busy");
+                return proof;
+            }
+            std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
+            const auto read=file.ReadAt(0,bytes);
+            if (read.bytes!=length || read.error!=core::IoError::none) {
+                Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Incomplete read of recovered image");
+                return proof;
+            }
+            CheckRaster(proof,request,bytes);
+        }
+        if (result.complete() && (!HasCompletePixelEvidence(result) || result.coverage.supplied_bytes!=length))
+            Diagnostic(result,Reason::UPSTREAM_REJECTION_UNCLASSIFIED,"Inconsistent recovery coverage");
+    } catch (...) {
+        Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Recovered image verification unavailable");
+    }
+    return proof;
 }
 
 ValidationStatistics ImageValidation::Statistics() const noexcept {

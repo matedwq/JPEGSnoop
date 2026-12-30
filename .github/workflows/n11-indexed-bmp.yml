@@ -19,6 +19,7 @@ on:
       - N3_3_1_8_6_9_6_AVIF
       - N4_1_1_8_6_9_7_JP2
       - N4_2_1_8_6_9_8_JXL
+      - N4_3_1_8_6_9_8_MEDIA
   workflow_dispatch:
 permissions:
   contents: read
@@ -130,6 +131,21 @@ jobs:
         run: python tests/N41Jp2.py run --build _build --lane ${{ matrix.lane }} --out _evidence/jp2
       - name: Check JPEG XL fragments, animations, late damage, exports and Win32 display
         run: python tests/N42Jxl.py run --build _build --lane ${{ matrix.lane }} --out _evidence/jxl
+      - name: Reconfigure the tested recovery modules for native verification only
+        run: cmake -S source/native_runtime -B _build -DJPEGSNOOP_NATIVE_VERIFICATION=ON
+      - run: cmake --build _build --target N43MediaTest N12ProductTest N13WebpTest N21TiffTest --parallel 3
+      - name: Build the matching native Batch and Win32 application without external media libraries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake --build _build --target NativeApplicationBatchCli --parallel 3
+          if ($LASTEXITCODE) { throw 'Native Batch build failed' }
+          cmake -S source/native_ui -B _gui -DJPEGSNOOP_NATIVE_VERIFICATION=ON
+          if ($LASTEXITCODE) { throw 'Native GUI configuration failed' }
+          cmake --build _gui --target JPEGsnoopNativeGUI --parallel 3
+          if ($LASTEXITCODE) { throw 'Native GUI build failed' }
+      - name: Check the replacement recovery APIs, both JPEG repair modes and exact output bytes
+        run: python tests/N43Media.py run --build _build --lane ${{ matrix.lane }} --out _evidence/media
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
         if: always()
@@ -173,6 +189,7 @@ jobs:
       - run: python tests/N33Avif.py cross _cross
       - run: python tests/N41Jp2.py cross _cross
       - run: python tests/N42Jxl.py cross _cross
+      - run: python tests/N43Media.py cross _cross
       - name: Compare JPEG XL canvases against two pinned reconstructions and live libjxl
         run: |
           sudo apt-get update
@@ -261,4 +278,5 @@ jobs:
             _cross/jp2-reference.json
             _cross/jxl-cross.json
             _cross/jxl-reference.json
+            _cross/media-cross.json
           if-no-files-found: error

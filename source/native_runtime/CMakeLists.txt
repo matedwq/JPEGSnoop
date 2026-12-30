@@ -4,6 +4,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+option(JPEGSNOOP_NATIVE_VERIFICATION "Use only native recovery verifiers" OFF)
 option(JPEGSNOOP_RUNTIME_TESTS "Build integration probes, without changing product dispatch" ON)
 set(JPEGSNOOP_CODEC_TESTS OFF CACHE BOOL "Standalone foundation gates remain separate" FORCE)
 
@@ -32,9 +33,17 @@ endif()
 add_library(JpegsnoopRecoveryModules STATIC
   ../JpegCarver.cpp ../JpegIntegrity.cpp ../JpegRepair.cpp
   ../PngRecovery.cpp ../WebpRecovery.cpp ../TiffDngRecovery.cpp
-  ../CameraRawRecovery.cpp ../HeifAvifRecovery.cpp ../HeifBuiltinDecoder.cpp
+  ../CameraRawRecovery.cpp ../HeifAvifRecovery.cpp
   ../ExtraImageRecovery.cpp ../VideoRecovery.cpp ../UnifiedSignatureScanner.cpp)
 target_compile_features(JpegsnoopRecoveryModules PUBLIC cxx_std_23)
+if(JPEGSNOOP_NATIVE_VERIFICATION)
+  target_compile_definitions(JpegsnoopRecoveryModules PUBLIC JPEGSNOOP_NATIVE_VERIFICATION)
+  if(WIN32)
+    target_link_libraries(JpegsnoopRecoveryModules PUBLIC ole32)
+  endif()
+else()
+  target_sources(JpegsnoopRecoveryModules PRIVATE ../HeifBuiltinDecoder.cpp)
+endif()
 target_compile_definitions(JpegsnoopRecoveryModules PRIVATE NDEBUG UNICODE _UNICODE NOMINMAX)
 if(MSVC)
   target_compile_options(JpegsnoopRecoveryModules PRIVATE /W4 /utf-8 /fp:precise /permissive-)
@@ -57,7 +66,10 @@ if(JPEGSNOOP_RUNTIME_TESTS)
   else()
     target_compile_options(N33AvifProbe PRIVATE -Wall -Wextra -Werror)
   endif()
-  foreach(probe IN ITEMS N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test N21TiffTest N22RawTest N23PsdTest N31IsoTest N41StillTest)
+  if(JPEGSNOOP_NATIVE_VERIFICATION)
+    set(native_probe N43MediaTest)
+  endif()
+  foreach(probe IN ITEMS ${native_probe} N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test N21TiffTest N22RawTest N23PsdTest N31IsoTest N41StillTest)
     add_executable(${probe} ../../tests/${probe}.cpp)
     target_link_libraries(${probe} PRIVATE JpegsnoopNativeRuntime)
     target_compile_definitions(${probe} PRIVATE NDEBUG UNICODE _UNICODE NOMINMAX)
@@ -94,7 +106,7 @@ if(JPEGSNOOP_RUNTIME_TESTS)
     endif()
   endif()
 endif()
-if(WIN32)
+if(WIN32 AND NOT JPEGSNOOP_NATIVE_VERIFICATION)
   # Preserve every existing decoder fallback. A missing restored archive is a
   # configure failure, never a silently reduced codec build.
   set(webp_root "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libwebp/lib")
@@ -119,8 +131,15 @@ add_library(JpegsnoopNativeRuntime STATIC
   ../native_app/Document.cpp ../native_app/BatchCatalog.cpp
   ../native_app/LegacyBatchDecoder.cpp ../native_app/Batch.cpp
   ../native_app/SignatureStore.cpp ../native_app/CommandLine.cpp
-  ../native_app/ThreadRuntime.cpp ../native_app/FileDiagnostics.cpp
+  ../native_app/ThreadRuntime.cpp ../native_app/FileDiagnostics.cpp)
+target_sources(JpegsnoopRecoveryModules PRIVATE
   ../native_app/ImageValidation.cpp ../native_app/CameraIndex.cpp ../native_app/PsdDocument.cpp)
+target_link_libraries(JpegsnoopRecoveryModules PUBLIC JpegsnoopNativeForensic
+  JpegsnoopNativeTiffPages JpegsnoopNativePsd JpegsnoopNativeMedia)
+if(NOT MSVC)
+  set_source_files_properties(../native_app/ImageValidation.cpp ../native_app/CameraIndex.cpp
+    ../native_app/PsdDocument.cpp PROPERTIES COMPILE_OPTIONS -Werror)
+endif()
 target_compile_features(JpegsnoopNativeRuntime PUBLIC cxx_std_23)
 target_compile_definitions(JpegsnoopNativeRuntime PRIVATE NDEBUG UNICODE _UNICODE NOMINMAX)
 target_include_directories(JpegsnoopNativeRuntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../native_app")

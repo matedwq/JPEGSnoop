@@ -2,10 +2,16 @@
 // Uses on-disk file type boxes, top-level boxes and item extents; does
 // not decode AV1/HEVC bitstreams. Copyright (C) 2026 contributors.
 // GPL-2.0-or-later. Earlier image decoders are unchanged.
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+#include "native_app/RecoveredMedia.h"
+namespace mediaapp=jpegsnoop::app;
+#endif
 #include "HeifAvifRecovery.h"
 #include "ExportSizeRange.h"
 #include "SafeExport.h"
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #include "HeifBuiltinDecoder.h"
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -23,10 +29,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #include <objbase.h>
 #include <wincodec.h>
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "windowscodecs.lib")
+#endif
 #endif
 
 namespace modernheif {
@@ -752,6 +760,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     return !report || std::fflush(report.get()) == 0;
 }
 
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #ifdef _WIN32
 namespace {
 // One WIC factory and bounded scratch buffer per Batch worker. Each image
@@ -782,9 +791,17 @@ HeifWicThreadState& WicThreadState()
 }
 } // namespace
 #endif
+#endif
 
 std::string VerifyImage(const std::wstring& path, std::string* backend)
 {
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+    mediaapp::MediaRequest request{mediaapp::ValidationRoute::heif};
+    request.detectIso=true;
+    const auto proof=mediaapp::VerifyMedia(path,request);
+    if (backend) *backend=proof.route==mediaapp::ValidationRoute::avif ? "NATIVE_AVIF" : "NATIVE_HEIF";
+    return proof.Status();
+#else
     if (backend) *backend = "NONE";
     std::string wicStatus = "CODEC_UNAVAILABLE";
 #ifdef _WIN32
@@ -846,6 +863,7 @@ std::string VerifyImage(const std::wstring& path, std::string* backend)
     if (wicStatus == "CODEC_UNAVAILABLE") return local.status;
     if (backend) *backend = "WIC";
     return wicStatus;
+#endif
 }
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,

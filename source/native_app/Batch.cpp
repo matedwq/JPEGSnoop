@@ -981,7 +981,7 @@ void InspectAndRepairTiffDng(BatchPool& pool,
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.tiffIntegrityMs);
         auto verified = pool.validation.Verify(image.path,
             TiffRoute(image.inspection.dng), [&] {
-                return moderntiff::VerifyImage(image.path, image.inspection.width, image.inspection.height);
+                return moderntiff::VerifyImage(image.path, image.inspection.width, image.inspection.height, image.inspection.dng);
             }, image.inspection.width, image.inspection.height);
         ObserveServiceCall(pool, image.path, verified);
         decoded = std::move(verified.status);

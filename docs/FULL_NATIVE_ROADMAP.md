@@ -84,3 +84,5 @@ admission and independently verifies AV1 samples, grids, alpha and transforms.
 exact duplicate handling and independent component reconstruction.
 [N4.2 JPEG XL](N4_2_JXL.md) covers fragments and complete composited
 sequences with frozen and live independent reconstruction.
+[N4.3 media audit](N4_3_MEDIA.md) builds the independent recovery
+configuration alongside the original verification controls.

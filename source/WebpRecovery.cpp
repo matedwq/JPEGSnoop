@@ -1,6 +1,10 @@
 // JPEGsnoop Modern - independent RIFF/WebP forensic carving.
 // Container reference: https://developers.google.com/speed/webp/docs/riff_container
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+#include "native_app/RecoveredMedia.h"
+namespace mediaapp=jpegsnoop::app;
+#endif
 #include "WebpRecovery.h"
 #include "ExportSizeRange.h"
 #include "SafeExport.h"
@@ -24,10 +28,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifndef JPEGSNOOP_NATIVE_VERIFICATION
 #include <objbase.h>
 #include <wincodec.h>
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "windowscodecs.lib")
+#endif
 #endif
 
 namespace modernwebp {
@@ -449,6 +455,9 @@ bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
 std::string VerifyImage(const std::wstring& path, unsigned width,
 	unsigned height, bool animated, unsigned expectedFrames)
 {
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+    return mediaapp::VerifyMedia(path,{mediaapp::ValidationRoute::webp,width,height,expectedFrames,animated}).Status();
+#else
 #ifdef WEBP_BUNDLED_CODEC
 	File source = Open(path, L"rb");
 	std::uint64_t bytes = 0;
@@ -556,6 +565,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 	(void)path; (void)width; (void)height;
 	return "CODEC_UNAVAILABLE";
 #endif
+#endif
 }
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
@@ -647,7 +657,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		"FIX_RIFF_LENGTH";
 	result.outputPath = candidatePath;
 	result.detail = decode == "DECODE_OK" ?
-		"RIFF corrected; libwebp decoded image and all animation frames" :
+		"RIFF corrected; decoded image and all animation frames" :
 		"RIFF corrected and structurally validated; pixel decode unavailable or skipped";
 #if !defined(_WIN32) && !defined(WEBP_BUNDLED_CODEC)
     if (result.pixels == PixelProof::complete)

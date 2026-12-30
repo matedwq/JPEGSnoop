@@ -17,6 +17,7 @@ N3.1 and N3.2 add [ISO BMFF image graphs and native HEVC previews](docs/N3_2_HEV
 N3.3 covers [native AVIF stills with independent AV1 reconstruction](docs/N3_3_AVIF.md).
 N4.1 adds [JPEG 2000 tile, codestream and pixel verification](docs/N4_1_JPEG2000.md).
 N4.2 adds [JPEG XL display, frame blending and conformance](docs/N4_2_JXL.md).
+N4.3 checks [native recovery verification and remaining media paths](docs/N4_3_MEDIA.md).
 The [roadmap](docs/FULL_NATIVE_ROADMAP.md) tracks remaining coverage.
 Stable is 1.8.6.9. The [1.8.6.9.1 release candidate](https://github.com/matedwq/JPEGSnoop/actions/runs/52160770602)
 remains separate and awaits owner DPI review. The development Windows resource

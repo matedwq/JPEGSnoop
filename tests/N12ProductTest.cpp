@@ -166,6 +166,14 @@ void repair(const fs::path& root) {
         require(modernjpeg::RepairExistingJpeg(source.wstring(), stem, result, nullptr, 0, 0, {}, verify),
                 "repair I/O");
         const auto file = app::FilePath(result.outputPath);
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+        if (std::string_view(name)=="missing_dht")
+            require(result.before.decoder=="NATIVE_MJPEG_OK" && result.before.decoderAcceptedAllRows &&
+                    result.before.decodedRows==result.before.height && !result.before.huffmanTables,
+                    "abbreviated original was not fully checked");
+        require(result.after.decoderAcceptedAllRows!=damage && (result.after.decoder=="NATIVE_OK")!=damage,
+                "private copy scanlines");
+#endif
         require(result.after.structureComplete && result.pixels == (damage ? Proof::failed : Proof::complete) &&
                 result.status == (damage ? "UNVERIFIED" : "REPAIRED") && fs::is_regular_file(file), "repair verdict");
         const auto repaired = bytes(file);
@@ -218,7 +226,12 @@ void batch(const fs::path& root, bool standalone) {
     app::BatchObserver observer;
     observer.context = &observed;
     observer.jpegCandidate = [](void* context, const modernjpeg::RepairResult& r) noexcept {
-        if (r.pixels == Proof::complete && r.after.decoderAcceptedAllRows && r.after.decoder == "WIC_OK" &&
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+        constexpr auto backend = "NATIVE_OK";
+#else
+        constexpr auto backend = "WIC_OK";
+#endif
+        if (r.pixels == Proof::complete && r.after.decoderAcceptedAllRows && r.after.decoder == backend &&
             r.after.structureComplete && r.status == "REPAIRED" && !r.outputPath.empty())
             ++*static_cast<std::atomic<unsigned>*>(context);
     };

@@ -72,7 +72,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefixTiff,
 // Native Windows WIC generally supports TIFF. DNG requires a codec;
 // missing decode support is reported, never silently marked DECODE_OK.
 std::string VerifyImage(const std::wstring& path, unsigned width,
-	unsigned height);
+	unsigned height, bool dng=false);
 
 // Conservative repair: remove one impossible trailing NextIFD link in a
 // separate copy, structurally reparse, then optionally decode pixels.

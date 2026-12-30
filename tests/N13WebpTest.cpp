@@ -237,7 +237,7 @@ void repaired(const fs::path& root, const std::string& key, bool pad, modernwebp
             check(proof.status=="UNVERIFIED" && proof.outputPath.empty(), "damaged animation promoted");
         } else {
             bool verified = proof.status=="REPAIRED";
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(JPEGSNOOP_NATIVE_VERIFICATION)
             if (expected==webp::PixelProof::unavailable) verified = proof.status=="REPAIRED_STRUCTURE_ONLY";
 #endif
             check(verified && proof.outputPath!=first && read(app::FilePath(proof.outputPath))==original,
