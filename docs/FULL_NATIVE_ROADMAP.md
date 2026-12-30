@@ -92,3 +92,5 @@ resource limits, exact recovery under pressure and Stop before work claims.
 retains independent dependency and timing evidence on each architecture.
 [N6.1 offline source](N6_1_OFFLINE.md) isolates a reproducible production
 tree and audits the actual object archives, imports, dispatch and build inputs.
+[N6.2 fresh qualification](N6_2_QUALIFICATION.md) binds the same source
+archive and exact profile images to every ordinary application check.

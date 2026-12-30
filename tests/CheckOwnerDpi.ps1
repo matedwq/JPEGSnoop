@@ -4,7 +4,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet(125, 150, 200)]
+    [ValidateSet(125, 150, 175, 200)]
     [int]$Scale,
     [string]$CandidateFolder = $PSScriptRoot
 )
@@ -50,13 +50,13 @@ try {
     $candidateDirectory = (Resolve-Path -LiteralPath $CandidateFolder).ProviderPath
     $qualificationPath = Join-Path $candidateDirectory 'qualification.json'
     $qualification = Get-Content -LiteralPath $qualificationPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($qualification.version -cne '1.8.6.9.1' -or
+    if ($qualification.version -cne '1.8.7' -or
         $qualification.release_ready -ne $false -or
-        $qualification.status -cne 'AUTOMATED_GATES_PASSED_PENDING_OWNER_DPI') {
-        throw 'Нужен qualification.json финального кандидата 1.8.6.9.1, ожидающего проверки DPI владельцем.'
+        $qualification.status -cne 'AUTOMATED_GATES_PASSED_PENDING_OWNER') {
+        throw 'Нужен qualification.json финального кандидата 1.8.7, ожидающего проверки DPI владельцем.'
     }
     $report.qualification = [ordered]@{
-        path = $qualificationPath
+        path = 'qualification.json'
         sha256 = (Get-FileHash -LiteralPath $qualificationPath -Algorithm SHA256).Hash.ToLowerInvariant()
         status = $qualification.status
         commit = $qualification.commit
@@ -142,17 +142,17 @@ public static class JpegSnoopOwnerDpiReadback {
 
     $report.process_id = $target.Id
     $imagePath = [IO.Path]::GetFullPath([JpegSnoopOwnerDpiReadback]::ImagePath([uint32]$target.Id))
-    $report.executable = $imagePath
+    $report.executable = [IO.Path]::GetFileName($imagePath)
     $report.arch = [JpegSnoopOwnerDpiReadback]::Architecture($imagePath)
     $productProperty = $qualification.products.PSObject.Properties[$report.arch]
     if ($null -eq $productProperty) { throw 'Архитектура процесса отсутствует в qualification.json.' }
     $product = $productProperty.Value
     $publicArch = if ($report.arch -ceq 'x64') { 'AMD64' } else { 'ARM64' }
     $pinnedHashes = @{
-        AMD64 = '2a0484f0e4f5827f548c7480ccf41f927e49d7c73ad2067cd036e01b4d016765'
-        ARM64 = '74dc9188ea84bb85e0fe5f1a5ffa7214198db673a6b222708429cfc50e145a55'
+        AMD64 = '@AMD64_SHA256@'
+        ARM64 = '@ARM64_SHA256@'
     }
-    $expectedName = 'JPEGsnoop-1.8.6.9.1-{0}.exe' -f $publicArch
+    $expectedName = 'JPEGsnoop-1.8.7-{0}.exe' -f $publicArch
     if ($product.filename -cne $expectedName) { throw 'Неожиданное имя кандидата в qualification.json.' }
     $expectedPath = [IO.Path]::GetFullPath((Join-Path $candidateDirectory $product.filename))
     if (-not [string]::Equals($imagePath, $expectedPath, [StringComparison]::OrdinalIgnoreCase)) {
@@ -164,9 +164,9 @@ public static class JpegSnoopOwnerDpiReadback {
     $numericProductVersion = '{0}.{1}.{2}.{3}' -f $version.ProductMajorPart, $version.ProductMinorPart, $version.ProductBuildPart, $version.ProductPrivatePart
     $report.version = $version.FileVersion
     $report.numeric_version = $numericFileVersion
-    if ($numericFileVersion -cne '1.8.6.901' -or $numericProductVersion -cne '1.8.6.901' -or
-        $version.FileVersion -cne '1.8.6.9.1' -or $version.ProductVersion -cne '1.8.6.9.1') {
-        throw 'Ожидаются числовая версия 1.8.6.901 и текстовая 1.8.6.9.1 для FileVersion и ProductVersion.'
+    if ($numericFileVersion -cne '1.8.7.0' -or $numericProductVersion -cne '1.8.7.0' -or
+        $version.FileVersion -cne '1.8.7' -or $version.ProductVersion -cne '1.8.7') {
+        throw 'Ожидаются числовая версия 1.8.7.0 и текстовая 1.8.7 для FileVersion и ProductVersion.'
     }
     $report.sha256 = (Get-FileHash -LiteralPath $imagePath -Algorithm SHA256).Hash.ToLowerInvariant()
     $expectedHash = [string]$product.identity.sha256

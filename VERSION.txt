@@ -1,3 +1,6 @@
+1.8.7 AMD64 / ARM64
+N6.2 qualification only. Public version 1.8.7, Windows PE version 1.8.7.0.
+
 1.8.6.9.9 AMD64 / ARM64
 
 Historical MFC comparison build

@@ -1,4 +1,4 @@
-# JPEGsnoop Modern 1.8.6.9.9 development
+# JPEGsnoop Modern 1.8.7 development
 
 N1.1 includes [native BMP validation for CORE, Windows and OS/2 DIB headers](docs/N1_1_INDEXED_BMP.md),
 [frame-by-frame GIF decoding and compositing](docs/N1_1_GIF.md),
@@ -21,10 +21,11 @@ N4.3 checks [native recovery verification and remaining media paths](docs/N4_3_M
 N5.1 adds [process-wide resource admission and Stop tests](docs/N5_1_ADMISSION.md).
 N5.2 measures [native GUI PGO and LTCG controls](docs/N5_2_PROFILE.md).
 N6.1 verifies the [isolated offline source archive and application links](docs/N6_1_OFFLINE.md).
+[N6.2](docs/N6_2_QUALIFICATION.md) tests the intended 1.8.7 identity before any release.
 The [roadmap](docs/FULL_NATIVE_ROADMAP.md) tracks remaining coverage.
 Stable is 1.8.6.9. The [1.8.6.9.1 release candidate](https://github.com/matedwq/JPEGSnoop/actions/runs/52160770602)
 remains separate and awaits owner DPI review. The development Windows resource
-uses numeric version 1.8.6.909 and public names AMD64 and ARM64.
+uses numeric version 1.8.7.0 and public names AMD64 and ARM64.
 The legacy MFC project and Build_1.8.6.8.ps1 retain JPEGsnoop Modern 1.8.6.8
 as the historical comparison build. The Win32 product uses NativeJPEGsnoop.rc.
 

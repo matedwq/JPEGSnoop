@@ -492,7 +492,7 @@ class ExternalProbe(ui.Probe):
 
 def version_of_source():
     text = (ROOT / 'source/native_forensic/Definitions.h').read_text(encoding='utf-8-sig')
-    values = re.findall(r'^#define\s+VERSION_STR\s+L"(\d+(?:\.\d+){3,4})"$', text, re.M)
+    values = re.findall(r'^#define\s+VERSION_STR\s+L"(1\.8\.7|\d+(?:\.\d+){3,4})"$', text, re.M)
     assert len(values) == 1
     numeric_version(values[0])
     return values[0]

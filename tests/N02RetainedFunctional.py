@@ -16,7 +16,7 @@ import sys
 import tempfile
 import traceback
 
-import N02RetainedEvidence as diagnostic
+import N62Evidence as diagnostic
 import N02QualifiedCandidate as qualified
 import N02StableComparison as direct
 import P7HistoricalContracts as contracts
@@ -24,8 +24,8 @@ import P7ProductBatch as batch
 import P7ThreeWayProduct as three
 
 ROOT = Path(__file__).resolve().parents[1]
-VERIFIER = ROOT / '_verifier-935'
-SCHEMA = 'N02-RETAINED-ORDINARY-FUNCTIONAL-1'
+VERIFIER = ROOT / 'tests'
+SCHEMA = 'N62-RETAINED-ORDINARY-FUNCTIONAL-1'
 PRODUCER = '8ba09e9c6951db70f2061725c38dda0dabf25e48'
 PRODUCER_RUN = 51944090409
 ARCHES = ('x64', 'ARM64')
@@ -84,7 +84,8 @@ def collect(out, assets, arch, product):
     report = {
         'schema': SCHEMA, 'status': 'RUNNING', 'arch': arch, 'product': product,
         'commit': revision(), 'source': source, 'measurement_run': run,
-        'producer_commit': PRODUCER, 'producer_run': PRODUCER_RUN, 'producer_attempt': 1,
+        'producer_commit': revision(), 'producer_run': binding['producer']['run_id'],
+        'producer_attempt': binding['producer']['run_attempt'],
         'stable_commit': direct.STABLE, 'binding': binding, 'executables': images,
         'cases': {}, 'release_ready': False, 'runtime_qualified': False,
         'selection_changed': False, 'timing_comparison_claimed': False,
@@ -139,7 +140,7 @@ def replay(out, assets, arch, product):
     assert report['arch'] == arch and report['product'] == product
     assert report['commit'] == revision() and report['source'] == diagnostic.scope()
     validate_run(report['measurement_run'])
-    assert report['producer_commit'] == PRODUCER and report['producer_run'] == PRODUCER_RUN
+    assert report['producer_commit'] == revision() and report['producer_run'] == binding['producer']['run_id']
     assert report['producer_attempt'] == 1 and report['runtime_failure_run_preserved'] == PRODUCER_RUN
     assert report['stable_commit'] == direct.STABLE and report['binding'] == binding
     no_selection(report)
@@ -168,7 +169,8 @@ def replay(out, assets, arch, product):
         'schema': SCHEMA, 'status': 'PASS_RETAINED_ORDINARY_FUNCTIONAL_REPLAY',
         'arch': arch, 'product': product, 'commit': revision(),
         'measurement_run': report['measurement_run'],
-        'producer_commit': PRODUCER, 'producer_run': PRODUCER_RUN, 'producer_attempt': 1,
+        'producer_commit': revision(), 'producer_run': binding['producer']['run_id'],
+        'producer_attempt': binding['producer']['run_attempt'],
         'binding': binding, 'executables': images, 'cases': 49,
         'worker_comparisons': comparisons, 'report': batch.info(out / 'report.json'),
         'release_ready': False, 'runtime_qualified': False, 'selection_changed': False,

@@ -24,13 +24,13 @@ import tempfile
 import time
 import traceback
 
-import N02RetainedEvidence as evidence
+import N62Evidence as evidence
 import P7OrdinaryProductUi as ordinary
 import P7ProductBatch as batch
 from P7ShellIconException import POLICY as SHELL_POLICY, verify_records
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = 'N02-RETAINED-UNSELECTED-ORDINARY-UI-1'
+SCHEMA = 'N62-RETAINED-UNSELECTED-ORDINARY-UI-1'
 INPUT_STATUS = 'RETAINED_UNSELECTED_UI_INPUT'
 COMPLETE = 'PASS_RETAINED_UNSELECTED_ORDINARY_UI'
 BLOCKED = 'BLOCKED_RETAINED_UNSELECTED_ORDINARY_UI'
@@ -38,7 +38,7 @@ REPLAY_COMPLETE = 'PASS_RETAINED_UNSELECTED_ORDINARY_UI_REPLAY'
 REPLAY_BLOCKED = 'BLOCKED_RETAINED_UI_CAPTURE_IDENTITIES_REPLAYED'
 ARCHES = ('x64', 'ARM64')
 PRODUCTS = ('ltcg', 'pgo')
-VERSION = '1.8.6.9.1'
+VERSION = evidence.VERSION
 PRODUCER_COMMIT = '8ba09e9c6951db70f2061725c38dda0dabf25e48'
 PRODUCER_RUN = 51944090409
 FUNCTIONAL_RUN = 51968605446
@@ -57,7 +57,7 @@ HISTORICAL_ARM_SHELL = {
     'current_products_have_different_identities': True,
 }
 PENDING = ['complete-valid-runtime-evidence', 'native-ownership-and-original-stop',
-           'remaining-release-gates', 'owner-120-144-192-dpi']
+           'remaining-release-gates', 'owner-120-144-168-192-dpi']
 
 
 def load(path):
@@ -92,7 +92,7 @@ def input_value(binding, arch, product, commit, run):
     return {
         'schema': SCHEMA, 'status': INPUT_STATUS, 'arch': arch, 'product': product,
         'version': VERSION, 'commit': commit, 'measurement_run': copy.deepcopy(run),
-        'producer_commit': PRODUCER_COMMIT, 'producer_run': PRODUCER_RUN, 'producer_attempt': 1,
+        'producer_commit': commit, 'producer_run': run['run_id'], 'producer_attempt': run['run_attempt'],
         'exe': identity(binding['binaries'][product]),
         'controller': identity(binding['controller']),
         'published_stable': identity(binding['binaries']['stable']),
@@ -287,13 +287,13 @@ def collect(out, assets, verifier, arch, product):
     report = {
         'schema': SCHEMA, 'status': 'RUNNING_UNSELECTED_UI', 'arch': arch, 'product': product,
         'commit': commit, 'run': run, 'source': source, 'binding': binding,
-        'producer_commit': PRODUCER_COMMIT, 'producer_run': PRODUCER_RUN, 'producer_attempt': 1,
+        'producer_commit': commit, 'producer_run': run['run_id'], 'producer_attempt': run['run_attempt'],
         'ui_input': batch.info(out / 'ui-input.json'), 'oracle_sources': oracle_sources(),
         'ui_reference': value['ui_reference'], 'counts_required': UI_COUNTS,
         'actual_dpi_required': 96, 'shell_policy': SHELL_POLICY,
         'historical_arm_shell': HISTORICAL_ARM_SHELL,
         'excluded_transient_trees': [list(row) for row in EXCLUDED_UI_TREES],
-        'owner_dpi': {'status': 'PENDING_OWNER', 'required_dpi': [120, 144, 192]},
+        'owner_dpi': {'status': 'PENDING_OWNER', 'required_dpi': [120, 144, 168, 192]},
         'required_followup': PENDING, 'ui_qualified': False,
         **{key: False for key in FLAGS},
     }
@@ -342,13 +342,13 @@ def replay(out, assets, verifier, arch, product):
     validate_run(report['run'], report['commit'])
     assert report['binding'] == binding and report['binding_after_verified'] is True
     assert (report['producer_commit'], report['producer_run'], report['producer_attempt']) == (
-        PRODUCER_COMMIT, PRODUCER_RUN, 1)
+        report['commit'], report['run']['run_id'], report['run']['run_attempt'])
     no_selection(report)
     assert report['oracle_sources'] == oracle_sources()
     assert report['counts_required'] == UI_COUNTS and report['actual_dpi_required'] == 96
     assert report['shell_policy'] == SHELL_POLICY and report['historical_arm_shell'] == HISTORICAL_ARM_SHELL
     assert report['excluded_transient_trees'] == [list(row) for row in EXCLUDED_UI_TREES]
-    assert report['owner_dpi'] == {'status': 'PENDING_OWNER', 'required_dpi': [120, 144, 192]}
+    assert report['owner_dpi'] == {'status': 'PENDING_OWNER', 'required_dpi': [120, 144, 168, 192]}
     assert report['required_followup'] == PENDING
     path = out / 'ui-input.json'
     assert batch.info(path) == report['ui_input']
@@ -375,7 +375,7 @@ def replay(out, assets, verifier, arch, product):
     return {
         'schema': SCHEMA, 'status': REPLAY_COMPLETE if complete else REPLAY_BLOCKED,
         'arch': arch, 'product': product, 'commit': report['commit'], 'run': report['run'],
-        'producer_commit': PRODUCER_COMMIT, 'producer_run': PRODUCER_RUN, 'producer_attempt': 1,
+        'producer_commit': report['commit'], 'producer_run': report['run']['run_id'], 'producer_attempt': report['run']['run_attempt'],
         'binding': binding, 'ui_input': report['ui_input'], 'report': batch.info(out / 'report.json'),
         'ui': ui, 'ui_qualified': complete, 'capture_completeness': report['capture_completeness'],
         'local_day': report.get('local_day'),

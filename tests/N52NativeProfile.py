@@ -96,6 +96,7 @@ def inspect_profile(folder, arch):
                        'median_block_ratio','same_binary_median_spread')}
                        for name,row in report['performance'].items()},
                 translation_unit_names=units,profile=info(folder/'report.json'),
+                training_fixture=info(folder/'training-input/fixtures.json'),
                 selectable=eligible or (arch=='ARM64' and images['reference']['exe']['bytes']<=5993574),
                 release_ready=False)
 

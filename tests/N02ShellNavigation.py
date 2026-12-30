@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 
-import N02RetainedEvidence as evidence
+import N62Evidence as evidence
 import N02RetainedUi as ui
 from P7ProductBatch import info, save
 
@@ -212,14 +212,14 @@ def verify(value, replay):
 def collect(out, arch, product):
     run = evidence.run_identity()
     assert run['commit'] == os.environ['GITHUB_SHA']
-    assert os.environ['GITHUB_REF'] == 'refs/heads/RC_1_8_6_9_1_Final'
+    assert os.environ['GITHUB_REF'] == 'refs/heads/RC_1_8_7_N62'
     assert os.environ['RUNNER_ARCH'].upper() == arch.upper()
     assert not out.exists()
     receipt = {'policy': POLICY, 'script': info(Path(__file__)), 'key': KEY,
                'run': run, 'arch': arch, 'product': product}
     try:
         def ordinary():
-            return ui.collect(out, Path('_assets').resolve(), Path('_verifier-935').resolve(), arch, product)
+            return ui.collect(out, Path('_assets').resolve(), Path('tests').resolve(), arch, product)
 
         def prepared():
             result = with_icons(ordinary, receipt)

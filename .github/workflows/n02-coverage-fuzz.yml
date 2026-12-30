@@ -1,5 +1,6 @@
 name: N0.2c2 coverage-guided native validation fuzzing
 on:
+  workflow_call:
   push:
     branches: ['N0_2_Validation_Contract']
     paths: ['tests/NativeApplicationFuzz.cpp','tests/N02Fuzz/**','tests/N02FuzzEvidence.py','.github/workflows/n02-coverage-fuzz.yml']
@@ -43,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           clang++ --version > _fuzz/compiler.txt
-          cmake -G Ninja -S tests/N02Fuzz -B _fuzz_build -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON '-DCMAKE_CXX_FLAGS_DEBUG=-O1 -g1 -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' > _fuzz/configure.log 2>&1 || { tail -120 _fuzz/configure.log; exit 1; }
+          cmake -G Ninja -S tests/N02Fuzz -B _fuzz_build -DJPEGSNOOP_NATIVE_VERIFICATION=ON -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON '-DCMAKE_CXX_FLAGS_DEBUG=-O1 -g1 -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' > _fuzz/configure.log 2>&1 || { tail -120 _fuzz/configure.log; exit 1; }
           cmake --build _fuzz_build --target N02NativeValidationFuzz --parallel 3 > _fuzz/build.log 2>&1 || { tail -160 _fuzz/build.log; exit 1; }
           cp _fuzz_build/N02NativeValidationFuzz _fuzz/fuzzer
           cp _fuzz_build/compile_commands.json _fuzz/
@@ -87,3 +88,9 @@ jobs:
           # Empty crash directories are not retained by the artifact service.
           for route in PNG APNG BMP GIF WEBP TIFF PSD PSB; do mkdir -p "_replay/$route/crashes"; done
           python -B tests/N02FuzzEvidence.py replay --out _replay
+          python -B tests/N62Fuzz.py _replay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n62-fixed-validation-replay
+          path: replay.json
+          if-no-files-found: error

@@ -1,8 +1,8 @@
-name: 1.8.6.9.1 final candidate AMD64 and ARM64
+name: 1.8.7 final candidate AMD64 and ARM64
 'on':
   push:
     branches:
-    - RC_1_8_6_9_1_Final
+    - RC_1_8_7_N62
   workflow_dispatch: null
 concurrency:
   group: jpegsnoop-final-qualification-${{ github.sha }}
@@ -21,6 +21,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v6
@@ -32,7 +33,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        test "$GITHUB_REF" = refs/heads/RC_1_8_6_9_1_Final
+        test "$GITHUB_REF" = refs/heads/RC_1_8_7_N62
         test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
         test "$(git rev-parse --is-shallow-repository)" = false
         gh auth setup-git --hostname github.com
@@ -63,87 +64,27 @@ jobs:
         python -B tests/N02RetainedUi.py preflight --report _checks/ui.json
         python -B tests/N02FinalCandidate.py preflight
         python -B tests/N02ShellNavigation.py preflight
-        python -B tests/N02RetainedEvidence.py scope --report _checks/source.json
+        python -B tests/N62Evidence.py scope --out _checks/source.json
         git diff --exit-code HEAD --
-    - name: Verify exact previous asset bundles, original producer and frozen corpus
+    - name: Verify the original 1024 JPEG and 64 mixed groups
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        mkdir -p _upstream
-        for id in 17919104047 17919916587 17861226284; do
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "_upstream/artifact-$id.json"
-        done
-        gh api "repos/$GITHUB_REPOSITORY/actions/runs/51968605446" > _upstream/bundle-run.json
-        gh api "repos/$GITHUB_REPOSITORY/actions/runs/51944090409" > _upstream/producer-run.json
-        gh api "repos/$GITHUB_REPOSITORY/actions/runs/51817382662" > _upstream/corpus-run.json
-        gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.8.6.9" > _upstream/stable-tag.json
-        python - <<'CHECK'
-        import json, sys
-        from pathlib import Path
-        sys.path.insert(0,'tests')
-        import N02RetainedEvidence as evidence
-        load=lambda name:json.loads((Path('_upstream')/name).read_text())
-        run=load('bundle-run.json')
-        assert run['id']==evidence.BUNDLE_RUN and run['head_sha']==evidence.PARENT and run['run_attempt']==1
-        assert run['repository']['full_name']=='matedwq/JPEGSnoop'
-        assert run['status']=='completed' and run['conclusion']=='success'
-        producer=load('producer-run.json')
-        assert producer['id']==evidence.PRODUCER['run_id'] and producer['head_sha']==evidence.PRODUCER['commit']
-        assert producer['run_attempt']==1 and producer['status']=='completed' and producer['conclusion']=='failure'
-        assert load('stable-tag.json')['object']['sha']=='096c322f3175d8be074957f931da4e60eca3453f'
-        for arch,pin in evidence.BUNDLES.items():
-            value=load(f"artifact-{pin['id']}.json")
-            assert all(value[key]==item for key,item in pin.items())
-            assert value['expired'] is False
-            assert value['workflow_run']['id']==evidence.BUNDLE_RUN and value['workflow_run']['head_sha']==evidence.PARENT
-        corpus=load('artifact-17861226284.json')
-        assert corpus['id']==17861226284 and corpus['name']=='frozen-performance-inputs' and corpus['expired'] is False
-        assert corpus['workflow_run']['id']==51817382662 and corpus['workflow_run']['head_sha']=='96dfbfe42aadb9d67331f27754fc84942ce2aa38'
-        assert corpus['size_in_bytes']==654120247 and corpus['digest']=='sha256:f16506aac27713ed087bceb595703ed61dc107dee6a734ee63ece046b8a6e9b4'
-        run=load('corpus-run.json')
-        assert run['id']==51817382662 and run['head_sha']=='96dfbfe42aadb9d67331f27754fc84942ce2aa38'
-        CHECK
-        for arch in x64 ARM64; do
-          python -B tests/N02RetainedEvidence.py bundle-metadata --arch "$arch" --report "_assets/$arch/bundle-metadata.json"
-        done
+        gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17861226284" > _corpus.json
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/51817382662" > _run.json
+        python - <<'PY'
+        import json
+        artifact=json.load(open('_corpus.json'))
+        run=json.load(open('_run.json'))
+        assert artifact['id']==17861226284 and not artifact['expired']
+        assert artifact['name']=='frozen-performance-inputs'
+        assert artifact['workflow_run']['id']==run['id']==51817382662
+        assert artifact['workflow_run']['head_sha']==run['head_sha']=='96dfbfe42aadb9d67331f27754fc84942ce2aa38'
+        assert artifact['size_in_bytes']==654120247 and artifact['digest']=='sha256:f16506aac27713ed087bceb595703ed61dc107dee6a734ee63ece046b8a6e9b4'
+        PY
         gh run download 51817382662 --repo "$GITHUB_REPOSITORY" --name frozen-performance-inputs --dir _canonical
-        python -B -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); import N02RuntimeQualification as q; q.corpus(Path('_canonical')); print('Exact original frozen corpus verified')"
-    - uses: actions/download-artifact@v4
-      with:
-        name: diagnostic-retained-assets-x64
-        path: _assets/x64
-        run-id: 51968605446
-        github-token: ${{ github.token }}
-    - uses: actions/download-artifact@v4
-      with:
-        name: diagnostic-retained-assets-ARM64
-        path: _assets/ARM64
-        run-id: 51968605446
-        github-token: ${{ github.token }}
-    - name: Execute the unchanged historical verifier in its exact independent checkout
-      run: |
-        set -euo pipefail
-        python -B tests/N02RetainedEvidence.py prepare-verifier --verifier _verifier-935 --report _checks/verifier.json
-        python -B tests/N02RetainedEvidence.py verify-assets --assets _assets/x64 --arch x64 --verifier _verifier-935 --report _checks/assets-x64.json
-        python -B tests/N02RetainedEvidence.py verify-assets --assets _assets/ARM64 --arch ARM64 --verifier _verifier-935 --report _checks/assets-ARM64.json
-    - name: Verify both complete PE resources and reproduce the exact corrected source ZIP
-      run: python -B tests/N02FinalCandidate.py profiles --assets _assets --out _profiles
-    - uses: actions/upload-artifact@v4
-      with:
-        name: rc-profiles
-        path: _profiles/
-        if-no-files-found: error
-    - uses: actions/upload-artifact@v4
-      with:
-        name: retained-qualification-assets-x64
-        path: _assets/x64/
-        if-no-files-found: error
-    - uses: actions/upload-artifact@v4
-      with:
-        name: retained-qualification-assets-ARM64
-        path: _assets/ARM64/
-        if-no-files-found: error
+        PYTHONPATH=tests python -c "import N02RuntimeQualification as q; from pathlib import Path; q.corpus(Path('_canonical'))"
     - uses: actions/upload-artifact@v4
       with:
         name: retained-qualification-inputs
@@ -154,9 +95,112 @@ jobs:
         name: retained-qualification-preflight
         path: |
           _checks/
-          _upstream/
-        if-no-files-found: warn
+          _run.json
+          _corpus.json
+        if-no-files-found: error
+  native_pixels:
+    uses: ./.github/workflows/n11-indexed-bmp.yml
+  offline:
+    uses: ./.github/workflows/n61-offline-build.yml
+  validation:
+    uses: ./.github/workflows/n02-coverage-fuzz.yml
+  profile:
+    needs: [prepare, offline]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { runner: windows-2025-vs2026, arch: x64, python: x64, developer: amd64 }
+        - { runner: windows-11-arm, arch: ARM64, python: arm64, developer: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+        architecture: ${{ matrix.python }}
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: ${{ matrix.developer }}
+    - run: python -m pip install Pillow==11.3.0
+    - uses: actions/download-artifact@v4
+      with:
+        name: offline-production-source
+        path: _clean
+    - name: Fetch tagged Stable and build the independent test controller
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory _raw | Out-Null
+        gh release download v1.8.6.9 --repo $env:GITHUB_REPOSITORY --pattern "JPEGsnoop-1.8.6.9-${{ matrix.arch }}.exe" --output _raw/stable.exe
+        if ($LASTEXITCODE -ne 0) { throw 'Published Stable retrieval failed' }
+        cl /nologo /std:c++latest /EHsc /MT /W4 /WX /utf-8 /permissive- tests/NativeUiDesktopRunner.cpp user32.lib /Fo_controller.obj /Fe_raw/controller.exe /link /SUBSYSTEM:CONSOLE
+        if ($LASTEXITCODE -ne 0) { throw 'External controller build failed' }
+    - name: Fresh same-object profile and four complete held-out GUI comparisons
+      run: python -B tests/P6NativeProductPgo.py --out _raw/profile --arch ${{ matrix.arch }} --clean-source _clean
+    - name: Native archive, PE, imports and profile replay
+      run: python -B tests/N62Evidence.py native --root _raw/profile --arch ${{ matrix.arch }} --out _raw/native-profile.json
+    - run: git diff --exit-code HEAD --
+    - uses: actions/upload-artifact@v4
       if: always()
+      with:
+        name: n62-profile-${{ matrix.arch }}
+        path: |
+          _raw/**
+          !_raw/profile/build/**
+          !_raw/profile/owned-work/**
+          !_raw/profile/desktop.obj
+          !_raw/profile/summary/**
+        if-no-files-found: error
+  freeze:
+    needs: profile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install Pillow==11.3.0
+    - uses: actions/download-artifact@v4
+      with:
+        name: offline-production-source
+        path: _clean
+    - uses: actions/download-artifact@v4
+      with:
+        name: n62-profile-x64
+        path: _raw/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: n62-profile-ARM64
+        path: _raw/ARM64
+    - name: Replay all profile observations and freeze the exact qualification inputs
+      run: python -B tests/N62Evidence.py freeze --root _raw --clean _clean --out _frozen
+    - uses: actions/upload-artifact@v4
+      with:
+        name: rc-profiles
+        path: _frozen/profiles/
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      with:
+        name: retained-qualification-assets-x64
+        path: _frozen/assets/x64/
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      with:
+        name: retained-qualification-assets-ARM64
+        path: _frozen/assets/ARM64/
+        if-no-files-found: error
   native_ownership:
     needs: prepare
     uses: ./.github/workflows/native-application-integration.yml
@@ -177,6 +221,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         persist-credentials: false
     - uses: actions/setup-python@v6
       with:
@@ -195,7 +240,7 @@ jobs:
     - name: Verify the historical Batch fixtures and all 512 file reads
       run: python -B tests/P44BatchFixtureTest.py
   runtime_native:
-    needs: prepare
+    needs: freeze
     strategy:
       fail-fast: false
       matrix:
@@ -220,6 +265,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v6
@@ -254,7 +300,7 @@ jobs:
       shell: pwsh
       working-directory: ${{ env.JPEGSNOOP_QUALIFICATION_ROOT }}
       run: |
-        python -B tests/N02RetainedRuntime.py collect-mode --assets _assets --verifier _verifier-935 --corpus _canonical --arch ${{ matrix.target.arch }} --mode ${{ matrix.mode }} --drive-root D:/jps-rtq-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target.arch }}-${{ matrix.mode }} --out _mode --report _mode/collection-replay.json
+        python -B tests/N02RetainedRuntime.py collect-mode --assets _assets --verifier tests --corpus _canonical --arch ${{ matrix.target.arch }} --mode ${{ matrix.mode }} --drive-root D:/jps-rtq-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target.arch }}-${{ matrix.mode }} --out _mode --report _mode/collection-replay.json
         if ($LASTEXITCODE -ne 0) { throw 'Incomplete or failed full runtime evidence; preserve every observation' }
         git diff --exit-code HEAD --
         if ($LASTEXITCODE -ne 0) { throw 'Runtime collection changed tracked source' }
@@ -265,7 +311,7 @@ jobs:
         if-no-files-found: warn
       if: always()
   ui_native:
-    needs: prepare
+    needs: freeze
     strategy:
       fail-fast: false
       matrix:
@@ -288,6 +334,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v6
@@ -369,6 +416,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v6
@@ -392,7 +440,7 @@ jobs:
       if: ${{ always() && !cancelled() }}
     - name: Independently verify every complete mode and actual retained byte
       if: ${{ always() && !cancelled() }}
-      run: python -B tests/N02RetainedRuntime.py replay-mode --assets _assets --verifier _verifier-935 --corpus _canonical --arch ${{ matrix.arch }} --mode ${{ matrix.mode }} --out _mode
+      run: python -B tests/N02RetainedRuntime.py replay-mode --assets _assets --verifier tests --corpus _canonical --arch ${{ matrix.arch }} --mode ${{ matrix.mode }} --out _mode
         --report _mode/mode-replay.json
     - uses: actions/upload-artifact@v4
       with:
@@ -417,6 +465,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v6
@@ -435,7 +484,7 @@ jobs:
       if: ${{ always() && !cancelled() }}
     - name: Replay unchanged complete UI and Shell pixel rules on Linux
       if: ${{ always() && !cancelled() }}
-      run: python -B tests/N02RetainedUi.py replay --assets _assets --verifier _verifier-935 --arch ${{ matrix.arch }} --product ${{ matrix.product }} --out _ui_evidence --report _ui-replay.json
+      run: python -B tests/N02RetainedUi.py replay --assets _assets --verifier tests --arch ${{ matrix.arch }} --product ${{ matrix.product }} --out _ui_evidence --report _ui-replay.json
     - name: Verify dialog readiness evidence for every retained phase
       if: ${{ always() && !cancelled() }}
       run: |
@@ -466,6 +515,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v6
@@ -524,7 +574,7 @@ jobs:
       if: ${{ always() && !cancelled() }}
     - name: Apply unchanged four-mode admission to this complete new run
       if: ${{ always() && !cancelled() }}
-      run: python -B tests/N02RetainedRuntime.py aggregate --assets _assets --verifier _verifier-935 --corpus _canonical --arch ${{ matrix.arch }} --modes _modes --out _verdict
+      run: python -B tests/N02RetainedRuntime.py aggregate --assets _assets --verifier tests --corpus _canonical --arch ${{ matrix.arch }} --modes _modes --out _verdict
     - name: Require the prospective PGO choice on this architecture
       run: python -B tests/N02FinalCandidate.py runtime --root _verdict --arch ${{ matrix.arch }}
     - uses: actions/upload-artifact@v4
@@ -534,7 +584,7 @@ jobs:
         if-no-files-found: warn
       if: always()
   functional_native:
-    needs: prepare
+    needs: freeze
     strategy:
       fail-fast: false
       matrix:
@@ -557,6 +607,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v6
@@ -635,6 +686,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v6
@@ -681,12 +733,13 @@ jobs:
         path: _result/functional.json
         if-no-files-found: error
   candidate:
-    needs: [prepare, native_r5, native_ownership, child_lifetime, functional_native, functional_cross, runtime_native, runtime_replay, runtime_aggregate, ui_native, ui_replay]
+    needs: [prepare, native_pixels, offline, validation, profile, freeze, native_r5, native_ownership, child_lifetime, functional_native, functional_cross, runtime_native, runtime_replay, runtime_aggregate, ui_native, ui_replay]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v6
@@ -733,6 +786,18 @@ jobs:
       with:
         pattern: retained-runtime-verdict-*
         path: _join
+    - uses: actions/download-artifact@v4
+      with:
+        name: offline-cross
+        path: _join/offline
+    - uses: actions/download-artifact@v4
+      with:
+        name: n11-cross
+        path: _join/pixels
+    - uses: actions/download-artifact@v4
+      with:
+        name: n62-fixed-validation-replay
+        path: _join/fuzz
     - name: Join all gates and package the two verified PGO executables unchanged
       run: python -B tests/N02FinalCandidate.py package --root _join --out _candidate
     - uses: actions/upload-artifact@v4
@@ -742,7 +807,7 @@ jobs:
         if-no-files-found: error
     - uses: actions/upload-artifact@v4
       with:
-        name: JPEGsnoop-1.8.6.9.1-RC
+        name: JPEGsnoop-1.8.7-RC
         path: _candidate/
         if-no-files-found: error
   verify_download:
@@ -752,6 +817,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v6
@@ -764,7 +830,7 @@ jobs:
         path: _join
     - uses: actions/download-artifact@v4
       with:
-        name: JPEGsnoop-1.8.6.9.1-RC
+        name: JPEGsnoop-1.8.7-RC
         path: _candidate
     - name: Independently reconstruct and compare every downloaded file
       run: |
@@ -787,7 +853,7 @@ jobs:
     steps:
     - uses: actions/download-artifact@v4
       with:
-        name: JPEGsnoop-1.8.6.9.1-RC
+        name: JPEGsnoop-1.8.7-RC
         path: _candidate
     - name: Check the delivered owner script and native Windows version readback
       shell: pwsh
@@ -804,9 +870,77 @@ jobs:
         $numericFile = '{0}.{1}.{2}.{3}' -f $version.FileMajorPart, $version.FileMinorPart, $version.FileBuildPart, $version.FilePrivatePart
         $numericProduct = '{0}.{1}.{2}.{3}' -f $version.ProductMajorPart, $version.ProductMinorPart, $version.ProductBuildPart, $version.ProductPrivatePart
         if ($env:RUNNER_ARCH -ine '${{ matrix.arch }}' -or $version.OriginalFilename -cne $file.Name -or
-            $version.FileVersion -cne '1.8.6.9.1' -or $version.ProductVersion -cne '1.8.6.9.1' -or
-            $numericFile -cne '1.8.6.901' -or $numericProduct -cne '1.8.6.901' -or
+            $version.FileVersion -cne '1.8.7' -or $version.ProductVersion -cne '1.8.7' -or
+            $numericFile -cne '1.8.7.0' -or $numericProduct -cne '1.8.7.0' -or
             $file.Length -ne $product.identity.bytes -or (Get-FileHash $file.FullName -Algorithm SHA256).Hash -ine $product.identity.sha256) {
           throw 'Downloaded candidate metadata does not match the approved PE identity'
         }
         $version | Format-List FileVersion, ProductVersion, OriginalFilename
+  owner_kit:
+    needs: [verify_download, windows_metadata]
+    name: Owner kit / ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025-vs2026, arch: x64, label: AMD64, python: x64, embed: amd64, dev: amd64 }
+          - { runner: windows-11-arm, arch: ARM64, label: ARM64, python: arm64, embed: arm64, dev: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.dev }}
+      - run: python -m pip install pillow==11.3.0
+      - run: python tests/owner/test_owner.py
+      - name: Fetch the two exact public references and offline interpreter
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir _owner
+          mkdir _owner/assets
+          foreach ($v in '1.8.6.6','1.8.6.9') {
+            gh release download "v$v" --repo "$env:GITHUB_REPOSITORY" --pattern "JPEGsnoop-$v-${{ matrix.arch }}.exe" --dir _owner/assets
+            if ($LASTEXITCODE) { throw 'reference download failed' }
+          }
+          $file = "python-3.13.17-embed-${{ matrix.embed }}.zip"
+          curl.exe -fSsL --retry 3 "https://www.python.org/ftp/python/3.13.17/$file" -o "_owner/assets/$file"
+          if ($LASTEXITCODE) { throw 'runtime download failed' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: JPEGsnoop-1.8.7-RC
+          path: _candidate
+      - name: Compile the separate test controller for the frozen EXE
+        run: |
+          cl /nologo /std:c++latest /EHsc /MT /W4 /WX /utf-8 /permissive- tests/NativeUiDesktopRunner.cpp user32.lib /Fo_owner/desktop.obj /Fe_owner/desktop.exe /link /SUBSYSTEM:CONSOLE
+          if ($LASTEXITCODE) { throw 'desktop controller failed' }
+      - run: python tests/owner/pack.py _owner/assets _candidate/JPEGsnoop-1.8.7-${{ matrix.label }}.exe _owner/kit ${{ matrix.label }}
+      - run: python tests/owner/rehearse.py _owner
+      - name: Diagnostics for synthetic CI fixtures only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: owner-diagnostics-${{ matrix.label }}
+          path: |
+            _owner/report.json
+            _owner/desktop.jsonl
+            _owner/kit/product/public.json
+            _owner/results/*/PRIVATE/failure.txt
+            _owner/results/*/PRIVATE/*/private-batch.txt
+            _owner/results/*/SHARE/*.json
+          if-no-files-found: warn
+      - run: git diff --exit-code HEAD --
+      - name: Preserve only the successfully exercised kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: owner-qualification-${{ matrix.label }}
+          path: _owner/kit
+          if-no-files-found: error

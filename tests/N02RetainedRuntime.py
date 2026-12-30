@@ -26,14 +26,14 @@ import N02FreshRuntime as fresh
 import N02MeasurementDiagnostics as diagnostic
 import N02PerformanceFrozen as frozen
 import N02PerformanceIsolation as schedule
-import N02RetainedEvidence as evidence
+import N62Evidence as evidence
 import N02RuntimeQualification as arithmetic
 import N02StableComparison as stable
 import P6NativeProductPgo as p6
 import P7ProductBatch as batch
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = 'N02-RETAINED-FOUR-MODE-RUNTIME-1'
+SCHEMA = 'N62-RETAINED-FOUR-MODE-RUNTIME-1'
 PRODUCER = {
     'repository': 'matedwq/JPEGSnoop',
     'commit': '8ba09e9c6951db70f2061725c38dda0dabf25e48',
@@ -268,8 +268,8 @@ def collect_mode(out, assets, verifier, corpus, arch, mode, drive_root):
     input_bytes = sum(value['bytes'] for group in fixture.values() for value in group['inputs'].values())
     report = {
         'schema': SCHEMA, 'status': 'PREPARING', 'commit': evidence.revision(), 'arch': arch, 'mode': mode,
-        'measurement_run': run, 'source': source, 'binding': binding, 'producer': PRODUCER,
-        'producer_status_preserved': 'PASS_FEASIBILITY', 'diagnostic_basis': DIAGNOSTIC_BASIS,
+        'measurement_run': run, 'source': source, 'binding': binding, 'producer': evidence.context(),
+        'producer_status_preserved': 'PASS_EXPERIMENT', 'diagnostic_basis': DIAGNOSTIC_BASIS,
         'historical_runtime_failure_run': PRODUCER['run_id'],
         'historical_ownership_failure_run': 51944090319,
         'prior_observations_reused': False, 'stable_commit': stable.STABLE,
@@ -395,9 +395,9 @@ def header(report, arch, mode, binding, fixture):
     assert report['schema'] == SCHEMA and report['status'] in (MODE_COMPLETE, MODE_BLOCKED)
     assert report['arch'] == arch and report['mode'] == mode
     assert report['commit'] == evidence.revision() and report['source'] == evidence.scope()
-    assert report['binding'] == binding and report['producer'] == PRODUCER
+    assert report['binding'] == binding and report['producer'] == evidence.context()
     run_valid(report['measurement_run'])
-    assert report['producer_status_preserved'] == 'PASS_FEASIBILITY'
+    assert report['producer_status_preserved'] == 'PASS_EXPERIMENT'
     assert report['diagnostic_basis'] == DIAGNOSTIC_BASIS
     assert report['historical_runtime_failure_run'] == PRODUCER['run_id']
     assert report['historical_ownership_failure_run'] == 51944090319
@@ -543,7 +543,7 @@ def replay_mode(out, assets, verifier, corpus, arch, mode):
     return {
         'schema': SCHEMA, 'status': REPLAY_COMPLETE if complete else REPLAY_BLOCKED,
         'commit': evidence.revision(), 'arch': arch, 'mode': mode,
-        'producer': PRODUCER, 'producer_status_preserved': 'PASS_FEASIBILITY',
+        'producer': evidence.context(), 'producer_status_preserved': 'PASS_EXPERIMENT',
         'diagnostic_basis': DIAGNOSTIC_BASIS, 'measurement_run': report['measurement_run'],
         'binding': binding, 'executables': binding['binaries'],
         'fixture_manifest': arithmetic.CORPUS_IDENTITY, 'corpus_origin': arithmetic.CORPUS_ORIGIN,
@@ -606,7 +606,7 @@ def aggregate(out, assets, verifier, corpus, arch, modes):
             assert load(folder / 'mode-replay.json') == actual, 'missing or changed independent mode approval'
             assert actual['replay_platform'] == 'linux'
             assert actual['executables'] == asset_proof['binaries']
-            assert actual['producer'] == PRODUCER and actual['producer_status_preserved'] == 'PASS_FEASIBILITY'
+            assert actual['producer'] == evidence.context() and actual['producer_status_preserved'] == 'PASS_EXPERIMENT'
             assert actual['observations'] == actual['planned_observations'] == len(plan(mode))
             assert actual['status'] == REPLAY_COMPLETE and actual['analysis'] is not None
             assert not actual['failed_observations'] and not actual['unattributed_blob_hashes']
@@ -617,8 +617,8 @@ def aggregate(out, assets, verifier, corpus, arch, modes):
             errors[mode] = traceback.format_exc()
     verdict = {
         'schema': SCHEMA, 'commit': evidence.revision(), 'arch': arch, 'source': source,
-        'measurement_run': evidence.run_identity(), 'producer': PRODUCER,
-        'producer_status_preserved': 'PASS_FEASIBILITY', 'diagnostic_basis': DIAGNOSTIC_BASIS,
+        'measurement_run': evidence.run_identity(), 'producer': evidence.context(),
+        'producer_status_preserved': 'PASS_EXPERIMENT', 'diagnostic_basis': DIAGNOSTIC_BASIS,
         'historical_runtime_failure_run': PRODUCER['run_id'], 'historical_ownership_failure_run': 51944090319,
         'asset_proof': asset_proof, 'executables': asset_proof['binaries'],
         'mode_replays': proofs, 'mode_errors': errors, 'prior_observations_reused': False,

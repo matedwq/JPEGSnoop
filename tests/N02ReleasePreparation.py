@@ -75,7 +75,7 @@ def verify_source(root):
             raw=z.read(name);assert info(raw)=={k:expected[k] for k in ('bytes','sha256')}
             if (root/'source').exists():assert (root/'source'/name).read_bytes()==raw
     return m
-def inspect(exe,arch):
+def inspect(exe,arch,text=VERSION,numeric=FIXED):
     raw=exe.read_bytes();machine={'AMD64':0x8664,'ARM64':0xaa64}[arch]
     imports=pe_imports(raw,machine)
     assert not any(re.search(r'mfc|atl|msvcp|vcruntime|ucrtbase|api-ms-win-crt|libwebp',x,re.I)
@@ -84,17 +84,17 @@ def inspect(exe,arch):
     assert len(versions)==1
     tree=version_tree(versions[0]);fixed=struct.unpack('<13I',tree['value'])
     assert fixed[:2]==(0xfeef04bd,0x10000)
-    a,b,c,d=FIXED
+    a,b,c,d=numeric
     assert fixed[2:6]==((a<<16)|b,(c<<16)|d,(a<<16)|b,(c<<16)|d)
     assert fixed[7]==0
     tables=tree['children']['StringFileInfo']['children'];assert tables
-    name=f'JPEGsnoop-{VERSION}-{arch}.exe'
+    name=f'JPEGsnoop-{text}-{arch}.exe'
     for table in tables.values():
         children=table['children']
-        for key,value in {'FileVersion':VERSION,'ProductVersion':VERSION,'FileDescription':f'JPEGsnoop Modern {arch}',
+        for key,value in {'FileVersion':text,'ProductVersion':text,'FileDescription':f'JPEGsnoop Modern {arch}',
                           'InternalName':name,'OriginalFilename':name}.items():
             assert children[key]['value']==(value+'\0').encode('utf-16-le'),key
-    return {'identity':info(raw),'imports':imports,'numeric_version':list(FIXED),'text_version':VERSION,'public_architecture':arch,'filename':name}
+    return {'identity':info(raw),'imports':imports,'numeric_version':list(numeric),'text_version':text,'public_architecture':arch,'filename':name}
 def package(exe,arch,source,out):
     manifest=verify_source(source);out.mkdir(exist_ok=False)
     report=inspect(exe,arch);name=report['filename']
