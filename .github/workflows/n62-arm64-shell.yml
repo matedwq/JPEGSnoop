@@ -1,4 +1,4 @@
-name: Observe ARM64 common-dialog navigation and existing qualification jobs
+name: Observe native ARM64 selection with a known folder, automatic expansion and a normal Explorer start location
 'on':
   push:
     branches: [N6_2_ARM64_SHELL]
@@ -6,33 +6,13 @@ permissions:
   contents: read
   actions: read
 jobs:
-  status:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Read every job of the original three candidate attempts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for id in 52720014994 52727855190 52729017762; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/attempts/1/jobs?per_page=100" > "$id.json"
-            jq -er --argjson id "$id" '.total_count == (.jobs|length) and all(.jobs[]; .run_id == $id and .run_attempt == 1)' "$id.json"
-            jq -r '.jobs[] | [.run_id, .id, (.conclusion // .status), .name] | @tsv' "$id.json"
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-job-index
-          path: '*.json'
-          if-no-files-found: error
   inspect:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm]
-        pin: [0, 1]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+        location: [documents, pinned, thispc, home]
+    runs-on: windows-11-arm
+    timeout-minutes: 15
     steps:
     - name: Compare the initial native Shell selection with the same literal inputs folder
       shell: pwsh
@@ -98,7 +78,14 @@ jobs:
         $old = (Get-Item $path).GetValue($compact)
         $before = (Get-Item $path).GetValue($name)
         $prev = (Get-Item $path).GetValue($all)
+        $location = '${{ matrix.location }}'
+        $launch = 'LaunchTo'
+        $priorLaunch = (Get-Item $path).GetValue($launch)
         $env:TEST_DIR = "C:\jps-test-$env:GITHUB_RUN_ID\_ui_evidence\ui\workspace\inputs"
+        if ($location -eq 'documents') {
+          $docroot = [Environment]::GetFolderPath('MyDocuments')
+          $env:TEST_DIR = Join-Path $docroot "jps-test-$env:GITHUB_RUN_ID\_ui_evidence\ui\workspace\inputs"
+        }
         New-Item -ItemType Directory -Path $env:TEST_DIR | Out-Null
         New-Item -ItemType Directory captures | Out-Null
         $dialog = @'
@@ -131,6 +118,7 @@ jobs:
               $last=$sample
               Start-Sleep -Milliseconds 40
             }
+            Write-Host "FINAL $index $last"
             $bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bmp=[Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
             $g=[Drawing.Graphics]::FromImage($bmp)
@@ -152,7 +140,7 @@ jobs:
           }
         }
         # The folder is unique to this job and never contains user files.
-        $pin = ${{ matrix.pin }}
+        $pin = $location -eq 'pinned'
         $application = New-Object -ComObject Shell.Application
         $quick = $application.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}')
         if ($null -eq $quick) { throw 'Quick Access unavailable' }
@@ -173,19 +161,29 @@ jobs:
             Assert-FixtureItem 1
           }
           New-ItemProperty $path $compact -Value 1 -PropertyType DWord -Force | Out-Null
+          if ($location -in @('home','thispc')) {
+            $startWhere = if ($location -eq 'home') { 2 } else { 1 }
+            New-ItemProperty $path $launch -Value $startWhere -PropertyType DWord -Force | Out-Null
+            if (((Get-Item $path).GetValue($launch)) -ne $startWhere) { throw 'Incorrect Explorer launch setting' }
+          }
           $full = 0
           New-ItemProperty $path $all -Value $full -PropertyType DWord -Force | Out-Null
-          foreach ($auto in @(0)) {
+          foreach ($auto in @([int]($location -in @('documents','pinned')))) {
             New-ItemProperty $path $name -Value $auto -PropertyType DWord -Force | Out-Null
-            if (((Get-Item $path).GetValue($name)) -ne 0 -or ((Get-Item $path).GetValue($all)) -ne $full) { throw 'Bad settings' }
+            if (((Get-Item $path).GetValue($name)) -ne $auto -or ((Get-Item $path).GetValue($all)) -ne $full) { throw 'Bad settings' }
             foreach ($kind in @('Open','Save')) {
               $env:DIALOG_KIND=$kind
-              foreach ($i in 1..12) {
+              foreach ($i in 1..20) {
                 Inspect-Dialog "expand-$auto-$env:DIALOG_KIND-$i"
               }
             }
           }
         } finally {
+          if ($location -in @('home','thispc')) {
+            if ($null -eq $priorLaunch) { Remove-ItemProperty $path $launch -ErrorAction SilentlyContinue }
+            else { Set-ItemProperty $path $launch -Value $priorLaunch }
+            if (((Get-Item $path).GetValue($launch)) -ne $priorLaunch) { throw 'Incorrect LaunchTo restore' }
+          }
           if ($pin) {
             $fixture = Get-FixtureItem
             if ($fixture) { $fixture.InvokeVerb('unpinfromhome') }
@@ -203,6 +201,6 @@ jobs:
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: navigation-${{ matrix.os }}-${{ matrix.pin }}
+        name: navigation-${{ matrix.location }}
         path: captures/
         if-no-files-found: error
