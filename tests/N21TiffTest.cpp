@@ -45,7 +45,7 @@ void repair(const fs::path& path, const Bytes& original) {
         check(original.at(link+j)==0, "unexpected next link");
         damaged.at(link+j)=0xff;
     }
-    const auto dir = path.parent_path().parent_path()/"repair"/path.stem();
+    const auto dir = path.parent_path().parent_path()/"repair-checks"/path.stem();
     check(fs::create_directories(dir),"repair directory");
     const auto input = dir/"disk.bin";
     std::ofstream file(input,std::ios::binary);
