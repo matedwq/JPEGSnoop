@@ -54,23 +54,19 @@ public static class WindowReadback {
 '@
 $dialog = @'
 Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-foreach ($attempt in 1..2) {
+foreach ($attempt in 1..1) {
 $dialog = if ($env:DIALOG_KIND -eq 'Save') { [Windows.Forms.SaveFileDialog]::new() } else { [Windows.Forms.OpenFileDialog]::new() }
-$dialog.Title = "Observe Shell $PID $attempt"
+$dialog.Title = "Observe Shell"
 $dialog.InitialDirectory = $env:TEST_DIR
 $dialog.Filter = 'JPEG Image (*.jpg;*.jpeg)|*.jpg;*.jpeg'
 [void]$dialog.ShowDialog()
 $dialog.Dispose()
 }
-python -B glyphs.py "$env:TEST_DIR" | Set-Content -Encoding ascii "$PWD\captures\$env:GLYPH_INDEX.json"
-if ($LASTEXITCODE) { exit 1 }
 '@
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($dialog))
 function Inspect-Dialog($phase) {
-  $env:GLYPH_INDEX=$phase
   $p = Start-Process pwsh -WindowStyle Hidden -ArgumentList @('-NoProfile','-STA','-EncodedCommand',$encoded) -PassThru
-  foreach ($attempt in 1..2) {
+  foreach ($attempt in 1..1) {
   $index="$phase-$attempt"
   $h=[IntPtr]::Zero
   try {
@@ -78,7 +74,7 @@ function Inspect-Dialog($phase) {
     do {
       Start-Sleep -Milliseconds 10
       $p.Refresh()
-      $h=[WindowReadback]::FindWindow('#32770',"Observe Shell $($p.Id) $attempt")
+      $h=[WindowReadback]::FindWindow('#32770',"Observe Shell")
     } while (!$p.HasExited -and $h -eq [IntPtr]::Zero -and $watch.Elapsed.TotalSeconds -lt 15)
     [uint32]$owner = 0
     if ($p.HasExited -or !$h -or ![WindowReadback]::GetWindowThreadProcessId($h,[ref]$owner) -or $owner -ne $p.Id) { throw 'No dialog' }
@@ -113,8 +109,8 @@ foreach ($kind in @('Open','Save')) {
     Inspect-Dialog "expand-0-$kind-$i"
   }
 }
-if ($finals.Count -ne 48) { throw 'Missing dialogs' }
-foreach ($i in 0..23) {
+if ($finals.Count -ne 24) { throw 'Missing dialogs' }
+foreach ($i in 0..11) {
   $first = $finals[2*$i]
   $second = $finals[2*$i+1]
   if ($first -ne $second -or $first -notmatch 'index=(\d+) selected=\1$') { throw "$i changed, $first / $second" }

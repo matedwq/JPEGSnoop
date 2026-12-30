@@ -87,7 +87,7 @@ class Explorer:
                     reg.SetValueEx(key, name, 0, reg.REG_DWORD, value)
 
 
-def with_icons(operation, receipt):
+def with_icons(operation, receipt, inputs=None):
     """Resolve the real small folder and JPEG icons once before any foreground phase.
 
     Keep the ordinary Shell references alive through the whole cohort. There
@@ -119,7 +119,8 @@ def with_icons(operation, receipt):
             raise RuntimeError('Failed to release the retained Shell icon')
 
     with ExitStack() as stack:
-        inputs = Path(stack.enter_context(tempfile.TemporaryDirectory())) / 'inputs'
+        if inputs is None:
+            inputs = Path(stack.enter_context(tempfile.TemporaryDirectory())) / 'inputs'
         receipt['icon_inputs'] = fixtures(inputs)
         result = ole.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED
         assert result in (0, 1), result
