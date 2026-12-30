@@ -91,4 +91,12 @@ set(VIEWER_SOURCES
   upstream/hevc_tu.cpp
   upstream/hevc_visible.cpp
   upstream/j2k.cpp
+  upstream/jxl.cpp
+  upstream/jxl_coding.cpp
+  upstream/jxl_display.cpp
+  upstream/jxl_effects.cpp
+  upstream/jxl_icc.cpp
+  upstream/jxl_modular.cpp
+  upstream/jxl_transform.cpp
+  upstream/jxl_vardct.cpp
 )

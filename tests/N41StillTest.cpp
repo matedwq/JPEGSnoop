@@ -57,10 +57,32 @@ void carve(const fs::path& root,const Bytes& input,const std::string& key,const 
           found.inspection.sourceOffset==47 && read(fs::path(found.path))==input && read(path)==host,
           "extraction or source bytes");
 }
+void carveXl(const fs::path& root,const Bytes& input,const std::string& key) {
+    const auto dest=root/"extract"/key;
+    fs::create_directories(dest/"JXL");
+    const bool raw=input.front()==255;
+    const auto start=raw ? 0u : 47u;
+    Bytes host(input.size()+(raw ? 0u : 120u),0xee);
+    std::fill_n(host.begin(),start,static_cast<std::uint8_t>(0xff));
+    std::copy(input.begin(),input.end(),host.begin()+start);
+    auto path=dest/(raw ? "input.jxl" : "input.bin");
+    write(path,host);
+    modernextra::Statistics stats;
+    std::vector<modernextra::Recovered> exports;
+    check(modernextra::CarveFile(app::Wide(path.c_str()),app::Wide((dest/"item").c_str()),L"",
+          {"JXL"},stats,&exports),"JXL carve");
+    check(exports.size()==1 && stats.complete==unsigned(!raw) && stats.partial==unsigned(raw) &&
+          stats.duplicates==0,"JXL carving semantics");
+    const auto& found=exports.front();
+    check(found.inspection.format=="JXL" && found.inspection.bytes==input.size() &&
+          found.inspection.sourceOffset==(raw ? 0u : 47u) && read(fs::path(found.path))==input &&
+          read(path)==host,"JXL source or export changed");
+}
 void probe(const fs::path& file,bool extract,std::ostream& out,app::Document& display,app::Document& control) {
     auto key=file.stem().string();
     const auto data=read(file);
-    const auto image=media::DecodeStill(data);
+    const auto image=media::DecodeStill(data,{},true);
+    const bool xl=image.kind==media::Kind::jxl;
     const auto& r=image.evidence;
     if (!image.diagnostic.empty()) std::cout << key << ' ' << image.diagnostic << '\n';
     auto options=nc::Options{};
@@ -69,8 +91,17 @@ void probe(const fs::path& file,bool extract,std::ostream& out,app::Document& di
     check(index.pixels.empty() && !index.evidence.complete() && !index.evidence.decode_attempted,"index only");
     if (r.complete()) {
         check(index.evidence.reason==nc::Reason::STRUCTURE_REQUESTED,"missing structure");
-        check(!image.pixels.empty() &&
-              image.pixels.size()==r.decoded_pixel_bytes,"missing samples");
+        check(!image.pixels.empty() && image.pixels.size()*r.coverage.expected_frames==r.decoded_pixel_bytes &&
+              (xl ? image.canvases.size()==r.decoded_pixel_bytes : image.pixels.size()==r.decoded_pixel_bytes),
+              "missing samples");
+        if (xl) {
+            nc::Options limited;
+            limited.limits.frames=r.coverage.expected_frames-1;
+            check(media::DecodeStill(data,limited).evidence.reason==nc::Reason::LIMIT_EXCEEDED,"frame count");
+            limited.limits.frames=r.coverage.expected_frames;
+            limited.limits.retained_animation_bytes=r.decoded_pixel_bytes-1;
+            check(media::DecodeStill(data,limited,true).evidence.reason==nc::Reason::LIMIT_EXCEEDED,"retention");
+        }
         options.decode_pixels=true;
         options.limits.input_bytes=data.size()-1;
         check(media::DecodeStill(data,options).evidence.reason==nc::Reason::LIMIT_EXCEEDED,"input limit");
@@ -80,7 +111,7 @@ void probe(const fs::path& file,bool extract,std::ostream& out,app::Document& di
         options.limits.frame_bytes=nc::Limits{}.frame_bytes;
         options.limits.composited_bytes=1;
         check(media::DecodeStill(data,options).evidence.reason==nc::Reason::LIMIT_EXCEEDED,"work limit");
-    } else check(image.pixels.empty(),"partial pixels exposed");
+    } else check(image.pixels.empty() && image.canvases.empty() && image.delays.empty(),"partial pixels exposed");
     const auto wide=app::Wide(file.c_str());
     display.ResetGuiDocument();
     control.ResetGuiDocument();
@@ -101,8 +132,10 @@ void probe(const fs::path& file,bool extract,std::ostream& out,app::Document& di
             check(std::equal(first,first+stride,view.image.pixels.data()+stride*(r.height-1-y)),"DIB pixel mismatch");
         }
     }
-    const std::string family=image.kind==media::Kind::jp2 ? "JP2" : image.kind==media::Kind::j2k ? "J2K" : "UNKNOWN";
-    if (extract) carve(file.parent_path().parent_path(),data,key,family);
+    const std::string family=xl ? "JXL" : image.kind==media::Kind::jp2 ? "JP2" :
+                             image.kind==media::Kind::j2k ? "J2K" : "UNKNOWN";
+    if (extract && xl) carveXl(file.parent_path().parent_path(),data,key);
+    if (extract && !xl) carve(file.parent_path().parent_path(),data,key,family);
     check(read(file)==data,"input mutated");
     out << std::boolalpha << "{\"name\":\"" << key << "\",\"result\":";
     p51::report(out,r);
@@ -112,10 +145,21 @@ void probe(const fs::path& file,bool extract,std::ostream& out,app::Document& di
         << ",\"parts\":" << image.parts << ",\"boxes\":" << image.boxes
         << ",\"reversible\":" << image.reversible << ",\"mct\":" << image.transformed
         << ",\"ht\":" << image.highThroughput << ",\"indexed\":" << image.indexed
-        << ",\"offset\":" << image.offset << ",\"length\":" << image.length
-        << ",\"extracted\":" << extract << "}\n";
+        << ",\"offset\":" << image.offset << ",\"length\":" << image.length;
+    if (xl) {
+        out << ",\"loops\":" << image.loops << ",\"alpha\":" << image.alpha
+            << ",\"orientation\":" << image.orientation << ",\"modular\":" << image.modular
+            << ",\"animated\":" << image.animated << ",\"fragments\":[";
+        for (std::size_t i=0;i<image.fragments.size();++i)
+            out << (i ? ",[" : "[") << image.fragments[i].offset << ',' << image.fragments[i].length << ']';
+        out << "],\"delays\":[";
+        for (std::size_t i=0;i<image.delays.size();++i)
+            out << (i ? "," : "") << image.delays[i];
+        out << ']';
+    }
+    out << ",\"extracted\":" << extract << "}\n";
     auto target=file;
-    write(target.replace_extension(".bgra"),image.pixels);
+    write(target.replace_extension(".bgra"),xl ? image.canvases : image.pixels);
 }
 int run(const fs::path& root) {
     const auto files=root/"fixtures";

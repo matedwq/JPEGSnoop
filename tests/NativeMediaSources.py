@@ -9,7 +9,7 @@ import subprocess
 ROOT=Path(__file__).resolve().parents[1]/'source'/'native_media'
 REV='dbbd90484e1f384b318659153279ef41dc7875a07f3f3cbb50e0ec5a923f9196'
 PROJECT='https://github.com/matedwq/Classic-Photo-Viewer-UI'
-SEEDS=['bmff.cpp','heif_*.cpp','hevc_*.cpp','av1_*.cpp','avif_*.cpp','j2k.cpp','arch/amd64/yuv_avx2.cpp']
+SEEDS=['bmff.cpp','heif_*.cpp','hevc_*.cpp','av1_*.cpp','avif_*.cpp','j2k.cpp','jxl.cpp','jxl_*.cpp','arch/amd64/yuv_avx2.cpp']
 PINS=ROOT/'PROVENANCE.json'
 LIST=ROOT/'Sources.cmake'
 PATCHES={
@@ -72,7 +72,7 @@ def inspect(root,copy=False):
         LIST.write_bytes(inputs.encode())
         print('Manifest for review',sha256(pin.encode()).hexdigest())
     else:
-        assert sha256(pin.encode()).hexdigest()=='9b9a1b63217766e3bcfe9f2d0634fa5676d24f8212f21d3f8394f4b8a1ffefbd'
+        assert sha256(pin.encode()).hexdigest()=='f56c79f0c643863950f717a95b2a00281d9d2db9ee287e456df261304ac08ac9'
         assert (PINS.read_bytes(),LIST.read_bytes())==(pin.encode(),inputs.encode())
         assert sorted(p.relative_to(ROOT/'upstream').as_posix()
                       for p in (ROOT/'upstream').rglob('*') if p.is_file())==names

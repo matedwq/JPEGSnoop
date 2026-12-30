@@ -1,6 +1,7 @@
-// Strict JPEG 2000 framing around the pinned viewer decoder. GPL-2.0-or-later.
+// Strict JPEG 2000 and JPEG XL framing around the pinned viewer. GPL-2.0-or-later.
 #include "Still.h"
 #include "upstream/j2k.hpp"
+#include "upstream/jxl.hpp"
 #include "upstream/decode_policy.hpp"
 #include <algorithm>
 #include <array>
@@ -54,8 +55,90 @@ struct Cursor {
     }
 };
 Kind identify(View bytes) {
+    if (cpv::has_jxl_signature(bytes)) return Kind::jxl;
     if (cpv::has_j2k_signature(bytes)) return bytes.front()==255 ? Kind::j2k : Kind::jp2;
     return Kind::unknown;
+}
+
+void decodeJxl(Still& out,View input,const Options& options,bool capture) {
+    auto& r=out.evidence;
+    auto& c=r.coverage;
+    if (input.front()==255) {
+        out.fragments.push_back({0,input.size()});
+    } else {
+        Cursor container{input};
+        bool complete=false;
+        while (!container.data.empty()) {
+            budget(++out.boxes<=65535);
+            UInt tag;
+            auto body=container.box(tag);
+            if (tag==0x6a786c63) {
+                check(!complete && out.fragments.empty() && !body.empty());
+                complete=true;
+            } else if (tag==0x6a786c70) {
+                check(!complete && body.size()>4);
+                Cursor part{body};
+                const auto seq=part.dword();
+                check((seq&0x7fffffff)==out.fragments.size());
+                complete=(seq>>31)!=0;
+                body=part.data;
+            } else continue;
+            out.fragments.push_back({static_cast<Size>(body.data()-input.data()),body.size()});
+        }
+        check(complete && !out.fragments.empty());
+    }
+    out.offset=out.fragments.front().offset;
+    for (auto part:out.fragments) out.length+=part.length;
+    out.parts=static_cast<unsigned>(out.fragments.size());
+    cpv::ScopedDecodePolicy serial({true,false,false});
+    const auto info=cpv::jxl_info(input);
+    check(info.width && info.height && info.frames && info.orientation>=1 && info.orientation<=8);
+    r.inspection=Inspection::FRAMING;
+    r.width=info.width;r.height=info.height;
+    if (info.orientation>=5) std::swap(r.width,r.height);
+    out.components=(info.gray ? 1u : 3u)+info.extras;
+    out.depth=info.depth;out.modular=info.modular;out.animated=info.animated;
+    out.orientation=info.orientation;out.loops=info.loops;out.alpha=info.alpha;
+    c.container_extent_known=true;c.container_bytes=input.size();c.expected_frames=info.frames;
+    const Size pixels=Size(r.width)*r.height;
+    const Size work=(std::min)(options.limits.composited_bytes,Limits{}.composited_bytes);
+    budget(info.frames<=(std::min)(options.limits.frames,Limits{}.frames) &&
+           pixels<=(std::min)(options.limits.frame_bytes,Limits{}.frame_bytes)/4 &&
+           pixels<=work/4/info.frames && info.work<=work/4);
+    if (capture) budget(pixels<=(std::min)(options.limits.retained_animation_bytes,
+                                          Limits{}.retained_animation_bytes)/4/info.frames);
+    if (!options.decode_pixels || info.previewW || info.previewH) {
+        c.untraversed_image_graph=info.previewW || info.previewH;
+        r.status=Status::STRUCTURE_ONLY;
+        r.reason=options.decode_pixels ? Reason::PARTIAL_IMAGE_COVERAGE : Reason::STRUCTURE_REQUESTED;
+        return;
+    }
+    r.decode_attempted=true;
+    cpv::JxlPlayback playback(input);
+    check(playback.count()==info.frames);
+    Size hash=14695981039346656037ull;
+    auto add=[&](std::uint8_t value){hash=(hash^value)*1099511628211ull;};
+    // Publish only after the last display frame has succeeded. Do not count
+    // internal reference frames or repeated loops as additional canvases.
+    std::vector<std::uint8_t> first,all;
+    std::vector<UInt> delays;
+    for (unsigned index=0;index<info.frames;++index) {
+        if (index) check(playback.advance());
+        const auto& image=playback.image();
+        check(playback.index()==index && image.width==r.width && image.height==r.height &&
+              image.pixels.size()==pixels*4);
+        for (auto d:{r.width,r.height})
+            for (unsigned j=0;j<32;j+=8) add(static_cast<std::uint8_t>(d>>j));
+        for (auto b:image.pixels) add(b);
+        if (!index) first=image.pixels;
+        if (capture) all.insert(all.end(),image.pixels.begin(),image.pixels.end());
+        if (info.animated) delays.push_back(playback.delay_ms());
+    }
+    out.pixels=std::move(first);out.canvases=std::move(all);out.delays=std::move(delays);
+    r.canvas_digest=r.rectangle_digest=hash;
+    r.composited_pixel_bytes=r.decoded_pixel_bytes=pixels*4*info.frames;
+    c.frame_count_known=true;c.decoded_frames=c.composited_frames=info.frames;
+    r.status=Status::FULL_DECODE;r.reason=Reason::NONE;
 }
 
 struct Jpeg2000 {
@@ -223,7 +306,7 @@ struct Jpeg2000 {
 };
 }
 
-Still DecodeStill(View bytes,Options options) noexcept {
+Still DecodeStill(View bytes,Options options,bool capture) noexcept {
     Still out;
     auto& r=out.evidence;
     r.coverage.supplied_bytes=bytes.size();
@@ -231,7 +314,8 @@ Still DecodeStill(View bytes,Options options) noexcept {
     if (out.kind==Kind::unknown) return out;
     try {
         budget(bytes.size()<=(std::min)(options.limits.input_bytes,maxSource));
-        Jpeg2000{out,r,bytes,options}.run();
+        if (out.kind==Kind::jxl) decodeJxl(out,bytes,options,capture);
+        else Jpeg2000{out,r,bytes,options}.run();
     } catch (const Failure& f) {
         r.status=f.status;r.reason=f.reason;
     } catch (const std::bad_alloc&) {

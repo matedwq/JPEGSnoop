@@ -82,3 +82,5 @@ remains until independent replacement qualification.
 admission and independently verifies AV1 samples, grids, alpha and transforms.
 [N4.1 JPEG 2000](N4_1_JPEG2000.md) covers native JP2 and J2K display,
 exact duplicate handling and independent component reconstruction.
+[N4.2 JPEG XL](N4_2_JXL.md) covers fragments and complete composited
+sequences with frozen and live independent reconstruction.

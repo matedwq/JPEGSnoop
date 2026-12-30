@@ -6,7 +6,8 @@
 #include <vector>
 
 namespace jpegsnoop::media {
-enum class Kind { unknown,jp2,j2k };
+enum class Kind { unknown,jp2,j2k,jxl };
+struct Fragment { std::uint64_t offset{},length{}; };
 struct Still {
     Kind kind{};
     codecs::Result evidence{};
@@ -14,8 +15,13 @@ struct Still {
     bool reversible{},transformed{},highThroughput{},indexed{};
     std::uint64_t offset{},length{};
     std::vector<std::uint8_t> pixels;
+    std::vector<std::uint8_t> canvases;
+    std::vector<Fragment> fragments;
+    std::vector<std::uint32_t> delays;
+    unsigned loops{},orientation{},alpha{};
+    bool modular{},animated{};
     std::string diagnostic;
 };
-Still DecodeStill(std::span<const std::uint8_t> bytes,codecs::Options options={}) noexcept;
+Still DecodeStill(std::span<const std::uint8_t> bytes,codecs::Options options={},bool capture=false) noexcept;
 Still DecodeStill(core::RandomAccessReader& file,codecs::Options options={}) noexcept;
 }

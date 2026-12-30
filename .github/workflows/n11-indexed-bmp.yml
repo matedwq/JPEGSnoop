@@ -1,4 +1,4 @@
-name: 1.8.6.9.7 N1 to N4 raster, HEIF, AVIF and JPEG 2000 verification
+name: 1.8.6.9.8 N1 to N4 raster, HEIF, AVIF, JPEG 2000 and JPEG XL verification
 on:
   push:
     branches:
@@ -18,6 +18,7 @@ on:
       - N3_1_1_8_6_9_5_HEIF
       - N3_3_1_8_6_9_6_AVIF
       - N4_1_1_8_6_9_7_JP2
+      - N4_2_1_8_6_9_8_JXL
   workflow_dispatch:
 permissions:
   contents: read
@@ -87,9 +88,9 @@ jobs:
           cmake --build _gui --target JPEGsnoopNativeGUI --parallel 3
           if ($LASTEXITCODE) { throw 'Product build failed' }
           $version = (Get-Item _gui/product/JPEGsnoop.exe).VersionInfo
-          $name = 'JPEGsnoop-1.8.6.9.7-${{ matrix.label }}.exe'
-          if ($version.FileVersion -cne '1.8.6.9.7' -or $version.ProductVersion -cne '1.8.6.9.7' -or
-              $version.FileVersionRaw.ToString() -cne '1.8.6.907' -or $version.ProductVersionRaw.ToString() -cne '1.8.6.907' -or
+          $name = 'JPEGsnoop-1.8.6.9.8-${{ matrix.label }}.exe'
+          if ($version.FileVersion -cne '1.8.6.9.8' -or $version.ProductVersion -cne '1.8.6.9.8' -or
+              $version.FileVersionRaw.ToString() -cne '1.8.6.908' -or $version.ProductVersionRaw.ToString() -cne '1.8.6.908' -or
               $version.InternalName -cne $name -or $version.OriginalFilename -cne $name) { throw 'Wrong product identity' }
           $version | Select-Object FileVersion,ProductVersion,FileVersionRaw,ProductVersionRaw,InternalName,OriginalFilename |
             ConvertTo-Json | Set-Content _evidence/version.json -Encoding utf8
@@ -127,6 +128,8 @@ jobs:
         run: python tests/N31Iso.py run --build _build --lane ${{ matrix.lane }} --out _evidence/iso
       - name: Check JP2 boxes, J2K tiles, packets, exact duplicates and real display
         run: python tests/N41Jp2.py run --build _build --lane ${{ matrix.lane }} --out _evidence/jp2
+      - name: Check JPEG XL fragments, animations, late damage, exports and Win32 display
+        run: python tests/N42Jxl.py run --build _build --lane ${{ matrix.lane }} --out _evidence/jxl
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
         if: always()
@@ -135,7 +138,7 @@ jobs:
           path: _evidence
           if-no-files-found: error
   replay:
-    name: Independent BMP, GIF, PNG, APNG, JPEG, WebP, TIFF, RAW, PSD, PSB, HEIF, AVIF, JP2 and Batch replay
+    name: Independent BMP, GIF, PNG, APNG, JPEG, WebP, TIFF, RAW, PSD, PSB, HEIF, AVIF, JP2, JXL and Batch replay
     needs: bmp
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -169,6 +172,13 @@ jobs:
       - run: python tests/N31Iso.py cross _cross
       - run: python tests/N33Avif.py cross _cross
       - run: python tests/N41Jp2.py cross _cross
+      - run: python tests/N42Jxl.py cross _cross
+      - name: Compare JPEG XL canvases against two pinned reconstructions and live libjxl
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjxl-dev libopenjp2-tools
+          g++ -std=c++23 -O2 -Wall -Wextra -Werror tests/N42JxlOracle.cpp -ljxl -o _jxl
+          python tests/N42JxlReference.py _cross ./_jxl
       - name: Reconstruct every signed or unsigned component with OpenJPEG and check all display pixels
         run: |
           if ! command -v opj_decompress; then
@@ -249,4 +259,6 @@ jobs:
             _cross/avif-viewer.json
             _cross/jp2-cross.json
             _cross/jp2-reference.json
+            _cross/jxl-cross.json
+            _cross/jxl-reference.json
           if-no-files-found: error

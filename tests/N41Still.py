@@ -27,8 +27,15 @@ def verify(out,samples,pin):
         if c.extract:
             name=c.family+'/item.export.000001.'+c.family.lower()
             base=out/'extract'/k
-            assert {p.relative_to(base).as_posix() for p in base.rglob('*') if p.is_file()}=={'input.bin',name}
-            assert (base/'input.bin').read_bytes()==bytes([255])*47+(c.data+bytes([238])*73)*2
+            source='input.bin'
+            if c.family=='JXL' and not c.boxes:
+                name='JXL/item.export.000001.partial.jxl'
+                source='input.jxl'
+                host=c.data
+            else:
+                host=bytes([255])*47+(c.data+bytes([238])*73)*(1 if c.family=='JXL' else 2)
+            assert {p.relative_to(base).as_posix() for p in base.rglob('*') if p.is_file()}=={source,name}
+            assert (base/source).read_bytes()==host
             assert (base/name).read_bytes()==c.data
             exported[k+'/'+name]=sha(c.data)
         raw=(folder/(k+'.bgra')).read_bytes()
