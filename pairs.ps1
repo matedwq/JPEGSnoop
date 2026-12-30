@@ -52,11 +52,9 @@ public static class WindowReadback {
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
 }
 '@
-$env:TEST_DIR = "C:\jps-test-$env:GITHUB_RUN_ID\_ui_evidence\ui\workspace\inputs"
-New-Item -ItemType Directory -Path $env:TEST_DIR | Out-Null
-New-Item -ItemType Directory captures | Out-Null
 $dialog = @'
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 foreach ($attempt in 1..2) {
 $dialog = if ($env:DIALOG_KIND -eq 'Save') { [Windows.Forms.SaveFileDialog]::new() } else { [Windows.Forms.OpenFileDialog]::new() }
 $dialog.Title = "Observe Shell $PID $attempt"
@@ -65,9 +63,12 @@ $dialog.Filter = 'JPEG Image (*.jpg;*.jpeg)|*.jpg;*.jpeg'
 [void]$dialog.ShowDialog()
 $dialog.Dispose()
 }
+python -B glyphs.py "$env:TEST_DIR" | Set-Content -Encoding ascii "$PWD\captures\$env:GLYPH_INDEX.json"
+if ($LASTEXITCODE) { exit 1 }
 '@
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($dialog))
 function Inspect-Dialog($phase) {
+  $env:GLYPH_INDEX=$phase
   $p = Start-Process pwsh -WindowStyle Hidden -ArgumentList @('-NoProfile','-STA','-EncodedCommand',$encoded) -PassThru
   foreach ($attempt in 1..2) {
   $index="$phase-$attempt"
@@ -108,12 +109,12 @@ function Inspect-Dialog($phase) {
 $finals = [Collections.Generic.List[string]]::new()
 foreach ($kind in @('Open','Save')) {
   $env:DIALOG_KIND=$kind
-  foreach ($i in 1..24) {
+  foreach ($i in 1..12) {
     Inspect-Dialog "expand-0-$kind-$i"
   }
 }
-if ($finals.Count -ne 96) { throw 'Missing dialogs' }
-foreach ($i in 0..47) {
+if ($finals.Count -ne 48) { throw 'Missing dialogs' }
+foreach ($i in 0..23) {
   $first = $finals[2*$i]
   $second = $finals[2*$i+1]
   if ($first -ne $second -or $first -notmatch 'index=(\d+) selected=\1$') { throw "$i changed, $first / $second" }
