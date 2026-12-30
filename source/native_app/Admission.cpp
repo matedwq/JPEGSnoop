@@ -33,7 +33,61 @@ void Pool::Remove(Waiter& node) noexcept {
 }
 Statistics Pool::Snapshot() {
     std::lock_guard lock(mutex_);
-    return counters_;
+    auto result=counters_;
+    result.held.bytes+=retained_;
+    return result;
+}
+
+void Pool::Discard(Slot& slot) noexcept {
+    retained_-=slot.bytes.capacity();
+    std::vector<std::uint8_t>().swap(slot.bytes);
+    slot.owner=nullptr;
+}
+void JpegMemo::RemoveLocked(Pool& pool) noexcept {
+    for (auto& slot:pool.saved_) if (slot.owner==this) pool.Discard(slot);
+}
+JpegMemo::~JpegMemo() {
+    if (!used_) return;
+    auto& pool=Decoders();
+    std::lock_guard lock(pool.mutex_);
+    RemoveLocked(pool);
+}
+bool JpegMemo::Match(const std::vector<std::uint8_t>& input,Size limit,
+                     codecs::Result& proof,unsigned& scans) noexcept {
+    if (!used_ || input.empty() || frameLimit_!=limit) return false;
+    auto& pool=Decoders();
+    std::lock_guard lock(pool.mutex_);
+    for (const auto& slot:pool.saved_) if (slot.owner==this && slot.bytes==input) {
+        proof=proof_;
+        scans=scans_;
+        ++hits_;
+        return true;
+    }
+    return false;
+}
+void JpegMemo::Remember(std::vector<std::uint8_t>&& input,Size limit,
+                        const codecs::Result& proof,unsigned scans) noexcept {
+    if (!proof.complete() || proof.format!=codecs::Format::JPEG || !scans ||
+        input.empty() || input.size()!=proof.coverage.supplied_bytes || input.capacity()>2*MiB) return;
+    auto& pool=Decoders();
+    std::lock_guard lock(pool.mutex_);
+    RemoveLocked(pool);
+    const auto needed=input.capacity();
+    auto& stats=pool.counters_;
+    if (stats.waiting || needed>8*MiB-pool.retained_ ||
+        needed>pool.capacity_.bytes-stats.held.bytes-pool.retained_) return;
+    for (auto& slot:pool.saved_) if (!slot.owner) {
+        slot.owner=this;
+        slot.bytes.swap(input);
+        proof_=proof;
+        scans_=scans;
+        frameLimit_=limit;
+        used_=true;
+        pool.retained_+=needed;
+        const auto total=stats.held.bytes+pool.retained_;
+        if (total>stats.peak.bytes) stats.peak.bytes=total;
+        return;
+    }
 }
 
 bool Permit::Acquire(Pool& pool,Charge cost,bool wait,const std::atomic<bool>* stop) noexcept {
@@ -66,12 +120,15 @@ bool Permit::Acquire(Pool& pool,Charge cost,bool wait,const std::atomic<bool>* s
             pool.Remove(node);
             if (cancelled()) {++stats.withdrawn;return false;}
         }
+        if (pool.retained_>pool.capacity_.bytes-stats.held.bytes-cost.bytes)
+            for (auto& slot:pool.saved_) if (slot.owner) pool.Discard(slot);
         stats.held.bytes+=cost.bytes;
         stats.held.work+=cost.work;
         ++stats.granted;
         ++stats.active;
         if (stats.active>stats.maximum) stats.maximum=stats.active;
-        if (stats.held.bytes>stats.peak.bytes) stats.peak.bytes=stats.held.bytes;
+        const auto total=stats.held.bytes+pool.retained_;
+        if (total>stats.peak.bytes) stats.peak.bytes=total;
         if (stats.held.work>stats.peak.work) stats.peak.work=stats.held.work;
         cost_=cost;
         pool_=&pool;

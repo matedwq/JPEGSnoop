@@ -192,9 +192,10 @@ bool RepairExistingJpeg(const std::wstring& source,
 	const bool sourceAnalyzed = priorIntegrity ?
 		(result.before = *priorIntegrity, result.before.verdict != "IO_ERROR") :
 		AnalyzeIntegrity(source, result.before);
-    if (!priorIntegrity)
+    if (!priorIntegrity) {
         verification.Emit("JPEG", modernrepair::Phase::source, source, source,
             result.before.verdict.c_str(), result.before.decoder.c_str());
+    }
 	if (!sourceAnalyzed) {
 		result.status = "IO_ERROR";
 		result.detail = result.before.detail;
@@ -298,7 +299,7 @@ bool RepairExistingJpeg(const std::wstring& source,
 		return false;
 	}
 
-	const bool analyzed = AnalyzeIntegrity(candidate, result.after);
+	const bool analyzed = AnalyzeIntegrity(candidate, result.after, nullptr, appendEoi && !insertDht);
     verification.Emit("JPEG", modernrepair::Phase::candidate, source, candidate,
         result.after.verdict.c_str(), result.after.decoder.c_str());
 	const bool structureBetter = analyzed && result.after.structureComplete &&
@@ -326,8 +327,13 @@ bool RepairExistingJpeg(const std::wstring& source,
 			"Repair verification could not read the candidate; original retained";
 		return analyzed;
 	}
+    // The historical EOI export keeps every byte including any damaged
+    // tail. A prefix proof must never make the complete candidate verified.
+    const bool salvaged = !verified && appendEoi && !insertDht &&
+        !result.after.decoderAcceptedAllRows && result.after.verifiedPrefixRows &&
+        result.after.verifiedPrefixRows<=result.before.height;
 	const std::wstring preferred = desiredStem + L"." + suffix +
-		(verified ? L"" : L".unverified") + L".jpg";
+		(verified || salvaged ? L"" : L".unverified") + L".jpg";
 	if (!PublishCandidate(candidate, preferred, result.outputPath)) {
 		RemoveOwnFile(candidate);
 		result.status = "IO_ERROR";
@@ -335,6 +341,12 @@ bool RepairExistingJpeg(const std::wstring& source,
 		return false;
 	}
 	cleanup.owned = false; // Publish moved/linked the fully checked private file.
+    if (salvaged) {
+        result.status="SALVAGED";
+        result.detail="Damaged entropy tail retained. Verified leading rows: "+
+            std::to_string(result.after.verifiedPrefixRows)+" of "+std::to_string(result.before.height);
+        return true;
+    }
 	if (!verified) {
 		result.status = "UNVERIFIED";
 		result.detail = "Structurally improved copy retained separately; full pixel verification failed";

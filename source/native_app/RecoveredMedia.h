@@ -11,6 +11,7 @@ std::span<const unsigned char> BaselineDefaults(std::FILE*,std::uint64_t& sos) n
 }
 
 namespace jpegsnoop::app {
+namespace admission { class JpegMemo; }
 
 struct MediaRequest {
     ValidationRoute route;
@@ -22,6 +23,7 @@ struct MediaRequest {
     bool detectIso=false; // Select HEIF/AVIF from the actual item graph.
     std::uint64_t sos=0;
     std::span<const unsigned char> defaultTables{};
+    admission::JpegMemo* sameInput=nullptr;
 };
 
 struct MediaProof {
@@ -40,5 +42,19 @@ struct MediaProof {
 // The two generic recovery APIs (extra and ISO) also support signature
 // detection. A caller with an identified family should always supply it.
 MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept;
+
+// Evidence about damaged exports. Neither interface can produce a full
+// decode verdict for the supplied bytes or change the physical file.
+struct JpegDamage {
+    enum Warning { none, truncated, badCode, undefinedTable, unsupportedMarker, deferredHeight };
+    Warning warning=none;
+    unsigned index=0;
+    unsigned prefixRows=0;
+};
+JpegDamage InspectJpegDamage(const std::wstring& path, std::uint64_t size,
+                             unsigned width, unsigned height, bool checkRows) noexcept;
+bool CheckPngDamage(const std::wstring& path, std::uint64_t size,
+                    unsigned width, unsigned height, unsigned frames,
+                    std::uint64_t crcOffset, std::uint32_t previousCrc) noexcept;
 
 } // namespace jpegsnoop::app

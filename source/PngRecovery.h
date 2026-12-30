@@ -14,6 +14,7 @@ namespace modernpng {
 struct CrcCorrection {
 	std::uint64_t offset = 0;  // Relative to the PNG signature.
 	std::uint32_t calculated = 0;
+    std::uint32_t previous = 0;
 };
 
 struct Inspection {

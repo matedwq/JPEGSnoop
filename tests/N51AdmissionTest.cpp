@@ -6,6 +6,7 @@
 #include "../source/SafeExport.h"
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <latch>
 #include <stdexcept>
@@ -168,6 +169,62 @@ void group(unsigned count,const fs::path& root,std::uint64_t expected) {
               << ",\"stop_ms\":" << elapsed << ",\"withdrawn\":" << w.withdrawn << "}\n";
 }
 
+void duplicateEvidence(const fs::path& root,std::uint64_t digest) {
+    const auto src=root/"valid.jpg";
+    const auto other=root.parent_path()/"second-output.jpg";
+    check(fs::copy_file(src,other),"independent export copy");
+    const auto valid=app::Wide(src.c_str());
+    const auto copy=app::Wide(other.c_str());
+    const auto size=fs::file_size(src);
+    auto& decoders=ad::Decoders();
+    const auto before=decoders.Snapshot();
+    {
+        ad::JpegMemo same;
+        app::MediaRequest request{app::ValidationRoute::jpeg,93,71,0,false,1,size};
+        request.sameInput=&same;
+        modernjpeg::IntegrityResult a,b;
+        check(modernjpeg::AnalyzeIntegrity(valid,a,&same) && a.decoderAcceptedAllRows &&
+              same.Hits()==0,"initial JPEG verification");
+        check(modernjpeg::AnalyzeIntegrity(copy,b,&same) && b.decoderAcceptedAllRows &&
+              a.decodedRows==b.decodedRows && same.Hits()==1,"two independent exports");
+        const auto held=decoders.Snapshot();
+        check(held.held.bytes>=size && held.held.bytes<=8*ad::MiB && !held.active,"proof storage charge");
+        {
+            std::fstream out(other,std::ios::binary|std::ios::in|std::ios::out);
+            out.seekp(-1,std::ios::end);
+            out.put('\0');
+            check(out.good(),"mutation");
+        }
+        check(fs::file_size(other)==size && !app::VerifyMedia(copy,request).evidence.complete() &&
+              same.Hits()==1,"one changed byte at the same path and length");
+        auto different=request;
+        different.scans=2;
+        check(!app::VerifyMedia(valid,different).evidence.complete() && same.Hits()==2,
+              "cached evidence still requires matching scans");
+        different=request;
+        different.width=92;
+        check(!app::VerifyMedia(valid,different).evidence.complete() && same.Hits()==2,
+              "changed frame limit reused proof");
+        {
+            ad::Permit full;
+            check(full.Try(decoders,ad::DecodeLimit) &&
+                  decoders.Snapshot().held.bytes==ad::DecodeLimit.bytes,"proof blocked a decoder");
+        }
+        check(empty(decoders.Snapshot()),"evicted proof retained bytes");
+        auto fresh=app::VerifyMedia(valid,request);
+        check(fresh.evidence.complete() && fresh.evidence.canvas_digest==digest && same.Hits()==2,
+              "actual decode required after eviction");
+        ad::JpegMemo otherInput;
+        request.sameInput=&otherInput;
+        fresh=app::VerifyMedia(valid,request);
+        check(fresh.evidence.complete() && fresh.evidence.canvas_digest==digest && otherInput.Hits()==0,
+              "cross-input proof reuse");
+    }
+    const auto after=decoders.Snapshot();
+    check(empty(after) && after.granted-before.granted==8 && after.peak.bytes<=ad::DecodeLimit.bytes,
+          "duplicate verification did not preserve admission");
+}
+
 int main(int argc,char** argv) {
     try {
         check(argc==2,"original fixture path");
@@ -176,6 +233,7 @@ int main(int argc,char** argv) {
         auto proof=app::VerifyMedia(app::Wide((root/"valid.jpg").c_str()),{app::ValidationRoute::jpeg,93,71});
         check(proof.evidence.complete(),"real JPEG control");
         for (unsigned n:{1u,2u,4u,8u,16u,32u,64u,128u}) group(n,root,proof.evidence.canvas_digest);
+        duplicateEvidence(root,proof.evidence.canvas_digest);
 #ifdef _WIN32
         PROCESS_MEMORY_COUNTERS info{};
         check(GetProcessMemoryInfo(GetCurrentProcess(),&info,sizeof(info))!=0,"memory measurement");

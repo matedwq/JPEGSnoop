@@ -1,6 +1,7 @@
 // Direct public recovery APIs from the native configuration. GPL-2.0-or-later.
 #include "../source/native_app/RecoveredMedia.h"
 #include "../source/native_app/ValidationEvidence.h"
+#include "../source/native_app/ImageValidation.h"
 #include "../source/native_app/NativePaths.h"
 #include "../source/JpegIntegrity.h"
 #include "../source/PngRecovery.h"
@@ -99,7 +100,55 @@ void check(const fs::path& root) {
     out.close();
     require(list.eof() && !name.empty() && out.good(),"Verifier evidence");
 }
+void repairs(const fs::path& root) {
+    std::ifstream manifest(root/"cases.txt");
+    std::ofstream out(root/"outcomes.tsv",std::ios::binary);
+    std::string name;
+    while (manifest>>name) {
+        const auto input=root/"inputs"/name;
+        const auto path=app::Wide(input.c_str());
+        const auto stem=app::Wide((root/"copies"/name).c_str());
+        std::string status;
+        std::wstring output;
+        unsigned rows=0;
+        if (name.ends_with(".jpg")) {
+            modernjpeg::RepairResult r;
+            require(modernjpeg::RepairExistingJpeg(path,stem,r,nullptr,0,0,{},
+                app::ImageValidation::VerifyJpegCandidate),"JPEG recovery");
+            status=r.status;
+            output=r.outputPath;
+            rows=r.after.verifiedPrefixRows;
+            if (status=="SALVAGED") {
+                require(rows && rows<=r.after.height && !r.after.decoderAcceptedAllRows &&
+                    !r.after.decodedRows && r.after.verdict=="SUSPECT" &&
+                    r.pixels==modernjpeg::PixelProof::failed,"partial JPEG promoted to verified");
+            } else if (status=="REPAIRED") {
+                require(!rows && r.after.decoderAcceptedAllRows &&
+                    r.pixels==modernjpeg::PixelProof::complete,"weak JPEG proof");
+            }
+        } else {
+            modernpng::Statistics stats;
+            std::vector<modernpng::Recovered> files;
+            require(modernpng::CarveFile(path,app::Wide((root/"raw"/name).c_str()),L"",
+                true,true,true,stats,&files) && files.size()==1,"PNG extraction");
+            modernpng::RepairResult r;
+            require(modernpng::AttemptRepair(files[0],stem,r),"PNG recovery");
+            status=r.status;
+            output=r.outputPath;
+            if (status=="SALVAGED")
+                require(!r.defaultImageDecoded && !app::VerifyMedia(output,{R::png}).evidence.complete(),
+                    "damaged PNG reported as pristine");
+        }
+        out<<name<<'\t'<<status<<'\t'<<rows<<'\t'
+           <<(output.empty()?"-":app::FilePath(output).filename().string())<<'\n';
+    }
+    out.close();
+    require(manifest.eof() && !name.empty() && out.good(),"damage trace");
+}
 int main(int argc,char** argv) {
-    try { require(argc==2,"Test directory");check(fs::absolute(argv[1])); }
+    try {
+        if (argc==3 && std::string(argv[2])=="damage") repairs(fs::absolute(argv[1]));
+        else {require(argc==2,"Test directory");check(fs::absolute(argv[1]));}
+    }
     catch (const std::exception& e) {std::cerr << e.what() << '\n';return 1;}
 }

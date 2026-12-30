@@ -28,7 +28,8 @@ struct Cursor {
     unsigned marker(){
         if(byte()!=255)invalid("JPEG expected marker");
         unsigned m;do{m=byte();}while(m==255);
-        if(!m)invalid("JPEG invalid marker");return m;
+        if(!m)invalid("JPEG invalid marker");
+        return m;
     }
     View segment(){
         const auto n=word();
@@ -39,27 +40,65 @@ struct Cursor {
 };
 struct Bits {
     Cursor& c;
-    unsigned value=0,left=0;
-    unsigned bit(){
-        if(!left){
-            value=c.byte();
-            if(value==255&&c.byte()!=0)invalid("JPEG unexpected entropy marker");
-            left=8;
+    std::uint64_t value=0;
+    unsigned left=0;
+    // Read only entropy bytes. Keep the cursor on the next marker, even
+    // when a short Huffman code precedes a restart or the end of a scan.
+    void fill(){
+        while(left<24 && !c.done()){
+            const auto* p=c.data.data()+c.p;
+            if(c.data.size()-c.p>=4){
+                const unsigned w=(unsigned(p[0])<<24)|(unsigned(p[1])<<16)|(unsigned(p[2])<<8)|p[3];
+                if(!(((~w)-0x01010101u)&w&0x80808080u)){
+                    value=(value<<32)|w;
+                    left+=32;
+                    c.p+=4;
+                    return;
+                }
+            }
+            if(*p==255){
+                if(c.data.size()-c.p==1||p[1]!=0)break;
+                ++c.p;
+            }
+            ++c.p;
+            value=(value<<8)|*p;
+            left+=8;
         }
-        return (value>>--left)&1u;
     }
-    unsigned get(unsigned n){unsigned v=0;while(n--)v=(v<<1)|bit();return v;}
+    unsigned peek(unsigned n) const{return unsigned(value>>(left-n))&((1u<<n)-1);}
+    unsigned get(unsigned n){
+        if(left<n){
+            fill();
+            if(left<n){
+                if(c.data.size()-c.p<2)invalid("JPEG truncated");
+                invalid("JPEG unexpected entropy marker");
+            }
+        }
+        left-=n;
+        return unsigned(value>>left)&((1u<<n)-1);
+    }
+    unsigned bit(){return get(1);}
     int receive(unsigned n){
         if(!n)return 0;
         auto v=get(n);
         return v<(1u<<(n-1))?int(v)-int((1u<<n)-1):int(v);
     }
     void align(){
-        if(left&&((value&((1u<<left)-1))!=((1u<<left)-1)))invalid("JPEG entropy padding");
+        // Return complete unread bytes, including their stuffing, to the
+        // marker parser. It must see unexpected tails exactly as supplied.
+        while(left>=8){
+            c.p-=(value&255u)==255u?2u:1u;
+            value>>=8;
+            left-=8;
+        }
+        if(left&&peek(left)!=(1u<<left)-1)invalid("JPEG entropy padding");
         left=0;
     }
 };
 struct Huffman {
+    static constexpr unsigned look=10;
+    struct Entry {Byte code,symbol;std::int16_t amplitude;};
+    std::array<Entry,1u<<look> prefix{};
     std::array<unsigned,17> first{},count{},offset{};
     std::array<Byte,256> symbols{};
     bool ready=false;
@@ -75,16 +114,38 @@ struct Huffman {
             code+=count[n];index+=count[n];
         }
         for(unsigned i=0;i<total;++i)symbols[i]=static_cast<Byte>(c.byte());
+        prefix.fill({});
+        for(unsigned n=1;n<=look;++n)for(unsigned indexInLength=0;indexInLength<count[n];++indexInLength){
+            const auto symbol=symbols[offset[n]+indexInLength];
+            const unsigned bits=symbol&15, suffix=look-n;
+            const unsigned start=(first[n]+indexInLength)<<suffix;
+            for(unsigned k=0;k<(1u<<suffix);++k){
+                int amplitude=0;
+                if(bits && bits<=suffix){
+                    const auto v=k>>(suffix-bits);
+                    amplitude=v<(1u<<(bits-1))?int(v)-int((1u<<bits)-1):int(v);
+                }
+                prefix[start+k]={static_cast<Byte>(n),symbol,static_cast<std::int16_t>(amplitude)};
+            }
+        }
         ready=true;
     }
-    unsigned decode(Bits& b) const{
-        if(!ready)fail("JPEG missing Huffman table");
+    unsigned slow(Bits& b) const{
         unsigned code=0;
         for(unsigned n=1;n<=16;++n){
             code=(code<<1)|b.bit();
             if(code>=first[n]&&code-first[n]<count[n])return symbols[offset[n]+code-first[n]];
         }
         invalid("JPEG invalid Huffman code");
+    }
+    unsigned decode(Bits& b) const{
+        if(!ready)fail("JPEG missing Huffman table");
+        if(b.left<look)b.fill();
+        if(b.left>=look){
+            const auto& e=prefix[b.peek(look)];
+            if(e.code){b.left-=e.code;return e.symbol;}
+        }
+        return slow(b);
     }
 };
 using Block=std::array<int,64>;
@@ -259,9 +320,25 @@ struct Decoder {
         const int limit=tiff?2048:1024;
         if(p.predictor< -limit||p.predictor>=limit)invalid("JPEG DC predictor range");
         block[0]=p.predictor*int(quant[p.q][0]);
+        const auto& table=ac[p.ac];
+        const auto& factors=quant[p.q];
         unsigned k=1;
         while(k<64){
-            auto sym=ac[p.ac].decode(b);
+            // All AC values have nonzero magnitude. When code and magnitude
+            // both fit in the prefix, consume them in one bounded step.
+            if(b.left<Huffman::look)b.fill();
+            if(b.left>=Huffman::look){
+                const auto e=table.prefix[b.peek(Huffman::look)];
+                if(e.amplitude){
+                    k+=e.symbol>>4;
+                    if(k>=64)invalid("JPEG invalid AC run");
+                    b.left-=e.code+(e.symbol&15u);
+                    const auto pos=zigzag[k++];
+                    block[pos]=int(e.amplitude)*int(factors[pos]);
+                    continue;
+                }
+            }
+            auto sym=table.decode(b);
             if(!sym)break;
             auto run=sym>>4,size=sym&15;
             if(!size){
@@ -275,9 +352,30 @@ struct Decoder {
         out=idct(block);
     }
     void store(Component& p,const Samples& block,unsigned bx,unsigned by){
+        if(bx*8>=p.sw||by*8>=p.sh)return;
+        const auto n=std::min(8u,p.sw-bx*8);
         for(unsigned y=0;y<8&&by*8+y<p.sh;++y)
-            for(unsigned x=0;x<8&&bx*8+x<p.sw;++x)
-                p.plane[std::size_t(by*8+y)*p.sw+bx*8+x]=block[y*8+x];
+            std::copy_n(block.data()+y*8,n,p.plane.data()+std::size_t(by*8+y)*p.sw+bx*8);
+    }
+    static void halfSizeRow(const Component& p,unsigned x,unsigned y,unsigned count,Byte* dst){
+        // Exact centered 2:1 interpolation with edge replication and a
+        // single rounding after both axes. Each chunk starts at an even x.
+        const unsigned row=y/2;
+        const unsigned other=y%2?std::min(row+1,p.sh-1):(row?row-1:0);
+        const auto* a=p.plane.data()+std::size_t(row)*p.sw;
+        const auto* b=p.plane.data()+std::size_t(other)*p.sw;
+        auto column=[&](unsigned j){return 3u*a[j]+b[j];};
+        unsigned col=x/2;
+        auto previous=column(col?col-1:0);
+        auto current=column(col);
+        for(unsigned i=0;i<count;i+=2,++col){
+            const auto next=column(std::min(col+1,p.sw-1));
+            const auto center=3u*current+8;
+            dst[i]=static_cast<Byte>((center+previous)>>4);
+            if(i+1<count)dst[i+1]=static_cast<Byte>((center+next)>>4);
+            previous=current;
+            current=next;
+        }
     }
     struct Axis{unsigned a,b,weight,den;};
     static Axis axis(unsigned pos,unsigned factor,unsigned maximum,unsigned size){
@@ -565,7 +663,10 @@ struct Decoder {
                     const auto& p=comp[i];
                     if(p.h==maxh&&p.v==maxv)input[i]=p.plane.data()+std::size_t(y)*p.sw+x;
                     else{
-                        for(unsigned j=0;j<count;++j)scratch[i][j]=at(p,x+j,y);
+                        if(p.h*2==maxh&&p.v*2==maxv)
+                            halfSizeRow(p,x,y,count,scratch[i].data());
+                        else
+                            for(unsigned j=0;j<count;++j)scratch[i][j]=at(p,x+j,y);
                         input[i]=scratch[i].data();
                     }
                 }

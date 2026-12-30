@@ -263,6 +263,7 @@ bool InspectMarkers(Reader& reader, IntegrityResult& result)
 				return Fail(r, markerOffset, "Invalid JPEG frame dimensions/components");
 			r.width = static_cast<unsigned>(w);
 			r.height = static_cast<unsigned>(h);
+            r.deferredHeight = h==0;
 			hasFrame = true;
 		} else if (marker == 0xDB) {
 			if (!CheckDQT(reader, end, r, markerOffset)) return false;
@@ -399,7 +400,9 @@ void DecodeScanlines(const std::wstring& path, IntegrityResult& r)
 
 } // namespace
 
-bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r)
+bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r,
+                      [[maybe_unused]] jpegsnoop::app::admission::JpegMemo* sameInput,
+                      [[maybe_unused]] bool inspectPrefix)
 {
 	r = IntegrityResult();
 	ScopedMilliseconds totalTimer(r.totalMs);
@@ -427,6 +430,7 @@ bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r)
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
         ScopedMilliseconds decoderTimer(r.decoderMs);
         mediaapp::MediaRequest request{mediaapp::ValidationRoute::jpeg,r.width,r.height,0,false,r.scans,r.bytes};
+        request.sameInput=sameInput;
         if (!r.huffmanTables) request.defaultTables=BaselineDefaults(source.get(),request.sos);
         const auto proof=mediaapp::VerifyMedia(path,request);
         r.decoderAcceptedAllRows=proof.evidence.complete();
@@ -434,6 +438,33 @@ bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r)
         r.decoder=r.decoderAcceptedAllRows ? (request.defaultTables.empty() ? "NATIVE_OK" : "NATIVE_MJPEG_OK")
                                           : std::string("NATIVE_")+proof.Status();
         r.verdict=r.decoderAcceptedAllRows ? "DECODE_OK" : "SUSPECT";
+        if (!r.decoderAcceptedAllRows || r.deferredHeight) {
+            const auto damage=mediaapp::InspectJpegDamage(path,r.bytes,r.width,r.height,
+                inspectPrefix && proof.evidence.status==jpegsnoop::codecs::Status::DECODE_FAILED &&
+                !r.decoderAcceptedAllRows && r.scans==1);
+            r.verifiedPrefixRows=damage.prefixRows;
+            // Preserve the public single-pass diagnostic stream separately
+            // from the strict result (which can resolve DNL in a second pass).
+            using Warning=mediaapp::JpegDamage;
+            switch (damage.warning) {
+            case Warning::truncated:
+                std::fputs("Corrupt JPEG data: premature end of data segment\n",stderr);
+                break;
+            case Warning::badCode:
+                std::fputs("Corrupt JPEG data: bad Huffman code\n",stderr);
+                break;
+            case Warning::undefinedTable:
+                std::fprintf(stderr,"Huffman table 0x%02x was not defined\n",damage.index);
+                break;
+            case Warning::unsupportedMarker:
+                std::fprintf(stderr,"Unsupported marker type 0x%02x\n",damage.index);
+                break;
+            case Warning::deferredHeight:
+                std::fputs("Empty JPEG image (DNL not supported)\n",stderr);
+                break;
+            case Warning::none: break;
+            }
+        }
 #else
 #if defined(_WIN32)
 		{

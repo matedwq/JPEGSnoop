@@ -128,7 +128,7 @@ def _patched_provenance(root):
                WEBP_LOSSLESS: (14813, 14889),
                WEBP_CONTAINER: (7018, 7507),
                WEBP_ERRORS: (1054, 1362),
-               JPEG: (26145, 31595), JPEG_HEADER: (649, 1323),
+               JPEG: (26145, 35848), JPEG_HEADER: (649, 1323),
                APNG: (7608, 8214), APNG_HEADER: (1032, 1463),
                PNG: (7160, 7541), PNG_HEADER: (268, 516),
                DEFLATE: (11899, 12104), GIF: (6506, 7015), GIF_HEADER: (930, 1425)}

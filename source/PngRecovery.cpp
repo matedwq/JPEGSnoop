@@ -272,7 +272,7 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 				++r.crcErrors;
 				if (Type(h, "fdAT")) ++r.animationDataCrcErrors;
 				if (r.errorOffset == UINT64_MAX) r.errorOffset = pos - start;
-				r.corrections.push_back({pos + 8 + length - start, crc});
+				r.corrections.push_back({pos + 8 + length - start, crc, U32(stored)});
 			}
 		}
 		if (Type(h, "acTL") && !sawIdat) {
@@ -724,6 +724,16 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	}
 	std::string decode;
 	const bool accepted = VerifyDefaultImage(candidatePath, initial.width, initial.height, decode);
+    bool salvaged=false;
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+    if (!accepted && !addIend && initial.complete && candidateBytes==initial.bytes &&
+        initial.crcErrors==1 && initial.corrections.size()==1 &&
+        verified.animated==initial.animated && verified.declaredFrames==initial.declaredFrames) {
+        const auto& change=initial.corrections.front();
+        salvaged=mediaapp::CheckPngDamage(candidatePath,candidateBytes,initial.width,initial.height,
+            initial.declaredFrames,change.offset,change.previous);
+    }
+#endif
 #if defined(_WIN32) || defined(JPEGSNOOP_NATIVE_VERIFICATION)
     verification.Emit(initial.animated ? "APNG" : "PNG", modernrepair::Phase::candidate, original.path,
         candidatePath, accepted ? "DECODE_OK" : "DECODE_FAILED");
@@ -731,7 +741,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
     verification.Emit(initial.animated ? "APNG" : "PNG", modernrepair::Phase::candidate, original.path,
         candidatePath, "STRUCTURE_ONLY");
 #endif
-	if (!accepted) {
+	if (!accepted && !salvaged) {
 		DeleteCandidate(candidatePath);
 		result.status = "UNVERIFIED";
 		result.detail = decode;
@@ -754,13 +764,14 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
         result.detail = "Unable to publish verified PNG/APNG repair";
         return false;
     }
-	result.status = "REPAIRED";
+	result.status = salvaged ? "SALVAGED" : "REPAIRED";
 	result.method = fixCrc ? "FIX_CHUNK_CRC" : "APPEND_IEND";
 	if (fixCrc && addIend) result.method = "FIX_CHUNK_CRC+APPEND_IEND";
 	result.outputPath = published;
-	result.defaultImageDecoded = true;
+	result.defaultImageDecoded = accepted;
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
-    result.detail=decode;
+    result.detail=salvaged ?
+        "Single damaged IDAT byte confirmed. All frames checked privately. Export retains Adler mismatch" : decode;
 #else
 	result.detail = initial.animated ?
 		"APNG structure checked; WIC verified default frame only" : decode;
