@@ -51,7 +51,11 @@ def hold(roots, operation):
     with ExitStack() as stack:
         for key, clsid in ROOTS.items():
             pidl, folder = ptr(), ptr()
-            result = parse('::{' + clsid + '}', None, c.byref(pidl), 0, None)
+            path = '::{' + clsid + '}'
+            if key == 'quick_access':
+                # Quick Access is a virtual namespace reached through shell:.
+                path = 'shell:' + path
+            result = parse(path, None, c.byref(pidl), 0, None)
             assert result == 0 and pidl, (key, 'parse', result)
             stack.callback(free, pidl)
             result = bind(None, pidl, None, folder_iid, c.byref(folder))
