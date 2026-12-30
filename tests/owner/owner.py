@@ -150,7 +150,7 @@ def run(args):
     root = Path(tempfile.mkdtemp(prefix='JS-',dir=output))
     private = root/'PRIVATE'
     private.mkdir()
-    print('Личный рабочий каталог',private)
+    print('Личный рабочий каталог',private,flush=True)
     runs,comparison = {},{}
     live = empty = 0
     phase = 'setup'

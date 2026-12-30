@@ -171,9 +171,13 @@ def batch(exe, source, work, count):
     while not (finished := notice()):
         time.sleep(min(2, .12+(time.monotonic()-start)/120))
     elapsed = int((time.monotonic()-start)*1000)
-    view = control(window, 59648)
-    assert klass(view) == 'RICHEDIT50W'
-    status = text(view)
+    # The MFC frame and the nested view reuse AFX_IDW_PANE_FIRST.
+    # Select the visible RichEdit, as in P122RuntimeBaseline.full_analysis_text.
+    views = [h for h in collect(children,window)
+             if klass(h) == 'RICHEDIT50W' and control_id(h) == 59648]
+    assert len(views) == 1, ('visible Batch analysis views',len(views))
+    status = text(views[0])
+    assert status
     (work/'private-batch.txt').write_text(status, encoding='utf-8')
     buttons = [h for h in collect(children,finished) if control_id(h) in (1,2) and text(h) == 'OK']
     assert len(buttons) == 1 and post(buttons[0], 0xf5, 0, 0)
