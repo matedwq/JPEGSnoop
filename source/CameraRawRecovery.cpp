@@ -1027,12 +1027,7 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
             (length >= 8 ? std::min(kBlock, length - 7) : 0);
         for (std::size_t i = 0; i < valid; ++i) {
             const unsigned char* b = window.data() + i;
-            const bool isTiff = (b[0] == 'I' && b[1] == 'I' &&
-                (((b[2] == 42 || b[2] == 43 || b[2] == 85) && b[3] == 0) ||
-                 (b[2] == 'R' && b[3] == 'O') || (b[2] == 'S' && b[3] == 'R'))) ||
-                (b[0] == 'M' && b[1] == 'M' &&
-                 ((b[2] == 0 && (b[3] == 42 || b[3] == 43 || b[3] == 'O')) ||
-                  (b[2] == 'O' && b[3] == 'R') || (b[2] == 'S' && b[3] == 'R')));
+            const bool isTiff = modernscan::RawTiffHeader(b);
             const bool isRaf = length - i >= 16 &&
                 b[0] == 'F' && !std::memcmp(b, "FUJIFILMCCD-RAW ", 16);
             const bool isCr3 = length - i >= 24 && b[4] == 'f' &&

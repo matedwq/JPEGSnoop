@@ -71,3 +71,5 @@ broader admission and product dispatch qualification.
 
 [N2.1 TIFF and BigTIFF](N2_1_TIFF.md) extends the P5.2 validator with
 product checks and independent block, page, graph and repair evidence.
+[N2.2 DNG and camera RAW](N2_2_RAW.md) separates a structural index of
+the recovered document from independent preview pixel evidence.

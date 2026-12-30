@@ -490,6 +490,10 @@ struct Application::State {
             throw std::runtime_error("cannot transfer decoder report");
         document->Log().Clear();
         image.Refresh(); frame.UpdateCommands();
+        if (const auto preview = document->CameraPreviewRange(); preview.bytes)
+            frame.SetStatus(FrameStatusPart::general,
+                Format(L"Embedded JPEG preview at byte %I64u (%I64u bytes)",
+                       preview.offset, preview.bytes));
     }
     void LoadRecent() {
         HKEY key = nullptr;

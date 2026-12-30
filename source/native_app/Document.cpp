@@ -3,6 +3,7 @@
 #include "Document.h"
 #include "FileDiagnostics.h"
 #include "ImageValidation.h"
+#include "CameraIndex.h"
 #include "ThreadRuntime.h"
 #include "../native_forensic/Text.h"
 #include "../native_forensic/TiffExport.h"
@@ -114,6 +115,7 @@ bool Document::Reopen() {
 
 void Document::ClearDisplay() noexcept {
     displayHeader_ = {};
+    cameraPreview_ = {};
     std::vector<std::uint8_t>().swap(display_);
 }
 
@@ -124,6 +126,15 @@ void Document::PrepareDisplay() noexcept {
         viewStart_ || viewBytes_ || window_.OverlayGetNum() || image_->GetPreviewSnapshot().imageReady)
         return;
     auto decoded = ImageValidation::DecodeJpeg(file_, {});
+    if (!decoded.evidence.complete() &&
+        (decoded.evidence.reason == codecs::Reason::UNKNOWN_FORMAT ||
+         decoded.evidence.reason == codecs::Reason::LIMIT_EXCEEDED)) {
+        const auto index = IndexCamera(file_);
+        auto embedded = DecodeCameraPreview(file_,index);
+        if (!embedded.jpeg.evidence.complete()) return;
+        cameraPreview_ = embedded.source;
+        decoded = std::move(embedded.jpeg);
+    }
     const auto& evidence = decoded.evidence;
     if (!evidence.complete()) return;
     // Win32 DIB rows are bottom-up. Reorder the decoder's buffer in place.

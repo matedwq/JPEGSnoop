@@ -49,6 +49,7 @@ public:
     // forensic MCU map or channel buffers. Never retain it across analysis.
     forensic::PreviewSnapshot Preview() const noexcept;
     bool HasDisplayRaster() const noexcept { return !display_.empty(); }
+    core::ByteRange CameraPreviewRange() const noexcept { return cameraPreview_; }
     bool AnalyzeConfigured(std::wstring path);
     bool Reprocess();
     void Close() noexcept;
@@ -94,6 +95,7 @@ private:
     void PrepareDisplay() noexcept;
     void ClearDisplay() noexcept;
     forensic::RasterHeader displayHeader_;
+    core::ByteRange cameraPreview_{};
     std::vector<std::uint8_t> display_;
     bool Reopen();
     Configuration& configuration_;

@@ -13,6 +13,20 @@
 
 namespace modernscan {
 
+// The block index and the full scanner must recognize every byte order
+// admitted by the camera IFD parser. Both callers supply at least four
+// bytes. Keep the two historical probe patterns as conservative candidates.
+inline bool RawTiffHeader(const unsigned char* p) noexcept {
+    if (p[0]=='I' && p[1]=='I')
+        return ((p[2]==42 || p[2]==43 || p[2]==85) && p[3]==0) ||
+               (p[2]=='R' && (p[3]=='O' || p[3]=='S')) ||
+               (p[2]=='S' && p[3]=='R');
+    if (p[0]=='M' && p[1]=='M')
+        return (p[2]==0 && (p[3]==42 || p[3]==43 || p[3]==85 || p[3]=='O')) ||
+               ((p[2]=='O' || p[2]=='S') && p[3]=='R');
+    return false;
+}
+
 enum class Family : unsigned {
     Jpeg, Png, Webp, Tiff, Raw, Heif, Extra, Count
 };

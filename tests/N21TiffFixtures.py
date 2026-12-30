@@ -91,7 +91,7 @@ class Tiff:
         base = self.positions[i]
         body = bytearray(self.pk(self.count,len(fields)))
         for tag,(kind,values) in sorted(fields.items()):
-            fmt = {1:'B',3:'H',4:'I',7:'B',13:'I',16:'Q',18:'Q'}[kind]
+            fmt = {1:'B',2:'B',3:'H',4:'I',7:'B',13:'I',16:'Q',18:'Q'}[kind]
             payload = self.pk(str(len(values))+fmt,*values)
             body.extend(self.pk('HH'+self.address,tag,kind,len(values)))
             value = base+len(body)
