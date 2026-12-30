@@ -29,6 +29,12 @@ the size and performance requirements separately on both architectures.
 
 ## Full application evidence
 
+The frozen 1.8.6.8 command-line observer aligns just its version declaration
+with the native release. Check the exact 1.8.7 text against VERSION.txt and
+the PE policy before building. Check the entire frozen header before and
+after the observer, including restoration after an interrupted build.
+No CLI output, case or source of the primary reference is normalized.
+
 Keep all 768 long ordinary-product observations per architecture against
 the pinned Stable image on the original frozen corpus. All three roles run
 on one native host per mode, with 8 seconds of reference work and the
