@@ -90,4 +90,5 @@ set(VIEWER_SOURCES
   upstream/hevc_substreams.cpp
   upstream/hevc_tu.cpp
   upstream/hevc_visible.cpp
+  upstream/j2k.cpp
 )

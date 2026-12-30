@@ -5,6 +5,7 @@
 #include "ImageValidation.h"
 #include "CameraIndex.h"
 #include "../native_media/IsoMedia.h"
+#include "../native_media/Still.h"
 #include "ThreadRuntime.h"
 #include "../native_forensic/Text.h"
 #include "../native_forensic/TiffExport.h"
@@ -140,7 +141,13 @@ void Document::PrepareDisplay() noexcept {
             options.limits.input_bytes=ImageValidation::InputLimit;
             options.limits.frame_bytes=ImageValidation::RasterLimit;
             auto iso=media::DecodeIso(file_,options);
-            if (iso.evidence.complete()) SetDisplayRaster(iso.pixels,iso.evidence.width,iso.evidence.height);
+            if (iso.evidence.complete()) {
+                SetDisplayRaster(iso.pixels,iso.evidence.width,iso.evidence.height);
+            } else if (iso.evidence.reason==codecs::Reason::UNKNOWN_FORMAT) {
+                auto still=media::DecodeStill(file_,options);
+                if (still.evidence.complete())
+                    SetDisplayRaster(still.pixels,still.evidence.width,still.evidence.height);
+            }
             return;
         }
     }

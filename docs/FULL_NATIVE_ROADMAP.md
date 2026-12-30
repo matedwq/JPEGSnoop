@@ -80,3 +80,5 @@ HEVC sample reconstruction and Win32 display. The earlier Batch verifier
 remains until independent replacement qualification.
 [N3.3 AVIF](N3_3_AVIF.md) checks the isolated viewer before application
 admission and independently verifies AV1 samples, grids, alpha and transforms.
+[N4.1 JPEG 2000](N4_1_JPEG2000.md) covers native JP2 and J2K display,
+exact duplicate handling and independent component reconstruction.

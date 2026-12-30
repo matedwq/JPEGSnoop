@@ -1,7 +1,22 @@
 {
   "repository": "https://github.com/matedwq/Classic-Photo-Viewer-UI",
   "commit": "dbbd90484e1f384b318659153279ef41dc7875a07f3f3cbb50e0ec5a923f9196",
-  "patches": [],
+  "patches": {
+    "src/j2k.cpp": [
+      [
+        "// Restrict multiple tiles to aligned origins.",
+        "// A single clipped precinct starts at the tile boundary.\n            // Multiple precincts still require alignment on that axis."
+      ],
+      [
+        "if(x%dx||y%dy)bad();",
+        "if((x%dx&&w>dx-x%dx)||(y%dy&&h>dy-y%dy))bad();"
+      ],
+      [
+        "float red=a+1.402f*d,green=a-0.344136f*b-0.714136f*d;",
+        "// sYCC maps reconstructed integer samples after IDWT and level shift.\n                    a=std::nearbyint(a);b=std::nearbyint(b);d=std::nearbyint(d);\n                    float red=a+1.402f*d,green=a-0.344136f*b-0.714136f*d;"
+      ]
+    ]
+  },
   "files": [
     {
       "path": "LICENSE",
@@ -1416,6 +1431,29 @@
       "bytes": 597,
       "sha256": "dffcc9147b71e0967af822fef3066ddf1e1ccb6a07c6fe471977afa3094dd2b6",
       "git_blob_sha256": "762154420bb610a421824c9e6e53cd4b680cae482e903cd616ee3cc56ea6d218"
+    },
+    {
+      "path": "src/j2k.cpp",
+      "local": "upstream/j2k.cpp",
+      "bytes": 58070,
+      "sha256": "972fbd58de07631308e692d2733b98e27756cbb7015748df59609f6b2c0431e7",
+      "git_blob_sha256": "13958e8443e1e928efcc16240a87ed8857631e32bf9cfe2d1da02bd5c22afad1",
+      "original_bytes": 57789,
+      "original_sha256": "7da9ff76309af357bb28ace500e9177ae71e99702394cb81a1777c1f0b2e7c17"
+    },
+    {
+      "path": "src/j2k.hpp",
+      "local": "upstream/j2k.hpp",
+      "bytes": 696,
+      "sha256": "218f1a1bdf715fc93a905422fa7f80f414fb1225e51c310d3f5821f1ecabb1d7",
+      "git_blob_sha256": "965100326af5e8b9274763fa2bace7a374298e518cde8ba1c4526bf73cb63e59"
+    },
+    {
+      "path": "src/mq_states.inc",
+      "local": "upstream/mq_states.inc",
+      "bytes": 739,
+      "sha256": "a519f8a41ff87a8a4897ef69006333af4a0f9c94da64db1f71cd9e1de2afbce7",
+      "git_blob_sha256": "18aec224baabdb49d24059b644fa68a41f510d7d2929db6b881e669f730eaca5"
     },
     {
       "path": "src/pixel_ops.hpp",
