@@ -105,3 +105,14 @@ with the platform's original line endings. Require four additional
 damaged PNG/APNG rejections, six JPEG row and suffix boundary controls,
 and the strict 5,975-record media trace
 in both the ordinary and the isolated build on all three platforms.
+
+## Direct instrumentation of recovery probes
+
+In run 52747799373 the historical Batch and RAW executables no longer
+pulled in the instrumented codec objects. Their symbol tables contained
+no nonrecovering UBSan handlers. The portable check failed as intended.
+Keep the checks on all three executables. Instrument the recovery archive
+and both test translation units as well as the three codec archives and
+the bounds harness. This also covers the header-only Batch template in the
+translation unit instantiating it. Record the actual compiler flags for
+every selected translation unit and verify the abort handlers at link time.

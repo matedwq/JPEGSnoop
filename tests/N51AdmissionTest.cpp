@@ -225,6 +225,50 @@ void duplicateEvidence(const fs::path& root,std::uint64_t digest) {
           "duplicate verification did not preserve admission");
 }
 
+// Leave exactly one small reservation available. All seven complete
+// rasters must fit. The last BMP fits the input limit, but its decoded
+// frame exceeds the 8 MiB profile by a single row.
+void rasterAdmission(const fs::path& root) {
+    using R=app::ValidationRoute;
+    struct Case {const char* name; R route;};
+    constexpr Case samples[]={{"bmp",R::bmp},{"gif",R::gif},{"png",R::png},
+        {"webp",R::webp},{"tiff",R::tiff},{"psd",R::psd},{"psb",R::psb}};
+    auto& pool=ad::Decoders();
+    const auto before=pool.Snapshot();
+    check(empty(before),"prior raster reservation");
+    std::atomic<unsigned> fits{0};
+    std::atomic<bool> large{false};
+    std::jthread worker;
+    {
+        ad::Permit held;
+        check(held.Try(pool,{ad::DecodeLimit.bytes-ad::Primary.bytes,
+              ad::DecodeLimit.work-ad::Primary.work}),"cannot reserve raster control");
+        worker=std::jthread([&] {
+            for (auto sample:samples) {
+                const auto path=app::Wide((root/(std::string(sample.name)+".raster")).c_str());
+                const auto proof=app::VerifyMedia(path,{sample.route,71,47});
+                // Dimension-prefixed digest of 71*47 opaque grey pixels.
+                if (proof.route==sample.route && proof.evidence.complete() &&
+                    proof.evidence.canvas_digest==7320174212428729014ull) ++fits;
+            }
+            const auto proof=app::VerifyMedia(app::Wide((root/"large.raster").c_str()),{R::bmp,2048,1025});
+            large=proof.evidence.complete() && proof.evidence.canvas_digest==13031910470328896432ull;
+        });
+        check(until([&]{return pool.Snapshot().waiting==1 || large.load();}),"raster admission timeout");
+        const auto boundary=pool.Snapshot();
+        check(fits==7 && !large && boundary.waiting==1 && boundary.active==1 &&
+              boundary.granted-before.granted==9,"small and exclusive raster boundary");
+    }
+    worker.join();
+    const auto after=pool.Snapshot();
+    check(large && empty(after) && after.granted-before.granted==10,"full raster re-admission");
+    check(!app::VerifyMedia(app::Wide((root/"png.raster").c_str()),{R::png,72,47}).evidence.complete(),
+          "bounded geometry mismatch accepted");
+    check(!app::VerifyMedia(app::Wide((root/"webp.raster").c_str()),{R::webp,71,47,1,true}).evidence.complete(),
+          "bounded timeline mismatch accepted");
+    check(empty(pool.Snapshot()),"raster admission leak");
+}
+
 int main(int argc,char** argv) {
     try {
         check(argc==2,"original fixture path");
@@ -234,6 +278,7 @@ int main(int argc,char** argv) {
         check(proof.evidence.complete(),"real JPEG control");
         for (unsigned n:{1u,2u,4u,8u,16u,32u,64u,128u}) group(n,root,proof.evidence.canvas_digest);
         duplicateEvidence(root,proof.evidence.canvas_digest);
+        rasterAdmission(root);
 #ifdef _WIN32
         PROCESS_MEMORY_COUNTERS info{};
         check(GetProcessMemoryInfo(GetCurrentProcess(),&info,sizeof(info))!=0,"memory measurement");
@@ -244,7 +289,8 @@ int main(int argc,char** argv) {
         const auto peak=static_cast<std::uint64_t>(info.ru_maxrss)*1024;
 #endif
         check(peak && peak<2ull*1024*1024*1024,"process memory");
-        std::cout << "{\"peak_rss\":" << peak << ",\"digest\":" << proof.evidence.canvas_digest << "}\n";
+        std::cout << "{\"peak_rss\":" << peak << ",\"digest\":" << proof.evidence.canvas_digest
+                  << ",\"shared_rasters\":7,\"exclusive_rasters\":1}\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';return 1;
     }

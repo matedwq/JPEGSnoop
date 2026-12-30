@@ -51,6 +51,40 @@ public:
         }
     }
 };
+// Both routes use these limits under a Primary reservation. A larger
+// raster or unproved graph still needs exclusive admission.
+codecs::tiff_pages::Options TiffProfile() noexcept {
+    codecs::tiff_pages::Options options;
+    options.limits.input_bytes = ImageValidation::InputLimit;
+    options.limits.raster_bytes = ImageValidation::RasterLimit;
+    options.limits.decoded_work_bytes = ImageValidation::RasterWorkLimit;
+    options.limits.directories = ImageValidation::FrameLimit;
+    options.limits.entries_per_directory = 512;
+    options.limits.total_entries = 4096;
+    options.limits.edges = 256;
+    return options;
+}
+
+codecs::psd::Options PsdProfile() noexcept {
+    codecs::psd::Options options;
+    options.limits.input_bytes = ImageValidation::InputLimit;
+    options.limits.sample_bytes = ImageValidation::RetainedAnimationLimit;
+    options.limits.raster_bytes = ImageValidation::RasterLimit;
+    options.limits.rows = 262144;
+    options.limits.resources = 256;
+    return options;
+}
+
+codecs::Options RasterProfile() noexcept {
+    codecs::Options options;
+    options.limits.input_bytes = ImageValidation::InputLimit;
+    options.limits.frame_bytes = ImageValidation::RasterLimit;
+    options.limits.retained_animation_bytes = ImageValidation::RetainedAnimationLimit;
+    options.limits.composited_bytes = ImageValidation::RasterWorkLimit;
+    options.limits.frames = ImageValidation::FrameLimit;
+    return options;
+}
+
 void Diagnostic(codecs::Result& r, codecs::Reason reason, const char* text) noexcept {
     r.status = codecs::Status::CODEC_UNAVAILABLE;
     r.reason = reason;
@@ -383,14 +417,7 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
         }
         inputBytesRead_.fetch_add(bytes.size(), std::memory_order_relaxed);
         if (family == ValidationFamily::tiff) {
-            codecs::tiff_pages::Options options;
-            options.limits.input_bytes = InputLimit;
-            options.limits.raster_bytes = RasterLimit;
-            options.limits.decoded_work_bytes = RasterWorkLimit;
-            options.limits.directories = FrameLimit;
-            options.limits.entries_per_directory = 512;
-            options.limits.total_entries = 4096;
-            options.limits.edges = 256;
+            auto options = TiffProfile();
             options.decode_pixels = false;
             const auto indexed = codecs::tiff_pages::validate_all(bytes,options);
             result = indexed.summary;
@@ -412,24 +439,14 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
                 } else Diagnostic(result,admission,"TIFF padded storage exceeds the qualified product work profile");
             }
         } else if (family == ValidationFamily::psd || family == ValidationFamily::psb) {
-            codecs::psd::Options options;
-            options.limits.input_bytes = InputLimit;
-            options.limits.sample_bytes = RetainedAnimationLimit;
-            options.limits.raster_bytes = RasterLimit;
-            options.limits.rows = 262144;
-            options.limits.resources = 256;
+            auto options = PsdProfile();
             const auto decoded = DecodePsdDocument(bytes, options);
             result = PsdEvidence(decoded);
             if ((family == ValidationFamily::psd && decoded.merged.format != codecs::psd::Format::PSD) ||
                 (family == ValidationFamily::psb && decoded.merged.format != codecs::psd::Format::PSB))
                 Diagnostic(result, codecs::Reason::UNSUPPORTED_VARIANT, "PSD/PSB identity differs from the recovered family");
         } else {
-            codecs::Options options;
-            options.limits.input_bytes = InputLimit;
-            options.limits.frame_bytes = RasterLimit;
-            options.limits.retained_animation_bytes = RetainedAnimationLimit;
-            options.limits.composited_bytes = RasterWorkLimit;
-            options.limits.frames = FrameLimit;
+            auto options = RasterProfile();
             if (expectedWebp) {
                 const auto decoded = codecs::decode_webp(bytes, options);
                 result = decoded.evidence;
@@ -501,13 +518,23 @@ bool LegacyStill(std::vector<std::uint8_t>& data) noexcept {
     return true;
 }
 
-void CheckRaster(MediaProof& proof,const MediaRequest& request,std::vector<std::uint8_t>& bytes) {
+bool HasBoundedProfile(R route) noexcept {
+    switch (route) {
+    case R::png: case R::apng: case R::webp: case R::tiff:
+    case R::excluded: case R::bmp: case R::gif: case R::psd: case R::psb: return true;
+    default: return false;
+    }
+}
+
+void CheckRaster(MediaProof& proof,const MediaRequest& request,
+                 std::vector<std::uint8_t>& bytes,bool bounded) {
     using namespace codecs;
     auto& result=proof.evidence;
     auto& route=proof.route;
     const auto mismatch=[&]() {
         Diagnostic(result,Reason::UNSUPPORTED_VARIANT,"Recovered image identity or geometry changed");
     };
+    const auto options=bounded ? RasterProfile() : Options{};
     switch (route) {
     case R::jpeg: {
         // Abbreviated MJPEG may omit the Annex K tables. Only a complete
@@ -535,7 +562,7 @@ void CheckRaster(MediaProof& proof,const MediaRequest& request,std::vector<std::
         break;
     }
     case R::tiff: {
-        tiff_pages::Options index;
+        auto index=bounded ? TiffProfile() : tiff_pages::Options{};
         index.decode_pixels=false;
         const auto graph=tiff_pages::validate_all(bytes,index);
         result=graph.summary;
@@ -545,12 +572,13 @@ void CheckRaster(MediaProof& proof,const MediaRequest& request,std::vector<std::
             (request.height && request.height!=graph.pages.front().source_height)) return mismatch();
         const auto limit=TiffStorageBudget(bytes,graph,index.limits.decoded_work_bytes);
         if (limit!=Reason::NONE) return Diagnostic(result,limit,"TIFF padded or repeated storage limit");
-        result=tiff_pages::validate_all(bytes).summary;
+        index.decode_pixels=true;
+        result=tiff_pages::validate_all(bytes,index).summary;
         return;
     }
     case R::webp: {
-        auto decoded=decode_webp(bytes);
-        if (decoded.evidence.status==Status::CODEC_UNAVAILABLE &&
+        auto decoded=decode_webp(bytes,options);
+        if (!bounded && decoded.evidence.status==Status::CODEC_UNAVAILABLE &&
             decoded.evidence.reason==Reason::UNSUPPORTED_VARIANT && !request.animated && !request.frames) {
             const auto length=bytes.size();
             if (LegacyStill(bytes)) {
@@ -566,7 +594,7 @@ void CheckRaster(MediaProof& proof,const MediaRequest& request,std::vector<std::
         break;
     }
     case R::png: case R::apng: {
-        result=validate(bytes);
+        result=validate(bytes,options);
         if (result.format==Format::APNG) route=R::apng;
         else if (result.format!=Format::PNG || route==R::apng) return mismatch();
         break;
@@ -581,17 +609,18 @@ void CheckRaster(MediaProof& proof,const MediaRequest& request,std::vector<std::
     case R::excluded: case R::bmp: case R::gif: case R::psd: case R::psb:
     case R::jp2: case R::j2k: case R::jxl: {
         if (tagAt(bytes,0,"BM") || tagAt(bytes,0,"GIF")) {
-            result=validate(bytes);
+            result=validate(bytes,options);
             if (result.format==Format::GIF) route=R::gif;
             else if (result.format==Format::BMP) route=R::bmp;
             else return mismatch();
         } else if (tagAt(bytes,0,"8BPS")) {
-            const auto document=DecodePsdDocument(bytes);
+            const auto document=DecodePsdDocument(bytes,bounded ? PsdProfile() : psd::Options{});
             result=PsdEvidence(document);
             if (document.merged.format==psd::Format::PSD) route=R::psd;
             else if (document.merged.format==psd::Format::PSB) route=R::psb;
             else return mismatch();
         } else {
+            if (bounded) return mismatch();
             const auto still=media::DecodeStill(bytes);
             result=still.evidence;
             switch (still.kind) {
@@ -684,18 +713,31 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
                 Diagnostic(result,Reason::LIMIT_EXCEEDED,"Recovery input limit");
                 return proof;
             }
-            admission::Permit lease;
-            if (!lease.Wait(admission::Decoders(),admission::DecodeLimit)) {
-                Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Recovered image admission busy");
-                return proof;
+            // A busy first-pass validator must not serialize every recovered
+            // image behind a whole-pool request. Use its exact small profile
+            // in the full verifier as well. Never keep a reservation or a
+            // buffer while waiting for the larger profile.
+            bool bounded=length<=ImageValidation::InputLimit && HasBoundedProfile(request.route);
+            for (;;) {
+                admission::Permit lease;
+                const auto cost=bounded ? admission::Primary : admission::DecodeLimit;
+                if (!lease.Wait(admission::Decoders(),cost)) {
+                    Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Recovered image admission busy");
+                    return proof;
+                }
+                std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
+                const auto read=file.ReadAt(0,bytes);
+                if (read.bytes!=length || read.error!=core::IoError::none) {
+                    Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Incomplete read of recovered image");
+                    return proof;
+                }
+                CheckRaster(proof,request,bytes,bounded);
+                if (!bounded || result.complete()) break;
+                proof=MediaProof{};
+                proof.route=request.route;
+                result.coverage.supplied_bytes=length;
+                bounded=false;
             }
-            std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
-            const auto read=file.ReadAt(0,bytes);
-            if (read.bytes!=length || read.error!=core::IoError::none) {
-                Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Incomplete read of recovered image");
-                return proof;
-            }
-            CheckRaster(proof,request,bytes);
         }
         if (result.complete() && (!HasCompletePixelEvidence(result) || result.coverage.supplied_bytes!=length))
             Diagnostic(result,Reason::UPSTREAM_REJECTION_UNCLASSIFIED,"Inconsistent recovery coverage");
