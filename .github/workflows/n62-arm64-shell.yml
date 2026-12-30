@@ -1,4 +1,4 @@
-name: Verify Shell roots and the virtual Quick Access path on a new isolated AMD64 and ARM64 desktop
+name: Resolve four Shell icons and verify repeated Open and Save on a new isolated AMD64 and ARM64 desktop
 'on':
   push:
     branches: [N6_2_ARM64_SHELL]
@@ -40,6 +40,8 @@ jobs:
         cl /nologo /std:c++latest /EHsc /MT /W4 /WX /utf-8 /permissive- tests/NativeUiDesktopRunner.cpp user32.lib /Fecontroller.exe /link /SUBSYSTEM:CONSOLE
         if ($LASTEXITCODE) { throw 'controller build' }
         $env:PYTHONPATH="$PWD\tests"
+        python -B tests/N02ShellNavigation.py preflight
+        if ($LASTEXITCODE) { throw "navigation preflight" }
         if ($env:RUNNER_ARCH -eq 'ARM64') {
           & ./tests/N62ShellRoot.ps1 -Collect { python -B phase.py }
         } else {

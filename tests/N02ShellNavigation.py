@@ -8,11 +8,12 @@ import os
 from pathlib import Path
 
 import N62Evidence as evidence
+import N62DesktopShell as desktop
 import N02RetainedUi as ui
 from P7ProductBatch import info, save
 
 KEY = r'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-6'
+POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-7'
 ROOT_ENUMERATION = Path(__file__).with_name('N62ShellRoot.ps1')
 QUICK_ACCESS = 'shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}'
 
@@ -217,9 +218,11 @@ def verify(value, replay):
     assert replay['status'] == ui.REPLAY_COMPLETE and replay['ui_qualified'] is True
     config = configuration(replay['arch'])
     verify_icons(value)
+    desktop.verify(value['desktops'], replay['arch'], ui.ordinary.FINAL_PHASES)
     assert value == {
         'icon_inputs': value['icon_inputs'], 'system_icons': value['system_icons'], 'icons_released': True,
         'namespace': check_root(replay['arch'], value['namespace']),
+        'desktops': value['desktops'],
         'policy': POLICY, 'script': info(Path(__file__)), 'key': KEY,
         'run': replay['run'], 'arch': replay['arch'], 'product': replay['product'],
         'before': checked(value['before'], config), 'applied': config, 'after': config,
@@ -243,7 +246,12 @@ def collect(out, arch, product):
     try:
         receipt['namespace'] = check_root(arch, json.loads(os.environ.get('JPS_ROOT_ENUMERATION', 'null')))
         def ordinary():
-            return ui.collect(out, Path('_assets').resolve(), Path('tests').resolve(), arch, product)
+            assert 'JPS_PHASE_SHELL' not in os.environ
+            os.environ['JPS_PHASE_SHELL'] = desktop.identity()['sha256']
+            try:
+                return ui.collect(out, Path('_assets').resolve(), Path('tests').resolve(), arch, product)
+            finally:
+                del os.environ['JPS_PHASE_SHELL']
 
         def prepared():
             result = with_icons(ordinary, receipt)
@@ -256,6 +264,7 @@ def collect(out, arch, product):
         if result['status'] != ui.REPLAY_COMPLETE:
             raise AssertionError(result['preserved_failure'])
         receipt['selection_indexes'] = verify_trees(out / 'ui')
+        receipt['desktops'] = desktop.read(out / 'ui', arch, ui.ordinary.FINAL_PHASES)
         verify(receipt, result)
         return result
     finally:
@@ -263,6 +272,7 @@ def collect(out, arch, product):
 
 
 def preflight():
+    desktop.preflight(ui.ordinary.FINAL_PHASES)
     # A hidden root, no selection or changing selection cannot qualify.
     def sample(t, choice):
         return {'time': t, 'value': {'tree': 123, 'index': 0, 'count': 3 if choice else 1,
@@ -421,4 +431,5 @@ if __name__ == '__main__':
     else:
         result = verify(evidence.load(folder / 'navigation.json'), evidence.load('_ui-replay.json'))
         assert result['selection_indexes'] == verify_trees(folder / 'ui')
+        assert result['desktops'] == desktop.read(folder / 'ui', result['arch'], ui.ordinary.FINAL_PHASES)
     print(json.dumps(result), flush=True)

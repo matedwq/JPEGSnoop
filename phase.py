@@ -22,12 +22,30 @@ if len(sys.argv)==1:
     from PIL import Image
     from collections import Counter
     import hashlib
+    hashes=[]
     for k in ('Open','Save'):
         items=sorted(folder.glob('expand-0-'+k+'-*.png'))
         assert len(items)==12
-        print(k,Counter(hashlib.sha256(Image.open(p).convert('RGB').tobytes()).hexdigest() for p in items))
+        hashes.append(Counter(hashlib.sha256(Image.open(p).convert('RGB').tobytes()).hexdigest() for p in items))
+        print(k,hashes[-1])
+    assert all(list(c.values())==[12] for c in hashes)
 else:
     def go():
         os.environ['TEST_DIR']=str(folder/'workspace/inputs')
-        subprocess.run(['pwsh','-NoProfile','-File','./pairs.ps1'],check=True,timeout=450)
+        import ctypes as c
+        from ctypes import wintypes as w
+        from P44NativeProductGui import CARET_INTERVAL
+        u = c.WinDLL('user32')
+        u.GetCaretBlinkTime.restype = w.UINT
+        u.SetCaretBlinkTime.argtypes = [w.UINT]
+        before=u.GetCaretBlinkTime()
+        cursor=w.POINT()
+        assert u.GetCursorPos(c.byref(cursor))
+        try:
+            assert u.SetCaretBlinkTime(CARET_INTERVAL) and u.GetCaretBlinkTime()==CARET_INTERVAL
+            assert u.SetCursorPos(0,0)
+            subprocess.run(['pwsh','-NoProfile','-File','./pairs.ps1'],check=True,timeout=450)
+        finally:
+            assert u.SetCaretBlinkTime(before) and u.GetCaretBlinkTime()==before
+            assert u.SetCursorPos(cursor.x,cursor.y)
     phase.prepared(folder,arch,phase_name,go)
