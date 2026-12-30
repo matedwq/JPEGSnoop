@@ -59,6 +59,7 @@ jobs:
         python -B tests/P7ThreeWayProduct.py --preflight
         python -B tests/N02RetainedFunctional.py preflight
         python -B tests/N02VersionPolicy.py
+        python -B tests/N62CliVersion.py
         python -B tests/N02RetainedEvidence.py preflight --report _checks/evidence.json
         python -B tests/N02RetainedRuntime.py preflight --report _checks/runtime.json
         python -B tests/N02RetainedUi.py preflight --report _checks/ui.json

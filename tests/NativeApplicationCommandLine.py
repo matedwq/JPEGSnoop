@@ -14,6 +14,18 @@ from NativeApplicationIntegration import ROOT, run, save, sha
 from N02VersionPolicy import numeric_version
 
 
+def cli_version(native, expected):
+    # Delegate the set of permitted public versions to the PE policy. Only
+    # 1.8.7 is a three-component release. Do not accept its numeric alias.
+    assert len(re.findall(rb'(?m)^[ \t]*#[ \t]*define[ \t]+VERSION_STR\b', native)) == 1
+    matches = re.findall(rb'(?m)^#define VERSION_STR L"([0-9]+(?:\.[0-9]+)+)"\r?$', native)
+    assert len(matches) == 1
+    version = matches[0].decode('ascii')
+    numeric_version(version)
+    assert version == expected, 'CLI version differs from the public release label'
+    return version
+
+
 @contextmanager
 def aligned_reference_version(reference_directory, out):
     """Align one declaration only for the CLI observer; restore the frozen header."""
@@ -26,12 +38,9 @@ def aligned_reference_version(reference_directory, out):
     assert identity(before) == frozen_manifest()['source/snoop.h'], 'CLI header differs from frozen source'
     definition = rb'(?m)^[ \t]*#[ \t]*define[ \t]+VERSION_STR\b'
     assert len(re.findall(definition, before)) == len(re.findall(definition, native)) == 1
-    matches = re.findall(rb'(?m)^#define VERSION_STR L"([0-9]+(?:\.[0-9]+){3,4})"\r?$', native)
-    assert len(matches) == 1
-    version = matches[0].decode('ascii')
-    numeric_version(version)
+    version = cli_version(native, (ROOT / 'VERSION.txt').read_text(encoding='utf-8-sig').split()[0])
     old = b'#define VERSION_STR _T("1.8.6.8")'
-    new = b'#define VERSION_STR _T("' + matches[0] + b'")'
+    new = b'#define VERSION_STR _T("' + version.encode('ascii') + b'")'
     assert before.count(old) == 1
     offset = before.index(old)
     applied = before[:offset] + new + before[offset + len(old):]
