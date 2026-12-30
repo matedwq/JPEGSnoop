@@ -399,7 +399,8 @@ void DecodeScanlines(const std::wstring& path, IntegrityResult& r)
 
 } // namespace
 
-bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r)
+bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r,
+                      [[maybe_unused]] jpegsnoop::app::admission::JpegMemo* sameInput)
 {
 	r = IntegrityResult();
 	ScopedMilliseconds totalTimer(r.totalMs);
@@ -427,6 +428,7 @@ bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& r)
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
         ScopedMilliseconds decoderTimer(r.decoderMs);
         mediaapp::MediaRequest request{mediaapp::ValidationRoute::jpeg,r.width,r.height,0,false,r.scans,r.bytes};
+        request.sameInput=sameInput;
         if (!r.huffmanTables) request.defaultTables=BaselineDefaults(source.get(),request.sos);
         const auto proof=mediaapp::VerifyMedia(path,request);
         r.decoderAcceptedAllRows=proof.evidence.complete();

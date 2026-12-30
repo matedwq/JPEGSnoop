@@ -225,7 +225,7 @@
       "upstream_git_blob_sha256": "a3aaf321b53a6ab16bab8e02b38d524f23a99117f349da4be82b9d92e481375f",
       "upstream_bytes": 26145,
       "upstream_sha256": "51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394",
-      "local_sha256": "a4bb4bcd24b97911ca85146b8315a62e696d26a0652b1893e54f6213a2408dca",
+      "local_sha256": "9d6450bfad3e19569e069f2ff7832c28915893450c2cf4db297b6491f05a73c3",
       "patch": "source/native_codecs/patches/jpeg.cpp.patch",
       "original_snapshot": "source/native_codecs/patches/originals/jpeg.cpp"
     },

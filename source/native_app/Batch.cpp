@@ -743,10 +743,10 @@ void ObserveServiceCall(BatchPool& pool, const std::wstring& path,
         result.SelectedVerifier(), path, result.status, {}, &result.native);
 }
 modernjpeg::IntegrityResult CheckRecoveredJpeg(BatchPool& pool,
-	const std::wstring& source, const std::wstring& recovered)
+	const std::wstring& source, const std::wstring& recovered, admission::JpegMemo& sameInput)
 {
 	modernjpeg::IntegrityResult result;
-	modernjpeg::AnalyzeIntegrity(forensic::TextPointer(recovered), result);
+	modernjpeg::AnalyzeIntegrity(forensic::TextPointer(recovered), result, &sameInput);
     ObserveValidationCall(pool, ValidationCallPhase::primary, ValidationRoute::jpeg,
         VerifierPath::original_jpeg, recovered, result.verdict, result.decoder);
 	++pool.integrityChecked;
@@ -1253,12 +1253,13 @@ modernjpeg::RepairResult TryAutoRepair(BatchPool& pool,
 // A decoded image is checked once here, then the immutable inspection result
 // is passed to the repair engine. Time both actions separately for diagnostics.
 void InspectAndRepair(BatchPool& pool,
-	const std::wstring& source, const std::wstring& exported, BatchPerformance& perf)
+	const std::wstring& source, const std::wstring& exported, BatchPerformance& perf,
+    admission::JpegMemo& sameInput)
 {
 	modernjpeg::IntegrityResult inspection;
 	{
 		ScopedBatchIntegrity timer(perf.integrityMs, perf.jpegIntegrityMs);
-		inspection = CheckRecoveredJpeg(pool, source, exported);
+		inspection = CheckRecoveredJpeg(pool, source, exported, sameInput);
 	}
 	++perf.checked;
 	perf.structureMs += inspection.structureMs;
@@ -1609,6 +1610,9 @@ unsigned RunBatchChild(void* parameter)
 				signatureStats.inputBytes = measure.perf.inputBytes;
 			}
 			const modernscan::Index* signatureHints = indexed ? &signatureIndex : NULL;
+            // Only these two independent JPEG routes share evidence, and
+            // only for byte-identical outputs from this particular input.
+            admission::JpegMemo sameInput;
 			// Only a completed, non-saturated index can prove that an image
 			// family has no candidates. Retain both JPEG engines unconditionally:
 			// the legacy forensic decoder has independent recovery semantics.
@@ -1670,7 +1674,7 @@ unsigned RunBatchChild(void* parameter)
 						if (!modernOutputs.empty()) PostBatchStage(pool, file, L"JPEG modern repair", measure.perf.inputBytes);
 					for (std::size_t i = 0; i < modernOutputs.size(); ++i) {
 						const std::wstring exported = Wide(modernOutputs[i].c_str());
-						ContinueRecoveryStage(pool, measure.perf, L"JPEG repair", [&]() { InspectAndRepair(pool, file, exported, measure.perf); });
+						ContinueRecoveryStage(pool, measure.perf, L"JPEG repair", [&]() { InspectAndRepair(pool, file, exported, measure.perf, sameInput); });
 					}
 				}
 			}
@@ -1729,7 +1733,7 @@ unsigned RunBatchChild(void* parameter)
 			if (pool.job.autoRepair) {
 					if (!legacyOutputs.empty()) PostBatchStage(pool, file, L"JPEG legacy repair", measure.perf.inputBytes);
 				for (std::size_t i = 0; i < legacyOutputs.size(); ++i) {
-					ContinueRecoveryStage(pool, measure.perf, L"Legacy JPEG repair", [&]() { InspectAndRepair(pool, file, legacyOutputs[i], measure.perf); });
+					ContinueRecoveryStage(pool, measure.perf, L"Legacy JPEG repair", [&]() { InspectAndRepair(pool, file, legacyOutputs[i], measure.perf, sameInput); });
 				}
 			}
 			// New independent PNG/APNG module. Runs only when selected and only

@@ -1,11 +1,12 @@
 // JPEGsnoop Modern - read-only JPEG integrity inspection.
 // Copyright (C) 2026 JPEGsnoop Modern contributors. GPL-2.0-or-later.
-// Standalone, 64-bit streaming marker/table validation, with an additional
-// scanline decoder check when Windows Imaging Component is available.
+// Standalone, 64-bit streaming marker/table validation and pixel checks.
 #pragma once
 
 #include <cstdint>
 #include <string>
+
+namespace jpegsnoop::app::admission { class JpegMemo; }
 
 namespace modernjpeg {
 
@@ -34,6 +35,7 @@ struct IntegrityResult {
 // Opens the extracted JPEG read-only. Does not change, transcode, or repair it.
 // Pixel admission bounds the frame, work and scratch space.
 // Returns false only for source I/O errors.
-bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& result);
+bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& result,
+                      jpegsnoop::app::admission::JpegMemo* sameInput=nullptr);
 
 } // namespace modernjpeg

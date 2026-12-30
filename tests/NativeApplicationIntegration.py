@@ -66,9 +66,9 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/upstream/jpeg.cpp': {
         'historical_sha256': '51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394',
-        'candidate_sha256': 'a4bb4bcd24b97911ca85146b8315a62e696d26a0652b1893e54f6213a2408dca',
+        'candidate_sha256': '9d6450bfad3e19569e069f2ff7832c28915893450c2cf4db297b6491f05a73c3',
         'kind': 'upstream-local-patch',
-        'change': 'JPEG table, scan, MCU and DNL checks, coefficient bounds, APP14 polarity, CMYK and fixed-point YCCK',
+        'change': 'JPEG table, scan, MCU and DNL checks, bounded Huffman prefixes, exact centered chroma, coefficient bounds, APP14 polarity, CMYK and fixed-point YCCK',
     },
     'source/native_codecs/upstream/jpeg.hpp': {
         'historical_sha256': 'a66124552ace83edb7c2e5653f03e6e46a62d914a83d1006b1127e9da21b3cfd',
@@ -126,7 +126,7 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/PROVENANCE.json': {
         'historical_sha256': '2151c3578086e47ee44d4873a8a1bd579ef55c70061f0172c1b9b02dd690eb59',
-        'candidate_sha256': 'd6332ff41fd6076fdf7d655d76aade4eba279fc8e13dcc9e4afede4f7cee650a',
+        'candidate_sha256': '91b5483fa6e4c8b3df6f1982999dc913169b7e595dbb3fd96331431ff5edc826',
         'kind': 'provenance-metadata',
         'change': 'Only WebP, JPEG, PNG, APNG, DEFLATE and GIF rows declare their local hashes, patches and original snapshots',
     },
@@ -171,7 +171,7 @@ CODEC_LOCAL_SUPPORT = {
     'source/native_codecs/BaselineJpeg.h': {
         'bytes': 704, 'sha256': '1e8f209c207e2d3966f1cc322728a071f6a4931a5eb34fe07732b996f75cb6b2'},
     'source/native_codecs/patches/jpeg.cpp.patch': {
-        'bytes': 31689, 'sha256': 'f499a21fcec38e16907737ed046b5792ad0464cf8b42905ce37094c5fcfa3a2a'},
+        'bytes': 37904, 'sha256': 'a60c66cfba87fdd2226afcb55ffce1517ce67caa808ddcb1ce07ae118946dbad'},
     'source/native_codecs/patches/originals/jpeg.cpp': {
         'bytes': 26145, 'sha256': '51c0dfadf9f3ca2791072e61fbe936b49db99865b861cabf5ee8a9c89ce0a394'},
     'source/native_codecs/patches/jpeg.hpp.patch': {

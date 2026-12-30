@@ -11,6 +11,7 @@ std::span<const unsigned char> BaselineDefaults(std::FILE*,std::uint64_t& sos) n
 }
 
 namespace jpegsnoop::app {
+namespace admission { class JpegMemo; }
 
 struct MediaRequest {
     ValidationRoute route;
@@ -22,6 +23,7 @@ struct MediaRequest {
     bool detectIso=false; // Select HEIF/AVIF from the actual item graph.
     std::uint64_t sos=0;
     std::span<const unsigned char> defaultTables{};
+    admission::JpegMemo* sameInput=nullptr;
 };
 
 struct MediaProof {

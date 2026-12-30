@@ -22,6 +22,7 @@ on:
       - N4_3_1_8_6_9_8_MEDIA
       - N5_1_1_8_6_9_9_ADMISSION
       - N5_1_1_8_6_9_9_BUFFERS
+      - N5_2_JPEG_VERIFY
   workflow_call:
   workflow_dispatch:
 permissions:

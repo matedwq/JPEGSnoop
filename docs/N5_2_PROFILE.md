@@ -59,3 +59,32 @@ The longer outer CI time budget covers the eightfold increase in positive
 input visits and artifact retention. No measurement or per-process limit
 was extended. The final clean-source, three-way ordinary application
 qualification remains separate.
+
+## JPEG verification during recovery
+
+The original native verification failed the separate application test in
+[52714299261](https://github.com/matedwq/JPEGSnoop/actions/runs/52714299261).
+The AMD64 four-worker repair cases took 5.775152 and 5.886648 times
+the reference time. The profile comparison alone cannot cover this
+regression. Keep the failing evidence, the same original workloads, the
+5% spread and regression limits, and both independent JPEG engines.
+
+The decoder now looks ahead at whole entropy bytes and uses a ten-bit
+Huffman prefix when possible. Complete unconsumed bytes and their
+stuffing are returned to the marker parser before alignment. Short
+tails, long codes and refinement scans still require the exact remaining
+bits. Centered 2:1 interpolation in both axes rounds just once and
+replicates boundary samples. The independent raster, diagnostic and
+repair checks apply to the optimized implementation.
+
+Both engines can export the same JPEG more than once for a single input.
+Each physical export keeps its own integrity inspection and byte read.
+Reusing a completed pixel proof requires the same input lifetime, frame
+budget and exact compressed bytes. Check the requested dimensions and
+scan count again. A request for pixels always reconstructs its own image.
+Retain at most one complete positive per input, eight slots process-wide,
+2 MiB per slot and 8 MiB total within the existing decoder budget. Evict
+before the next reservation would exceed that budget. The admission
+probe also changes one byte without changing path or size, changes scan
+count and budget, checks pressure eviction and crosses an input boundary.
+The final qualification must still rerun the exact production images.

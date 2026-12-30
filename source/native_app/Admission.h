@@ -2,9 +2,12 @@
 #pragma once
 #include "../native_codecs/Validation.h"
 #include <atomic>
+#include <array>
 #include <cstdint>
 #include <mutex>
+#include <vector>
 
+namespace jpegsnoop::app { struct JpegVerification; }
 namespace jpegsnoop::app::admission {
 using Size=std::uint64_t;
 using codecs::MiB;
@@ -19,19 +22,53 @@ struct Statistics {
 };
 
 class Permit;
+class JpegMemo;
 class Pool final {
     friend class Permit;
+    friend class JpegMemo;
     struct Waiter;
     Waiter *head_=nullptr,*tail_=nullptr;
     const Charge capacity_;
     const unsigned slots_;
     std::mutex mutex_;
     Statistics counters_;
+    // Retained compressed bytes are charged to the same ceiling and are
+    // discarded before a decoder would have to wait for them.
+    Size retained_=0;
+    struct Slot {
+        const JpegMemo* owner=nullptr;
+        std::vector<std::uint8_t> bytes;
+    };
+    std::array<Slot,8> saved_{};
+    void Discard(Slot& slot) noexcept;
     bool Fits(Charge cost) const noexcept;
     void Remove(Waiter& node) noexcept;
 public:
     Pool(Charge capacity,unsigned slots) noexcept : capacity_(capacity),slots_(slots) {}
     Statistics Snapshot();
+};
+
+// One JPEG proof per input. Reuse requires a fresh immutable read,
+// complete byte equality and the same frame budget.
+class JpegMemo final {
+    friend struct jpegsnoop::app::JpegVerification;
+    codecs::Result proof_{};
+    unsigned scans_=0;
+    Size frameLimit_=0;
+    bool used_=false;
+    unsigned hits_=0;
+    void RemoveLocked(Pool& pool) noexcept;
+public:
+    JpegMemo()=default;
+    JpegMemo(const JpegMemo&)=delete;
+    JpegMemo& operator=(const JpegMemo&)=delete;
+    ~JpegMemo();
+    unsigned Hits() const noexcept {return hits_;}
+private:
+    bool Match(const std::vector<std::uint8_t>& input,Size limit,
+               codecs::Result& proof,unsigned& scans) noexcept;
+    void Remember(std::vector<std::uint8_t>&& input,Size limit,
+                  const codecs::Result& proof,unsigned scans) noexcept;
 };
 
 // Non-transferable. A thread can own a worker slot and then one decoder

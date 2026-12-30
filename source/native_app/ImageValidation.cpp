@@ -212,19 +212,25 @@ codecs::Reason TiffStorageBudget(std::span<const std::uint8_t> bytes,
 }
 }
 
-codecs::Jpeg ImageValidation::DecodeJpeg(core::RandomAccessReader& input,
-                                         const codecs::Options& options) noexcept {
-    codecs::Jpeg result;
-    auto& r = result.evidence;
+struct JpegVerification {
+    static codecs::Result Read(core::RandomAccessReader& input, const codecs::Options& options,
+                               unsigned& scans, std::vector<std::uint8_t>* pixels,
+                               admission::JpegMemo* memo) noexcept;
+};
+
+codecs::Result JpegVerification::Read(core::RandomAccessReader& input, const codecs::Options& options,
+                                      unsigned& scans, std::vector<std::uint8_t>* pixels,
+                                      admission::JpegMemo* memo) noexcept {
+    codecs::Result r;
     r.coverage.supplied_bytes = input.Size();
     if (r.coverage.supplied_bytes > (std::min)(options.limits.input_bytes, codecs::Limits{}.input_bytes)) {
         Diagnostic(r, codecs::Reason::LIMIT_EXCEEDED, "JPEG file admission limit");
-        return result;
+        return r;
     }
     admission::Permit jpeg;
     if (!jpeg.Wait(admission::Decoders(),admission::JpegCost(input.Size(),options.limits.frame_bytes))) {
         Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Native JPEG reservation unavailable");
-        return result;
+        return r;
     }
     try {
         std::array<std::uint8_t, 2> prefix{};
@@ -233,26 +239,41 @@ codecs::Jpeg ImageValidation::DecodeJpeg(core::RandomAccessReader& input,
             prefix[0] != 255 || prefix[1] != 216) {
             Diagnostic(r, first.error == core::IoError::none ? codecs::Reason::UNKNOWN_FORMAT :
                        codecs::Reason::RESOURCE_UNAVAILABLE, "JPEG signature unavailable");
-            return result;
+            return r;
         }
         const auto length = r.coverage.supplied_bytes;
         std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
         const auto read = input.ReadAt(0, bytes);
         if (read.error != core::IoError::none || read.bytes != length || input.Size() != length) {
             Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Incomplete JPEG input");
-            return result;
+            return r;
         }
-        result = codecs::decode_jpeg(bytes, options);
+        // A document or repair candidate always requests its own pixels.
+        // Only an ordinary export may reuse a proof, after a complete read.
+        if (!pixels && memo && memo->Match(bytes, options.limits.frame_bytes, r, scans)) return r;
+        auto result = codecs::decode_jpeg(bytes, options);
+        r = result.evidence;
         if (r.complete() && (!HasCompletePixelEvidence(r) || r.format != codecs::Format::JPEG ||
             !r.coverage.container_extent_known || r.coverage.expected_frames != 1 ||
             r.decoded_pixel_bytes != result.pixels.size() || !result.scans ||
             std::uint64_t(r.width)*r.height*4 != result.pixels.size())) {
-            result = {};
+            r = {};
             Diagnostic(r, codecs::Reason::UPSTREAM_REJECTION_UNCLASSIFIED, "Inconsistent JPEG pixel proof");
+        } else if (r.complete()) {
+            scans = result.scans;
+            if (pixels) pixels->swap(result.pixels);
+            else if (memo) memo->Remember(std::move(bytes), options.limits.frame_bytes, r, scans);
         }
     } catch (...) {
         Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "JPEG input or allocation unavailable");
     }
+    return r;
+}
+
+codecs::Jpeg ImageValidation::DecodeJpeg(core::RandomAccessReader& input,
+                                         const codecs::Options& options) noexcept {
+    codecs::Jpeg result;
+    result.evidence = JpegVerification::Read(input, options, result.scans, &result.pixels, nullptr);
     return result;
 }
 
@@ -627,11 +648,11 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
             if (request.width && request.height &&
                 request.width<=options.limits.frame_bytes/4/request.height)
                 options.limits.frame_bytes=std::uint64_t(request.width)*request.height*4;
-            const auto decoded=ImageValidation::DecodeJpeg(file,options);
-            result=decoded.evidence;
+            unsigned scans=0;
+            result=JpegVerification::Read(file,options,scans,nullptr,request.sameInput);
             if (result.complete() && ((request.width && result.width!=request.width) ||
                 (request.height && result.height!=request.height) ||
-                (request.scans && decoded.scans!=request.scans)))
+                (request.scans && scans!=request.scans)))
                 Diagnostic(result,Reason::INVALID_REQUEST,"JPEG marker and pixel evidence disagree");
         } else {
             if (length>Limits{}.input_bytes) {
