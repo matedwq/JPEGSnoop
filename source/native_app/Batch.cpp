@@ -925,7 +925,8 @@ void InspectAndRepairWebp(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernwebp::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification,
+                ImageValidation::VerifyWebpCandidate)) {
 				MarkBatchFileError(perf, L"WebP repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}

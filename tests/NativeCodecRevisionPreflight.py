@@ -40,6 +40,8 @@ REQUIRED_NEGATIVES = (
     'missing-revision', 'stale-source-commit', 'wrong-current-record', 'false-frozen-change',
     'obsolete-adapter-record',
     'unknown-WebP-adapter',
+    'unknown-WebP-AVX2',
+    'unknown-WebP-NEON',
     'unknown-WebP-errors',
     'changed-WebP-errors-snapshot',
     'changed-WebP-errors-patch',
@@ -49,6 +51,12 @@ REQUIRED_NEGATIVES = (
     'unknown-WebP-lossless',
     'changed-WebP-lossless-snapshot',
     'changed-WebP-lossless-patch',
+    'unknown-WebP-vp8_header',
+    'changed-WebP-vp8_header-snapshot',
+    'changed-WebP-vp8_header-patch',
+    'unknown-WebP-vp8_color',
+    'changed-WebP-vp8_color-snapshot',
+    'changed-WebP-vp8_color-patch',
     'unknown-WebP-vp8',
     'changed-WebP-vp8-snapshot',
     'changed-WebP-vp8-patch',
@@ -64,7 +72,7 @@ def verify_guards(report, current):
     assert report['positive_component_provenance_checks'] == 3
     rows = report['negative_controls']
     expected = Counter(REQUIRED_NEGATIVES)
-    assert len(expected) == len(REQUIRED_NEGATIVES) == 64
+    assert len(expected) == len(REQUIRED_NEGATIVES) == 72
     actual = Counter(row['case'] for row in rows)
     assert actual == expected, ('missing or excess admission controls', expected - actual, actual - expected)
     assert all(row['result'] == 'REJECTED' for row in rows)
@@ -160,6 +168,8 @@ def run(out):
         ('changed-APNG-header-snapshot', revision.LOCAL_PATCHES[revision.APNG_HEADER][0]),
         ('changed-APNG-header-patch', revision.LOCAL_PATCHES[revision.APNG_HEADER][1]),
         ('unknown-WebP-adapter', revision.WEBP),
+        ('unknown-WebP-AVX2', revision.WEBP_AVX2),
+        ('unknown-WebP-NEON', revision.WEBP_NEON),
         ('unknown-WebP-errors', revision.WEBP_ERRORS),
         ('changed-WebP-errors-snapshot', revision.LOCAL_PATCHES[revision.WEBP_ERRORS][0]),
         ('changed-WebP-errors-patch', revision.LOCAL_PATCHES[revision.WEBP_ERRORS][1]),
@@ -169,6 +179,12 @@ def run(out):
         ('unknown-WebP-lossless', revision.WEBP_LOSSLESS),
         ('changed-WebP-lossless-snapshot', revision.LOCAL_PATCHES[revision.WEBP_LOSSLESS][0]),
         ('changed-WebP-lossless-patch', revision.LOCAL_PATCHES[revision.WEBP_LOSSLESS][1]),
+        ('unknown-WebP-vp8_header', revision.WEBP_VP8_HEADER),
+        ('changed-WebP-vp8_header-snapshot', revision.LOCAL_PATCHES[revision.WEBP_VP8_HEADER][0]),
+        ('changed-WebP-vp8_header-patch', revision.LOCAL_PATCHES[revision.WEBP_VP8_HEADER][1]),
+        ('unknown-WebP-vp8_color', revision.WEBP_VP8_COLOR),
+        ('changed-WebP-vp8_color-snapshot', revision.LOCAL_PATCHES[revision.WEBP_VP8_COLOR][0]),
+        ('changed-WebP-vp8_color-patch', revision.LOCAL_PATCHES[revision.WEBP_VP8_COLOR][1]),
         ('unknown-WebP-vp8', revision.WEBP_VP8),
         ('changed-WebP-vp8-snapshot', revision.LOCAL_PATCHES[revision.WEBP_VP8][0]),
         ('changed-WebP-vp8-patch', revision.LOCAL_PATCHES[revision.WEBP_VP8][1]),

@@ -45,7 +45,16 @@
          WebpContainer out;WebpFrame still;bool anim=false,seen_image=false;
          std::uint8_t flags=0;std::size_t p=12;
          while(p<b.size()){
-@@ -104,7 +107,8 @@
+@@ -98,13 +101,17 @@
+                 out.icc=c.payload;
+             }else if(is(c,"EXIF")||is(c,"XMP ")){
+                 auto& target=is(c,"EXIF")?out.exif:out.xmp;
++                // Historical RIFF repairs include a complete unextended still
++                // with appended metadata. Do not confer native coverage on it.
++                if(!out.extended&&seen_image&&!d.empty())throw WebpProfileError("WebP metadata without VP8X");
+                 if(!out.extended||target||d.empty())fail("WebP metadata");
+                 target=c.payload;
+             }else if(is(c,"ANIM")){
                  if(!out.extended||!out.animated||anim||seen_image||d.size()!=6)fail("WebP ANIM order");
                  anim=true;for(unsigned i=0;i<4;++i)out.background_bgra[i]=d[i];out.loop_count=static_cast<std::uint16_t>(le(d,4,2));
              }else if(is(c,"ANMF")){

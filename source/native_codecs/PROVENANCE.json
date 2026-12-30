@@ -490,7 +490,7 @@
       "upstream_git_blob_sha256": "757d1258b8b004e2540b77f7e4c0e76cbf3875d79fec21cbe1f90496b98d800d",
       "upstream_bytes": 7018,
       "upstream_sha256": "f9d480bf31ae131068124112094f95915b616aaa5b1172ab1ffb4abb07316f7d",
-      "local_sha256": "c00dc2386c32b4a5ea599ae4dfeaaf287ac7e943202979a67bcf2eb532f01ce4",
+      "local_sha256": "ff0d4debbd975bb427b7b906391fdc6eb7d7b2482ed8b3d558bff4739a87956a",
       "patch": "source/native_codecs/patches/webp_container.cpp.patch",
       "original_snapshot": "source/native_codecs/patches/originals/webp_container.cpp"
     },
@@ -544,8 +544,9 @@
       "upstream_git_blob_sha256": "362aeab31456705492798b6e844860e9157b7f0927b8ba23355171c4ef99b567",
       "upstream_bytes": 3857,
       "upstream_sha256": "ada3a588cad530ba99b2855bc929335305a4652a36d2a84aa502a01fcb199902",
-      "local_sha256": "ada3a588cad530ba99b2855bc929335305a4652a36d2a84aa502a01fcb199902",
-      "patch": null
+      "local_sha256": "32e2752de7db66f1f1351926dc0ecc8147d0465b2b85b891502083982645c7f3",
+      "patch": "source/native_codecs/patches/webp_vp8.hpp.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/webp_vp8.hpp"
     },
     {
       "upstream_path": "src/webp_vp8_color.cpp",
@@ -554,8 +555,9 @@
       "upstream_git_blob_sha256": "fec133e0ef69a8094223d796ab858024df786dc32423da6d44d6f97f9bc30d68",
       "upstream_bytes": 2206,
       "upstream_sha256": "7f990803739c50beabdce674f835d3d59e43de773d65d4f0b5577e6f519612b9",
-      "local_sha256": "7f990803739c50beabdce674f835d3d59e43de773d65d4f0b5577e6f519612b9",
-      "patch": null
+      "local_sha256": "a08afbbd88e32aba47186a6249aae13845a7ed3187acb4761a29ce7d361a728b",
+      "patch": "source/native_codecs/patches/webp_vp8_color.cpp.patch",
+      "original_snapshot": "source/native_codecs/patches/originals/webp_vp8_color.cpp"
     },
     {
       "upstream_path": "src/webp_vp8_filter.cpp",

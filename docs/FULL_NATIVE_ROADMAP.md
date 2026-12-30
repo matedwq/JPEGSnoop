@@ -65,6 +65,6 @@ The raster work through [APNG](N1_1_APNG.md) is followed by
 both Batch repair routes. Retain Windows verification pending complete
 accepted-profile and dispatch qualification.
 
-[Native WebP](N1_3_WEBP.md) covers N1.3 and the scalar VP8 portion of N1.4.
-Keep the existing verifier pending independent performance, broader
-admission and product dispatch qualification.
+[Native WebP](N1_3_WEBP.md) covers N1.3 and the VP8 scalar and dispatched
+paths of N1.4. Keep the existing verifier pending independent performance,
+broader admission and product dispatch qualification.

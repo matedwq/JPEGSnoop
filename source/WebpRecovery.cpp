@@ -560,7 +560,8 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes,
-	std::uint64_t minExportBytes, modernrepair::Observer verification)
+	std::uint64_t minExportBytes, modernrepair::Observer verification,
+    CandidateVerifier verifyPixels)
 {
 	result = RepairResult();
 	const Inspection& info = original.inspection;
@@ -618,14 +619,22 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		after = Parse(proof.get(), 0, finalSize, true);
 	proof.reset();
 	if (!after.complete || !after.containerOk || after.width != info.width ||
-		after.height != info.height || after.frames != info.frames) {
+		after.height != info.height || after.animated != info.animated ||
+		after.frames != info.frames || after.bytes != newLength || finalSize != newLength) {
 		Remove(candidatePath);
 		result.status = "UNVERIFIED";
 		result.detail = "RIFF size fix failed WebP structural revalidation";
 		return true;
 	}
-	const std::string decode = VerifyImage(candidatePath, after.width,
+    if (verifyPixels) result.pixels = verifyPixels(candidatePath, after);
+    // The original decoder remains mandatory on Windows. A positive native
+    // failure cannot be overridden by an otherwise permissive decoder.
+	std::string decode = VerifyImage(candidatePath, after.width,
 		after.height, after.animated, after.frames);
+    if (result.pixels == PixelProof::failed) decode = "DECODE_FAILED";
+#if !defined(_WIN32) && !defined(WEBP_BUNDLED_CODEC)
+    if (result.pixels == PixelProof::complete && decode == "CODEC_UNAVAILABLE") decode = "DECODE_OK";
+#endif
     verification.Emit("WEBP", modernrepair::Phase::candidate, original.path, candidatePath, decode.c_str());
 	if (decode == "DECODE_FAILED") {
 		Remove(candidatePath);
@@ -640,6 +649,10 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	result.detail = decode == "DECODE_OK" ?
 		"RIFF corrected; libwebp decoded image and all animation frames" :
 		"RIFF corrected and structurally validated; pixel decode unavailable or skipped";
+#if !defined(_WIN32) && !defined(WEBP_BUNDLED_CODEC)
+    if (result.pixels == PixelProof::complete)
+        result.detail = "RIFF corrected and all frames decoded natively";
+#endif
 	return true;
 }
 

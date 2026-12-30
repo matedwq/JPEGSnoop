@@ -237,6 +237,24 @@ modernjpeg::PixelProof ImageValidation::VerifyJpegCandidate(const std::wstring& 
     }
 }
 
+modernwebp::PixelProof ImageValidation::VerifyWebpCandidate(const std::wstring& path,
+        const modernwebp::Inspection& expected) noexcept {
+    using Proof = modernwebp::PixelProof;
+    if (!expected.complete || !expected.containerOk || !expected.bytes || !expected.width ||
+        !expected.height || expected.animated != (expected.frames != 0)) return Proof::failed;
+    // Use the same admission lease and evidence checks as an original. The
+    // repaired file is checked independently, with its corrected byte count.
+    ImageValidation verifier;
+    const auto r = verifier.Validate(path, ValidationFamily::webp, expected.width, expected.height,
+        WebpExpectation{expected.animated, expected.frames}).evidence;
+    if (r.status == codecs::Status::CODEC_UNAVAILABLE) {
+        if (r.reason == codecs::Reason::UNSUPPORTED_VARIANT && r.coverage.decoded_frames)
+            return Proof::failed;
+        return Proof::unavailable;
+    }
+    return r.complete() && r.coverage.container_bytes == expected.bytes ? Proof::complete : Proof::failed;
+}
+
 NativeValidation ImageValidation::Finish(const std::wstring& path, NativeValidation value) noexcept {
     switch (value.evidence.status) {
     case codecs::Status::FULL_DECODE: complete_.fetch_add(1, std::memory_order_relaxed); break;

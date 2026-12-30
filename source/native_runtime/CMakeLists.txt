@@ -13,6 +13,20 @@ add_subdirectory(../native_app "${CMAKE_CURRENT_BINARY_DIR}/configuration")
 add_subdirectory(../native_codecs/tiff_pages "${CMAKE_CURRENT_BINARY_DIR}/tiff_pages")
 add_subdirectory(../native_codecs/psd "${CMAKE_CURRENT_BINARY_DIR}/psd")
 
+# Keep ISA-specific objects separate. The baseline x64 path, including
+# CPUID and OSXSAVE checks, is compiled without /arch:AVX2.
+target_compile_features(JpegsnoopNativeCodecs PUBLIC cxx_std_23)
+option(JPEGSNOOP_WEBP_SIMD "Use available VP8 color kernels" ON)
+if(JPEGSNOOP_WEBP_SIMD AND JPEGSNOOP_CODEC_X64 AND JPEGSNOOP_CODEC_AVX2)
+  target_sources(JpegsnoopNativeCodecs PRIVATE ../native_codecs/WebpAvx2.cpp)
+  target_compile_definitions(JpegsnoopNativeCodecs PRIVATE JPEGSNOOP_WEBP_AVX2=1)
+  set_source_files_properties(../native_codecs/WebpAvx2.cpp TARGET_DIRECTORY JpegsnoopNativeCodecs
+    PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2>")
+elseif(JPEGSNOOP_WEBP_SIMD AND JPEGSNOOP_CODEC_ARM64)
+  target_sources(JpegsnoopNativeCodecs PRIVATE ../native_codecs/WebpNeon.cpp)
+  target_compile_definitions(JpegsnoopNativeCodecs PRIVATE JPEGSNOOP_WEBP_NEON=1)
+endif()
+
 add_library(JpegsnoopRecoveryModules STATIC
   ../JpegCarver.cpp ../JpegIntegrity.cpp ../JpegRepair.cpp
   ../PngRecovery.cpp ../WebpRecovery.cpp ../TiffDngRecovery.cpp
@@ -33,7 +47,7 @@ endif()
 # This probe exercises ownership composition only; native batch parity is a
 # separate frozen-product comparison in the integration workflow.
 if(JPEGSNOOP_RUNTIME_TESTS)
-  foreach(probe IN ITEMS N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest)
+  foreach(probe IN ITEMS N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test)
     add_executable(${probe} ../../tests/${probe}.cpp)
     target_link_libraries(${probe} PRIVATE JpegsnoopNativeRuntime)
     target_compile_definitions(${probe} PRIVATE NDEBUG UNICODE _UNICODE NOMINMAX)

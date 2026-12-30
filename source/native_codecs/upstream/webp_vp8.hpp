@@ -85,6 +85,15 @@ Vp8FilterStrength vp8_filter_strength(const Vp8Header& header,unsigned segment,b
 void vp8_loop_filter(Vp8Yuv& yuv,const Vp8ResidualFrame& frame);
 Vp8Yuv decode_vp8_filtered(std::span<const std::uint8_t> payload);
 // Centered chroma interpolation and opaque BGRA (studio-range BT.601).
+enum class Vp8Path { scalar, avx2, neon };
+Vp8Path vp8_color_path(unsigned width) noexcept;
+Image vp8_to_bgra_scalar(const Vp8Yuv& yuv);
+namespace detail {
+// Called only for complete groups strictly after the first pixel.
+// For n blocks the caller guarantees 16*n luma and 8*n+1 chroma samples.
+void vp8_blocks(unsigned n,const std::uint8_t* y,const std::uint8_t* u,const std::uint8_t* u2,
+                const std::uint8_t* v,const std::uint8_t* v2,std::uint8_t* out) noexcept;
+}
 Image vp8_to_bgra(const Vp8Yuv& yuv);
 Image decode_vp8(std::span<const std::uint8_t> payload);
 }

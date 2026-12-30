@@ -101,6 +101,9 @@ struct Parser {
                 out.icc=c.payload;
             }else if(is(c,"EXIF")||is(c,"XMP ")){
                 auto& target=is(c,"EXIF")?out.exif:out.xmp;
+                // Historical RIFF repairs include a complete unextended still
+                // with appended metadata. Do not confer native coverage on it.
+                if(!out.extended&&seen_image&&!d.empty())throw WebpProfileError("WebP metadata without VP8X");
                 if(!out.extended||target||d.empty())fail("WebP metadata");
                 target=c.payload;
             }else if(is(c,"ANIM")){

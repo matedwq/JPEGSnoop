@@ -46,7 +46,11 @@ struct Statistics {
 	std::string error;
 };
 
+enum class PixelProof { not_requested, unavailable, failed, complete };
+using CandidateVerifier = PixelProof (*)(const std::wstring&, const Inspection&);
+
 struct RepairResult {
+    PixelProof pixels = PixelProof::not_requested;
 	std::string status = "NO_CHANGE";
 	std::string method;
 	std::string detail;
@@ -72,6 +76,6 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes = 0,
 	std::uint64_t minExportBytes = 0,
-    modernrepair::Observer verification = {});
+    modernrepair::Observer verification = {}, CandidateVerifier verifyPixels = nullptr);
 
 }  // namespace modernwebp

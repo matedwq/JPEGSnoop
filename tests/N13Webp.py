@@ -105,6 +105,36 @@ def capture(name, sample, r, data, stats):
         stats['rectangle_pixels'] += r['decoded_pixel_bytes']//4
 
 
+def repairs(out,samples):
+    root = out/'repair-checks'
+    names = {'encoded-044','encoded-045','over-2-0','single-42',
+             'meta-1-2','encoded-016','late-vp8','late-vp8l'}
+    assert {p.name for p in root.iterdir()} == names
+    manifest = {}
+    for name in sorted(names):
+        original = samples[name].data
+        if name == 'encoded-016':
+            original = riff(original[12:],chunk(b'XMP ',b'x'))
+        if name in ('meta-1-2','encoded-016'):
+            damaged = original[:-1]
+        else:
+            damaged = original[:4]+struct.pack('<I',len(original)+56)+original[8:]
+        kind = 'animated' if name.startswith(('over-','single-','late-')) else 'webp'
+        expected = {'disk.bin':damaged,'source.'+kind+'.export.000001.partial.webp':damaged}
+        if not name.startswith('late-'):
+            for suffix in ('','.run000001'):
+                expected['copy.riff_size.export'+suffix+'.webp'] = original
+        folder = root/name
+        assert {p.name for p in folder.iterdir()} == set(expected)
+        for key,payload in expected.items():
+            assert (folder/key).read_bytes() == payload
+            manifest[name+'/'+key] = sha(payload)
+    assert len(manifest) == 28
+    digest = sha(json.dumps(manifest,sort_keys=True).encode('ascii'))
+    assert digest == '7901f5790223f36f21522f992b6f986ea01de409d68748c6591513f17f9bf3db'
+    return digest
+
+
 def verify(out,samples):
     records = (out/'results.jsonl').read_bytes()
     assert sha(records) == 'fd5c7db99428c6bdf3ad3454f3d819e068b51bc452728d5fc4b9da7692abce80'
@@ -138,7 +168,7 @@ def verify(out,samples):
                          luma_modes=31, chroma_modes=15, sub_modes=1023, yuv_bytes=717517,
                          animations=39, frames=709, canvas_pixels=1021505, rectangle_pixels=892065,
                          **{'XMP ':53, 'EXIF':53, 'ICCP':53})
-    return {'cases':len(results), 'observations':dict(stats),
+    return {'cases':len(results), 'observations':dict(stats), 'repair_sha256':repairs(out,samples),
             'status_counts':dict(Counter(r['status'] for r in results.values())),
             'captures':captures, 'inputs':{k:sha(c.data) for k,c in samples.items()}},results
 

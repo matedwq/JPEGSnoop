@@ -11,6 +11,7 @@ on:
       - N1_2_1_8_6_9_2_JPEG_CMYK_YCCK
       - N1_2_1_8_6_9_2_JPEG_SEQUENTIAL
       - N1_3_1_8_6_9_3_WEBP
+      - N1_4_1_8_6_9_3_VP8
   workflow_dispatch:
 permissions:
   contents: read
@@ -63,7 +64,7 @@ jobs:
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF \
             -DCMAKE_CXX_FLAGS_RELEASE="-O1 -g0 -DNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -no-pie"
-          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test --parallel 3
       - name: Build native Win32 product and test drivers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -72,7 +73,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Fallback restore failed' }
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Runtime configure failed' }
-          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest NativeApplicationBatchCli --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test NativeApplicationBatchCli --parallel 3
           if ($LASTEXITCODE) { throw 'Test build failed' }
           cmake -G Ninja -S source/native_ui -B _gui -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Product configure failed' }
@@ -105,6 +106,8 @@ jobs:
         run: python tests/N12Product.py run --build _build --lane ${{ matrix.lane }} --out _evidence/product
       - name: Check WebP VP8L, VP8 partitions, alpha, animation, metadata, damage and native Batch
         run: python tests/N13Webp.py run --build _build --lane ${{ matrix.lane }} --out _evidence/webp
+      - name: Exhaust VP8 color triples, verify real dispatch and measure paired native decoding
+        run: python tests/N14Vp8.py _evidence --build _build --lane ${{ matrix.lane }}
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
         if: always()
@@ -140,6 +143,7 @@ jobs:
       - run: python tests/N12Extended.py cross _cross
       - run: python tests/N12Product.py cross _cross
       - run: python tests/N13Webp.py cross _cross
+      - run: python tests/N14Vp8.py _cross
       - name: Decode SOF2 coefficients with libjpeg and compare every pixel on all lanes
         run: |
           if [ ! -f /usr/include/jpeglib.h ]; then
@@ -178,4 +182,5 @@ jobs:
             _cross/product-cross.json
             _cross/webp-cross.json
             _cross/webp-reference.json
+            _cross/vp8-cross.json
           if-no-files-found: error

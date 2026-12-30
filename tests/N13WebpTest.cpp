@@ -188,6 +188,69 @@ void probe(fs::path path, app::ImageValidation& service, std::ostream& log) {
     log << "}\n";
 }
 
+void repaired(const fs::path& root, const std::string& key, bool pad, modernwebp::PixelProof expected) {
+    namespace webp = modernwebp;
+    auto original = read(root/(key+".webp"));
+    const auto dir = root.parent_path()/"repair-checks"/key;
+    check(fs::create_directories(dir), "repair test directory");
+    const auto set_size = [](Bytes& bytes, std::size_t size) {
+        for (unsigned i=0; i<4; ++i) bytes[4+i]=static_cast<std::uint8_t>((size-8)>>(8*i));
+    };
+    if (expected == webp::PixelProof::unavailable) {
+        // Reproduce the historical missing-pad case exactly. The original
+        // decoder accepts an unextended still with appended metadata.
+        original.insert(original.end(), {'X','M','P',' ',1,0,0,0,'x',0});
+        set_size(original,original.size());
+    }
+    auto damaged = original;
+    if (pad) {
+        check(damaged.back()==0, "expected a final RIFF pad");
+        damaged.pop_back();
+    } else set_size(damaged,damaged.size()+64);
+    const auto input = dir/"disk.bin";
+    std::ofstream file(input,std::ios::binary);
+    file.write(reinterpret_cast<const char*>(damaged.data()),static_cast<std::streamsize>(damaged.size()));
+    file.close();
+    check(file.good(), "repair fixture write");
+    std::vector<webp::Recovered> found;
+    webp::Statistics stats;
+    check(webp::CarveFile(app::Wide(input.c_str()),app::Wide((dir/"source").c_str()),L"",true,stats,&found)
+          && found.size()==1 && found[0].inspection.missingPad==pad &&
+          found[0].inspection.riffLengthMismatch, "RIFF repair preflight");
+    const auto& item=found.front();
+    const auto fix = [&](const webp::Recovered& source) {
+        webp::RepairResult result;
+        check(webp::AttemptRepair(source,app::Wide((dir/"copy").c_str()),result,0,0,{},
+                                  app::ImageValidation::VerifyWebpCandidate), "RIFF repair I/O");
+        return result;
+    };
+    auto inconsistent = item;
+    inconsistent.inspection.animated = !item.inspection.animated;
+    const auto denied = fix(inconsistent);
+    check(denied.status=="UNVERIFIED" && denied.pixels==webp::PixelProof::not_requested &&
+          denied.outputPath.empty(), "repair ignored inconsistent animation identity");
+    std::wstring first;
+    for (unsigned i=0;i<2;++i) {
+        const auto proof = fix(item);
+        check(proof.pixels==expected, "wrong native repair proof");
+        if (expected==webp::PixelProof::failed) {
+            check(proof.status=="UNVERIFIED" && proof.outputPath.empty(), "damaged animation promoted");
+        } else {
+            bool verified = proof.status=="REPAIRED";
+#ifndef _WIN32
+            if (expected==webp::PixelProof::unavailable) verified = proof.status=="REPAIRED_STRUCTURE_ONLY";
+#endif
+            check(verified && proof.outputPath!=first && read(app::FilePath(proof.outputPath))==original,
+                  "repair bytes or repeat name");
+            if (!i) first=proof.outputPath;
+            check(read(app::FilePath(first))==original, "previous repair overwritten");
+        }
+        check(read(input)==damaged && read(app::FilePath(item.path))==damaged, "modified WebP source");
+    }
+    check(std::distance(fs::directory_iterator(dir),fs::directory_iterator{})==
+          (expected==webp::PixelProof::failed ? 2 : 4), "unexpected repair output");
+}
+
 int run(const fs::path& root) {
     std::vector<fs::path> files;
     for (const auto& file : fs::directory_iterator(root))
@@ -202,6 +265,15 @@ int run(const fs::path& root) {
     }
     log.close();
     check(log.good(), "result write failure");
+    using Proof = modernwebp::PixelProof;
+    repaired(root,"encoded-044",false,Proof::complete);
+    repaired(root,"encoded-045",false,Proof::complete);
+    repaired(root,"over-2-0",false,Proof::complete);
+    repaired(root,"single-42",false,Proof::complete);
+    repaired(root,"meta-1-2",true,Proof::complete);
+    repaired(root,"encoded-016",true,Proof::unavailable);
+    repaired(root,"late-vp8",false,Proof::failed);
+    repaired(root,"late-vp8l",false,Proof::failed);
     return 0;
 }
 }

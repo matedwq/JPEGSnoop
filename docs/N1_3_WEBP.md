@@ -24,9 +24,18 @@ rectangles must decode. Bytes outside a valid RIFF produce partial coverage.
 Batch now checks animation identity and the exact ANMF count against the
 recovered container before accepting native pixels. A still has one raster
 and zero ANMF chunks. A one-frame animation has one of each. Inconsistency
-keeps the original verifier. The unmodified repair verifier, original
-fallback and their libraries remain until the remaining accepted-input,
-dispatch and speed gates pass.
+keeps the original verifier. A corrected RIFF is reopened and its length,
+dimensions, animation identity and frame count must agree. Batch requests a
+second native decode of that file. A failed result vetoes publication. The
+original Windows verifier remains required even on native success. A legacy
+simple still with appended XMP and no VP8X takes the unsupported-profile
+route and still needs the original decoder for a pixel proof.
+
+Each lane independently runs eight size and padding repairs twice. Five
+pass the native decoder, one needs the legacy route and two with damaged
+final frames must remain unverified. A disagreeing animation flag must
+fail before decode on all eight. The test pins every output name and byte,
+including the untouched original and partial extraction, for 28 files.
 
 ## Reproduction
 
@@ -54,3 +63,34 @@ dispatch and speed gates pass.
 
 This is the scalar coverage gate. The mixed integration job is a separate
 measurement. It does not establish full native speed parity by itself.
+
+## N1.4 VP8 dispatch
+
+The product selects AVX2 only after CPUID, OSXSAVE and XGETBV checks.
+ARM64 uses Advanced SIMD. The sanitizer lane retains the plain scalar
+implementation. Conversion admits complete 16-pixel groups after the first
+column. The left endpoint and tail use the original scalar formula, including
+edge replication. Chroma interpolation has a single rounding step. The two
+kernels preserve the fixed-point products and clipping.
+
+N14Vp8Test compares all 16777216 YUV8 triples, then varying chroma, strides
+and edge dimensions across 2322 geometries. It rejects three short planes.
+The product probe uses this dispatcher for VP8, including ALPH and mixed
+animations. Independent BGRA and planar YUV comparisons remain mandatory.
+
+Each Windows lane compares scalar and dispatched conversion and the entire
+native VP8 keyframe decoder on 112 frozen inputs. In each of 64 alternating
+ABBA/BAAB blocks each position executes 384 color passes or 32 full decoder
+passes. Bind the timed thread to the first processor allowed to the
+test process to avoid migration across heterogeneous cores. Warm both
+paths for half a position before measurement. The two runs per role have to produce the same output check value.
+The existing balanced timing policy applies its 5% limit independently to
+control spread and slowdown. This measures the VP8 change. It does not
+qualify removing the verifier for files outside native Batch admission.
+
+
+The initial Linux development measurements used eight blocks. The short
+series passed. The second series with 32 full decode passes had a 6.20%
+control spread for the selected path and did not pass. The committed
+protocol uses a fixed 64 blocks for both groups and every target. It still
+requires both 5% gates, with no sample selection or automatic retries.
