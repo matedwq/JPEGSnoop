@@ -12,6 +12,7 @@ N1.2 covers [Baseline](docs/N1_2_JPEG_BASELINE.md),
 N1.3 and N1.4 add [WebP frames, metadata and scalar/SIMD verification](docs/N1_3_WEBP.md).
 N2.1 checks [TIFF and BigTIFF pages, block budgets and repairs](docs/N2_1_TIFF.md).
 N2.2 adds [camera metadata spans and embedded JPEG previews](docs/N2_2_RAW.md).
+N2.3 checks [PSD and PSB composites, layers, masks and thumbnails](docs/N2_3_PSD.md).
 The [roadmap](docs/FULL_NATIVE_ROADMAP.md) tracks remaining coverage.
 Stable is 1.8.6.9. The [1.8.6.9.1 release candidate](https://github.com/matedwq/JPEGSnoop/actions/runs/52160770602)
 remains separate and awaits owner DPI review. The development Windows resource

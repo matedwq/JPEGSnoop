@@ -3,6 +3,7 @@
 #include "ImageValidation.h"
 #include "../native_codecs/Webp.h"
 #include "ValidationEvidence.h"
+#include "PsdDocument.h"
 #include "../native_core/ReadOnlyInput.h"
 #include "../native_codecs/tiff_pages/TiffPages.h"
 #include "../native_codecs/psd/Psd.h"
@@ -62,7 +63,8 @@ std::uint64_t RasterDigest(unsigned width, unsigned height, std::span<const std:
     for (auto b : pixels) byte(b);
     return value;
 }
-codecs::Result PsdEvidence(const codecs::psd::Result& psd) noexcept {
+codecs::Result PsdEvidence(const PsdDocument& document) noexcept {
+    const auto& psd=document.merged;
     codecs::Result result;
     result.status = psd.status; result.reason = psd.reason;
     result.inspection = psd.format == codecs::psd::Format::UNKNOWN ?
@@ -77,8 +79,9 @@ codecs::Result PsdEvidence(const codecs::psd::Result& psd) noexcept {
     coverage.expected_frames = psd.format == codecs::psd::Format::UNKNOWN ? 0u : 1u;
     coverage.decoded_frames = coverage.composited_frames = psd.merged_decoded ? 1u : 0u;
     coverage.frame_count_known = psd.all_visual_content_covered;
-    coverage.untraversed_image_graph = psd.unvalidated_layer_data || psd.extra_channels_uninterpreted ||
-        psd.opaque_resources || psd.thumbnail_resources || psd.color_data_bytes || !psd.real_merged_data;
+    coverage.untraversed_image_graph = !document.documentCovered &&
+        (psd.unvalidated_layer_data || psd.extra_channels_uninterpreted || psd.opaque_resources ||
+         psd.thumbnail_resources || psd.color_data_bytes || !psd.real_merged_data || psd.merged_decoded);
     result.decoded_pixel_bytes = result.composited_pixel_bytes = psd.bgra.size();
     if (psd.merged_decoded)
         result.rectangle_digest = result.canvas_digest = RasterDigest(psd.width, psd.height, psd.bgra);
@@ -385,10 +388,10 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
             options.limits.raster_bytes = RasterLimit;
             options.limits.rows = 262144;
             options.limits.resources = 256;
-            const auto decoded = codecs::psd::decode_merged(bytes, options);
+            const auto decoded = DecodePsdDocument(bytes, options);
             result = PsdEvidence(decoded);
-            if ((family == ValidationFamily::psd && decoded.format != codecs::psd::Format::PSD) ||
-                (family == ValidationFamily::psb && decoded.format != codecs::psd::Format::PSB))
+            if ((family == ValidationFamily::psd && decoded.merged.format != codecs::psd::Format::PSD) ||
+                (family == ValidationFamily::psb && decoded.merged.format != codecs::psd::Format::PSB))
                 Diagnostic(result, codecs::Reason::UNSUPPORTED_VARIANT, "PSD/PSB identity differs from the recovered family");
         } else {
             codecs::Options options;

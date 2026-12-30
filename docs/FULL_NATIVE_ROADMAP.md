@@ -73,3 +73,5 @@ broader admission and product dispatch qualification.
 product checks and independent block, page, graph and repair evidence.
 [N2.2 DNG and camera RAW](N2_2_RAW.md) separates a structural index of
 the recovered document from independent preview pixel evidence.
+[N2.3 PSD and PSB](N2_3_PSD.md) checks merged and layer channels, masks,
+thumbnail images and exact recovered spans. Opaque content remains partial.

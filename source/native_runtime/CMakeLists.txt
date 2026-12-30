@@ -47,7 +47,7 @@ endif()
 # This probe exercises ownership composition only; native batch parity is a
 # separate frozen-product comparison in the integration workflow.
 if(JPEGSNOOP_RUNTIME_TESTS)
-  foreach(probe IN ITEMS N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test N21TiffTest N22RawTest)
+  foreach(probe IN ITEMS N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test N21TiffTest N22RawTest N23PsdTest)
     add_executable(${probe} ../../tests/${probe}.cpp)
     target_link_libraries(${probe} PRIVATE JpegsnoopNativeRuntime)
     target_compile_definitions(${probe} PRIVATE NDEBUG UNICODE _UNICODE NOMINMAX)
@@ -110,7 +110,7 @@ add_library(JpegsnoopNativeRuntime STATIC
   ../native_app/LegacyBatchDecoder.cpp ../native_app/Batch.cpp
   ../native_app/SignatureStore.cpp ../native_app/CommandLine.cpp
   ../native_app/ThreadRuntime.cpp ../native_app/FileDiagnostics.cpp
-  ../native_app/ImageValidation.cpp ../native_app/CameraIndex.cpp)
+  ../native_app/ImageValidation.cpp ../native_app/CameraIndex.cpp ../native_app/PsdDocument.cpp)
 target_compile_features(JpegsnoopNativeRuntime PUBLIC cxx_std_23)
 target_compile_definitions(JpegsnoopNativeRuntime PRIVATE NDEBUG UNICODE _UNICODE NOMINMAX)
 target_include_directories(JpegsnoopNativeRuntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../native_app")
