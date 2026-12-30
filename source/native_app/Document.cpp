@@ -4,6 +4,7 @@
 #include "FileDiagnostics.h"
 #include "ImageValidation.h"
 #include "CameraIndex.h"
+#include "../native_media/IsoMedia.h"
 #include "ThreadRuntime.h"
 #include "../native_forensic/Text.h"
 #include "../native_forensic/TiffExport.h"
@@ -131,21 +132,33 @@ void Document::PrepareDisplay() noexcept {
          decoded.evidence.reason == codecs::Reason::LIMIT_EXCEEDED)) {
         const auto index = IndexCamera(file_);
         auto embedded = DecodeCameraPreview(file_,index);
-        if (!embedded.jpeg.evidence.complete()) return;
-        cameraPreview_ = embedded.source;
-        decoded = std::move(embedded.jpeg);
+        if (embedded.jpeg.evidence.complete()) {
+            cameraPreview_ = embedded.source;
+            decoded = std::move(embedded.jpeg);
+        } else {
+            codecs::Options options;
+            options.limits.input_bytes=ImageValidation::InputLimit;
+            options.limits.frame_bytes=ImageValidation::RasterLimit;
+            auto iso=media::DecodeIso(file_,options);
+            if (iso.evidence.complete()) SetDisplayRaster(iso.pixels,iso.evidence.width,iso.evidence.height);
+            return;
+        }
     }
     const auto& evidence = decoded.evidence;
-    if (!evidence.complete()) return;
+    if (evidence.complete()) SetDisplayRaster(decoded.pixels,evidence.width,evidence.height);
+}
+
+void Document::SetDisplayRaster(std::vector<std::uint8_t>& pixels,unsigned width,unsigned height) noexcept {
     // Win32 DIB rows are bottom-up. Reorder the decoder's buffer in place.
-    const auto stride = static_cast<std::size_t>(evidence.width) * 4;
-    for (std::size_t y = 0; y < evidence.height / 2; ++y) {
-        auto* row = decoded.pixels.data() + y * stride;
-        std::swap_ranges(row, row + stride, decoded.pixels.data() + (evidence.height - y - 1) * stride);
+    const auto stride = static_cast<std::size_t>(width) * 4;
+    if (!width || !height || stride>pixels.size()/height || stride*height!=pixels.size()) return;
+    for (std::size_t y = 0; y < height / 2; ++y) {
+        auto* row = pixels.data() + y * stride;
+        std::swap_ranges(row, row + stride, pixels.data() + (height - y - 1) * stride);
     }
-    displayHeader_.width = static_cast<std::int32_t>(evidence.width);
-    displayHeader_.height = static_cast<std::int32_t>(evidence.height);
-    display_.swap(decoded.pixels);
+    displayHeader_.width = static_cast<std::int32_t>(width);
+    displayHeader_.height = static_cast<std::int32_t>(height);
+    display_.swap(pixels);
 }
 
 forensic::PreviewSnapshot Document::Preview() const noexcept {

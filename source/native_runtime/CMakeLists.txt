@@ -13,6 +13,8 @@ add_subdirectory(../native_app "${CMAKE_CURRENT_BINARY_DIR}/configuration")
 add_subdirectory(../native_codecs/tiff_pages "${CMAKE_CURRENT_BINARY_DIR}/tiff_pages")
 add_subdirectory(../native_codecs/psd "${CMAKE_CURRENT_BINARY_DIR}/psd")
 
+add_subdirectory(../native_media "${CMAKE_CURRENT_BINARY_DIR}/media")
+
 # Keep ISA-specific objects separate. The baseline x64 path, including
 # CPUID and OSXSAVE checks, is compiled without /arch:AVX2.
 target_compile_features(JpegsnoopNativeCodecs PUBLIC cxx_std_23)
@@ -47,7 +49,7 @@ endif()
 # This probe exercises ownership composition only; native batch parity is a
 # separate frozen-product comparison in the integration workflow.
 if(JPEGSNOOP_RUNTIME_TESTS)
-  foreach(probe IN ITEMS N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test N21TiffTest N22RawTest N23PsdTest)
+  foreach(probe IN ITEMS N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test N21TiffTest N22RawTest N23PsdTest N31IsoTest)
     add_executable(${probe} ../../tests/${probe}.cpp)
     target_link_libraries(${probe} PRIVATE JpegsnoopNativeRuntime)
     target_compile_definitions(${probe} PRIVATE NDEBUG UNICODE _UNICODE NOMINMAX)
@@ -116,7 +118,7 @@ target_compile_definitions(JpegsnoopNativeRuntime PRIVATE NDEBUG UNICODE _UNICOD
 target_include_directories(JpegsnoopNativeRuntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../native_app")
 target_link_libraries(JpegsnoopNativeRuntime PUBLIC JpegsnoopNativeForensic
   JpegsnoopNativeConfiguration JpegsnoopRecoveryModules
-  JpegsnoopNativeTiffPages JpegsnoopNativePsd)
+  JpegsnoopNativeTiffPages JpegsnoopNativePsd JpegsnoopNativeMedia)
 if(MSVC)
   target_compile_options(JpegsnoopNativeRuntime PRIVATE /W4 /utf-8 /fp:precise /permissive-)
 else()
@@ -128,7 +130,7 @@ endif()
 # component build files (which used a fixed Release CRT for their own probes).
 if(MSVC)
   foreach(target JpegsnoopNativeForensic JpegsnoopNativeConfiguration JpegsnoopRecoveryModules
-                 JpegsnoopNativeRuntime JpegsnoopNativeCodecs JpegsnoopNativeTiffPages JpegsnoopNativePsd)
+                 JpegsnoopNativeRuntime JpegsnoopNativeCodecs JpegsnoopNativeTiffPages JpegsnoopNativePsd JpegsnoopNativeMedia)
     set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/Gy> $<$<CONFIG:Release>:/Gw>)

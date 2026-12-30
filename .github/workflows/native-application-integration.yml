@@ -11,6 +11,8 @@ on:
       - 'source/native_core/**'
       - 'source/native_forensic/**'
       - 'source/native_codecs/**'
+      - 'source/native_media/**'
+      - 'tests/NativeMediaSources.py'
       - 'source/*Recovery.*'
       - 'source/Recovery*.h'
       - 'source/Jpeg*.cpp'

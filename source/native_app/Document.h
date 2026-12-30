@@ -93,6 +93,7 @@ public:
 
 private:
     void PrepareDisplay() noexcept;
+    void SetDisplayRaster(std::vector<std::uint8_t>& pixels,unsigned width,unsigned height) noexcept;
     void ClearDisplay() noexcept;
     forensic::RasterHeader displayHeader_;
     core::ByteRange cameraPreview_{};

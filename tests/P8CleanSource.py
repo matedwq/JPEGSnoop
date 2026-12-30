@@ -28,6 +28,8 @@ BUILD_INPUTS = {
     'source/native_codecs/CMakeLists.txt': 'native codec target',
     'source/native_codecs/tiff_pages/CMakeLists.txt': 'TIFF page target',
     'source/native_codecs/psd/CMakeLists.txt': 'PSD target',
+    'source/native_media/CMakeLists.txt': 'native media adapter target',
+    'source/native_media/Sources.cmake': 'exact media decoder inputs',
     'source/build-tools/NativeUiResourceGenerator.cpp': 'host resource generator',
     'source/build-tools/NativeUiResourceGenerator.vcxproj': 'host tool build',
     'source/native_ui/NativeResourceData.h': 'embedded original resource payloads',
@@ -39,6 +41,8 @@ BUILD_INPUTS = {
 NOTICES = (
     'LICENSE.txt',
     'source/native_codecs/LICENSE',
+    'source/native_media/LICENSE',
+    'source/native_media/PROVENANCE.json',
     'source/native_codecs/THIRD_PARTY_NOTICES.txt',
     'source/native_codecs/PROVENANCE.json',
     'source/native_codecs/patches/arm64-portability.patch',

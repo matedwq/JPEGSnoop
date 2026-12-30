@@ -75,3 +75,6 @@ product checks and independent block, page, graph and repair evidence.
 the recovered document from independent preview pixel evidence.
 [N2.3 PSD and PSB](N2_3_PSD.md) checks merged and layer channels, masks,
 thumbnail images and exact recovered spans. Opaque content remains partial.
+[N3.1 and N3.2](N3_2_HEVC.md) cover immutable HEIF and AVIF item ranges,
+HEVC sample reconstruction and Win32 display. The earlier Batch verifier
+remains until independent replacement qualification.
