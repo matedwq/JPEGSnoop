@@ -1,0 +1,59 @@
+# 1.8.7 publication procedure
+
+No public change is authorized by an in-progress run or the packaging controls.
+The read-only review runs on the development branch. Its job checks the
+source projection and lists all jobs in the original attempt. Until N6.2
+finishes, a successful review establishes only the packaging preflight.
+Changes to the qualifying commit require a new run and new input pins.
+
+## Independent inspection
+
+Use Linux, Git, Python 3.13 with Pillow 11.3.0 and the GitHub CLI with
+Actions read access. Keep all paths below outside the source checkout.
+
+    python -B tests/N7Preflight.py
+    python -B tests/N7Fetch.py "$work/input"
+    python -B tests/N7Package.py "$work/input" "$work/review"
+
+Require the pinned first attempt, its commit, repository, workflow and
+all 64 successful jobs. The fetcher checks both owner kits and downloads
+the RC, offline source and joined evidence with their archive digests.
+Run records, receipts, package version resources, imports, both ordinary
+PGO decisions, UI evidence and clean source bytes are checked again.
+Runtime eligibility retains the 5% spread and regression thresholds.
+AMD64 LTCG is only a control. No executable is rebuilt.
+
+## Owner checks
+
+Send the unmodified kit for the owner's native architecture only after
+the complete automated run succeeds. The [local instructions](../tests/owner/README.ru.md)
+describe Start.cmd and DPI.cmd. Only the five JSON files from SHARE are
+needed. Keep them outside Git and CI. The historical rehearsal, a partial
+run and a screenshot cannot establish a match for this candidate.
+Names have no bearing on [actual DPI](OWNER_DPI_CHECK_RU.md).
+
+    python -B tests/N7Package.py "$work/input" "$work/approved" --protocols "$work/share/"*.json
+
+The local gate checks both published references, the candidate digest,
+the architecture, a collection of at least 500,000 files including the
+separately counted empty files, every non-empty input report, equality
+of each output category and all four visual confirmations. An owner
+report is a local attestation. The source collection stays private.
+Keep original protocols with the owner. Only the minimal decision and
+public distribution identities belong in the publication record.
+
+## Promotion
+
+Require VERIFIED_READY_TO_PUBLISH and recheck every digest on the
+publication host. Keep the development history and reviewed evidence
+separate from main. The staged commit has the clean tree as its entire
+content and the current 1.8.6.9 Stable commit as its only parent.
+No command above updates a ref or creates a release.
+
+Refuse any change to the expected previous main, an existing v1.8.7 tag,
+an existing release, a missing check or any drift in the six files.
+Verify uploaded draft assets byte for byte before promotion. Preserve all
+previous tags. Check the remote main and tag, final download hashes,
+EXE-only ZIP contents, source tree, public release state and Latest pointer.
+Archive the final evidence on the development side. Private input paths,
+photos and raw owner protocols must stay out of these records.

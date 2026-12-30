@@ -1,0 +1,127 @@
+"""Offline controls only. Synthetic tests must never authorize a release."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import tempfile
+import zipfile
+
+import N7Package as gate
+from N7Owner import KINDS, ROLES, SCALES, verify, public
+from owner import protocol
+
+rejected=0
+
+
+def reject(fn,*args):
+    global rejected
+    try:
+        fn(*args)
+    except (AssertionError,KeyError,TypeError,ValueError):
+        rejected+=1
+        return
+    raise AssertionError('negative control unexpectedly passed')
+
+
+def owner_checks(folder):
+    record=dict(version='1.8.7',commit=gate.QUALIFICATION,status=gate.final.STATUS,
+                release_ready=False,published=False,
+                owner_corpus=dict(status='PENDING_OWNER',minimum_files=500000,protocols_only=True),
+                owner_dpi=dict(status='PENDING_OWNER',required_actual_dpi=list(SCALES)),
+                products={a:dict(public_architecture=v,identity=gate.offline.info(a.encode()),
+                                 optimization='PGO',decision='PGO_RUNTIME_ELIGIBLE')
+                          for a,v in gate.final.PUBLIC.items()})
+    files=[folder/f'input-{i}.json' for i in range(5)]
+
+    def replay(reports):
+        for path,row in zip(files,reports,strict=True):
+            path.write_bytes(json.dumps(row).encode())
+        return verify(list(reversed(files)),record)
+
+    for arch in gate.final.PUBLIC.values():
+        pin=public(record,arch)
+        runs={role:dict(dict.fromkeys(KINDS,5),report=500000,dpi=168,batch_ms=99) for role in ROLES}
+        comparisons={role:dict(equal=500030,different=0,missing=0,extra=0) for role in ROLES[:2]}
+        ok=[protocol(pin,'finished',runs,comparisons,500000,0)]
+        ok.extend(protocol(pin,'dpi',{},{},0,0,((dpi,2),True)) for dpi in SCALES)
+        decision=replay(ok)
+        gate.decision_ok(record,decision)
+        reject(gate.decision_ok,record,{**decision,'input_path':'private'})
+        reject(gate.decision_ok,record,{**decision,'comparison':'DIFFERENCES'})
+        reject(verify,files[:4],record)
+        for index,field,value in (
+            (1,'schema','foreign'),(0,'phase','scan'),(0,'status','INCOMPLETE'),(2,'commit','a'*40),
+            (0,'version','1.8.6.9.3'),(0,'stage','REHEARSAL'),(1,'arch','ARM64' if arch=='AMD64' else 'AMD64'),
+            (2,'candidate_sha256','0'*64),(0,'baseline_sha256',[]),(0,'local_path','unsafe'),
+            (0,'workers',True),(0,'empty',-1),(0,'formats','JPEG'),(4,'actual_dpi',168),
+            (1,'actual_dpi',96),(3,'awareness',1),(2,'visual_ok',False),(4,'inputs',1),
+            (0,'auto_repair',False),(0,'workers',128)):
+            corrupted=deepcopy(ok)
+            corrupted[index][field]=value
+            reject(replay,corrupted)
+        for field,value in (('batch_ms',0),('report',500001),('dpi',0)):
+            corrupted=deepcopy(ok)
+            corrupted[0]['runs']['historical'][field]=value
+            reject(replay,corrupted)
+        corrupted=deepcopy(ok)
+        corrupted[0]['runs']['stable']['modern_jpeg']-=1
+        corrupted[0]['runs']['stable']['legacy_jpeg']+=1
+        reject(replay,corrupted)
+        different=deepcopy(comparisons)
+        different['stable'].update(different=1,equal=500029)
+        reject(replay,[protocol(pin,'finished',runs,different,500000,0),*ok[1:]])
+        for row in runs.values():
+            row['report']-=1
+        for row in comparisons.values():
+            row['equal']-=1
+        reject(replay,[protocol(pin,'finished',runs,comparisons,499999,0),*ok[1:]])
+        replay(ok)
+        files[0].write_bytes(b'{"status":"INCOMPLETE",'+files[0].read_bytes()[1:])
+        reject(verify,files,record)
+
+
+def action_checks():
+    run=dict(id=gate.RUN,head_branch='RC_1_8_7_N62',head_sha=gate.QUALIFICATION,
+             event='push',path=gate.WORKFLOW,status='completed',conclusion='success',
+             repository=dict(full_name=gate.REPO),head_repository=dict(full_name=gate.REPO),run_attempt=1)
+    jobs=dict(total_count=gate.JOBS,jobs=[dict(id=i,run_id=gate.RUN,run_attempt=1,
+              head_sha=gate.QUALIFICATION,status='completed',conclusion='success',
+              steps=[dict(conclusion='success')]) for i in range(gate.JOBS)])
+    artifacts=[dict(id=i,name=n,workflow_run=run,expired=False,size_in_bytes=i+1,
+                    digest='sha256:'+'a'*64) for i,n in enumerate(gate.REQUIRED)]
+    assert len(gate.actions(run,jobs,artifacts))==5
+    for key,value in [('head_sha','b'*40),('run_attempt',2),('event','workflow_dispatch'),
+                      ('conclusion','failure'),('path','unexpected.yml')]:
+        reject(gate.actions,{**run,key:value},jobs,artifacts)
+    for key,value in [('conclusion','skipped'),('steps',[dict(conclusion='failure')]),
+                      ('run_attempt',2),('id',1)]:
+        bad=deepcopy(jobs)
+        bad['jobs'][0][key]=value
+        reject(gate.actions,run,bad,artifacts)
+    reject(gate.actions,run,{**jobs,'jobs':jobs['jobs'][:-1]},artifacts)
+    reject(gate.actions,run,jobs,artifacts[:-1])
+    for key,value in [('expired',True),('digest','a'*64),('workflow_run',{**run,'id':1})]:
+        reject(gate.actions,run,jobs,[{**artifacts[0],key:value},*artifacts[1:]])
+
+
+def archive_checks(folder):
+    for name in ('../a','a/./b','/root','a\\.b','a:b','.Git/info','a./b','a\tb'):
+        reject(gate.safe,name)
+    good=folder/'fixture.zip'
+    with zipfile.ZipFile(good,'x') as z:
+        z.writestr('A/one',b'one')
+    saved=gate.info(good)
+    gate.unpack(good,saved,folder/'a')
+    assert (folder/'a/A/one').read_bytes()==b'one'
+    with zipfile.ZipFile(good,'a') as z:
+        z.writestr('a/One',b'bad')
+    reject(gate.unpack,good,saved,folder/'b')
+    reject(gate.unpack,good,gate.info(good),folder/'c')
+
+
+if __name__=='__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        folder=Path(tmp)
+        owner_checks(folder)
+        action_checks()
+        archive_checks(folder)
+    print('PASS synthetic owner and publication controls, rejected',rejected)

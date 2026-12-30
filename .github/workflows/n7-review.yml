@@ -1,0 +1,57 @@
+name: N7 read-only packaging controls and N6.2 status
+on:
+  push:
+    branches: ['N7_1_8_7_PACKAGE']
+    paths: ['tests/N7*.py','.github/workflows/n7-review.yml','docs/N7_PUBLICATION.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Exercise strict anonymous protocol and archive controls
+        run: python -B tests/N7Preflight.py
+      - name: Reconstruct the pinned production tree in a separate worktree
+        run: |
+          set -euo pipefail
+          source=$(PYTHONPATH=tests python -B -c 'import N7Package as n;print(n.QUALIFICATION)')
+          git worktree add --detach "$RUNNER_TEMP/pinned" "$source"
+          (cd "$RUNNER_TEMP/pinned" && python -B tests/N61OfflineSource.py prepare "$RUNNER_TEMP/projection")
+          PYTHONPATH=tests python -B - <<'PY'
+          import os, N7Package as n
+          folder=n.Path(os.environ['RUNNER_TEMP'])/'projection'
+          report=n.verify_tree(folder)
+          tree=n.tree(folder/'source')
+          print('Reconstructed',len(report['files']),'files',tree)
+          n.save(n.Path('_review/production.json'),dict(tree=tree,archive=report['archive']))
+          PY
+      - name: Check the original run and review exact artifacts only after full success
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -B tests/N7Fetch.py _inputs
+          if test -f _inputs/artifacts.json; then
+            python -B tests/N7Package.py _inputs _review/inspection
+            test ! -e _review/inspection/dist
+          fi
+          git diff --exit-code HEAD --
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: n7-read-only
+          path: |
+            _review/
+            _inputs/*.json
+          if-no-files-found: error
