@@ -1,4 +1,4 @@
-name: 1.8.6.9.3 N1 raster, JPEG and WebP verification
+name: 1.8.6.9.4 N1 and N2 raster, JPEG, WebP and TIFF verification
 on:
   push:
     branches:
@@ -12,6 +12,7 @@ on:
       - N1_2_1_8_6_9_2_JPEG_SEQUENTIAL
       - N1_3_1_8_6_9_3_WEBP
       - N1_4_1_8_6_9_3_VP8
+      - N2_1_1_8_6_9_4_TIFF
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +23,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   bmp:
-    name: BMP, GIF, PNG, APNG, JPEG, WebP / ${{ matrix.label }}
+    name: BMP, GIF, PNG, APNG, JPEG, WebP, TIFF / ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix:
@@ -64,7 +65,7 @@ jobs:
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_CODEC_AVX2=OFF \
             -DCMAKE_CXX_FLAGS_RELEASE="-O1 -g0 -DNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -no-pie"
-          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test N21TiffTest --parallel 3
       - name: Build native Win32 product and test drivers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -73,16 +74,16 @@ jobs:
           if ($LASTEXITCODE) { throw 'Fallback restore failed' }
           cmake -G Ninja -S source/native_runtime -B _build -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Runtime configure failed' }
-          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test NativeApplicationBatchCli --parallel 3
+          cmake --build _build --target N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test N21TiffTest NativeApplicationBatchCli --parallel 3
           if ($LASTEXITCODE) { throw 'Test build failed' }
           cmake -G Ninja -S source/native_ui -B _gui -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { throw 'Product configure failed' }
           cmake --build _gui --target JPEGsnoopNativeGUI --parallel 3
           if ($LASTEXITCODE) { throw 'Product build failed' }
           $version = (Get-Item _gui/product/JPEGsnoop.exe).VersionInfo
-          $name = 'JPEGsnoop-1.8.6.9.3-${{ matrix.label }}.exe'
-          if ($version.FileVersion -cne '1.8.6.9.3' -or $version.ProductVersion -cne '1.8.6.9.3' -or
-              $version.FileVersionRaw.ToString() -cne '1.8.6.903' -or $version.ProductVersionRaw.ToString() -cne '1.8.6.903' -or
+          $name = 'JPEGsnoop-1.8.6.9.4-${{ matrix.label }}.exe'
+          if ($version.FileVersion -cne '1.8.6.9.4' -or $version.ProductVersion -cne '1.8.6.9.4' -or
+              $version.FileVersionRaw.ToString() -cne '1.8.6.904' -or $version.ProductVersionRaw.ToString() -cne '1.8.6.904' -or
               $version.InternalName -cne $name -or $version.OriginalFilename -cne $name) { throw 'Wrong product identity' }
           $version | Select-Object FileVersion,ProductVersion,FileVersionRaw,ProductVersionRaw,InternalName,OriginalFilename |
             ConvertTo-Json | Set-Content _evidence/version.json -Encoding utf8
@@ -108,6 +109,8 @@ jobs:
         run: python tests/N13Webp.py run --build _build --lane ${{ matrix.lane }} --out _evidence/webp
       - name: Exhaust VP8 color triples, verify real dispatch and measure paired native decoding
         run: python tests/N14Vp8.py _evidence --build _build --lane ${{ matrix.lane }}
+      - name: Verify TIFF and BigTIFF pages, graphs, padded tiles, repairs and actual Batch
+        run: python tests/N21Tiff.py run --build _build --lane ${{ matrix.lane }} --out _evidence/tiff
       - run: git diff --exit-code HEAD --
       - uses: actions/upload-artifact@v4
         if: always()
@@ -116,7 +119,7 @@ jobs:
           path: _evidence
           if-no-files-found: error
   replay:
-    name: Independent BMP, GIF, PNG, APNG, JPEG, WebP and Batch replay
+    name: Independent BMP, GIF, PNG, APNG, JPEG, WebP, TIFF and Batch replay
     needs: bmp
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -144,6 +147,14 @@ jobs:
       - run: python tests/N12Product.py cross _cross
       - run: python tests/N13Webp.py cross _cross
       - run: python tests/N14Vp8.py _cross
+      - run: python tests/N21Tiff.py cross _cross
+      - name: Check every complete TIFF and BigTIFF directory, strip and tile with libtiff
+        run: |
+          if ! ldconfig -p | grep -q libtiff.so.6; then
+            sudo apt-get update
+            sudo apt-get install -y libtiff6
+          fi
+          python tests/N21TiffReference.py _cross
       - name: Decode SOF2 coefficients with libjpeg and compare every pixel on all lanes
         run: |
           if [ ! -f /usr/include/jpeglib.h ]; then
@@ -183,4 +194,6 @@ jobs:
             _cross/webp-cross.json
             _cross/webp-reference.json
             _cross/vp8-cross.json
+            _cross/tiff-cross.json
+            _cross/tiff-reference.json
           if-no-files-found: error

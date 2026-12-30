@@ -1,4 +1,4 @@
-# JPEGsnoop Modern 1.8.6.9.3 development
+# JPEGsnoop Modern 1.8.6.9.4 development
 
 N1.1 includes [native BMP validation for CORE, Windows and OS/2 DIB headers](docs/N1_1_INDEXED_BMP.md),
 [frame-by-frame GIF decoding and compositing](docs/N1_1_GIF.md),
@@ -9,11 +9,12 @@ N1.2 covers [Baseline](docs/N1_2_JPEG_BASELINE.md),
 [CMYK and YCCK](docs/N1_2_JPEG_CMYK_YCCK.md),
 [SOF1 and DNL](docs/N1_2_JPEG_EXTENDED.md) and
 [interactive display and repair verification](docs/N1_2_JPEG_PRODUCT.md).
-N1.3 and scalar N1.4 add [WebP frame, metadata and YUV verification](docs/N1_3_WEBP.md).
+N1.3 and N1.4 add [WebP frames, metadata and scalar/SIMD verification](docs/N1_3_WEBP.md).
+N2.1 checks [TIFF and BigTIFF pages, block budgets and repairs](docs/N2_1_TIFF.md).
 The [roadmap](docs/FULL_NATIVE_ROADMAP.md) tracks remaining coverage.
 Stable is 1.8.6.9. The [1.8.6.9.1 release candidate](https://github.com/matedwq/JPEGSnoop/actions/runs/52160770602)
 remains separate and awaits owner DPI review. The development Windows resource
-uses numeric version 1.8.6.903 and public names AMD64 and ARM64.
+uses numeric version 1.8.6.904 and public names AMD64 and ARM64.
 The legacy MFC project and Build_1.8.6.8.ps1 retain JPEGsnoop Modern 1.8.6.8
 as the historical comparison build. The Win32 product uses NativeJPEGsnoop.rc.
 

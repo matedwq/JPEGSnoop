@@ -982,7 +982,7 @@ void InspectAndRepairTiffDng(BatchPool& pool,
         auto verified = pool.validation.Verify(image.path,
             TiffRoute(image.inspection.dng), [&] {
                 return moderntiff::VerifyImage(image.path, image.inspection.width, image.inspection.height);
-            });
+            }, image.inspection.width, image.inspection.height);
         ObserveServiceCall(pool, image.path, verified);
         decoded = std::move(verified.status);
 	}
@@ -997,7 +997,8 @@ void InspectAndRepairTiffDng(BatchPool& pool,
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!moderntiff::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification,
+                ImageValidation::VerifyTiffCandidate)) {
 				MarkBatchFileError(perf, L"TIFF/DNG repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}

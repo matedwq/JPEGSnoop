@@ -68,3 +68,6 @@ accepted-profile and dispatch qualification.
 [Native WebP](N1_3_WEBP.md) covers N1.3 and the VP8 scalar and dispatched
 paths of N1.4. Keep the existing verifier pending independent performance,
 broader admission and product dispatch qualification.
+
+[N2.1 TIFF and BigTIFF](N2_1_TIFF.md) extends the P5.2 validator with
+product checks and independent block, page, graph and repair evidence.

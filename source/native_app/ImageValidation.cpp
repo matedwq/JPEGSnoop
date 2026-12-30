@@ -99,10 +99,12 @@ codecs::Reason TiffStorageBudget(std::span<const std::uint8_t> bytes,
             out = (out << 8) | bytes[static_cast<std::size_t>(at + (little ? count - i - 1 : i))];
         return true;
     };
-    std::uint64_t totalWork = 0, totalFaxWork = 0;
+    std::uint64_t totalWork = 0, totalFaxWork = 0, totalEncoded = 0;
+    std::uint64_t remainingBlocks = 1048576;
+    constexpr auto budget = ImageValidation::RasterWorkLimit;
     for (const auto& page : indexed.pages) {
         std::uint64_t fields = 0, samples = 1, depth = 1, planar = 1, compression = 1;
-        std::uint64_t tileWidth = 0, tileHeight = 0;
+        std::uint64_t tileWidth = 0, tileHeight = 0, tables = 0, blocks = 0;
         bool tiled = false;
         if (!integer(page.ifd_offset,countWidth,fields)) return codecs::Reason::UNSUPPORTED_VARIANT;
         for (std::uint64_t i = 0; i < fields; ++i) {
@@ -110,6 +112,33 @@ codecs::Reason TiffStorageBudget(std::span<const std::uint8_t> bytes,
             std::uint64_t tag = 0, type = 0, count = 0, value = 0;
             if (!integer(entry,2,tag)) return codecs::Reason::UNSUPPORTED_VARIANT;
             if (tag >= 322 && tag <= 325) tiled = true;
+            // A single on-disk segment can occur in many strips, tiles or
+            // pages. Charge the encoded bytes on each traversal, including
+            // shared JPEG tables, independently of the visible pixel budget.
+            if (tag == 347) {
+                if (!integer(entry+4,fieldWidth,tables)) return codecs::Reason::UNSUPPORTED_VARIANT;
+                continue;
+            }
+            if (tag == 279 || tag == 325) {
+                if (blocks || !integer(entry+2,2,type) || !integer(entry+4,fieldWidth,count) ||
+                    !count || (type != 3 && type != 4 && !(big && type == 16)))
+                    return codecs::Reason::UNSUPPORTED_VARIANT;
+                if (count > remainingBlocks) return codecs::Reason::LIMIT_EXCEEDED;
+                remainingBlocks -= count;
+                const unsigned unit = type == 3 ? 2u : type == 4 ? 4u : 8u;
+                auto pos = entry + 4 + fieldWidth;
+                if (count * unit > fieldWidth && !integer(pos,fieldWidth,pos))
+                    return codecs::Reason::UNSUPPORTED_VARIANT;
+                if (pos > bytes.size() || count > (bytes.size()-pos)/unit)
+                    return codecs::Reason::UNSUPPORTED_VARIANT;
+                blocks = count;
+                for (std::uint64_t b = 0; b < count; ++b) {
+                    if (!integer(pos + b * unit,unit,value)) return codecs::Reason::UNSUPPORTED_VARIANT;
+                    if (value > budget - totalEncoded) return codecs::Reason::LIMIT_EXCEEDED;
+                    totalEncoded += value;
+                }
+                continue;
+            }
             if (tag != 258 && tag != 259 && tag != 277 && tag != 284 && tag != 322 && tag != 323) continue;
             if (!integer(entry+2,2,type) || !integer(entry+4,fieldWidth,count) ||
                 (type != 3 && type != 4 && !(big && type == 16)) || !count || count > 4)
@@ -142,7 +171,10 @@ codecs::Reason TiffStorageBudget(std::span<const std::uint8_t> bytes,
         const auto height = tiled ? tileHeight : page.source_height;
         const auto planes = planar == 2 ? samples : 1;
         const auto bits = compression == 7 ? 32u : depth * (planar == 2 ? 1u : samples);
-        constexpr auto budget = ImageValidation::RasterWorkLimit;
+        if (compression == 7 && blocks) {
+            if (tables > (budget - totalEncoded) / blocks) return codecs::Reason::LIMIT_EXCEEDED;
+            totalEncoded += blocks * tables;
+        }
         if (width > budget * 8 / bits) return codecs::Reason::LIMIT_EXCEEDED;
         const auto row = (width * bits + 7) / 8;
         const auto across = tiled ? (page.source_width - 1) / width + 1 : 1;
@@ -255,6 +287,22 @@ modernwebp::PixelProof ImageValidation::VerifyWebpCandidate(const std::wstring& 
     return r.complete() && r.coverage.container_bytes == expected.bytes ? Proof::complete : Proof::failed;
 }
 
+moderntiff::PixelProof ImageValidation::VerifyTiffCandidate(const std::wstring& path,
+        const moderntiff::Inspection& expected) noexcept {
+    using Proof = moderntiff::PixelProof;
+    if (expected.dng) return Proof::unavailable;
+    if (!expected.complete || !expected.tiffHeader || !expected.hasImageData || !expected.bytes ||
+        !expected.width || !expected.height || !expected.ifds || expected.invalidNextIfd ||
+        expected.otherDamage) return Proof::failed;
+    ImageValidation verifier;
+    const auto r = verifier.Validate(path, ValidationFamily::tiff, expected.width, expected.height).evidence;
+    if (r.status == codecs::Status::DECODE_FAILED) return Proof::failed;
+    if (!r.complete()) return Proof::unavailable;
+    // Recovery may have counted non-visual metadata IFDs too.
+    return r.coverage.supplied_bytes == expected.bytes &&
+           r.coverage.decoded_frames <= expected.ifds ? Proof::complete : Proof::failed;
+}
+
 NativeValidation ImageValidation::Finish(const std::wstring& path, NativeValidation value) noexcept {
     switch (value.evidence.status) {
     case codecs::Status::FULL_DECODE: complete_.fetch_add(1, std::memory_order_relaxed); break;
@@ -314,6 +362,16 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
             const auto indexed = codecs::tiff_pages::validate_all(bytes,options);
             result = indexed.summary;
             if (indexed.directory_graph_complete) {
+                // Carving reports the first IFD's stored dimensions. The
+                // raster result has already applied orientation, including
+                // the width/height exchange for orientations 5 through 8.
+                if (indexed.pages.empty() ||
+                    (expectedWidth && expectedWidth != indexed.pages.front().source_width) ||
+                    (expectedHeight && expectedHeight != indexed.pages.front().source_height)) {
+                    Diagnostic(result,codecs::Reason::UNSUPPORTED_VARIANT,
+                               "TIFF source dimensions differ from the recovered first IFD");
+                    return Finish(path,value);
+                }
                 const auto admission = TiffStorageBudget(bytes,indexed);
                 if (admission == codecs::Reason::NONE) {
                     options.decode_pixels = true;
@@ -352,7 +410,8 @@ NativeValidation ImageValidation::Validate(const std::wstring& path, ValidationF
             if (!Matches(family, result.format))
                 Diagnostic(result, codecs::Reason::UNSUPPORTED_VARIANT, "Native image identity differs from the recovered family");
         }
-        if (result.complete() && ((expectedWidth && result.width != expectedWidth) ||
+        if (family != ValidationFamily::tiff && result.complete() &&
+                                ((expectedWidth && result.width != expectedWidth) ||
                                  (expectedHeight && result.height != expectedHeight)))
             Diagnostic(result, codecs::Reason::UNSUPPORTED_VARIANT, "Native dimensions differ from the recovered container");
     } catch (const std::bad_alloc&) {

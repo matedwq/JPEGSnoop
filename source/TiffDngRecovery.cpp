@@ -667,7 +667,8 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 
 bool AttemptRepair(const Recovered& original,
 	const std::wstring& outputPrefix, RepairResult& result,
-	std::uint64_t maxExportBytes, std::uint64_t minExportBytes, modernrepair::Observer verification)
+	std::uint64_t maxExportBytes, std::uint64_t minExportBytes, modernrepair::Observer verification,
+    CandidateVerifier verifyPixels)
 {
 	result = RepairResult();
 	const Inspection& info = original.inspection;
@@ -717,14 +718,21 @@ bool AttemptRepair(const Recovered& original,
 		after = Parse(proof.get(), 0, candidateBytes, true);
 	proof.reset();
 	if (!after.complete || after.otherDamage || after.invalidNextIfd ||
-		after.dng != info.dng || after.width != info.width ||
+		after.dng != info.dng || after.bigTiff != info.bigTiff ||
+        after.littleEndian != info.littleEndian || after.bytes != info.bytes ||
+        candidateBytes != info.bytes || after.width != info.width ||
 		after.height != info.height || after.segments != info.segments) {
 		Remove(candidatePath);
 		result.status = "UNVERIFIED";
 		result.detail = "Directory-chain repair did not pass structural recheck";
 		return true;
 	}
-	const std::string decode = VerifyImage(candidatePath, after.width, after.height);
+    if (verifyPixels && !after.dng) result.pixels = verifyPixels(candidatePath, after);
+    std::string decode = VerifyImage(candidatePath, after.width, after.height);
+    if (result.pixels == PixelProof::failed) decode = "DECODE_FAILED";
+#ifndef _WIN32
+    if (result.pixels == PixelProof::complete && decode == "CODEC_UNAVAILABLE") decode = "DECODE_OK";
+#endif
     verification.Emit(info.dng ? "DNG" : "TIFF", modernrepair::Phase::candidate, original.path, candidatePath, decode.c_str());
 	if (decode == "DECODE_FAILED") {
 		Remove(candidatePath);
@@ -737,6 +745,10 @@ bool AttemptRepair(const Recovered& original,
 	result.detail = decode == "DECODE_OK" ?
 		"Invalid NextIFD link removed; WIC decoded first image" :
 		"Invalid NextIFD link removed; structure verified, pixel decode unavailable";
+#ifndef _WIN32
+    if (result.pixels == PixelProof::complete)
+        result.detail = "Invalid NextIFD link removed; all public TIFF pages decoded natively";
+#endif
 	result.outputPath = candidatePath;
 	return true;
 }
