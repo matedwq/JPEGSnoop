@@ -1,7 +1,7 @@
 name: 1.8.6.9.9 N5.2 native GUI PGO and LTCG controls
 on:
   push:
-    branches: ['N5_2_1_8_6_9_9_PGO']
+    branches: ['N5_2_1_8_6_9_9_PGO', 'N5_2_1_8_6_9_9_HOLDOUT']
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
             developer: arm64
             python: arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,6 +49,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Fresh ordinary product PGO failed' }
           git diff --exit-code
           if ($LASTEXITCODE -ne 0) { throw 'PGO changed tracked source' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: n52-timing-${{ matrix.arch }}
+          path: _p6_product/report.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

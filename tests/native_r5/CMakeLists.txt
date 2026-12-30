@@ -50,6 +50,12 @@ if(R5_BOUNDS_UBSAN)
   foreach(target NativeR5CodecBounds JpegsnoopNativeCodecs JpegsnoopNativeTiffPages JpegsnoopNativePsd)
     target_compile_options(${target} PRIVATE -fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
   endforeach()
+  # Static archives do not perform their own link. Recovery probes now
+  # also reach instrumented JPEG objects through JpegsnoopRecoveryModules.
+  # Every consumer of an instrumented archive needs the UBSan runtime.
+  foreach(archive JpegsnoopNativeCodecs JpegsnoopNativeTiffPages JpegsnoopNativePsd)
+    target_link_options(${archive} INTERFACE -fsanitize=undefined -fno-sanitize-recover=all)
+  endforeach()
   target_link_options(NativeR5CodecBounds PRIVATE -fsanitize=undefined -fno-sanitize-recover=all)
 endif()
 

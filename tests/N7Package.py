@@ -27,8 +27,8 @@ from P8CleanSource import verify as verify_source
 
 REPO='matedwq/JPEGSnoop'
 WORKFLOW='.github/workflows/n02-retained-qualification.yml'
-QUALIFICATION='d6f30721a7c2256d8c31dc0fea34c9ef103111f0'
-RUN=52720014994
+QUALIFICATION='95cd2f68179125d1e3ccd23b982620f5dc84c0e7'
+RUN=52727855190
 JOBS=64
 VERSION='1.8.7'
 RC='JPEGsnoop-1.8.7-RC'

@@ -16,7 +16,10 @@ validation suite uses eight route-specific 8,192-input budgets, ASan,
 UBSan, immutable input checks and the original three-lane seed identities.
 The independent replay checks compile commands, symbols, logs and results.
 
-Use fresh GUI training and four held-out comparisons. Linux replays the
+Use fresh GUI training and all four extended N5.2 held-out comparisons
+on each architecture. Check the original inputs and all 576 invocations
+including the complete warm-up, then apply both 5% limits. Keep the
+300-second individual process limit. Linux replays the
 original raw profile observations on both architectures before freezing
 the exact LTCG controls, PGO candidates and external desktop controllers.
 Inputs from earlier runs are limited to historical baselines, qualification
@@ -45,3 +48,12 @@ and hash. Only then may the private-corpus test kits use the approved
 images. Synthetic kit smoke tests cannot qualify the private collection.
 The separate local owner protocols and [actual window DPI and visual
 checks](OWNER_DPI_CHECK_RU.md) are required before N7.
+
+The original run 52716207968 failed the Windows source inventory. Its
+portable R5 link also failed when code from an instrumented JPEG archive
+reached two more executables. Run 52720014994 already contained the
+canonical path correction but still used the earlier R5 build graph.
+Neither run can qualify this candidate. Propagate the UBSan runtime to
+all instrumented archive consumers. Verify nonrecovering UBSan symbols
+in the bounds, Batch stage and RAW progress probes. The same mandatory
+R5 workflow runs inside the full qualification once per new commit.
