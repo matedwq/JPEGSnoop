@@ -776,7 +776,7 @@ void finish(Result& r) noexcept {
 } // namespace
 
 static Result validate_image(Bytes bytes, const Options& options, JpegTarget* target,
-                             cpv::WebpContainer* webp_info = nullptr, WebpSink* sink = nullptr) noexcept {
+                             cpv::WebpContainer* webp_info = nullptr, WebpSink* webp_sink = nullptr) noexcept {
     Result r; r.coverage.supplied_bytes = bytes.size(); r.format = sniff(bytes);
     bool typed_jpeg = false;
     try {
@@ -876,7 +876,7 @@ static Result validate_image(Bytes bytes, const Options& options, JpegTarget* ta
                 auto image = cpv::decode_webp_frame(object, f);
                 if (!screen) {
                     still(r, image);
-                    if (sink) sink->frame(parsed, i, image.pixels, image.pixels);
+                    if (webp_sink) webp_sink->frame(parsed, i, image.pixels, image.pixels);
                     break;
                 }
                 cpv::WebpAnimationFrame frame{std::move(image), f.x, f.y, f.duration_ms,
@@ -884,7 +884,7 @@ static Result validate_image(Bytes bytes, const Options& options, JpegTarget* ta
                 rectangle(r, frame.image);
                 const auto& shown = screen->show(frame);
                 canvas(r, shown);
-                if (sink) sink->frame(parsed, i, frame.image.pixels, shown.pixels);
+                if (webp_sink) webp_sink->frame(parsed, i, frame.image.pixels, shown.pixels);
             }
             finish(r);
             if (webp_info && r.complete()) *webp_info = std::move(parsed);

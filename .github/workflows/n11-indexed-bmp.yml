@@ -50,6 +50,9 @@ jobs:
         run: python tests/NativeCodecRevisionPreflight.py --out _evidence/guards.json
       - name: Verify both historical MFC and current native version resources
         run: python tests/BuildVersionSmoke.py
+      - name: Reject shadowed adapter parameters before building the scalar runtime
+        if: runner.os == 'Linux'
+        run: g++ -std=c++23 -Wall -Wextra -Wshadow -Werror -fsyntax-only source/native_codecs/Validation.cpp tests/N13WebpTest.cpp
       - name: Rebuild and execute the upstream and adapter suites
         run: python tests/P51NativeCodecs.py --arch ${{ matrix.arch }} --jobs 3 --current-codec-revision --out _p51 ${{ runner.os == 'Linux' && '--scalar' || '' }}
       - run: python tests/P51NativeCodecs.py --verify _p51/report.json --current-codec-revision
