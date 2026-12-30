@@ -174,6 +174,7 @@ struct BatchPool
     safeexport::ExactContentIndex jpeg2000Index;
     std::atomic<std::uint64_t> jpeg2000Duplicates{0};
     std::atomic<unsigned> unverifiedCopies{0};
+    std::atomic<unsigned> salvagedJpeg{0},salvagedPng{0};
     std::mutex auditMutex;
     FILE* jpeg2000Journal = nullptr;
     FILE* issueJournal = nullptr;
@@ -774,6 +775,7 @@ void RecordRepair(BatchPool& pool, const std::wstring& source,
 {
 	++pool.repairAttempted;
 	if (result.status == "REPAIRED") ++pool.repairSaved;
+    if (result.status == "SALVAGED") ++pool.salvagedJpeg;
 	if (result.status == "UNVERIFIED") ++pool.repairRejected;
 	if (!pool.recoveryReport) return;
 	const std::string row = QuoteCsv(ToUtf8(source)) + "," +
@@ -870,6 +872,7 @@ void InspectAndRepairPng(BatchPool& pool,
 		if (repair.status == "REPAIRED") {
 			++pool.pngRepaired; ++perf.recoveredCopies;
 		}
+        if (repair.status=="SALVAGED") ++pool.salvagedPng;
 	}
 	if (!decoded && repair.status == "NO_CHANGE")
 		repair.detail = "Default image decoder rejected this PNG; no safe automatic fix";
@@ -2421,6 +2424,12 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
 				pool.integrityChecked.load() - pool.integrityPassed.load());
 			PostBatchProgress(job->observer, completedSummaryFiles, pool.total, summary, false, true);
 		}
+        if (pool.salvagedJpeg.load() || pool.salvagedPng.load()) {
+            const auto summary=forensic::Format(
+                L"Damaged copies retained for review: JPEG %u, PNG/APNG %u. Whole-file verification failed.",
+                pool.salvagedJpeg.load(),pool.salvagedPng.load());
+            PostBatchProgress(job->observer, completedSummaryFiles, pool.total, summary, false, true);
+        }
         if (pool.jpeg2000Duplicates.load() || pool.unverifiedCopies.load()) {
             std::wstring details;
             details = forensic::Format(L"JPEG 2000 exact duplicate copies reused: %I64u (all locations in jpeg2000_occurrences.tsv); unverified repair copies retained: %u",

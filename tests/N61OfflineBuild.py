@@ -49,7 +49,8 @@ def exercise(out,arch):
         shutil.copyfile(path/'trace.jsonl',out/'trace.jsonl')
         assert manifest(path)==dict(before,**{'trace.jsonl':info(out/'trace.jsonl')})
     pressure.run(out/'build',arch,out/'admission')
-    return media.inspect(out,expected)
+    media.damage.run(out/'build'/('N43MediaTest'+suffix),out/'damage',arch)
+    return media.inspect(out,expected,arch)
 
 
 def probes(out,arch,root,inputs):
@@ -175,7 +176,9 @@ def cross(clean,root):
         if arch!='portable':
             image,seen=check_link(out,arch,report)
             used.update(seen)
-        checks=media.inspect(out,corpus)
+        checks=media.inspect(out,corpus,arch)
+        if results:
+            assert checks==results['portable']['media']
         row=load(out/'offline.json')
         assert row==dict(arch=arch,manifest=info(clean/'manifest.json'),archive=report['archive'],
             commit=report['commit'],media=checks,product=image,release_ready=False)

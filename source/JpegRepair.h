@@ -16,7 +16,7 @@ struct RepairResult {
 	IntegrityResult before;
 	IntegrityResult after;
 	PixelProof pixels = PixelProof::not_requested;
-	std::string status; // REPAIRED, NO_CHANGE, UNSUPPORTED, UNVERIFIED, IO_ERROR.
+	std::string status; // REPAIRED, SALVAGED, NO_CHANGE, UNSUPPORTED, UNVERIFIED, IO_ERROR.
 	std::string method; // APPEND_EOI, INSERT_STANDARD_DHT, or both.
 	std::string detail;
 	std::wstring outputPath; // Also set for retained .unverified.jpg copies; inspect status.
@@ -27,7 +27,8 @@ struct RepairResult {
 // desiredStem is a full path WITHOUT suffix: ".../filename.recovered.export".
 // The function creates unique .eoi.jpg / .dht.jpg files and never modifies
 // or overwrites the original, even across repeated or concurrent runs.
-// A structurally improved copy rejected by the verifier is retained as .unverified.jpg;
+// SALVAGED denotes a proven leading raster with the historical EOI name
+// and unchanged entropy bytes. Other rejected copies use .unverified.jpg;
 // failed writes/structural regressions are not published.
 // Optional priorIntegrity avoids running the expensive decoder twice when
 // this is called immediately after JPEG Automatic Repair's Deep inspection.

@@ -21,6 +21,10 @@ struct IntegrityResult {
 	unsigned quantizationTables = 0;
 	unsigned huffmanTables = 0;
 	std::uint64_t decodedRows = 0;
+    // A separate recovery pass can prove an intact prefix. This field
+    // never contributes to the strict decodedRows or all-rows verdict.
+    unsigned verifiedPrefixRows = 0;
+    bool deferredHeight = false;
 	bool hasEndMarker = false;
 	bool structureComplete = false;
 	bool decoderAcceptedAllRows = false;
@@ -36,6 +40,7 @@ struct IntegrityResult {
 // Pixel admission bounds the frame, work and scratch space.
 // Returns false only for source I/O errors.
 bool AnalyzeIntegrity(const std::wstring& path, IntegrityResult& result,
-                      jpegsnoop::app::admission::JpegMemo* sameInput=nullptr);
+                      jpegsnoop::app::admission::JpegMemo* sameInput=nullptr,
+                      bool inspectPrefix=false);
 
 } // namespace modernjpeg

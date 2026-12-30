@@ -43,4 +43,18 @@ struct MediaProof {
 // detection. A caller with an identified family should always supply it.
 MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept;
 
+// Evidence about damaged exports. Neither interface can produce a full
+// decode verdict for the supplied bytes or change the physical file.
+struct JpegDamage {
+    enum Warning { none, truncated, badCode, undefinedTable, unsupportedMarker, deferredHeight };
+    Warning warning=none;
+    unsigned index=0;
+    unsigned prefixRows=0;
+};
+JpegDamage InspectJpegDamage(const std::wstring& path, std::uint64_t size,
+                             unsigned width, unsigned height, bool checkRows) noexcept;
+bool CheckPngDamage(const std::wstring& path, std::uint64_t size,
+                    unsigned width, unsigned height, unsigned frames,
+                    std::uint64_t crcOffset, std::uint32_t previousCrc) noexcept;
+
 } // namespace jpegsnoop::app

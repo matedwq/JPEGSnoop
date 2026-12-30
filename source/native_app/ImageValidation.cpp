@@ -8,6 +8,7 @@
 #include "../native_media/Still.h"
 #include "../native_codecs/Webp.h"
 #include "ValidationEvidence.h"
+#include "RepairRaster.h"
 #include "PsdDocument.h"
 #include "../native_core/ReadOnlyInput.h"
 #include "../native_codecs/tiff_pages/TiffPages.h"
@@ -608,6 +609,30 @@ void CheckRaster(MediaProof& proof,const MediaRequest& request,std::vector<std::
     if (result.complete() && ((request.width && result.width!=request.width) ||
                               (request.height && result.height!=request.height))) mismatch();
 }
+}
+
+JpegDamage InspectJpegDamage(const std::wstring& path, std::uint64_t size,
+                             unsigned width, unsigned height, bool checkRows) noexcept {
+    try {
+        admission::Permit lease;
+        if (!width || !height || std::uint64_t(width)*height>recovery::pixelLimit ||
+            !lease.Wait(admission::Decoders(),admission::DecodeLimit)) return {};
+        recovery::Buffer bytes;
+        if (recovery::read(path,size,bytes)) return recovery::jpeg(bytes,width,height,checkRows);
+    } catch (...) {}
+    return {};
+}
+
+bool CheckPngDamage(const std::wstring& path, std::uint64_t size, unsigned width, unsigned height,
+                    unsigned frames, std::uint64_t crcOffset, std::uint32_t previousCrc) noexcept {
+    try {
+        admission::Permit lease;
+        if (!width || !height || std::uint64_t(width)*height>recovery::pixelLimit ||
+            !lease.Wait(admission::Decoders(),admission::DecodeLimit)) return false;
+        recovery::Buffer bytes;
+        return recovery::read(path,size,bytes) && crcOffset<size &&
+            recovery::png(bytes,width,height,frames,static_cast<std::size_t>(crcOffset),previousCrc);
+    } catch (...) { return false; }
 }
 
 MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {

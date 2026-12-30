@@ -247,6 +247,11 @@ def qualification(root):
     for name in ('media-cross','admission-cross'):
         assert load(root/'pixels'/(name+'.json'))['context']==expected_context
     assert load(root/'pixels/media-cross.json')['checks']==source_proof['results']['portable']['media']
+    from N62Damage import TOTALS
+    for record in source_proof['results'].values():
+        damage=record['media']['damage']
+        assert all(damage[k]==v for k,v in TOTALS.items())
+        assert damage==source_proof['results']['portable']['media']['damage']
     from N62Fuzz import verify_receipt
     verify_receipt(load(root/'fuzz/replay.json'),run)
     check_zip(profiles / ARCHIVE, files)

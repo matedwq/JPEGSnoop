@@ -5,6 +5,7 @@ import importlib
 import json
 from pathlib import Path
 import subprocess
+import N62Damage as damage
 from tempfile import TemporaryDirectory
 from N11IndexedBmp import FULL,sha,save,context
 from N31Iso import EXPECTED
@@ -74,7 +75,7 @@ LARGE={'N11GifFixtures/limit-'+k for k in ('screen','work','frames')} | {
 PIN='9a24cea40a20e2b3217901a849e7df2abd1f25f64c9b6c55630186074996ff7c'
 
 
-def inspect(folder,items):
+def inspect(folder,items,lane):
     raw=(folder/'trace.jsonl').read_bytes()
     rows=list(map(json.loads,raw.splitlines()))
     assert [r['id'] for r in rows]==list(items) and len(rows)==5975
@@ -110,7 +111,10 @@ def inspect(folder,items):
     assert extended==LARGE and sha(raw)==PIN
     assert counts==dict(FULL_DECODE=4227,DECODE_FAILED=1005,CODEC_UNAVAILABLE=470,STRUCTURE_ONLY=273,
                         previews=213,jpeg_markers=1320)
-    return dict(trace=PIN,counts=dict(counts),inputs=sha(''.join(v[2] for v in items.values()).encode()))
+    with TemporaryDirectory() as tmp:
+        damaged=damage.verify(folder/'damage',lane,damage.fixture(Path(tmp)/'deep'))
+    return dict(trace=PIN,counts=dict(counts),inputs=sha(''.join(v[2] for v in items.values()).encode()),
+                damage=damaged)
 
 
 def secondary(build,out,lane):
@@ -156,7 +160,8 @@ def run(build,out,lane):
         for name,(_,key,digest,_,_) in items.items():
             assert sha((folder/(name+'.input')).read_bytes())==digest,key
         (out/'trace.jsonl').write_bytes((folder/'trace.jsonl').read_bytes())
-    evidence=inspect(out,items)
+    damage.run(exe,out/'damage',lane)
+    evidence=inspect(out,items,lane)
     repairs=secondary(build,out,lane)
     binaries={}
     if lane!='portable':
@@ -176,7 +181,7 @@ def cross(root):
     evidence=dict(context=context(),probes={})
     for lane in ('portable','x64','ARM64'):
         folder=root/('n11-'+lane)/'media'
-        checks=inspect(folder,items)
+        checks=inspect(folder,items,lane)
         report=json.loads((folder/'report.json').read_bytes())
         assert report['lane']==lane and report['status']=='PASS' and report['context']==context()
         assert report['checks']==checks==evidence.setdefault('checks',checks)

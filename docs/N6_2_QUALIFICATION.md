@@ -63,3 +63,44 @@ Neither run can qualify this candidate. Propagate the UBSan runtime to
 all instrumented archive consumers. Verify nonrecovering UBSan symbols
 in the bounds, Batch stage and RAW progress probes. The same mandatory
 R5 workflow runs inside the full qualification once per new commit.
+
+## Recovered images with damaged data
+
+The Stable ARM64 reference in run 52720014994 retained 80 JPEG and
+three PNG/APNG repairs for the 291 damaged inputs. The native candidate
+lost the names of 28 JPEG copies, omitted all three PNG copies and
+did not preserve the public decoder diagnostics. The original run stays
+failed. The ordinary observer and its two historical contracts are unchanged.
+
+Keep the exact bytes and names used by Stable. A recovered copy with
+residual damage has its own SALVAGED outcome. It remains outside the
+verified totals and never gets FULL_DECODE. Batch displays a separate
+review count. The detailed repair record keeps the strict failure.
+
+* JPEG uses a separate bounded baseline entropy walk on closed copies.
+  Only the append-EOI case can qualify. For excess data after a complete
+  image, prove every row. At a premature end, require an uninterrupted
+  prefix of complete MCU rows spanning at least half the height. Close
+  the verified prefix in memory, set only its actual height and require
+  another strict full raster decode. Never put cropped data or new pixel
+  values in the physical export. Missing tables, invalid codes, ambiguous
+  scans or insufficient evidence retain the original rejection path.
+* PNG requires a complete single-IDAT file and a single wrong chunk CRC.
+  For stored DEFLATE blocks, locate a unique one-byte difference from the
+  original CRC. The original Adler-32 and strict decoding of every frame
+  must confirm the reconstruction. Also require all the exported samples
+  to decode after recomputing only the checksums in private memory.
+  Preserve the exact historical CRC-only export and explicitly report the
+  remaining Adler mismatch. An invalid fdAT remains ineligible.
+* Limit this additional work to 16 MiB inputs, 16 megapixels (binary)
+  and the shared decoder budget. The strict input verification and
+  historical checks on all other files are unchanged.
+
+N62Damage independently regenerates the 563 JPEG and PNG/APNG input
+ranges and all 83 expected copies. The digests bind their exact byte
+multiplicities to Stable artifact 18235561580. Test all five diagnostic
+messages, including the single-pass DNL warning. The separate two-pass
+decoder still accepts well-formed DNL streams. Replay the 100 records
+with the platform's original line endings. Require four additional
+damaged PNG/APNG rejections and the strict 5,975-record media trace
+in both the ordinary and the isolated build on all three platforms.
