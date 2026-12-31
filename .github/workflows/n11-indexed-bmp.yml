@@ -167,7 +167,8 @@ jobs:
     name: Independent BMP, GIF, PNG, APNG, JPEG, WebP, TIFF, RAW, PSD, PSB, HEIF, AVIF, JP2, JXL and Batch replay
     needs: bmp
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Allow for large FFmpeg and reference decoder downloads on slow mirrors.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -204,7 +205,7 @@ jobs:
       - name: Compare JPEG XL canvases against two pinned reconstructions and live libjxl
         run: |
           sudo apt-get update
-          sudo apt-get install -y libjxl-dev libopenjp2-tools
+          sudo apt-get install -y --no-install-recommends libjxl-dev libopenjp2-tools ffmpeg libtiff6 libjpeg-dev libwebp-dev
           g++ -std=c++23 -O2 -Wall -Wextra -Werror tests/N42JxlOracle.cpp -ljxl -o _jxl
           python tests/N42JxlReference.py _cross ./_jxl
       - name: Reconstruct every signed or unsigned component with OpenJPEG and check all display pixels

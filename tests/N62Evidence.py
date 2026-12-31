@@ -17,7 +17,7 @@ PUBLIC={'x64':'AMD64','ARM64':'ARM64'}
 ARCHES=tuple(PUBLIC)
 VERSION='1.8.7'
 BASE='0f8795073250e724217042a698ab0d336bcae446'
-REF='refs/heads/RC_1_8_7_N62'
+REF='refs/heads/RC_1_8_7_RC2'
 SAME=('tests/N02RuntimeQualification.py','tests/N02PerformanceFrozen.py',
       'tests/N02PerformanceIsolation.py','tests/N02FreshRuntime.py',
       'tests/N02MeasurementDiagnostics.py','tests/P7ProductBatch.py',
@@ -25,7 +25,21 @@ SAME=('tests/N02RuntimeQualification.py','tests/N02PerformanceFrozen.py',
       'tests/P7BatchComposite.py','tests/P7ShellIconException.py',
       'tests/NativeUiDesktopRunner.cpp','tests/NativeApplicationActiveStop.py',
       'tests/NativeApplicationTiming.py','tests/NativeApplicationMixedConfirmationGuards.py',
-      'tests/NativeApplicationQualification.py')
+      'tests/NativeApplicationQualification.py','tests/N02QualifiedCandidate.py')
+# Keep the complete historical observers byte-for-byte. RC2 adds only the
+# explicit view of the physical !repair manifest at four P7 and two N02
+# call sites. Pin the resulting files too, including placement of the calls.
+HOOKS={
+    'tests/P7ThreeWayProduct.py':'c0b1e988f31caac7b01ff96fc5af161f760611dfa3613c4b134b46be11de42b2',
+    'tests/N02QualifiedCandidate.py':'fd0ce92f93970733fd84ee6dfba123c498cdba00f270806341d5f29b2aeda404',
+}
+LAYOUT={
+    'tests/RC2Layout.py':'4bfc1d115c5e53d722790a1d06c939ba1fb3da8b15f8c1aaa30509c6a2b16f4e',
+    'tests/RepairLayout.py':'390ada22a12b13f19c9454b30d0c320f43bb89c9fc0045d6845f450d6ae7e391',
+}
+ADDITIONS={b'from RC2Layout import rc2_observation',
+           b'observed = rc2_observation(observed, role)', b'obs = rc2_observation(obs, role)',
+           b'repeated = rc2_observation(repeated, role)'}
 FILES=('pgo.exe','ltcg.exe','stable.exe','controller.exe','clean-source-manifest.json',
        'profile-report.json','profile/training-input/fixtures.json','native-profile.json',
        'linux-profile.json','run.json')
@@ -42,10 +56,15 @@ def scope():
     git('merge-base','--is-ancestor',BASE,'HEAD')
     git('diff','--exit-code','HEAD','--')
     assert git('rev-parse',STABLE+'^{tree}').decode().strip()=='a1aabeb098b54f5fd6a9af9785d2a705f48ab370'
+    for name,digest in (HOOKS | LAYOUT).items():
+        assert info(ROOT/name)['sha256']==digest,name
     for name in SAME:
-        assert git('show',BASE+':'+name)==(ROOT/name).read_bytes(),name
+        current=(ROOT/name).read_bytes()
+        if name in HOOKS:
+            current=b''.join(row for row in current.splitlines(True) if row.strip() not in ADDITIONS)
+        assert git('show',BASE+':'+name)==current,name
     return dict(commit=revision(),tree=git('rev-parse','HEAD^{tree}').decode().strip(),
-                baseline=BASE,stable=STABLE,observers={n:info(ROOT/n) for n in SAME})
+                baseline=BASE,stable=STABLE,observers={n:info(ROOT/n) for n in (*SAME,*LAYOUT)})
 
 
 def inspect(image,arch):

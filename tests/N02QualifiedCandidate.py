@@ -21,6 +21,7 @@ import N02StableComparison as direct
 import P7HistoricalContracts as contracts
 import P7ProductBatch as batch
 import P7ThreeWayProduct as three
+from RC2Layout import rc2_observation
 
 ARCHES = ('x64', 'ARM64')
 ROLES = ('reference', 'candidate')
@@ -182,6 +183,7 @@ def verify_case(folder, case, arch, images, blobs):
         obs = verify_observation(path, case, images[role], blobs)
         observations[role] = obs
         identities[role] = batch.info(path / 'observation.json')
+        obs = rc2_observation(obs, role)
         value = three.inventory(obs, blobs)
         inventories[role] = value
         # Both products are modern Stable/RC; historical .6 exceptions do not apply.
@@ -189,6 +191,7 @@ def verify_case(folder, case, arch, images, blobs):
         if case['kind'] == 'repair' and case['mode'] == 'standalone':
             repeated_path = folder / (role + '-repeat')
             repeated = verify_observation(repeated_path, case, images[role], blobs)
+            repeated = rc2_observation(repeated, role)
             identities[role + '-repeat'] = batch.info(repeated_path / 'observation.json')
             assert repeated['outputs_before'] == obs['exports'] and repeated['logs_before'] == obs['logs']
             assert all(repeated['exports'].get(name) == entry for name, entry in obs['exports'].items())

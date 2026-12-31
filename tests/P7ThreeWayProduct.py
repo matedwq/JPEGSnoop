@@ -24,6 +24,7 @@ import traceback
 
 from P7ProductBatch import ROOT, PRIVATE_LIMIT, info, manifest, save, load, retain, invoke, desktop_facts, sidecar
 import P7HistoricalContracts as contracts
+from RC2Layout import rc2_observation
 
 REFERENCES = {
     'x64': {
@@ -361,6 +362,7 @@ def run_suite(assets, candidate, runner, out, arch, smoke):
             try:
                 observed = invoke(runner, images[role], source, out / 'owned-work',
                     observation_out, blobs, diagnostic_cohort=contracts.diagnostic_cohort(case), **case['options'])
+                observed = rc2_observation(observed, role)
                 value = inventory(observed, blobs)
                 truth = check_truth(state, value, observed, blobs, role=role, arch=arch)
                 row = {'status': 'PASS', 'inventory': value, 'observation': info(observation_out / 'observation.json'),
@@ -371,6 +373,7 @@ def run_suite(assets, candidate, runner, out, arch, smoke):
                     repeat_out = observation_out.with_name(role + '-repeat')
                     repeated = invoke(runner, images[role], source, out / 'owned-work', repeat_out, blobs,
                                       preserve_outputs=True, **case['options'])
+                    repeated = rc2_observation(repeated, role)
                     added = {name: entry for name, entry in repeated['exports'].items() if name not in observed['exports']}
                     expected_count = contracts.standalone_count(role, arch)
                     assert len(added) == expected_count and Counter((r['bytes'], r['sha256']) for r in added.values()) == Counter(
@@ -490,6 +493,7 @@ def replay(out):
             verify_completion(folder, observed, case)
             assert verify_diagnostics(folder, observed, case) == row['diagnostics']
             desktop_facts(sidecar(folder, '.desktop.jsonl'))
+            observed = rc2_observation(observed, role)
             value = inventory(observed, blobs)
             assert value == row['inventory']
             assert check_truth(case, value, observed, blobs, role=role, arch=report['arch']) == row['truth']
@@ -501,6 +505,7 @@ def replay(out):
                 assert folder.resolve().is_relative_to(out.resolve())
                 assert info(folder / 'observation.json') == repeat['observation']
                 repeated = json.loads(load(folder / 'observation.json'))
+                repeated = rc2_observation(repeated, role)
                 assert repeated['status'] == 'PASS' and repeated['exit_code'] == 0
                 assert repeated['exe'] == observed['exe'] and repeated['inputs'] == observed['inputs']
                 assert repeated['options'] == observed['options']

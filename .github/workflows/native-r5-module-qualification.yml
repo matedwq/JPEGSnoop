@@ -5,7 +5,7 @@ on:
     # Its push must not also start a second independent R5 run.
     # A narrow editing investigation must not duplicate this full module run.
     # The final workflow still invokes the same-source module gate explicitly.
-    branches-ignore: ['P7_Final_Candidate', 'P7_Fresh_Editing_Check', 'RC_1_8_7_N62']
+    branches-ignore: ['P7_Final_Candidate', 'P7_Fresh_Editing_Check', 'RC_1_8_7_N62', 'RC_1_8_7_RC2']
     paths:
       - 'tests/NativeR5*'
       - 'tests/native_r5/**'
