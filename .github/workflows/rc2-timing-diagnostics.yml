@@ -1,0 +1,77 @@
+name: RC2 mixed repair retained timing diagnosis
+on:
+  push:
+    branches: [RC_1_8_7_RC2_Timing]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Verify the two complete, independent AMD64 records and preserve their time series
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PYTHONPATH=tests python -B - <<'PY'
+          import json, hashlib, os, pathlib, subprocess, zipfile
+          from N02RetainedRuntime import plan, cells
+          from N02RuntimeQualification import analyze
+          assert os.environ['GITHUB_REPOSITORY']=='matedwq/JPEGSnoop'
+          mode='mixed-repair-4'
+          for run,sha,ident,digest in [
+             (52822099558,'4fee5bb342fd515cb148850552a4d96b8294d84d',18277392327,'62ffa686cde842e0740fd263a1f1463e99045f3c8c676c0beda9b1c0a6b68d9c'),
+             (52965890367,'29344c4a8c048d9abe53293d4d7565bad4aae06e',18336871639,'b3c4b47638240b29d338a6f0101af97c24e50be5fbbf83b42092b3c0faf895aa')]:
+              url='repos/matedwq/JPEGSnoop/actions/artifacts/'+str(ident)
+              artifact=json.loads(subprocess.check_output(['gh','api',url]))
+              assert artifact['name']=='retained-runtime-x64-'+mode and not artifact['expired']
+              assert artifact['digest']=='sha256:'+digest
+              assert artifact['workflow_run']['head_sha']==sha and artifact['workflow_run']['id']==run
+              with open('inputs.zip','wb') as f:
+                  subprocess.run(['gh','api',url+'/zip'],stdout=f,check=True)
+              with open('inputs.zip','rb') as f:
+                  assert hashlib.file_digest(f,'sha256').hexdigest()==digest
+              with zipfile.ZipFile('inputs.zip') as z:
+                  assert z.testzip() is None
+                  raw=z.read('mode-report.json')
+                  report=json.loads(raw)
+                  assert report['commit']==sha and report['arch']=='x64' and report['mode']==mode
+                  assert report['measurement_run']['run_id']==run and report['measurement_run']['run_attempt']==1
+                  assert report['plan']==plan(mode) and len(report['rows'])==255
+                  rows=[]
+                  parsed=[]
+                  for d,idx in zip(report['plan'],report['rows'],strict=True):
+                      prefix=d['relative']
+                      body=z.read(prefix+'.runtime.json')
+                      assert idx['receipt']==dict(bytes=len(body),sha256=hashlib.sha256(body).hexdigest())
+                      row=json.loads(body)
+                      assert all(row[k]==v for k,v in d.items()) and row['status']=='PASS'
+                      obs=z.read(prefix+'/observation.json')
+                      assert row['observation']==dict(bytes=len(obs),sha256=hashlib.sha256(obs).hexdigest())
+                      assert row['measurement']==json.loads(obs)['measurement']
+                      rows.append(row)
+                      lines=z.read(prefix+'/complete-log.txt').decode('utf-8-sig').splitlines()
+                      parsed.append(dict(**d,measurement=row['measurement'],clocks=row['clocks'],
+                          summary=[s for s in lines if s.startswith(('Batch summary:','Batch stages (','Integrity by format','Repair by format','PNG repair (','Decoder queue:','Legacy stages ('))]))
+                  warm,blocks=cells(rows,mode)
+                  assert (warm,blocks)==(report['warmup'],report['blocks'])
+                  stats=analyze(blocks)
+                  assert stats==report['analysis']
+                  print(run,stats)
+                  folder=pathlib.Path('diagnosis')
+                  folder.mkdir(exist_ok=True)
+                  (folder/(str(run)+'.json')).write_text(json.dumps(dict(artifact=ident,run=run,commit=sha,rows=parsed,analysis=stats),indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc2-mixed-diagnostic
+          path: diagnosis/
+          if-no-files-found: error
