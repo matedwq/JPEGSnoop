@@ -1,0 +1,13 @@
+name: N7 fresh integration after the ARM64 runner disconnected
+'on':
+  push:
+    branches: ['N7_1_8_7_INTEGRATION']
+    paths: ['.github/workflows/n7-confirm-integration.yml']
+permissions:
+  contents: read
+  actions: read
+# Preserve interrupted run 52845668935. No results from that run enter
+# this independent repetition. The candidate remains pinned to 52822099558.
+jobs:
+  integration:
+    uses: ./.github/workflows/native-application-integration.yml
