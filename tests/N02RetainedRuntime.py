@@ -149,11 +149,39 @@ def retain_actual(work, folder, blobs, observed, row):
         row['clocks']['retention_wall'] = time.perf_counter() - started
 
 
+# The short mixed batches write thousands of files repeatedly. Separate
+# successive bursts on the same volume, including baseline and warmup. Never
+# branch on the role, the previous result or the machine's instantaneous load.
+MIXED_GAP_NS = 2_000_000_000
+
+
+def before_invocation(mode):
+    if mode != 'mixed-repair-4':
+        return 0
+    started = time.monotonic_ns()
+    deadline = started + MIXED_GAP_NS
+    while (remaining := deadline - time.monotonic_ns()) > 0:
+        time.sleep(remaining / 1_000_000_000)
+    return time.monotonic_ns() - started
+
+
+def verify_gap(mode, elapsed):
+    assert type(elapsed) is int
+    if mode == 'mixed-repair-4':
+        assert elapsed >= MIXED_GAP_NS == 2_000_000_000
+    else:
+        assert elapsed == 0
+
+
 def collect_observation(out, report, descriptor, fixture, work, inputs, volume_paths):
     _, kind, workers, repair = mode_spec(report['mode'])
     folder = out / descriptor['relative']
+    # Outside the desktop observer and every invocation clock. The actual
+    # measurement is still the raw product interval with no time subtracted.
+    gap = before_invocation(report['mode'])
+    verify_gap(report['mode'], gap)
     row = {
-        **descriptor, 'status': 'RUNNING', 'interrupted': False,
+        **descriptor, 'status': 'RUNNING', 'interrupted': False, 'pre_invocation_gap_ns': gap,
         'clocks': {'invoke_wall': None, 'retention_wall': None, 'validation_wall': None},
         'invocation_error': None, 'validation_error': None, 'measurement': None,
         'retention': {'status': 'NOT_STARTED'}, 'volume_before': diagnostic.volumes(volume_paths),
@@ -308,6 +336,8 @@ def collect_mode(out, assets, verifier, corpus, arch, mode, drive_root):
             batch.save(out / 'mode-report.json', report)
             print('Retained runtime', arch, mode, row['sequence'], row['phase'], row['role'],
                   row['status'], json.dumps(row['clocks']), flush=True)
+            print('RC2 sample', row['sequence'], row['pre_invocation_gap_ns'],
+                  json.dumps(row['measurement']), flush=True)
             assert row['status'] == 'PASS', 'fixed runtime plan stopped at the first failed observation'
         assert len(rows) == len(report['plan'])
         report['warmup'], report['blocks'] = cells(rows, mode)
@@ -467,6 +497,7 @@ def replay_mode(out, assets, verifier, corpus, arch, mode):
         assert batch.info(path) == entry['receipt']
         row = load(path)
         assert all(row[key] == value for key, value in descriptor.items())
+        verify_gap(mode, row['pre_invocation_gap_ns'])
         assert row['status'] == entry['status'] and row['sidecars'] == diagnostic.sidecars(folder)
         job_present = verify_job(folder, report, descriptor, fixture)
         observed = diagnostic.replay_observation_capture(folder, row)
@@ -678,6 +709,19 @@ def preflight():
         reject('interrupted-' + mode, lambda bad=bad, mode=mode: cells(bad, mode))
     assert sum(len(plan(mode)) for mode, _, _, _ in MODES) == 768
     checks.append('original-768-observation-plan-and-arithmetic')
+    verify_gap('mixed-repair-4', 2_000_000_000)
+    for wrong in (0, True, 1_999_999_999, 2e9, None):
+        reject('invalid-mixed-gap-' + str(wrong), lambda v=wrong: verify_gap('mixed-repair-4', v))
+    reject('unexpected-jpeg-gap', lambda: verify_gap('jpeg-128', 2_000_000_000))
+    # A faster median does not compensate for unstable identical controls.
+    _, noisy = cells(synthetic_rows('mixed-repair-4'), 'mixed-repair-4')
+    for block in noisy:
+        first, second = (r for r in block if r['role']=='pgo')
+        first['seconds'] = 9.0
+        second['seconds'] = first['seconds'] * 1.067581598845988  # observed spread in 52965890367
+    pair = arithmetic.analyze(noisy)['comparisons']['pgo_vs_stable']
+    assert pair['slowdown_gate_pass'] and pair['status']=='REVIEW_CONTROL_BIAS'
+    checks.append('mixed-gap-and-control-bias-guards')
     images = {'stable': {'bytes': 100, 'sha256': '1' * 64},
               'ltcg': {'bytes': 100, 'sha256': '2' * 64},
               'pgo': {'bytes': 90, 'sha256': '3' * 64}}

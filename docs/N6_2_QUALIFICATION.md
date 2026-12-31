@@ -199,3 +199,30 @@ host. Linux independently checked the full 1024 by 768 RGB bytes, desktop
 identity, script, icon receipts and restored settings. These are separate
 diagnostic processes. Only the existing ordinary-product comparisons
 can qualify the exact candidate binaries.
+
+## RC2 mixed timing controls
+
+[Run 52965890367](https://github.com/matedwq/JPEGSnoop/actions/runs/52965890367)
+is ineligible. In the AMD64 mixed repair mode the PGO/Stable median and
+paired block ratios were 0.907484 and 0.899787. The PGO same-binary
+median spread was 1.067582, exceeding 1.05. Keep that REVIEW_CONTROL_BIAS
+result. No sample or approval transfers to the next qualification.
+
+[Read-only replay](https://github.com/matedwq/JPEGSnoop/actions/runs/52983082028)
+verified both 255-observation AMD64 archives and recalculated all original
+ratios. In the RC2 series, from observation 157 to 158, Batch wall time rose
+from 1.72 to 3.60 seconds. Worker CPU rose from 5.28 to 5.39 seconds.
+Integrity used 1.27 and 1.31 worker seconds. At 158 there were no decoder
+waits or larger-profile rereads. Multiple export stages slowed together.
+Stable exhibited a similar 3.52 second wall time at 167. The evidence
+does not identify the OS service or storage device responsible for time
+spent off CPU.
+
+Prospectively separate short mixed output bursts by two seconds before
+starting each controller. This fixed gap applies equally to all 255 calls
+on each target, including all roles, baseline and warmup. Both independent
+replays verify the monotonic interval in every receipt. The three JPEG-only
+modes require zero added gap. No filtering, resource-based start condition,
+retries, time subtraction or changes to the program are involved. All 768
+observations, order, original inputs, product timing boundaries, both
+5% limits and independent profile qualification are unchanged.
