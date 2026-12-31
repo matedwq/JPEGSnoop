@@ -19,7 +19,7 @@ if not __debug__:
 
 BASE = '4fee5bb342fd515cb148850552a4d96b8294d84d'
 COUNT = 512
-REPEATS = 24
+REPEATS = 48
 FIELDS = ('seconds','integrity','repair')
 
 

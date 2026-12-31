@@ -118,8 +118,10 @@ def batch(exe,root,kind,cases):
         expected[name]=(group,fixed)
     destination=root/(kind+'-out')
     initial={}
-    for turn in (1,2):
-        files,logs,text=invoke(exe,inputs,destination,formats=kind,workers=4,
+    # Also force one worker to switch between full, partial and rejected
+    # inputs in a single batch. All earlier publications remain immutable.
+    for workers in ((4,4,1) if kind=='PNG' else (4,4)):
+        files,logs,text=invoke(exe,inputs,destination,formats=kind,workers=workers,
                                auto_repair=kind=='PNG',repair_existing=kind=='JPEG')
         assert 'Decoder queue:' in text and 'Repair by format (worker seconds):' in text,text
         if kind=='PNG':

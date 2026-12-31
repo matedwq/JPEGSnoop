@@ -909,7 +909,7 @@ void RecordPng(BatchPool& pool, const std::wstring& source,
 
 void InspectAndRepairPng(BatchPool& pool,
 	const std::wstring& source, const modernpng::Recovered& image,
-	BatchPerformance& perf, admission::RasterMemo& repeated)
+	BatchPerformance& perf, admission::RasterMemo& repeated, std::wstring& previousOutput)
 {
 	++pool.pngChecked;
 	std::string decodeDetail;
@@ -934,7 +934,8 @@ void InspectAndRepairPng(BatchPool& pool,
 		{
 			ScopedBatchStage timer(perf.repairMs, perf.repairTimes.png);
 			if (!modernpng::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification, RepairDestination)) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification,
+                RepairDestination, &previousOutput)) {
 				MarkBatchFileError(perf, L"PNG repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -953,6 +954,7 @@ void InspectAndRepairPng(BatchPool& pool,
 	if (!decoded && repair.status == "NO_CHANGE")
 		repair.detail = "Default image decoder rejected this PNG; no safe automatic fix";
 	RecordPng(pool, source, image, decodeDetail, repair);
+    if (!repair.outputPath.empty()) previousOutput.swap(repair.outputPath);
 }
 
 // WebP's RIFF container has no CRC field. Decode results and conservative
@@ -1584,6 +1586,9 @@ unsigned RunBatchChild(void* parameter)
 
 
 	}
+    // Private to this worker and this batch. Reuse only the last successful
+    // staging directory for each family, never a proof or a final filename.
+    std::wstring previousPng, previousApng;
 	const bool legacyIdctAvx2 = legacyDecoder && legacyDecoder->UsesAvx2Idct();
 	for (;;) {
 		if (pool.job.stopRequested && pool.job.stopRequested->load()) break;
@@ -1852,7 +1857,10 @@ unsigned RunBatchChild(void* parameter)
 						++pool.pngExtracted; ++measure.perf.pngFiles;
 					}
 					if (pool.job.autoRepair)
-						ContinueRecoveryStage(pool, measure.perf, L"PNG repair", [&]() { InspectAndRepairPng(pool, file, entry, measure.perf, repeatedRaster); });
+						ContinueRecoveryStage(pool, measure.perf, L"PNG repair", [&]() {
+                            InspectAndRepairPng(pool, file, entry, measure.perf, repeatedRaster,
+                                entry.inspection.animated ? previousApng : previousPng);
+                        });
 				}
 				unifiedOutputs.pngApng = static_cast<unsigned>(pngOutputs.size());
 			}

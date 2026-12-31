@@ -336,6 +336,9 @@ inline bool StageClosedRepair(std::wstring& temporary, const std::wstring& wante
 {
     const auto source = NativePath(temporary);
     auto local = NativePath(ShortTemporaryName(wanted, 0));
+    const auto directory = source.find_last_of(L"/\\") + 1;
+    if (directory == local.find_last_of(L"/\\") + 1 &&
+        !source.compare(0, directory, local, 0, directory)) return true;
     TemporaryCleanup pending(local);
     if (!::CreateHardLinkW(local.c_str(), source.c_str(), nullptr)) return false;
     pending.owned = true;
@@ -388,7 +391,7 @@ namespace detail {
 template<class Finish>
 inline bool WritePrivateRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
     const std::wstring& target, std::wstring& temporary, TemporaryCleanup& cleanup,
-    Failure* failure, Finish finish)
+    Failure* failure, Finish finish, const std::wstring* nearby = nullptr)
 {
 	if (!source || !bytes) {
 		detail::RecordFailure(failure, "invalid_arguments", {}, start, bytes, 0);
@@ -407,7 +410,16 @@ inline bool WritePrivateRange(FILE* source, std::uint64_t start, std::uint64_t b
 	// mistaken for a complete .jpg/.webp/.dng/etc.
 	detail::File output(nullptr, &std::fclose);
 	detail::ErrorCodes createError;
-	for (unsigned n = 0; n < 1000000; ++n) {
+    // Only the directory of a previous successful result is a hint. Use an
+    // independent exclusive temporary name. If the directory disappeared or
+    // cannot be written, retain the original creation path and retry budget.
+    if (nearby && !nearby->empty()) {
+        temporary = detail::NativePath(detail::ShortTemporaryName(*nearby, 0));
+        int error = 0;
+        output = detail::OpenNew(temporary, error);
+        cleanup.owned = static_cast<bool>(output);
+    }
+	for (unsigned n = 0; !output && n < 1000000; ++n) {
 		temporary = detail::NativePath(detail::ShortTemporaryName(target, n));
 		int error = 0;
 		output = detail::OpenNew(temporary, error, failure ? &createError : nullptr);

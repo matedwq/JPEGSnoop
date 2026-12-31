@@ -44,6 +44,13 @@ extension. If linking is unavailable, the original path remains available
 for the same no-replace publication. The Windows checks compare file IDs,
 link counts, the missing-directory fallback and collision handling.
 
+For repeated repairs each worker remembers the directory of its last saved
+PNG and APNG separately, only for the duration of that batch. It can create
+its next exclusive temporary there. No previous bytes or verification results
+are reused. If that directory cannot be used, creation proceeds in the format
+directory as before. A new verification always selects the final group,
+including when the group changes between images.
+
 The Batch summary also reports Integrity and Repair seconds per format, time
 spent waiting for decoder reservations and the number and byte count of full
 rereads with a larger verification profile. These are worker totals. They
@@ -52,7 +59,8 @@ count as larger-profile retries.
 
 The P0 tests use synthetic inputs. Run tests/P0Recovery.py with the native
 build directory and portable, x64 or ARM64. The Windows lanes exercise the
-production Batch CLI twice in the same directory. The historical JPEG tests
+production Batch CLI twice in the same directory and a third time with
+one worker for PNG. The historical JPEG tests
 first enforce the new verified directory and then replay unchanged filenames,
 bytes and pixel checks through the frozen oracle. The owner's local comparison
 records the actual path and uses the previous folder spelling as a comparison
@@ -62,6 +70,9 @@ The paired Windows check builds the native Batch executables from 4fee5bb
 and the tested commit with the same Release settings. Each invocation verifies
 512 originals, including 256 damaged PNGs, and every expected output byte.
 The candidate also has to retain all 256 review copies. After a warmup the
-eight alternating ABBA/BAAB blocks use 24 fresh invocations per position.
+eight alternating ABBA/BAAB blocks use 48 fresh invocations per position.
+[The 24-invocation check](https://github.com/matedwq/JPEGSnoop/actions/runs/52928063015)
+remains a failed ARM64 Repair control (9% spread). The longer run uses
+the same eight blocks and includes every invocation on both machines.
 Existing 5% time and same-binary spread checks apply to the elapsed process
 and both worker-stage totals. This workload cannot certify a private corpus.

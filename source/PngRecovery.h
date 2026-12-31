@@ -95,6 +95,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes = 0,
 	std::uint64_t minExportBytes = 0,
     modernrepair::Observer verification = {},
-    modernrepair::Destination destination = nullptr);
+    modernrepair::Destination destination = nullptr,
+    const std::wstring* previousOutput = nullptr);
 
 } // namespace modernpng

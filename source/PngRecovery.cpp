@@ -631,7 +631,7 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes,
 	std::uint64_t minExportBytes, modernrepair::Observer verification,
-    modernrepair::Destination destination)
+    modernrepair::Destination destination, const std::wstring* previousOutput)
 {
 	result = RepairResult();
 	const Inspection& initial = original.inspection;
@@ -694,7 +694,8 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
             std::fwrite(kIend, 1, sizeof(kIend), candidate) == sizeof(kIend));
     };
     if (!safeexport::detail::WritePrivateRange(source.get(), 0, repairBytes, wanted,
-                                                candidatePath, cleanup, nullptr, patch)) {
+                                                candidatePath, cleanup, nullptr, patch,
+                                                destination ? previousOutput : nullptr)) {
         result.status = "IO_ERROR";
         result.detail = "Unable to create, patch or close private repair candidate";
         return false;

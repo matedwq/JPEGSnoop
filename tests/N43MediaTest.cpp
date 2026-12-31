@@ -193,6 +193,9 @@ void stageRepair(const fs::path& root) {
             path==original && identity(path)==before,"fallback lost original");
     require(io::StageClosedRepair(path,target) && !fs::exists(original) && identity(path)==before &&
             fs::path(path).parent_path()==folder,"closed repair did not follow file identity");
+    const auto local=path;
+    require(io::StageClosedRepair(path,target) && path==local && identity(path)==before,
+            "local candidate relinked");
     bool exists=false;
     require(!io::Publish(path,target,exists) && exists && identity(path)==before,"overwrite");
     const auto fresh=io::CandidateName(target,1);
@@ -202,6 +205,16 @@ void stageRepair(const fs::path& root) {
     std::ifstream{fs::path(target)}>>oldBytes;
     std::ifstream{fs::path(fresh)}>>newBytes;
     require(oldBytes=="prior" && newBytes=="verified","old or new content changed");
+    auto input=io::OpenRead(fresh);
+    const auto stale=(root/L"missing"/L"previous.png").wstring();
+    for (const auto* hint : {&stale,&fresh}) {
+        std::wstring privateName;
+        io::TemporaryCleanup guard(privateName);
+        require(io::WritePrivateRange(input.get(),0,8,original,privateName,guard,nullptr,
+                [](FILE*) {return true;},hint),"exclusive private creation");
+        require(guard.owned && fs::path(privateName).parent_path()==(hint==&stale ? root : folder) &&
+                identity(privateName)!=before && identity(fresh)==before,"incorrect directory hint");
+    }
 }
 #endif
 int main(int argc,char** argv) {
