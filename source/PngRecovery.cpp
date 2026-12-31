@@ -6,6 +6,7 @@
 namespace mediaapp=jpegsnoop::app;
 #endif
 #include "PngRecovery.h"
+#include "JpegPerformance.h"
 #include "ExportSizeRange.h"
 #include "SafeExport.h"
 
@@ -362,16 +363,6 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 	return r;
 }
 
-bool DeleteCandidate(const std::wstring& path)
-{
-#ifdef _WIN32
-	return _wremove(path.c_str()) == 0;
-#else
-	const std::string narrow(path.begin(), path.end());
-	return std::remove(narrow.c_str()) == 0;
-#endif
-}
-
 } // namespace
 
 bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
@@ -677,6 +668,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		result.detail = "Repaired PNG/APNG would exceed the batch export limit";
 		return true;
 	}
+    const auto stageStart = modernjpeg::PerfClock::now();
 	File source = Open(original.path, L"rb");
 	std::uint64_t bytes = 0;
 	if (!source || !FileSize(source.get(), bytes) || bytes != initial.bytes) {
@@ -688,37 +680,27 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
         (addIend ? L".iend.export.png" : L".crc.export.png");
     // No image filename is published before patching and full verification.
     // A crash can leave only an identifiable .writing file, plus the raw export.
-	std::wstring candidatePath;
-	if (!CopyRange(source.get(), safeexport::detail::ShortTemporaryName(wanted, 0),
-		0, repairBytes, candidatePath)) {
-		result.status = "IO_ERROR";
-		result.detail = "Unable to create repair candidate";
-		return false;
-	}
-	File candidate = Open(candidatePath, L"r+b");
-	bool writesOk = static_cast<bool>(candidate);
-	for (const auto& correction : initial.corrections) {
-		unsigned char crc[4];
-		Put32(crc, correction.calculated);
-		if (!writesOk || correction.offset > repairBytes ||
-            repairBytes - correction.offset < sizeof(crc) ||
-            !Seek(candidate.get(), correction.offset) ||
-			std::fwrite(crc, 1, sizeof(crc), candidate.get()) != sizeof(crc)) {
-			writesOk = false;
-			break;
-		}
-	}
-	if (writesOk && addIend) {
-		writesOk = Seek(candidate.get(), repairBytes) &&
-			std::fwrite(kIend, 1, sizeof(kIend), candidate.get()) == sizeof(kIend);
-	}
-	if (writesOk) writesOk = std::fflush(candidate.get()) == 0;
-	candidate.reset();
-	if (!writesOk) {
-		DeleteCandidate(candidatePath);
-		result.status = "IO_ERROR";
-		return false;
-	}
+    std::wstring candidatePath;
+    safeexport::detail::TemporaryCleanup cleanup(candidatePath);
+    const auto patch = [&](FILE* candidate) {
+        for (const auto& correction : initial.corrections) {
+            unsigned char crc[4];
+            Put32(crc, correction.calculated);
+            if (correction.offset > repairBytes || repairBytes - correction.offset < sizeof(crc) ||
+                !Seek(candidate, correction.offset) ||
+                std::fwrite(crc, 1, sizeof(crc), candidate) != sizeof(crc)) return false;
+        }
+        return !addIend || (Seek(candidate, repairBytes) &&
+            std::fwrite(kIend, 1, sizeof(kIend), candidate) == sizeof(kIend));
+    };
+    if (!safeexport::detail::WritePrivateRange(source.get(), 0, repairBytes, wanted,
+                                                candidatePath, cleanup, nullptr, patch)) {
+        result.status = "IO_ERROR";
+        result.detail = "Unable to create, patch or close private repair candidate";
+        return false;
+    }
+    result.stageMs=modernjpeg::ElapsedMilliseconds(stageStart);
+    const auto verifyStart = modernjpeg::PerfClock::now();
 	File proof = Open(candidatePath, L"rb");
 	std::uint64_t candidateBytes = 0;
 	Inspection verified;
@@ -728,8 +710,8 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	if (!verified.complete || verified.bytes!=candidateBytes || verified.crcErrors ||
 		!verified.apngSequenceOk || verified.width != initial.width ||
 		verified.height != initial.height) {
-		DeleteCandidate(candidatePath);
 		result.status = "UNVERIFIED";
+        result.verifyMs=modernjpeg::ElapsedMilliseconds(verifyStart);
 		result.detail = "Repair did not pass PNG/APNG structural checks";
 		return true;
 	}
@@ -767,30 +749,31 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
     verification.Emit(initial.animated ? "APNG" : "PNG", modernrepair::Phase::candidate, original.path,
         candidatePath, "STRUCTURE_ONLY");
 #endif
+    result.verifyMs=modernjpeg::ElapsedMilliseconds(verifyStart);
 	if (!accepted && !salvaged) {
-		DeleteCandidate(candidatePath);
 		result.status = "UNVERIFIED";
 		result.detail = decode;
 		return true;
 	}
+    modernjpeg::ScopedMilliseconds publishTimer(result.publishMs);
     if (destination) {
         const auto grade = accepted ? modernrepair::Grade::verified :
             modernrepair::Coverage(result.prefixSamples, std::uint64_t(initial.width)*initial.height);
         wanted = destination(wanted, grade);
     }
     std::wstring published;
+    const auto fitted = safeexport::detail::FitComponentName(wanted);
     for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
-        const std::wstring target = safeexport::detail::CandidateName(
-            safeexport::detail::FitComponentName(wanted), attempt);
+        const std::wstring target = safeexport::detail::CandidateName(fitted, attempt);
         bool exists = false;
         if (safeexport::detail::Publish(candidatePath, target, exists)) {
+            cleanup.owned = false;
             published = target;
             break;
         }
         if (!exists) break;
     }
     if (published.empty()) {
-        DeleteCandidate(candidatePath);
         result.status = "IO_ERROR";
         result.detail = "Unable to publish verified PNG/APNG repair";
         return false;

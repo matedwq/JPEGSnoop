@@ -357,11 +357,15 @@ inline bool Publish(const std::wstring& temporary, const std::wstring& finalName
 }
 } // namespace detail
 
-inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
-	const std::wstring& wanted, std::wstring& written, Failure* failure = nullptr)
+namespace detail {
+// Stage exactly once. A repair can apply its bounded edits before the
+// mandatory flush and checked close, without publishing a second .writing
+// name or opening the candidate for update after it has been closed.
+template<class Finish>
+inline bool WritePrivateRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
+    const std::wstring& target, std::wstring& temporary, TemporaryCleanup& cleanup,
+    Failure* failure, Finish finish)
 {
-	written.clear();
-	if (failure) *failure = Failure{};
 	if (!source || !bytes) {
 		detail::RecordFailure(failure, "invalid_arguments", {}, start, bytes, 0);
 		return false;
@@ -377,9 +381,6 @@ inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
 	// Temporary files are in the SAME directory and have no image extension.
 	// Even if the process crashes, an unfinished .writing file cannot be
 	// mistaken for a complete .jpg/.webp/.dng/etc.
-	const std::wstring target = detail::FitComponentName(wanted);
-	std::wstring temporary;
-	detail::TemporaryCleanup cleanup(temporary);
 	detail::File output(nullptr, &std::fclose);
 	detail::ErrorCodes createError;
 	for (unsigned n = 0; n < 1000000; ++n) {
@@ -420,6 +421,7 @@ inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
 		bytes -= take;
 		copied += take;
 	}
+    if (okay) okay = finish(output.get());
 	if (okay) {
 		if (failure) detail::ClearCrtError();
 		okay = std::fflush(output.get()) == 0;
@@ -435,7 +437,20 @@ inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
 		detail::RecordFailure(failure, "close", codes, start + copied, requested, copied);
 		okay = false;
 	}
-	if (!okay) return false;
+    return okay;
+}
+} // namespace detail
+
+inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
+	const std::wstring& wanted, std::wstring& written, Failure* failure = nullptr)
+{
+	written.clear();
+	if (failure) *failure = Failure{};
+	const std::wstring target = detail::FitComponentName(wanted);
+	std::wstring temporary;
+	detail::TemporaryCleanup cleanup(temporary);
+    if (!detail::WritePrivateRange(source, start, bytes, target, temporary, cleanup,
+                                   failure, [](FILE*) { return true; })) return false;
 	detail::ErrorCodes publishError;
 	for (unsigned n = 0; n < 1000000; ++n) {
 		const std::wstring candidate = detail::CandidateName(target, n);
@@ -447,7 +462,7 @@ inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,
 		}
 		if (!exists) break;
 	}
-	detail::RecordFailure(failure, "publish", publishError, start + copied, requested, copied);
+	detail::RecordFailure(failure, "publish", publishError, start + bytes, bytes, bytes);
 	return false;
 }
 

@@ -19,7 +19,7 @@ if not __debug__:
 
 BASE = '4fee5bb342fd515cb148850552a4d96b8294d84d'
 COUNT = 512
-REPEATS = 8
+REPEATS = 24
 FIELDS = ('seconds','integrity','repair')
 
 
@@ -65,7 +65,11 @@ def observation(exe, role, source, dest, expected):
             actual[rel]=p.read_bytes()
     assert set(originals)==set(expected)
     wanted={}
+    details={}
     if role=='candidate':
+        times=re.search(r'PNG repair \(worker seconds\): prepare ([0-9.]+), verify ([0-9.]+), publish ([0-9.]+)',status)
+        assert times,status
+        details=dict(zip(('prepare','verify','publish'),map(float,times.groups()),strict=True))
         assert f'partial copies retained {COUNT//2}, total PNG/APNG copies saved {COUNT//2}' in status,status
         for k,leaf in originals.items():
             if int(k[1:5])%2:
@@ -76,7 +80,7 @@ def observation(exe, role, source, dest, expected):
     digest=sha(json.dumps(originals,sort_keys=True).encode())
     shutil.rmtree(dest)
     return dict(seconds=elapsed,integrity=float(match[1]),repair=float(match[2]),
-                identity=digest,originals=len(originals),checked_copies=len(actual))
+                identity=digest,originals=len(originals),checked_copies=len(actual),**details)
 
 
 def decision(blocks):
@@ -119,7 +123,9 @@ def run(lane, old, new, work):
         else:
             report['blocks'].append(block)
         result.write_text(json.dumps(report,indent=2))
-        print(lane,'paired block',i,flush=True)
+        stages={k:sum(x[k] for row in block if row['role']=='candidate' for x in row['runs'])/(2*REPEATS)
+                for k in ('seconds','integrity','repair','prepare','verify','publish')}
+        print(lane,'paired block',i,stages,flush=True)
     summary=decision(report['blocks'])
     report['decisions']=summary
     result.write_text(json.dumps(report,indent=2))

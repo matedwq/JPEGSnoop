@@ -71,6 +71,7 @@ struct RepairResult {
 	std::wstring outputPath;
 	std::string detail;
 	bool defaultImageDecoded = false;
+    double stageMs = 0, verifyMs = 0, publishMs = 0;
     std::uint64_t prefixSamples = 0; // Complete rows in pass order, never full-decode evidence.
 };
 
