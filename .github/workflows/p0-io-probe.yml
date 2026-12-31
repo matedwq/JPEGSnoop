@@ -1,0 +1,38 @@
+name: P0 closed PNG publication diagnostics
+on:
+  push:
+    branches: [P0_Png_IO_Probe]
+permissions:
+  contents: read
+jobs:
+  io:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025-vs2026, arch: amd64, python: x64 }
+          - { runner: windows-11-arm, arch: arm64, python: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.arch }}
+      - run: cl /nologo /O2 /EHsc /std:c++latest tests/P0IoProbe.cpp
+      - shell: python
+        run: |
+          import struct, zlib, random
+          def chunk(k,b):
+              return struct.pack('>I',len(b))+k+b+struct.pack('>I',zlib.crc32(k+b))
+          stripe=random.Random(187009).randbytes(1280*16)
+          raw=b''.join(b'\0'+stripe[i:i+1280] for i in range(0,len(stripe),1280))
+          sample=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',320,320,8,6,0,0,0))
+          open('sample.png','wb').write(sample+chunk(b'IDAT',zlib.compress(raw*15))+chunk(b'IEND',b''))
+      - run: .\P0IoProbe.exe
