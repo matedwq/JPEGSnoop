@@ -143,7 +143,8 @@ def verify_batch(out):
                 continue
             folder = out/mode/role
             output, logs = folder/'EXTRACTED', folder/'logs'
-            actual = inspect(output, original, pixels, mode)
+            from RepairLayout import inspect_verified
+            actual = (inspect if role=='reference' else inspect_verified)(output, original, pixels, mode)
             records = input_manifest(logs)
             assert len(records) == (0 if mode == 'standalone' else 4)
             if role == 'reference':

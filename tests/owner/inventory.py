@@ -13,6 +13,19 @@ ROLES = ('historical','stable','candidate')
 KINDS = ('modern_jpeg','legacy_jpeg','other','repair','report','journal','video')
 
 
+def comparison_name(name):
+    # Only translate the new repair folders. The live disk paths remain
+    # recorded locally for the separate byte-for-byte comparison.
+    if not name.startswith('!repair/'):
+        return name
+    _,family,*grade,leaf = name.split('/')
+    assert family.isalnum() and family==family.upper() and '.recovered.export.' in leaf
+    assert grade in (['01_verified'],['02_partial','50-100pct'],['02_partial','under-50pct'],
+                     ['02_partial','unknown'],['03_structure_only'],['04_unverified'])
+    folder = {'JPEG':'JPG','APNG':'PNG'}.get(family,family)
+    return folder+'_RECOVERED/'+leaf
+
+
 def files(root, directory=None):
     # Same depth-first order as the application's Win32 catalog. Never follow
     # a junction, symbolic link or other reparse point into another tree.
@@ -121,7 +134,7 @@ class Inventory:
             CREATE TABLE inputs(id INTEGER PRIMARY KEY,path TEXT NOT NULL UNIQUE,
                 bytes INTEGER,modified INTEGER,digest TEXT);
             CREATE TABLE outputs(role TEXT,path TEXT,kind TEXT,bytes INTEGER,digest TEXT,
-                start INTEGER,locations INTEGER,offsets BLOB,PRIMARY KEY(role,path)) WITHOUT ROWID;
+                start INTEGER,locations INTEGER,offsets BLOB,disk_path TEXT,PRIMARY KEY(role,path)) WITHOUT ROWID;
             CREATE TABLE differences(baseline TEXT,path TEXT,kind TEXT,issue TEXT);
         ''')
 
@@ -165,7 +178,7 @@ class Inventory:
                     elif path.suffix.lower() == '.tsv':
                         journal(path,self.source,directory)
                         kind = 'journal'
-                    elif any(part.upper().endswith('_RECOVERED') or part.upper() == 'RECOVERED'
+                    elif any(part.upper().endswith('_RECOVERED') or part.upper() in ('RECOVERED','!REPAIR')
                              for part in Path(name).parts[:-1]):
                         kind = 'repair'
                     else:
@@ -181,8 +194,9 @@ class Inventory:
                             kind = 'video' if family == 'VIDEO' else 'other'
                     size,digest = identity(path)
                     assert size == meta.st_size and path.stat().st_mtime_ns == meta.st_mtime_ns
-                    self.db.execute('INSERT INTO outputs VALUES(?,?,?,?,?,?,?,?)',
-                        (role,area+'/'+name,kind,size,digest,first,found,locations))
+                    self.db.execute('INSERT INTO outputs VALUES(?,?,?,?,?,?,?,?,?)',
+                        (role,area+'/'+(comparison_name(name) if kind=='repair' else name),kind,
+                         size,digest,first,found,locations,area+'/'+name))
                     counts[kind] += 1
         assert counts['report'] == expected
         return counts
@@ -191,14 +205,14 @@ class Inventory:
         assert baseline in ROLES[:2]
         total = dict.fromkeys(('equal','different','missing','extra'),0)
         with self.db:
-            for path,kind,size,digest,first,count,locations in self.db.execute(
-                    'SELECT path,kind,bytes,digest,start,locations,offsets FROM outputs WHERE role=?',(baseline,)):
-                actual = self.db.execute('SELECT kind,bytes,digest,start,locations,offsets FROM outputs '
+            for path,kind,size,digest,first,count,locations,disk_path in self.db.execute(
+                    'SELECT path,kind,bytes,digest,start,locations,offsets,disk_path FROM outputs WHERE role=?',(baseline,)):
+                actual = self.db.execute('SELECT kind,bytes,digest,start,locations,offsets,disk_path FROM outputs '
                     'WHERE role=? AND path=?',('candidate',path)).fetchone()
                 if actual is None:
                     issue = 'missing'
-                elif actual != (kind,size,digest,first,count,locations) or not equal_files(
-                        self.root/baseline/path,self.root/'candidate'/path):
+                elif actual[:-1] != (kind,size,digest,first,count,locations) or not equal_files(
+                        self.root/baseline/disk_path,self.root/'candidate'/actual[-1]):
                     issue = 'different'
                 else:
                     total['equal'] += 1

@@ -25,6 +25,9 @@ struct MediaRequest {
     std::span<const unsigned char> defaultTables{};
     admission::JpegMemo* sameInput=nullptr;
     admission::RasterMemo* repeated=nullptr;
+    // Only a closed repair candidate may request partial PNG observations.
+    enum class PngReview { none, appendedEnd, correctedCrc };
+    PngReview pngReview=PngReview::none;
 };
 
 struct MediaProof {
@@ -32,6 +35,7 @@ struct MediaProof {
     ValidationRoute route=ValidationRoute::excluded;
     // A preview and full sensor coverage are distinct observations.
     unsigned previews=0;
+    std::size_t pngPrefixSamples=0; // Never counted in complete pixel evidence.
     const char* Status() const noexcept {
         if (evidence.complete()) return "DECODE_OK";
         if (evidence.status==codecs::Status::DECODE_FAILED) return "DECODE_FAILED";

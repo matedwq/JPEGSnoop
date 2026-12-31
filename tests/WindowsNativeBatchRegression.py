@@ -183,7 +183,7 @@ def native_manifest(directory, sources):
     records = []
     for path in originals(directory):
         assert '.writing' not in path.name, path
-        assert 'RECOVERED' not in str(path.relative_to(directory)), path
+        assert 'RECOVERED' not in str(path.relative_to(directory)) and '!repair' not in path.relative_to(directory).parts, path
         kind = path.relative_to(directory).parts[0]
         if kind == 'BMP':
             basename = bmp_source_name(path.name)

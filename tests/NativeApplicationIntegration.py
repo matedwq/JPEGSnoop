@@ -90,9 +90,9 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/upstream/png.hpp': {
         'historical_sha256': '0b7fad74e331767db26a211c4a9100277e462938bebe99ef53a460f80398e150',
-        'candidate_sha256': '101392b865614ee007fb08f31ce065cf44070eb4f7988eb6187e20c8b96193fb',
+        'candidate_sha256': '739e5761be196aa8620e9acc45b40c5c3445e2809bbe0db0547a0846ee9a3987',
         'kind': 'upstream-local-patch',
-        'change': 'Typed rejection of positively identified PNG scanline errors',
+        'change': 'Typed scanline rejection and separate damaged-prefix sample count',
     },
     'source/native_codecs/upstream/gif.cpp': {
         'historical_sha256': '0434165fd78441647fc5fb70235d257a4a2275ce4106a8de12201e104d237625',
@@ -114,19 +114,19 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/upstream/png.cpp': {
         'historical_sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865',
-        'candidate_sha256': 'b1281152a7566d1b0b88fe958715e781b3aa25a61f9bfcd7559938514a55a22f',
+        'candidate_sha256': 'e194d4213583c146ca06b494ebe6291d8cc149b5cb306ada7e75699b31636f11',
         'kind': 'upstream-local-patch',
-        'change': 'IEEE CRC32 table and typed invalid filter or palette error',
+        'change': 'IEEE CRC32 table, checked scanline filters and separate damaged-prefix observations',
     },
     'source/native_codecs/upstream/deflate.cpp': {
         'historical_sha256': '576aa05751e8bdfa678018a46f82e6e04442dec04c71c505334d1139b9907760',
-        'candidate_sha256': 'a7bb21e11cff5ce6e4dabf63f039bb744d70607570f58c2a44e890eaacda6188',
+        'candidate_sha256': 'ddb821031e2a67ce8099540a39e5d8389d971faaaa38614f24ffc8218e630477',
         'kind': 'upstream-local-patch',
-        'change': 'Bounded contiguous copy of already byte-aligned stored DEFLATE payloads',
+        'change': 'Bounded stored and match copies, Huffman lookup, chunked Adler and separate damaged prefix',
     },
     'source/native_codecs/PROVENANCE.json': {
         'historical_sha256': '2151c3578086e47ee44d4873a8a1bd579ef55c70061f0172c1b9b02dd690eb59',
-        'candidate_sha256': '91b5483fa6e4c8b3df6f1982999dc913169b7e595dbb3fd96331431ff5edc826',
+        'candidate_sha256': '00af98c3d015dac45180ab8ff7d7df40cb8d48ce6cb85b536b9c6e1cf424c5ee',
         'kind': 'provenance-metadata',
         'change': 'Only WebP, JPEG, PNG, APNG, DEFLATE and GIF rows declare their local hashes, patches and original snapshots',
     },
@@ -189,7 +189,7 @@ CODEC_LOCAL_SUPPORT = {
     'source/native_codecs/patches/originals/apng.hpp': {
         'bytes': 1032, 'sha256': '15622f762bed9c0dad67669317d8181306071beacf7b2e504e1fdae1f3cc6ccc'},
     'source/native_codecs/patches/png.hpp.patch': {
-        'bytes': 589, 'sha256': 'b8b7858eba5c6dc1567d6f26580d1bc3675e3355620bfcc231ceb89cfe2d8d2e'},
+        'bytes': 824, 'sha256': '444297633a1cddf3722681f872ff63c3a54072dd5ab00f32e583fd9108506f16'},
     'source/native_codecs/patches/originals/png.hpp': {
         'bytes': 268, 'sha256': '0b7fad74e331767db26a211c4a9100277e462938bebe99ef53a460f80398e150'},
     'source/native_codecs/patches/gif.cpp.patch': {
@@ -211,11 +211,11 @@ CODEC_LOCAL_SUPPORT = {
     'source/native_codecs/patches/originals/png.cpp': {
         'bytes': 7160, 'sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865'},
     'source/native_codecs/patches/png-crc-table.patch': {
-        'bytes': 1813, 'sha256': '0b61117f3359617c78687ccaac4043d3681456c3656c9ca1fd0e3a90e5393563'},
+        'bytes': 7244, 'sha256': '08b85c04561d72319cb6c3c09296d11bdbeee6368d583c015e336552363802d5'},
     'source/native_codecs/patches/originals/deflate.cpp': {
         'bytes': 11899, 'sha256': '576aa05751e8bdfa678018a46f82e6e04442dec04c71c505334d1139b9907760'},
     'source/native_codecs/patches/deflate-stored-block.patch': {
-        'bytes': 972, 'sha256': 'd46d387dd8d2654e8d372cb65effed2cfc536d3bfadca5f7c45e2b54a9d0bc38'},
+        'bytes': 6831, 'sha256': 'baf9709f5abb76129754a2463a3fe84a0f0a1c9fe39d57f6cd99c3d62bee82c2'},
 }
 
 def sha(data): return hashlib.sha256(data).hexdigest()

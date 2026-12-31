@@ -23,6 +23,7 @@ on:
       - N5_1_1_8_6_9_9_ADMISSION
       - N5_1_1_8_6_9_9_BUFFERS
       - N5_2_JPEG_VERIFY
+      - P0_1_8_7_Recovery
   workflow_call:
   workflow_dispatch:
 permissions:
@@ -150,6 +151,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Native GUI build failed' }
       - name: Check the replacement recovery APIs, both JPEG repair modes and exact output bytes
         run: python tests/N43Media.py run --build _build --lane ${{ matrix.lane }} --out _evidence/media
+      - run: python tests/owner/test_owner.py
+      - name: P0 partial and rejected rasters, exact repair paths and JPEG accounting
+        run: python tests/P0Recovery.py _build ${{ matrix.lane }}
       - name: Verify bounded process admission and Stop under pressure
         run: python tests/N51Admission.py run _build ${{ matrix.lane }} _evidence/admission
       - run: git diff --exit-code HEAD --

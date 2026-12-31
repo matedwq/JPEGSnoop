@@ -281,7 +281,9 @@ inline bool png(Buffer& data, unsigned w, unsigned h, unsigned frames,
         }
         p+=12+n;
     }
-    if (!start) return false;
+    // The single-byte reconstruction below requires only stored blocks.
+    // Reject a compressed first block before the reverse CRC walk.
+    if (!start || (data[start+2]&6)) return false;
     const auto stream=View(data).subspan(start-4,end-start+4);
     const auto current=wide(data,end);
     if (original==current || current!=crc(stream)) return false;

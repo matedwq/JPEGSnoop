@@ -50,12 +50,17 @@ def test(folder):
                 item = work/'exports/JPG'/(f'{idx:08}_{secret}.'+engine+'.export.jpg')
                 item.write_bytes(b'xyz1234567890'*50)
                 assert offsets(source/name,item)[:2] == (0,151)
+        group = '!repair/PNG/02_partial/under-50pct' if role=='candidate' else 'PNG_RECOVERED'
+        repaired = work/'exports'/group/'copy.recovered.export.iend.export.png'
+        repaired.parent.mkdir(parents=True)
+        repaired.write_bytes(b'prior output')
         observed = index.capture(role,work,2)
+        assert observed['repair']==1
         runs[role] = dict(observed,dpi=120,batch_ms=10)
     comparison = {role:index.compare(role) for role in ROLES[:2]}
     public = dict(arch='AMD64',version='1.8.6.9.3',stage='REHEARSAL',sha256='1'*64,commit='2'*40)
     receipt = protocol(public,'finished',runs,comparison,2,1)
-    assert receipt['status'] == 'MATCH' and receipt['comparisons']['historical']['equal']==6
+    assert receipt['status'] == 'MATCH' and receipt['comparisons']['historical']['equal']==7
     assert readback(receipt,public)==receipt
     text = json.dumps(receipt,ensure_ascii=False)
     assert all(value not in text for value in ('SECRET',secret,str(source),identity(source/secret)[1],'📷'))
@@ -72,7 +77,7 @@ def test(folder):
     damaged = next((private/'candidate/exports/JPG').iterdir())
     damaged.write_bytes(b'!'*damaged.stat().st_size)
     different = index.compare('historical')
-    assert different['different'] == 1 and different['equal'] == 5
+    assert different['different'] == 1 and different['equal'] == 6
     comparison['historical'] = different
     assert protocol(public,'finished',runs,comparison,2,1)['status'] == 'DIFFERENCES'
     assert protocol(public,'candidate',runs,{},2,1)['status'] == 'INCOMPLETE'

@@ -3,7 +3,7 @@
 // P3.5 (0b258c42b4465ef6a43637399e17c08e1aa28b15). The original product files
 // remain frozen as the Windows comparison oracle. Complete, bounded native
 // pixel verification may replace a supported verifier; every noncomplete
-// result retains the original fallback, and recovery/repair stays unchanged.
+// result retains the original fallback. Repair outputs are grouped by evidence.
 #include "Batch.h"
 #include "BatchCatalog.h"
 #include "LegacyBatchDecoder.h"
@@ -62,6 +62,47 @@ struct BatchWorkerContext : BatchRequest {
 // PNG/RAW/HEIF-only batches.
 void BuildBatchDirectoryPath(const std::wstring& outputFile) {
     BuildDirectoryForFile(outputFile);
+}
+
+// Keep the filename (including engine, source id and method) unchanged. The
+// verification result selects the destination before no-replace publication.
+std::wstring RepairDestination(const std::wstring& wanted, modernrepair::Grade grade) {
+    using G = modernrepair::Grade;
+    const wchar_t* group = L"04_unverified";
+    switch (grade) {
+    case G::verified: group = L"01_verified"; break;
+    case G::halfOrMore: group = L"02_partial\\50-100pct"; break;
+    case G::underHalf: group = L"02_partial\\under-50pct"; break;
+    case G::partial: group = L"02_partial\\unknown"; break;
+    case G::structureOnly: group = L"03_structure_only"; break;
+    case G::unverified: break;
+    }
+    const auto split = wanted.find_last_of(L"/\\") + 1;
+    const auto folder = wanted.substr(0, split) + group + L"\\";
+    BuildBatchDirectoryPath(folder + L"x");
+    return folder + wanted.substr(split);
+}
+
+// Other format owners close and validate their own unique copy first.
+// Move it within the same volume without overwriting any previous result.
+template<class Result> bool GroupClosedRepair(Result& result) {
+    if (result.outputPath.empty()) return true;
+    using G = modernrepair::Grade;
+    const auto grade = result.status == "REPAIRED" ? G::verified :
+        result.status == "REPAIRED_STRUCTURE_ONLY" ? G::structureOnly : G::unverified;
+    const auto target = RepairDestination(result.outputPath, grade);
+    for (unsigned attempt=0; attempt<1000000; ++attempt) {
+        auto name = safeexport::detail::CandidateName(target, attempt);
+        bool exists = false;
+        if (safeexport::detail::Publish(result.outputPath, name, exists)) {
+            result.outputPath = std::move(name);
+            return true;
+        }
+        if (!exists) break;
+    }
+    result.status = "IO_ERROR";
+    result.detail = "Unable to group repair copy. Retained at the reported path";
+    return false;
 }
 
 void PostBatchProgress(const BatchObserver& observer, unsigned current, unsigned total,
@@ -776,7 +817,10 @@ void RecordRepair(BatchPool& pool, const std::wstring& source,
 	++pool.repairAttempted;
 	if (result.status == "REPAIRED") ++pool.repairSaved;
     if (result.status == "SALVAGED") ++pool.salvagedJpeg;
-	if (result.status == "UNVERIFIED") ++pool.repairRejected;
+    if (result.status == "UNVERIFIED") {
+        if (result.outputPath.empty()) ++pool.repairRejected;
+        else ++pool.unverifiedCopies;
+    }
 	if (!pool.recoveryReport) return;
 	const std::string row = QuoteCsv(ToUtf8(source)) + "," +
 		QuoteCsv(result.status) + "," + QuoteCsv(result.method) + "," +
@@ -854,14 +898,14 @@ void InspectAndRepairPng(BatchPool& pool,
 	modernpng::RepairResult repair;
 	if (!image.inspection.complete || image.inspection.crcErrors) {
 		std::wstring stem;
-		stem = forensic::Format(L"%s\\PNG_RECOVERED\\%s.recovered.export",
-			forensic::TextPointer(pool.job.extractDirectory),
+		stem = forensic::Format(L"%s\\!repair\\%s\\%s.recovered.export",
+			forensic::TextPointer(pool.job.extractDirectory), image.inspection.animated ? L"APNG" : L"PNG",
 			forensic::TextPointer(Wide(PathFileName(image.path.c_str()))));
 		BuildBatchDirectoryPath(stem + L".png");
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernpng::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification, RepairDestination)) {
 				MarkBatchFileError(perf, L"PNG repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -922,7 +966,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 	modernwebp::RepairResult repair;
 	if (image.inspection.riffLengthMismatch && image.inspection.containerOk) {
 		std::wstring stem;
-		stem = forensic::Format(L"%s\\WEBP_RECOVERED\\%s.recovered.export",
+		stem = forensic::Format(L"%s\\!repair\\WEBP\\%s.recovered.export",
 			forensic::TextPointer(pool.job.extractDirectory),
 			forensic::TextPointer(Wide(PathFileName(image.path.c_str()))));
 		BuildBatchDirectoryPath(stem + L".webp");
@@ -930,7 +974,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernwebp::AttemptRepair(image, forensic::TextPointer(stem), repair,
 				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification,
-                ImageValidation::VerifyWebpCandidate)) {
+                ImageValidation::VerifyWebpCandidate) || !GroupClosedRepair(repair)) {
 				MarkBatchFileError(perf, L"WebP repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -993,16 +1037,16 @@ void InspectAndRepairTiffDng(BatchPool& pool,
 	moderntiff::RepairResult repair;
 	if (image.inspection.invalidNextIfd) {
 		std::wstring stem;
-		stem = forensic::Format(L"%s\\%s\\%s.recovered.export",
+		stem = forensic::Format(L"%s\\!repair\\%s\\%s.recovered.export",
 			forensic::TextPointer(pool.job.extractDirectory),
-			image.inspection.dng ? L"DNG_RECOVERED" : L"TIFF_RECOVERED",
+			image.inspection.dng ? L"DNG" : L"TIFF",
 			forensic::TextPointer(Wide(PathFileName(image.path.c_str()))));
 		BuildBatchDirectoryPath(stem + (image.inspection.dng ? L".dng" : L".tif"));
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!moderntiff::AttemptRepair(image, forensic::TextPointer(stem), repair,
 				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification,
-                ImageValidation::VerifyTiffCandidate)) {
+                ImageValidation::VerifyTiffCandidate) || !GroupClosedRepair(repair)) {
 				MarkBatchFileError(perf, L"TIFF/DNG repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1062,14 +1106,14 @@ void InspectAndRepairCameraRaw(BatchPool& pool,
 	if (image.inspection.invalidNextIfd || image.inspection.invalidRafLength) {
 		const std::wstring kind = Wide(image.inspection.format.c_str());
 		std::wstring stem;
-		stem = forensic::Format(L"%s\\%s_RECOVERED\\%s.recovered.export",
+		stem = forensic::Format(L"%s\\!repair\\%s\\%s.recovered.export",
 			forensic::TextPointer(pool.job.extractDirectory), forensic::TextPointer(kind),
 			forensic::TextPointer(Wide(PathFileName(image.path.c_str()))));
 		BuildBatchDirectoryPath(stem + L".raw");
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernraw::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification) || !GroupClosedRepair(repair)) {
 				MarkBatchFileError(perf, L"RAW repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1131,14 +1175,14 @@ void InspectAndRepairHeifAvif(BatchPool& pool,
 	if (image.inspection.brokenLastBoxSize) {
 		const std::wstring type = Wide(image.inspection.format.c_str());
 		std::wstring stem;
-		stem = forensic::Format(L"%s\\%s_RECOVERED\\%s.recovered.export",
+		stem = forensic::Format(L"%s\\!repair\\%s\\%s.recovered.export",
 			forensic::TextPointer(pool.job.extractDirectory), forensic::TextPointer(type),
 			forensic::TextPointer(Wide(PathFileName(image.path.c_str()))));
 		BuildBatchDirectoryPath(stem + L".heif");
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernheif::AttemptRepair(image, forensic::TextPointer(stem), repair,
-				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification) || !GroupClosedRepair(repair)) {
 				MarkBatchFileError(perf, L"HEIF/AVIF repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1197,14 +1241,14 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 	if (image.inspection.repairable) {
 		const std::wstring type = Wide(image.inspection.format.c_str());
 		std::wstring stem;
-		stem = forensic::Format(L"%s\\%s_RECOVERED\\%s.recovered.export",
+		stem = forensic::Format(L"%s\\!repair\\%s\\%s.recovered.export",
 			forensic::TextPointer(pool.job.extractDirectory), forensic::TextPointer(type),
 			forensic::TextPointer(Wide(PathFileName(image.path.c_str()))));
 		BuildBatchDirectoryPath(stem + L".extra");
 		{
 			modernjpeg::ScopedMilliseconds timer(perf.repairMs);
 			if (!modernextra::AttemptRepair(image, forensic::TextPointer(stem), repaired,
-				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification)) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification) || !GroupClosedRepair(repaired)) {
 				MarkBatchFileError(perf, L"Extra image repair", Wide(repaired.detail.c_str()));
 				++pool.failures;
 			}
@@ -1232,7 +1276,7 @@ modernjpeg::RepairResult TryAutoRepair(BatchPool& pool,
 	const modernjpeg::IntegrityResult& inspection)
 {
 	std::wstring stem;
-	stem = forensic::Format(L"%s\\JPG_RECOVERED\\%s.recovered.export",
+	stem = forensic::Format(L"%s\\!repair\\JPEG\\%s.recovered.export",
 		forensic::TextPointer(pool.job.extractDirectory),
 		forensic::TextPointer(Wide(PathFileName(exported))));
 	// Directory creation is idempotent across independent batch workers.
@@ -1240,7 +1284,7 @@ modernjpeg::RepairResult TryAutoRepair(BatchPool& pool,
 	modernjpeg::RepairResult repair;
 	if (!modernjpeg::RepairExistingJpeg(forensic::TextPointer(exported), forensic::TextPointer(stem),
 		repair, &inspection, ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification,
-		ImageValidation::VerifyJpegCandidate))
+		ImageValidation::VerifyJpegCandidate, RepairDestination))
 		++pool.failures;
 	if (pool.job.observer.jpegCandidate && repair.pixels != modernjpeg::PixelProof::not_requested)
 		pool.job.observer.jpegCandidate(pool.job.observer.context, repair);
@@ -1275,7 +1319,6 @@ void InspectAndRepair(BatchPool& pool,
 	perf.repairWriteMs += repair.writeMs;
 	perf.wicMs += repair.after.decoderMs;
 	if (repair.status == "UNVERIFIED" && !repair.outputPath.empty()) {
-        ++pool.unverifiedCopies;
         RecordBatchIssue(pool, exported, L"UNVERIFIED_COPY", Wide(repair.outputPath.c_str()));
     }
     if (repair.status == "IO_ERROR")
@@ -1526,7 +1569,9 @@ unsigned RunBatchChild(void* parameter)
 			// recovered copies again (which would otherwise grow every run).
 			if (pool.job.repairExisting) {
 				const std::wstring recoveredDir = pool.job.extractDirectory + L"\\JPG_RECOVERED\\";
-				if (forensic::CompareNoCase(forensic::Left(file, recoveredDir.size()), recoveredDir) == 0) {
+				const std::wstring repairDir = pool.job.extractDirectory + L"\\!repair\\";
+                if (forensic::CompareNoCase(forensic::Left(file, recoveredDir.size()), recoveredDir) == 0 ||
+                    forensic::CompareNoCase(forensic::Left(file, repairDir.size()), repairDir) == 0) {
 					measure.perf.status = "SKIPPED_RECOVERED";
 					const unsigned done = ++pool.finished;
 					PostBatchThrottled(pool, done, file, true);
@@ -1554,7 +1599,7 @@ unsigned RunBatchChild(void* parameter)
 			if (pool.job.repairExisting) {
 				PostBatchStage(pool, file, L"JPEG standalone repair", measure.perf.inputBytes);
 				std::wstring stem;
-				stem = forensic::Format(L"%s\\JPG_RECOVERED\\%08u_%s.recovered.export",
+				stem = forensic::Format(L"%s\\!repair\\JPEG\\%08u_%s.recovered.export",
 					forensic::TextPointer(pool.job.extractDirectory), index,
 					forensic::TextPointer(Wide(PathFileName(file))));
 				BuildBatchDirectoryPath(stem + L".jpg");
@@ -1562,7 +1607,7 @@ unsigned RunBatchChild(void* parameter)
 				{
 					modernjpeg::ScopedMilliseconds timer(measure.perf.repairMs);
 					if (!modernjpeg::RepairExistingJpeg(forensic::TextPointer(file), forensic::TextPointer(stem), result,
-                        nullptr, 0, 0, pool.job.observer.repairVerification, ImageValidation::VerifyJpegCandidate)) {
+                        nullptr, 0, 0, pool.job.observer.repairVerification, ImageValidation::VerifyJpegCandidate, RepairDestination)) {
 						MarkBatchFileError(measure.perf, L"Standalone JPEG repair",
 							Wide(result.detail.c_str()));
 						++pool.failures;
@@ -2417,6 +2462,12 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
 				job->repairExisting ? L"JPEG Repair" : L"JPEG Automatic Repair",
 				pool.repairAttempted.load(), pool.repairSaved.load(),
 				pool.repairRejected.load());
+            const unsigned retained=pool.unverifiedCopies.load();
+            const unsigned partial=pool.salvagedJpeg.load();
+            if (retained || partial) {
+                summary+=forensic::Format(L", partial copies retained %u, unverified copies retained %u, total JPEG copies saved %u",
+                    partial, retained, pool.repairSaved.load()+partial+retained);
+            }
 			PostBatchProgress(job->observer, completedSummaryFiles, pool.total, summary, false, true);
 		}
 		if (job->autoRepair) {
@@ -2432,10 +2483,10 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
                 pool.salvagedJpeg.load(),pool.salvagedPng.load());
             PostBatchProgress(job->observer, completedSummaryFiles, pool.total, summary, false, true);
         }
-        if (pool.jpeg2000Duplicates.load() || pool.unverifiedCopies.load()) {
+        if (pool.jpeg2000Duplicates.load()) {
             std::wstring details;
-            details = forensic::Format(L"JPEG 2000 exact duplicate copies reused: %I64u (all locations in jpeg2000_occurrences.tsv); unverified repair copies retained: %u",
-                static_cast<unsigned long long>(pool.jpeg2000Duplicates.load()), pool.unverifiedCopies.load());
+            details = forensic::Format(L"JPEG 2000 exact duplicate copies reused: %I64u (all locations in jpeg2000_occurrences.tsv)",
+                static_cast<unsigned long long>(pool.jpeg2000Duplicates.load()));
             PostBatchProgress(job->observer, completedSummaryFiles, pool.total, details, false, true);
         }
 		result.errors = pool.failures.load();

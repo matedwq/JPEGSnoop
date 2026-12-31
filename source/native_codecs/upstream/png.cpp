@@ -5,6 +5,9 @@
 #include <cstdlib>
 #include <stdexcept>
 namespace cpv {
+namespace deflate {
+Bytes damaged_png_bytes(View input,std::size_t limit);
+}
 namespace {
 using pack::View;using pack::Bytes;
 [[noreturn]] void bad(){throw std::runtime_error("invalid or unsupported PNG");}
@@ -30,8 +33,15 @@ unsigned paeth(int a,int b,int c){
     const int p=a+b-c,pa=std::abs(p-a),pb=std::abs(p-b),pc=std::abs(p-c);
     return static_cast<unsigned>(pa<=pb&&pa<=pc?a:pb<=pc?b:c);
 }
-}
-Image decode_png(View b){
+struct Review {
+    std::size_t samples=0;
+    std::uint32_t first=0;
+    bool varied=false;
+    bool missingEnd=false;
+};
+
+template<bool review>
+Image read_png(View b,Review* evidence){
     constexpr std::array<std::uint8_t,8> sig{137,80,78,71,13,10,26,10};
     if(b.size()<8||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
     std::size_t p=8,w=0,h=0,channels=0,filterBpp=0;
@@ -110,27 +120,47 @@ Image decode_png(View b){
         pass.w=(w-pass.x+pass.dx-1)/pass.dx;
         pass.h=(h-pass.y+pass.dy-1)/pass.dy;
         pass.row=(pass.w*channels*depth+7)/8;
-        if(pass.row>=pack::limit||pass.h>(pack::limit-expected)/(pass.row+1))bad();
-        expected+=pass.h*(pass.row+1);
+        if(pass.row>=pack::limit||pass.h>(pack::limit-expected)/(pass.row+1)){
+            if constexpr(!review)bad();
+            expected=pack::limit;
+        }else expected+=pass.h*(pass.row+1);
     }
-    auto filtered=deflate::inflate_zlib(stream,expected);
+    // Retain the stricter single-byte proof for CRC-only stored blocks.
+    if constexpr(review){
+        if(stream.size()<6||(!evidence->missingEnd && !(stream[2]&6)))return {};
+    }
+    auto filtered=review ? deflate::damaged_png_bytes(stream,expected)
+                         : deflate::inflate_zlib(stream,expected);
     Bytes().swap(stream);
-    Image image{static_cast<std::uint32_t>(w),static_cast<std::uint32_t>(h),Bytes(w*h*4)};
+    Image image{static_cast<std::uint32_t>(w),static_cast<std::uint32_t>(h),Bytes(review?0:w*h*4)};
     std::size_t offset=0;
     auto scale=[&](unsigned v){return static_cast<std::uint8_t>((v*255u+maximum/2)/maximum);};
     for(unsigned i=0;i<passCount;++i){
       const auto& pass=passes[i];
       if(!pass.w||!pass.h)continue;
       const auto row=pass.row;
+      if constexpr(review)if(row>=filtered.size()-offset)return {};
       Bytes prev(row),current(row);
       for(std::size_t y=0;y<pass.h;++y){
+        if constexpr(review){
+            if(row+1>filtered.size()-offset||filtered[offset]>4)return {};
+        }
         const auto f=filtered[offset++];
         if(f>4)throw PngRasterError("invalid PNG scanline filter");
-        for(std::size_t x=0;x<row;++x){
-            const unsigned a=x>=filterBpp?current[x-filterBpp]:0,bv=prev[x],c=x>=filterBpp?prev[x-filterBpp]:0;
-            unsigned predictor=0;
-            switch(f){case 1:predictor=a;break;case 2:predictor=bv;break;case 3:predictor=(a+bv)/2;break;case 4:predictor=paeth(a,bv,c);break;default:break;}
-            current[x]=static_cast<std::uint8_t>(unsigned(filtered[offset+x])+predictor);
+        const auto* src=filtered.data()+offset;
+        if(f==0)std::copy_n(src,row,current.data());
+        else if(f==2){
+            for(std::size_t x=0;x<row;++x)current[x]=static_cast<std::uint8_t>(src[x]+prev[x]);
+        }else{
+            for(std::size_t x=0;x<filterBpp;++x){
+                const unsigned initial=f==1?0:f==3?prev[x]/2:prev[x];
+                current[x]=static_cast<std::uint8_t>(src[x]+initial);
+            }
+            for(std::size_t x=filterBpp;x<row;++x){
+                const unsigned a=current[x-filterBpp];
+                const auto predictor=f==1?a:f==3?(a+prev[x])/2:paeth(a,prev[x],prev[x-filterBpp]);
+                current[x]=static_cast<std::uint8_t>(src[x]+predictor);
+            }
         }
         auto sampleAt=[&](std::size_t i)->unsigned{
             if(depth==8)return current[i];
@@ -139,12 +169,28 @@ Image decode_png(View b){
             return (unsigned(current[bit/8])>>(8-depth-bit%8))&maximum;
         };
         offset+=row;
+        if constexpr(!review){
+            if(color==6 && depth==8 && !interlace){
+                auto* dst=image.pixels.data()+y*row;
+                for(std::size_t x=0;x<row;x+=4){
+                    dst[x]=current[x+2];dst[x+1]=current[x+1];
+                    dst[x+2]=current[x];dst[x+3]=current[x+3];
+                }
+                prev.swap(current);
+                continue;
+            }
+        }
+        bool varied=false;
         for(std::size_t x=0;x<pass.w;++x){
             const auto s=x*channels,d=((pass.y+y*pass.dy)*w+pass.x+x*pass.dx)*4;
-            auto* out=image.pixels.data()+d;
+            std::uint8_t pixel[4];
+            auto* out=review?pixel:image.pixels.data()+d;
             if(color==3){
                 const auto index=sampleAt(s);
-                if(index>=entryCount)throw PngRasterError("PNG sample outside palette");
+                if(index>=entryCount){
+                    if constexpr(review)return {};
+                    throw PngRasterError("PNG sample outside palette");
+                }
                 std::copy(entries[index].begin(),entries[index].end(),out);
             }else if(color==0||color==4){
                 const unsigned g=sampleAt(s);
@@ -155,11 +201,31 @@ Image decode_png(View b){
                 out[0]=scale(bl);out[1]=scale(g);out[2]=scale(r);
                 out[3]=color==6?scale(sampleAt(s+3)):static_cast<std::uint8_t>(transparent&&r==transparent_rgb[0]&&g==transparent_rgb[1]&&bl==transparent_rgb[2]?0:255);
             }
+            if constexpr(review){
+                const auto value=out[3] ? (std::uint32_t(out[3])<<24)|
+                    (std::uint32_t(out[2])<<16)|(std::uint32_t(out[1])<<8)|out[0] : 0u;
+                if(!evidence->samples&&!x)evidence->first=value;
+                varied|=value!=evidence->first;
+            }
+        }
+        if constexpr(review){
+            evidence->samples+=pass.w;
+            evidence->varied|=varied;
         }
         prev.swap(current);
       }
     }
     if(offset!=filtered.size())bad();
     return image;
+}
+} // namespace
+Image decode_png(View b){
+    return read_png<false>(b,nullptr);
+}
+std::size_t damaged_png_samples(View bytes,bool missingEnd){
+    Review review;
+    review.missingEnd=missingEnd;
+    read_png<true>(bytes,&review);
+    return review.varied?review.samples:0;
 }
 }

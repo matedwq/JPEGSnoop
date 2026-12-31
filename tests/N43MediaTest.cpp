@@ -150,6 +150,9 @@ void repairs(const fs::path& root) {
                 true,true,true,stats,&files) && files.size()==1,"PNG extraction");
             modernpng::RepairResult r;
             require(modernpng::AttemptRepair(files[0],stem,r),"PNG recovery");
+            require(r.prefixSamples <= std::uint64_t(files[0].inspection.width)*files[0].inspection.height,
+                    "impossible raster prefix");
+            rows=static_cast<unsigned>(r.prefixSamples);
             status=r.status;
             output=r.outputPath;
             if (status=="SALVAGED")

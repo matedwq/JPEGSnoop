@@ -26,7 +26,8 @@ def repair(tools, root):
                 destination = root / label
                 output, logs, status = batch.invoke(exe, source, destination, formats='JPG', workers=workers,
                     auto_repair=mode == 'on', repair_existing=mode == 'standalone')
-                row = inspect(output, cases, pixels, mode)
+                from RepairLayout import inspect_verified
+                row = (inspect if role=='reference' else inspect_verified)(output, cases, pixels, mode)
                 row['logs'] = input_manifest(logs)
                 if mode == 'standalone':
                     assert not row['logs']

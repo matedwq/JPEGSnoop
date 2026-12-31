@@ -42,7 +42,7 @@ def raw_manifest(root,blobs):
 
 def original_outputs(files):
     return {k:v for k,v in files.items()
-            if not any(p.upper()=='RECOVERED' or p.upper().endswith('_RECOVERED') for p in k.split('/')[:-1])
+            if not any(p.upper() in ('RECOVERED','!REPAIR') or p.upper().endswith('_RECOVERED') for p in k.split('/')[:-1])
             and not k.lower().endswith('.tsv')}
 
 def observe(exe,source,dest,evidence,blobs,formats,repair,enabled):

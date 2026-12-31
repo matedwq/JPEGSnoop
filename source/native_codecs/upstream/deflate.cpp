@@ -1,5 +1,6 @@
 #include "deflate.hpp"
 #include <algorithm>
+#include <cstring>
 #include <array>
 #include <queue>
 #include <utility>
@@ -16,7 +17,19 @@ constexpr unsigned de[]={0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11
 constexpr unsigned order[]={16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
 struct Reader{
     View b;std::size_t p=0;
-    unsigned get(unsigned n){if(n>16||p>b.size()*8||n>b.size()*8-p)bad();unsigned v=0;for(unsigned i=0;i<n;++i,++p)v|=unsigned((b[p/8]>>(p%8))&1u)<<i;return v;}
+    // Inputs are bounded by the codec before any bit offset is formed.
+    unsigned peek(unsigned n) const {
+        const auto i=p/8;
+        unsigned v=b[i];
+        if(i+1<b.size())v|=unsigned(b[i+1])<<8;
+        if(n+p%8>16)v|=unsigned(b[i+2])<<16;
+        return (v>>(p%8))&((1u<<n)-1);
+    }
+    unsigned get(unsigned n) {
+        if(!n)return 0;
+        if(n>16||p>b.size()*8||n>b.size()*8-p)bad();
+        const auto v=peek(n);p+=n;return v;
+    }
     void align(){p=(p+7)&~std::size_t(7);}
 };
 struct Writer{
@@ -28,6 +41,8 @@ struct Writer{
 struct Tree{
     std::array<unsigned,16> count{},first{},offset{};
     std::vector<unsigned> symbols;
+    static constexpr unsigned width=9;
+    std::array<std::uint16_t,1u<<width> lookup{};
     unsigned max=0;
     explicit Tree(const std::vector<unsigned>& lengths,bool allowEmpty=false,bool allowSingle=true){
         for(auto n:lengths){if(n>15)bad();if(n){++count[n];max=std::max(max,n);}}
@@ -36,9 +51,22 @@ struct Tree{
         for(unsigned n=1;n<=15;++n){left=left*2-static_cast<int>(count[n]);if(left<0)bad();code=(code+count[n-1])*2;first[n]=code;offset[n]=off;off+=count[n];}
         if(left && !(allowSingle&&max==1&&off==1))bad();
         symbols.resize(off);auto next=offset;
-        for(unsigned s=0;s<lengths.size();++s)if(lengths[s])symbols[next[lengths[s]]++]=s;
+        for(unsigned s=0;s<lengths.size();++s)if(const auto n=lengths[s]){
+            const auto slot=next[n]++;
+            symbols[slot]=s;
+            if(n>width)continue;
+            const auto canonical=first[n]+slot-offset[n];
+            unsigned key=0;
+            for(unsigned i=0;i<n;++i)key=key*2+((canonical>>i)&1u);
+            for(;key<lookup.size();key+=1u<<n)
+                lookup[key]=static_cast<std::uint16_t>((s<<4)|n);
+        }
     }
     unsigned read(Reader& r)const{
+        if(r.p+width<=r.b.size()*8){
+            const auto hit=lookup[r.peek(width)];
+            if(hit){r.p+=hit&15;return hit>>4;}
+        }
         unsigned code=0;
         for(unsigned n=1;n<=max;++n){code=(code<<1)|r.get(1);if(code>=first[n]&&code-first[n]<count[n])return symbols[offset[n]+code-first[n]];}
         bad();
@@ -48,7 +76,16 @@ std::vector<unsigned> fixedLit(){std::vector<unsigned> n(288,8);for(unsigned i=1
 void fixedCode(Writer& w,unsigned s){
     if(s<144)w.code(48+s,8);else if(s<256)w.code(400+s-144,9);else if(s<280)w.code(s-256,7);else w.code(192+s-280,8);
 }
-std::uint32_t adler(View b){std::uint32_t a=1,s=0;for(auto v:b){a=(a+v)%65521;s=(s+a)%65521;}return (s<<16)|a;}
+std::uint32_t adler(View b){
+    std::uint32_t a=1,s=0;
+    while(!b.empty()){
+        // 5552 is the maximum block before the 32-bit sum can overflow.
+        const auto k=std::min<std::size_t>(5552,b.size());
+        for(auto v:b.first(k)){a+=v;s+=a;}
+        a%=65521;s%=65521;b=b.subspan(k);
+    }
+    return (s<<16)|a;
+}
 void decodeBlock(Reader& r,const Tree& lit,const Tree& dist,Bytes& out,std::size_t expected,unsigned window){
     for(;;){
         unsigned s=lit.read(r);
@@ -58,8 +95,19 @@ void decodeBlock(Reader& r,const Tree& lit,const Tree& dist,Bytes& out,std::size
         unsigned n=lb[s-257]+r.get(le[s-257]);
         unsigned d=dist.read(r);if(d>=30)bad();
         d=db[d]+r.get(de[d]);
-        if(d>window||d>out.size()||n>expected-out.size())bad();
-        for(unsigned j=0;j<n;++j)out.push_back(out[out.size()-d]);
+        if(d>window||d>out.size())bad();
+        const auto start=out.size();
+        const auto take=std::min<std::size_t>(n,expected-start);
+        out.resize(start+take);
+        // Every copy is nonoverlapping, even for self-referencing matches.
+        auto* target=out.data()+start;
+        if(d==1)std::memset(target,target[-1],take);
+        else for(std::size_t pos=0;pos<take;){
+            const auto k=std::min<std::size_t>(take-pos,d+pos);
+            std::memcpy(target+pos,target-d,k);
+            pos+=k;
+        }
+        if(take!=n)bad();
     }
 }
 void dynamicBlock(Reader& r,Bytes& out,std::size_t expected,unsigned window){
@@ -194,32 +242,50 @@ Bytes dynamic(const std::vector<Token>& tokens){
     }
     return std::move(w.b);
 }
-}
-Bytes inflate_zlib(View input,std::size_t expected){
+void inflate(View input,std::size_t expected,Bytes& out,bool partial){
     if(input.size()<6||input.size()>pack::limit+pack::limit/4+65536||expected>pack::limit)bad();
     unsigned cmf=input[0],flg=input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
     unsigned window=1u<<((cmf>>4)+8);
-    Reader r{input.subspan(2,input.size()-6)};Bytes out;out.reserve(expected);
+    Reader r{partial ? input.subspan(2) : input.subspan(2,input.size()-6)};
+    out.reserve(expected);
     bool final=false;
     while(!final){
         final=r.get(1)!=0;auto type=r.get(2);
         if(type==0){
             r.align();unsigned n=r.get(16),inv=r.get(16);
-            if((n^65535u)!=inv||n>expected-out.size())bad();
+            if((n^65535u)!=inv)bad();
             const auto offset=r.p/8;
-            if(offset>r.b.size()||n>r.b.size()-offset)bad();
-            const auto bytes=r.b.subspan(offset,n);
+            if(offset>r.b.size())bad();
+            const auto take=std::min<std::size_t>({n,r.b.size()-offset,expected-out.size()});
+            const auto bytes=r.b.subspan(offset,take);
             out.insert(out.end(),bytes.begin(),bytes.end());
+            if(take!=n)bad();
             r.p+=std::size_t(n)*8;
         }
         else if(type==1){Tree lit(fixedLit()),dist(std::vector<unsigned>(32,5));decodeBlock(r,lit,dist,out,expected,window);}
         else if(type==2)dynamicBlock(r,out,expected,window);
         else bad();
     }
+    if(partial)return;
     if((r.p+7)/8!=r.b.size()||out.size()!=expected)bad();
     std::uint32_t checksum=0;for(auto v:input.last(4))checksum=(checksum<<8)|v;
-    if(adler(out)!=checksum)bad();return out;
+    if(adler(out)!=checksum)bad();
+}
+}
+Bytes inflate_zlib(View input,std::size_t expected){
+    Bytes out;
+    inflate(input,expected,out,false);
+    return out;
+}
+
+// Only the damaged PNG inspector consumes this output. No successful
+// stream status, missing bytes or synthetic end marker are supplied.
+Bytes damaged_png_bytes(View input,std::size_t limit){
+    Bytes out;
+    try {inflate(input,limit,out,true);}
+    catch(const std::runtime_error&) {}
+    return out;
 }
 Bytes encode_zlib(View input,unsigned depth,BlockMode mode){
     if(input.size()>pack::limit||!depth||depth>4096)bad();

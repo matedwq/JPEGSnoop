@@ -9,6 +9,7 @@
 #include "../native_codecs/Webp.h"
 #include "ValidationEvidence.h"
 #include "RepairRaster.h"
+#include "../native_codecs/upstream/png.hpp"
 #include "PsdDocument.h"
 #include "../native_core/ReadOnlyInput.h"
 #include "../native_codecs/tiff_pages/TiffPages.h"
@@ -323,10 +324,15 @@ modernjpeg::PixelProof ImageValidation::VerifyJpegCandidate(const std::wstring& 
         if (!file.Open({path, expected.bytes}, error)) return Proof::failed;
         codecs::Options options;
         options.limits.input_bytes = InputLimit;
-        options.limits.frame_bytes = RasterLimit;
+        // Match the independently inspected geometry in both the admission
+        // charge and the decoder. Never reserve a full 8 MiB for a thumbnail.
+        const auto pixels = std::uint64_t(expected.width)*expected.height;
+        options.limits.frame_bytes = pixels <= RasterLimit/4 ? pixels*4 : RasterLimit;
         options.limits.composited_bytes = RasterWorkLimit;
         const auto decoded = DecodeJpeg(file, options);
         const auto& r = decoded.evidence;
+        if ((r.width && r.width!=expected.width) || (r.height && r.height!=expected.height))
+            return Proof::failed;
         if (r.status == codecs::Status::CODEC_UNAVAILABLE) return Proof::unavailable;
         return r.complete() && r.width == expected.width && r.height == expected.height &&
             decoded.scans == expected.scans && r.coverage.container_bytes == expected.bytes
@@ -569,6 +575,45 @@ bool HasBoundedProfile(R route) noexcept {
     }
 }
 
+// Only a static PNG with a newly appended IEND can contain a final
+// opaque chunk from the surrounding file. Check the complete PNG prefix
+// separately, leaving the on-disk candidate and its failure untouched.
+bool BeforeOpaqueTail(std::vector<std::uint8_t>& data, const MediaRequest& request) {
+    if (request.pngReview!=MediaRequest::PngReview::appendedEnd ||
+        data.size()<45 || !tagAt(data,data.size()-8,"IEND")) return false;
+    const auto end=data.size()-12;
+    bool afterData=false;
+    for (std::size_t p=8;p+12<=end;) {
+        const auto n=recovery::wide(data,p);
+        if (n>end-p-12) return false;
+        const auto next=p+12+n;
+        if (next==end && afterData && (!(data[p+4]&32) || (data[p+6]&32)) &&
+            !tagAt(data,p+4,"IDAT") && !tagAt(data,p+4,"PLTE") &&
+            !tagAt(data,p+4,"IHDR") && !tagAt(data,p+4,"IEND")) {
+            data.erase(data.begin()+p,data.begin()+end);
+            codecs::Options options;
+            options.decode_pixels=false;
+            const auto check=codecs::validate(data,options);
+            return check.status==codecs::Status::STRUCTURE_ONLY &&
+                check.reason==codecs::Reason::STRUCTURE_REQUESTED &&
+                check.format==codecs::Format::PNG && check.width==request.width &&
+                check.height==request.height && check.coverage.container_bytes==data.size();
+        }
+        afterData=tagAt(data,p+4,"IDAT");
+        p=next;
+    }
+    return false;
+}
+
+// Only use the small charge with the corresponding enforced frame limit.
+// One MiB of compressed input, one MiB per BGRA frame, <= 8 MiB of
+// retained animation and <= 16 MiB compositing. The 96 MiB allowance also
+// covers expanded scanlines (16-bit RGBA), palettes and temporary copies.
+bool SmallPng(const MediaRequest& request, std::uint64_t size) noexcept {
+    return request.route==R::png && size<=codecs::MiB && request.width && request.height &&
+        std::uint64_t(request.width)*request.height<=codecs::MiB/4;
+}
+
 void CheckRaster(MediaProof& proof,const MediaRequest& request,
                  std::vector<std::uint8_t>& bytes,bool bounded) {
     using namespace codecs;
@@ -577,7 +622,8 @@ void CheckRaster(MediaProof& proof,const MediaRequest& request,
     const auto mismatch=[&]() {
         Diagnostic(result,Reason::UNSUPPORTED_VARIANT,"Recovered image identity or geometry changed");
     };
-    const auto options=bounded ? RasterProfile() : Options{};
+    auto options=bounded ? RasterProfile() : Options{};
+    if (bounded && SmallPng(request,bytes.size())) options.limits.frame_bytes=MiB;
     switch (route) {
     case R::jpeg: {
         // Abbreviated MJPEG may omit the Annex K tables. Only a complete
@@ -687,8 +733,14 @@ JpegDamage InspectJpegDamage(const std::wstring& path, std::uint64_t size,
                              unsigned width, unsigned height, bool checkRows) noexcept {
     try {
         admission::Permit lease;
-        if (!width || !height || std::uint64_t(width)*height>recovery::pixelLimit ||
-            !lease.Wait(admission::Decoders(),admission::DecodeLimit)) return {};
+        const auto pixels=std::uint64_t(width)*height;
+        if (!width || !height || pixels>recovery::pixelLimit || !size || size>recovery::fileLimit)
+            return {};
+        // The marker/entropy diagnostic has no frame allocation. If the
+        // prefix is re-decoded, charge a full JPEG of the original geometry.
+        const auto cost=checkRows ? admission::JpegCost(size,pixels*4) :
+            admission::Charge{8*codecs::MiB+2*size,size+pixels*4};
+        if (!lease.Wait(admission::Decoders(),cost)) return {};
         recovery::Buffer bytes;
         if (recovery::read(path,size,bytes)) return recovery::jpeg(bytes,width,height,checkRows);
     } catch (...) {}
@@ -765,9 +817,11 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
                 admission::Permit lease;
                 auto cost=bounded ? admission::Primary : admission::DecodeLimit;
                 // The full verifier knows the input length before admission.
-                // Replace only the 8 MiB input allowance by the exact vector
-                // size. All pixel, scratch and work allowances stay intact.
-                if (bounded) cost.bytes-=ImageValidation::InputLimit-length;
+                // Small PNGs use the tighter profile enforced by CheckRaster.
+                // Keep the full work charge and retry budget failures unbounded
+                // by this first-pass profile, under the exclusive permit.
+                if (bounded && SmallPng(request,length)) cost.bytes=96*MiB;
+                else if (bounded) cost.bytes-=ImageValidation::InputLimit-length;
                 if (!lease.Wait(admission::Decoders(),cost)) {
                     Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Recovered image admission busy");
                     return proof;
@@ -785,7 +839,31 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
                 CheckRaster(proof,request,bytes,bounded);
                 RasterVerification::Remember(repeated,std::move(bytes),proof.route,
                                              request.width,request.height,result);
-                if (!bounded || result.complete()) break;
+                // Both PNG profiles use the same parser, DEFLATE stream
+                // and pixel checks. A larger reservation can only resolve a
+                // budget/facility failure. Keep other compatibility paths.
+                const bool png=request.route==R::png || request.route==R::apng;
+                const bool definitive=png && result.reason!=Reason::LIMIT_EXCEEDED &&
+                    result.reason!=Reason::RESOURCE_UNAVAILABLE;
+                if (!bounded || result.complete() || definitive) {
+                    // Keep the closed candidate and the same permit. No
+                    // status, digest or frame count is upgraded by review.
+                    if (request.pngReview!=MediaRequest::PngReview::none &&
+                        request.route==R::png && result.format==Format::PNG && !result.complete() &&
+                        request.width && request.height && request.width==result.width &&
+                        request.height==result.height && length<=recovery::fileLimit &&
+                        std::uint64_t(request.width)*request.height<=recovery::pixelLimit &&
+                        (result.decode_attempted || (!bounded && result.reason==Reason::LIMIT_EXCEEDED) ||
+                         BeforeOpaqueTail(bytes,request))) {
+                        try {
+                            proof.pngPrefixSamples=cpv::damaged_png_samples(bytes,
+                                request.pngReview==MediaRequest::PngReview::appendedEnd);
+                        } catch (...) {
+                            proof.pngPrefixSamples=0;
+                        }
+                    }
+                    break;
+                }
                 proof=MediaProof{};
                 proof.route=request.route;
                 result.coverage.supplied_bytes=length;

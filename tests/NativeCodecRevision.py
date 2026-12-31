@@ -130,8 +130,8 @@ def _patched_provenance(root):
                WEBP_ERRORS: (1054, 1362),
                JPEG: (26145, 35848), JPEG_HEADER: (649, 1323),
                APNG: (7608, 8214), APNG_HEADER: (1032, 1463),
-               PNG: (7160, 7541), PNG_HEADER: (268, 516),
-               DEFLATE: (11899, 12104), GIF: (6506, 7015), GIF_HEADER: (930, 1425)}
+               PNG: (7160, 9901), PNG_HEADER: (268, 744),
+               DEFLATE: (11899, 14228), GIF: (6506, 7015), GIF_HEADER: (930, 1425)}
     assert set(lengths) == set(LOCAL_PATCHES)
     verified = {}
     for path, (snapshot, patch) in LOCAL_PATCHES.items():

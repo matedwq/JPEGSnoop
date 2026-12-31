@@ -71,6 +71,7 @@ struct RepairResult {
 	std::wstring outputPath;
 	std::string detail;
 	bool defaultImageDecoded = false;
+    std::uint64_t prefixSamples = 0; // Complete rows in pass order, never full-decode evidence.
 };
 
 // Both selections are independent: an APNG is exported once only if APNG is
@@ -92,6 +93,7 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes = 0,
 	std::uint64_t minExportBytes = 0,
-    modernrepair::Observer verification = {});
+    modernrepair::Observer verification = {},
+    modernrepair::Destination destination = nullptr);
 
 } // namespace modernpng

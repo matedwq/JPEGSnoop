@@ -569,6 +569,16 @@ PngWicThreadState& WicThreadState()
 #endif
 #endif
 
+#ifdef JPEGSNOOP_NATIVE_VERIFICATION
+static mediaapp::MediaProof VerifyNativePng(const std::wstring& file,
+        mediaapp::MediaRequest request, std::string& detail)
+{
+    const auto proof=mediaapp::VerifyMedia(file,request);
+    detail=proof.evidence.complete() ? "All PNG images decoded natively" : proof.Status();
+    return proof;
+}
+#endif
+
 bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 	unsigned height, std::string& detail,
     [[maybe_unused]] jpegsnoop::app::admission::RasterMemo* repeated)
@@ -576,10 +586,7 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
     mediaapp::MediaRequest request{mediaapp::ValidationRoute::png,width,height};
     request.repeated=repeated;
-    const auto proof=mediaapp::VerifyMedia(file,request);
-    const bool ok=proof.evidence.complete();
-    detail=ok ? "All PNG images decoded natively" : proof.Status();
-    return ok;
+    return VerifyNativePng(file,request,detail).evidence.complete();
 #else
 #ifdef _WIN32
 	PngWicThreadState& context = WicThreadState();
@@ -632,7 +639,8 @@ bool VerifyDefaultImage(const std::wstring& file, unsigned width,
 
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes,
-	std::uint64_t minExportBytes, modernrepair::Observer verification)
+	std::uint64_t minExportBytes, modernrepair::Observer verification,
+    modernrepair::Destination destination)
 {
 	result = RepairResult();
 	const Inspection& initial = original.inspection;
@@ -676,7 +684,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		result.detail = "Extracted source length changed";
 		return false;
 	}
-    const std::wstring wanted = outputPrefix +
+    std::wstring wanted = outputPrefix +
         (addIend ? L".iend.export.png" : L".crc.export.png");
     // No image filename is published before patching and full verification.
     // A crash can leave only an identifiable .writing file, plus the raw export.
@@ -717,7 +725,7 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	if (proof && FileSize(proof.get(), candidateBytes))
 		verified = Parse(proof.get(), 0, candidateBytes, true);
 	proof.reset();
-	if (!verified.complete || verified.crcErrors ||
+	if (!verified.complete || verified.bytes!=candidateBytes || verified.crcErrors ||
 		!verified.apngSequenceOk || verified.width != initial.width ||
 		verified.height != initial.height) {
 		DeleteCandidate(candidatePath);
@@ -726,16 +734,31 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		return true;
 	}
 	std::string decode;
-	const bool accepted = VerifyDefaultImage(candidatePath, initial.width, initial.height, decode);
     bool salvaged=false;
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
-    if (!accepted && !addIend && initial.complete && candidateBytes==initial.bytes &&
+    mediaapp::MediaRequest request{mediaapp::ValidationRoute::png,initial.width,initial.height};
+    request.bytes=candidateBytes;
+    if (!initial.animated && !verified.animated) {
+        if (addIend) request.pngReview=mediaapp::MediaRequest::PngReview::appendedEnd;
+        else if (initial.complete && candidateBytes==initial.bytes && initial.crcErrors==1 &&
+                 initial.corrections.size()==1)
+            request.pngReview=mediaapp::MediaRequest::PngReview::correctedCrc;
+    }
+    const auto pixels=VerifyNativePng(candidatePath,request,decode);
+    const bool accepted=pixels.evidence.complete();
+    if (!accepted && pixels.pngPrefixSamples) {
+        salvaged=true;
+        result.prefixSamples=pixels.pngPrefixSamples;
+    }
+    if (!accepted && !salvaged && !addIend && initial.complete && candidateBytes==initial.bytes &&
         initial.crcErrors==1 && initial.corrections.size()==1 &&
         verified.animated==initial.animated && verified.declaredFrames==initial.declaredFrames) {
         const auto& change=initial.corrections.front();
         salvaged=mediaapp::CheckPngDamage(candidatePath,candidateBytes,initial.width,initial.height,
             initial.declaredFrames,change.offset,change.previous);
     }
+#else
+    const bool accepted = VerifyDefaultImage(candidatePath, initial.width, initial.height, decode);
 #endif
 #if defined(_WIN32) || defined(JPEGSNOOP_NATIVE_VERIFICATION)
     verification.Emit(initial.animated ? "APNG" : "PNG", modernrepair::Phase::candidate, original.path,
@@ -750,6 +773,11 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		result.detail = decode;
 		return true;
 	}
+    if (destination) {
+        const auto grade = accepted ? modernrepair::Grade::verified :
+            modernrepair::Coverage(result.prefixSamples, std::uint64_t(initial.width)*initial.height);
+        wanted = destination(wanted, grade);
+    }
     std::wstring published;
     for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
         const std::wstring target = safeexport::detail::CandidateName(
@@ -773,7 +801,11 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	result.outputPath = published;
 	result.defaultImageDecoded = accepted;
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
-    result.detail=salvaged ?
+    if (result.prefixSamples) {
+        result.detail="Damaged PNG retained for review. Pixels in complete pass rows: "+
+            std::to_string(result.prefixSamples)+" of "+
+            std::to_string(std::uint64_t(initial.width)*initial.height)+". Full verification failed";
+    } else result.detail=salvaged ?
         "Single damaged IDAT byte confirmed. All frames checked privately. Export retains Adler mismatch" : decode;
 #else
 	result.detail = initial.animated ?

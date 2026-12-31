@@ -184,7 +184,7 @@ bool RepairExistingJpeg(const std::wstring& source,
 	const std::wstring& desiredStem, RepairResult& result,
 	const IntegrityResult* priorIntegrity, std::uint64_t maxExportBytes,
 	std::uint64_t minExportBytes, modernrepair::Observer verification,
-	CandidateVerifier verifyPixels)
+	CandidateVerifier verifyPixels, modernrepair::Destination destination)
 {
 	result = RepairResult();
 	ScopedMilliseconds totalTimer(result.totalMs);
@@ -332,8 +332,14 @@ bool RepairExistingJpeg(const std::wstring& source,
     const bool salvaged = !verified && appendEoi && !insertDht &&
         !result.after.decoderAcceptedAllRows && result.after.verifiedPrefixRows &&
         result.after.verifiedPrefixRows<=result.before.height;
-	const std::wstring preferred = desiredStem + L"." + suffix +
+	std::wstring preferred = desiredStem + L"." + suffix +
 		(verified || salvaged ? L"" : L".unverified") + L".jpg";
+    if (destination) {
+        const auto grade = verified ? modernrepair::Grade::verified :
+            salvaged ? modernrepair::Coverage(result.after.verifiedPrefixRows, result.before.height) :
+            modernrepair::Grade::unverified;
+        preferred = destination(preferred, grade);
+    }
 	if (!PublishCandidate(candidate, preferred, result.outputPath)) {
 		RemoveOwnFile(candidate);
 		result.status = "IO_ERROR";
