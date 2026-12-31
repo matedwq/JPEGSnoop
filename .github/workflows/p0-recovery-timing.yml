@@ -1,0 +1,60 @@
+name: 1.8.7 P0 paired native PNG recovery
+on:
+  push:
+    branches: [P0_1_8_7_Recovery]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  paired:
+    name: Native PNG Integrity and Repair / ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025-vs2026, lane: AMD64, python: x64, developer: amd64 }
+          - { runner: windows-11-arm, lane: ARM64, python: arm64, developer: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.developer }}
+      - run: python -m pip install Pillow==11.3.0 pypng==0.20220715.0
+      - name: Build the pre-P0 and current unmodified native Batch CLI
+        shell: pwsh
+        run: |
+          $base = '4fee5bb342fd515cb148850552a4d96b8294d84d'
+          git worktree add --detach _before $base
+          if ($LASTEXITCODE -or (git -C _before rev-parse HEAD) -cne $base) { throw 'Wrong pre-P0 source' }
+          if ($env:RUNNER_ARCH -ine '${{ matrix.python }}') { throw 'Wrong runner architecture' }
+          foreach ($root in @('_before','.')) {
+            cmake -G Ninja -S "$root/source/native_runtime" -B "$root/_native" -DCMAKE_BUILD_TYPE=Release -DJPEGSNOOP_NATIVE_VERIFICATION=ON
+            if ($LASTEXITCODE) { throw 'Native configure failed' }
+            cmake --build "$root/_native" --target NativeApplicationBatchCli --parallel 3
+            if ($LASTEXITCODE) { throw 'Native build failed' }
+            git -C $root diff --exit-code HEAD --
+            if ($LASTEXITCODE) { throw 'Source changed during build' }
+          }
+      - name: Check every output byte and compare elapsed and worker times at the 5% gates
+        run: python tests/P0WindowsTiming.py ${{ matrix.lane }} _before/_native/NativeApplicationBatchCli.exe _native/NativeApplicationBatchCli.exe _work
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0-paired-${{ matrix.lane }}
+          path: _work/result.json
+          if-no-files-found: error

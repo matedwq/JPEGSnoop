@@ -29,6 +29,12 @@ review cannot supply a full decode result, replace APNG frame checks, or skip
 the previous stored-block controls. The original decoded raster and proof
 limits, size filters and no-replace publication remain enforced.
 
+The Batch summary also reports Integrity and Repair seconds per format, time
+spent waiting for decoder reservations and the number and byte count of full
+rereads with a larger verification profile. These are worker totals. They
+overlap wall time. Initial reads and independent candidate checks do not
+count as larger-profile retries.
+
 The P0 tests use synthetic inputs. Run tests/P0Recovery.py with the native
 build directory and portable, x64 or ARM64. The Windows lanes exercise the
 production Batch CLI twice in the same directory. The historical JPEG tests
@@ -36,3 +42,11 @@ first enforce the new verified directory and then replay unchanged filenames,
 bytes and pixel checks through the frozen oracle. The owner's local comparison
 records the actual path and uses the previous folder spelling as a comparison
 key only for repair files. No private data belongs in the test fixtures.
+
+The paired Windows check builds the native Batch executables from 4fee5bb
+and the tested commit with the same Release settings. Each invocation verifies
+512 originals, including 256 damaged PNGs, and every expected output byte.
+The candidate also has to retain all 256 review copies. After a warmup the
+eight alternating ABBA/BAAB blocks use eight fresh invocations per position.
+Existing 5% time and same-binary spread checks apply to the elapsed process
+and both worker-stage totals. This workload cannot certify a private corpus.

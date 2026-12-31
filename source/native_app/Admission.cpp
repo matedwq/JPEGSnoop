@@ -118,6 +118,9 @@ bool Permit::Acquire(Pool& pool,Charge cost,bool wait,const std::atomic<bool>* s
             else pool.head_=&node;
             pool.tail_=&node;
             ++stats.waiting;
+            const bool measure=activeMetrics && &pool==&Decoders();
+            using Clock=std::chrono::steady_clock;
+            const auto start=measure ? Clock::now() : Clock::time_point{};
             try {
                 while (!cancelled() && (pool.head_!=&node || !pool.Fits(cost))) {
                     if (stop) node.ready.wait_for(lock,std::chrono::milliseconds(8));
@@ -128,6 +131,11 @@ bool Permit::Acquire(Pool& pool,Charge cost,bool wait,const std::atomic<bool>* s
                 throw;
             }
             pool.Remove(node);
+            if (measure) {
+                ++activeMetrics->waits;
+                const auto duration=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start);
+                activeMetrics->waitNs+=static_cast<Size>(duration.count());
+            }
             if (cancelled()) {++stats.withdrawn;return false;}
         }
         if (pool.retained_>pool.capacity_.bytes-stats.held.bytes-cost.bytes)

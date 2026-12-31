@@ -16,6 +16,13 @@ using codecs::MiB;
 struct Charge {
     Size bytes=0,work=0;
 };
+// One synchronous Batch file owns this sink. Other workers and the
+// interactive document must never contribute to that file's measurements.
+struct DecoderMetrics {
+    Size waits=0, waitNs=0, profileReads=0, profileBytes=0;
+};
+inline thread_local DecoderMetrics* activeMetrics=nullptr;
+
 struct Statistics {
     Charge held{},peak{};
     unsigned active=0,maximum=0,waiting=0;

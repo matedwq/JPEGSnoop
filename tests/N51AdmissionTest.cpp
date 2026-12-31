@@ -244,12 +244,15 @@ void rasterAdmission(const fs::path& root) {
     check(empty(before),"prior raster reservation");
     std::atomic<unsigned> fits{0};
     std::atomic<bool> large{false};
+    ad::DecoderMetrics metrics;
     std::jthread worker;
     {
         ad::Permit held;
         check(held.Try(pool,{ad::DecodeLimit.bytes-ad::Primary.bytes,
               ad::DecodeLimit.work-ad::Primary.work}),"cannot reserve raster control");
         worker=std::jthread([&] {
+            check(!ad::activeMetrics,"worker inherited another file's counters");
+            ad::activeMetrics=&metrics;
             for (auto sample:samples) {
                 const auto path=app::Wide((root/(std::string(sample.name)+".raster")).c_str());
                 const auto proof=app::VerifyMedia(path,{sample.route,71,47});
@@ -259,6 +262,7 @@ void rasterAdmission(const fs::path& root) {
             }
             const auto proof=app::VerifyMedia(app::Wide((root/"large.raster").c_str()),{R::bmp,2048,1025});
             large=proof.evidence.complete() && proof.evidence.canvas_digest==13031910470328896432ull;
+            ad::activeMetrics=nullptr;
         });
         check(until([&]{return pool.Snapshot().waiting==1 || large.load();}),"raster admission timeout");
         const auto boundary=pool.Snapshot();
@@ -268,6 +272,8 @@ void rasterAdmission(const fs::path& root) {
     worker.join();
     const auto after=pool.Snapshot();
     check(large && empty(after) && after.granted-before.granted==10,"full raster re-admission");
+    check(!ad::activeMetrics && metrics.waits==1 && metrics.profileReads==1 &&
+          metrics.profileBytes==fs::file_size(root/"large.raster"),"waiting/re-read accounting");
     check(!app::VerifyMedia(app::Wide((root/"png.raster").c_str()),{R::png,72,47}).evidence.complete(),
           "bounded geometry mismatch accepted");
     check(!app::VerifyMedia(app::Wide((root/"webp.raster").c_str()),{R::webp,71,47,1,true}).evidence.complete(),

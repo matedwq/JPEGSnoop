@@ -121,6 +121,10 @@ def batch(exe,root,kind,cases):
     for turn in (1,2):
         files,logs,text=invoke(exe,inputs,destination,formats=kind,workers=4,
                                auto_repair=kind=='PNG',repair_existing=kind=='JPEG')
+        assert 'Decoder queue:' in text and 'Repair by format (worker seconds):' in text,text
+        if kind=='PNG':
+            assert 'Integrity by format (worker seconds):' in text,text
+            assert 'partial copies retained 12, total PNG/APNG copies saved 14' in text,text
         if kind=='JPEG':
             line='JPEG Repair: inspected 3, verified recovered copies 1, discarded candidates 0'
             assert line+', partial copies retained 1, unverified copies retained 1, total JPEG copies saved 3' in text,text

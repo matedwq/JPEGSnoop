@@ -812,7 +812,8 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
             // image behind a whole-pool request. Use its exact small profile
             // in the full verifier as well. Never keep a reservation or a
             // buffer while waiting for the larger profile.
-            bool bounded=length<=ImageValidation::InputLimit && HasBoundedProfile(request.route);
+            const bool initialProfile=length<=ImageValidation::InputLimit && HasBoundedProfile(request.route);
+            bool bounded=initialProfile;
             for (;;) {
                 admission::Permit lease;
                 auto cost=bounded ? admission::Primary : admission::DecodeLimit;
@@ -831,6 +832,12 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
                 if (read.bytes!=length || read.error!=core::IoError::none || file.Size()!=length) {
                     Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Incomplete read of recovered image");
                     return proof;
+                }
+                // Only count actual successful re-reads for a larger profile.
+                // A direct full read or a new repair candidate is not a retry.
+                if (initialProfile && !bounded && admission::activeMetrics) {
+                    ++admission::activeMetrics->profileReads;
+                    admission::activeMetrics->profileBytes+=read.bytes;
                 }
                 auto* repeated=bounded && !request.animated && !request.frames &&
                     !request.scans && !request.detectIso && !request.sos && request.defaultTables.empty()
