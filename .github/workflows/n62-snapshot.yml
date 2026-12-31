@@ -1,9 +1,10 @@
-name: Verify all qualification job identities after the 1.8.7 profile freeze
+name: Read the independent ARM64 integration checkpoint and the original Actions failure
 'on':
   push:
     branches: [N6_2_STATUS]
 permissions:
   actions: read
+  checks: read
   contents: read
 jobs:
   snapshot:
@@ -12,35 +13,49 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Collect all jobs from each original qualification
+      - name: Verify the stopped ARM64 job, original step statuses and service annotations
         run: |
           set -euo pipefail
-          mkdir -p sealed/jobs
-          for id in 52716207968 52720014994 52727855190 52729017762 52747799373 52752176952 52791556892 52794507375 52822099558; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/attempts/1/jobs?per_page=100" > "sealed/jobs/$id.json"
-            jq -er --argjson id "$id" '.total_count == (.jobs|length) and all(.jobs[]; .run_id == $id and .run_attempt == 1)' "sealed/jobs/$id.json"
-            jq -r '.jobs[] | [.run_id,.id,(.conclusion // .status),.name] | @tsv' "sealed/jobs/$id.json"
-          done
-      - name: Validate run identities, job bindings and attempt numbers
+          mkdir sealed
+          base="repos/$GITHUB_REPOSITORY"
+          gh api "$base/actions/runs/52845668935/attempts/1/jobs?per_page=100" > sealed/jobs.json
+          jq -er '.jobs[]|select(.id==163590224020 and .run_id==52845668935 and .head_sha=="d3bcfa66a1284a75227b21e6ef96663d90880cbb" and .conclusion=="failure" and .run_attempt==1)' sealed/jobs.json > sealed/arm64.json
+          check=$(jq -er '.check_run_url|split("/")|last|tonumber' sealed/arm64.json)
+          gh api "$base/check-runs/$check" --jq '{id,head_sha,status,conclusion,output}' >sealed/check.json
+          gh api "$base/check-runs/$check/annotations" --jq 'map({path,annotation_level,title,message})' >sealed/annotations.json
+          jq -r '.[] | [.title,.message] | @tsv' sealed/annotations.json
+      - name: Recheck the original checkpoint without qualifying the interrupted run
+        if: always()
         run: |
           set -euo pipefail
+          base="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$base/runs/52845668935/artifacts?per_page=100" --jq '.artifacts[]|select(.name=="native-application-behavior-checkpoint-ARM64")' > sealed/artifact.json
+          id=$(jq -er '.id' sealed/artifact.json)
+          gh api "$base/artifacts/$id/zip" >checkpoint.zip
+          echo "$(jq -r '.digest | split(":")|last' sealed/artifact.json)  checkpoint.zip"|sha256sum -c -
           python - <<'PY'
-          import json, pathlib
-          runs={52716207968:'64e9647b79f178805b85ad78adcfedec8f997f1c', 52720014994:'d6f30721a7c2256d8c31dc0fea34c9ef103111f0', 52727855190:'95cd2f68179125d1e3ccd23b982620f5dc84c0e7', 52729017762:'ea311e6834f60de9727e5381154a5b909441e221', 52747799373:'060ae9f09e54e71141b06f556b5fabcc33606c2a', 52752176952:'a364dc4a71fe76bb979eb50443babd9ea6571cfb', 52791556892:'fa2799a84e334331e32211b886d233cfa013c946', 52794507375:'03becc1d41f9407ab41ea94fbec4bba34a4fe31f', 52822099558:'4fee5bb342fd515cb148850552a4d96b8294d84d'}
-          for number,commit in runs.items():
-              report=json.loads(pathlib.Path('sealed/jobs',str(number)+'.json').read_bytes())
-              jobs=report['jobs']
-              assert len(set(j['id'] for j in jobs))==report['total_count']==len(jobs)
-              assert all(j['run_id']==number and j['head_sha']==commit and j['run_attempt']==1 for j in jobs)
-              if number==52822099558:
-                  assert any(j['name']=='freeze' and j['conclusion']=='success' for j in jobs)
-                  assert sum(j['name'].startswith('runtime_native (') for j in jobs)==8
-                  assert sum(j['name'].startswith('ui_native (') for j in jobs)==4
-                  assert sum(j['name'].startswith('functional_native (') for j in jobs)==4
+          import hashlib,json,zipfile
+          from pathlib import Path
+          root=Path('sealed')
+          with zipfile.ZipFile('checkpoint.zip') as z:
+              assert not z.testzip()
+              path,=[v for v in z.namelist() if v.endswith('qualification/checkpoint.json')]
+              raw=z.read(path)
+              r=json.loads(raw.decode('utf-8-sig'))
+              assert r['source_sha']=='d3bcfa66a1284a75227b21e6ef96663d90880cbb' and r['architecture']=='ARM64'
+              assert r['run_id']=='52845668935' and r['run_attempt']=='1'
+              assert r['status']=='NON_QUALIFYING_PRE_TIMING_CHECKPOINT' and not r['qualification_claimed'] and not r['release_ready']
+              (root/'checkpoint.json').write_bytes(raw)
+              for name,entry in r['files'].items():
+                  data=z.read(path[:-len('qualification/checkpoint.json')]+name)
+                  assert entry==dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
+                  if name in ('active-stop.json','qualification/before.json','mixed-codec-timing.json'):
+                      (root/Path(name).name).write_bytes(data)
+              print('NON_QUALIFYING',len(r['files']),r['incomplete_gates'])
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-job-index
+          name: arm64-diagnostic
           path: sealed/
           if-no-files-found: error
