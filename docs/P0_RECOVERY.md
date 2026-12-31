@@ -34,6 +34,16 @@ flushes and checks the close before independent revalidation. Publication
 keeps the no-replace write-through rename. The log records preparation,
 verification and publication times separately.
 
+An [isolated Windows probe](https://github.com/matedwq/JPEGSnoop/actions/runs/52927329202)
+found cross-directory moves of 256 closed files taking about 1.8 seconds
+on both machines versus about 0.1 seconds for same-directory moves. After
+verification the JPEG and PNG writers can give the closed file a private
+hard link in the selected group and retire the old private name. This avoids
+cross-directory rename contention. Neither temporary name has an image
+extension. If linking is unavailable, the original path remains available
+for the same no-replace publication. The Windows checks compare file IDs,
+link counts, the missing-directory fallback and collision handling.
+
 The Batch summary also reports Integrity and Repair seconds per format, time
 spent waiting for decoder reservations and the number and byte count of full
 rereads with a larger verification profile. These are worker totals. They

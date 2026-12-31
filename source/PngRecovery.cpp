@@ -760,6 +760,9 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
         const auto grade = accepted ? modernrepair::Grade::verified :
             modernrepair::Coverage(result.prefixSamples, std::uint64_t(initial.width)*initial.height);
         wanted = destination(wanted, grade);
+#ifdef _WIN32
+        safeexport::detail::StageClosedRepair(candidatePath, wanted);
+#endif
     }
     std::wstring published;
     const auto fitted = safeexport::detail::FitComponentName(wanted);

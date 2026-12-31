@@ -11,6 +11,7 @@ import NativeApplicationTiming as timing
 
 PATHS = {'portable':'SCALAR','x64':'AVX2','ARM64':'NEON'}
 BLOCKS = 64
+PASSES = {'color': 1152, 'decode': 32}
 
 
 def analyze(raw,lane):
@@ -20,12 +21,14 @@ def analyze(raw,lane):
     result = {'path':PATHS[lane],'yuv_triples':16777216,'edge_cases':2322,'short_planes':3}
     if lane=='portable':
         return result
-    for group in ('color','decode'):
+    result['passes_per_position'] = PASSES.copy()
+    for group, passes in PASSES.items():
         rows = []
         proofs = set()
         for line in lines[1:]:
-            key,role,ns,proof = line.split()
+            key,role,count,ns,proof = line.split()
             if key == group:
+                assert int(count) == passes
                 proofs.add(int(proof))
                 rows.append({'role':role,'seconds':int(ns)/1e9})
         assert len(rows)==BLOCKS*4 and len(proofs)==1 and 0 < next(iter(proofs)) < 2**64

@@ -324,6 +324,30 @@ inline bool Size(FILE* file, std::uint64_t& bytes)
     return Seek(file, 0);
 }
 
+#ifdef _WIN32
+// A closed repair's grade is known only after verification. On NTFS,
+// moving hundreds of files between the same two directories serializes
+// otherwise independent workers. Give the SAME closed file an exclusive
+// private name next to its destination, then retire its old private name.
+// This is never used for a source or a published file. The final publication
+// still uses MoveFileExW with WRITE_THROUGH, without replacement. Volumes
+// without hard links take the original cross-directory rename path.
+inline bool StageClosedRepair(std::wstring& temporary, const std::wstring& wanted)
+{
+    const auto source = NativePath(temporary);
+    auto local = NativePath(ShortTemporaryName(wanted, 0));
+    TemporaryCleanup pending(local);
+    if (!::CreateHardLinkW(local.c_str(), source.c_str(), nullptr)) return false;
+    pending.owned = true;
+    if (!::DeleteFileW(source.c_str())) return false;
+    // No throwing operations between retiring the old name and transferring
+    // ownership to the caller's TemporaryCleanup (bound to temporary).
+    temporary.swap(local);
+    pending.owned = false;
+    return true;
+}
+#endif
+
 inline bool Publish(const std::wstring& temporary, const std::wstring& finalName,
 	bool& alreadyExists, ErrorCodes* codes = nullptr)
 {

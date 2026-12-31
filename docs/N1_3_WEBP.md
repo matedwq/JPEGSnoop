@@ -80,7 +80,7 @@ animations. Independent BGRA and planar YUV comparisons remain mandatory.
 
 Each Windows lane compares scalar and dispatched conversion and the entire
 native VP8 keyframe decoder on 112 frozen inputs. In each of 64 alternating
-ABBA/BAAB blocks each position executes 384 color passes or 32 full decoder
+ABBA/BAAB blocks each position executes 1,152 color passes or 32 full decoder
 passes. Bind the timed thread to the first processor allowed to the
 test process to avoid migration across heterogeneous cores. Warm both
 paths for half a position before measurement. The two runs per role have to produce the same output check value.
@@ -94,3 +94,12 @@ series passed. The second series with 32 full decode passes had a 6.20%
 control spread for the selected path and did not pass. The committed
 protocol uses a fixed 64 blocks for both groups and every target. It still
 requires both 5% gates, with no sample selection or automatic retries.
+
+The P0 run [52924062883](https://github.com/matedwq/JPEGSnoop/actions/runs/52924062883)
+with 384 passes remains a failed control. Its x64 dispatched color position
+took a median of 271 ms and the same-path spread reached 5.033%. The longer
+measurement triples the color work per position equally for scalar and SIMD
+on both machines. The raw record carries the actual pass count for each
+position. Both the producer and the independent replay enforce the count,
+all 64 blocks, identical proofs and the original two 5% gates. The full
+decoder timing and all product code are unchanged by this adjustment.

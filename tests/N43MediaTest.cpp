@@ -5,6 +5,7 @@
 #include "../source/native_app/NativePaths.h"
 #include "../source/JpegIntegrity.h"
 #include "../source/PngRecovery.h"
+#include "../source/SafeExport.h"
 #include "../source/WebpRecovery.h"
 #include "../source/TiffDngRecovery.h"
 #include "../source/CameraRawRecovery.h"
@@ -165,8 +166,52 @@ void repairs(const fs::path& root) {
     out.close();
     require(manifest.eof() && !name.empty() && out.good(),"damage trace");
 }
+#ifdef _WIN32
+// Exercise the Windows private-name transition independently of the decoder.
+void stageRepair(const fs::path& root) {
+    namespace io=safeexport::detail;
+    const auto folder=root/L"grades";
+    require(fs::create_directory(folder),"stage directory");
+    const auto target=(folder/L"existing.png").wstring();
+    auto path=io::ShortTemporaryName((root/L"candidate").wstring(),0);
+    io::TemporaryCleanup cleanup(path);
+    const auto original=path;
+    const auto identity=[](const std::wstring& name) {
+        const auto h=CreateFileW(name.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+                                 OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        require(h!=INVALID_HANDLE_VALUE,"file identity open");
+        BY_HANDLE_FILE_INFORMATION info{};
+        const auto ok=GetFileInformationByHandle(h,&info);
+        require(CloseHandle(h) && ok && info.nNumberOfLinks==1,"private name count");
+        return std::pair{info.nFileIndexHigh,info.nFileIndexLow};
+    };
+    {std::ofstream f(fs::path(target),std::ios::binary);f<<"prior";}
+    {std::ofstream f(fs::path(path),std::ios::binary);f<<"verified";}
+    cleanup.owned=true;
+    const auto before=identity(path);
+    require(!io::StageClosedRepair(path,(root/L"missing"/L"target.png").wstring()) &&
+            path==original && identity(path)==before,"fallback lost original");
+    require(io::StageClosedRepair(path,target) && !fs::exists(original) && identity(path)==before &&
+            fs::path(path).parent_path()==folder,"closed repair did not follow file identity");
+    bool exists=false;
+    require(!io::Publish(path,target,exists) && exists && identity(path)==before,"overwrite");
+    const auto fresh=io::CandidateName(target,1);
+    require(io::Publish(path,fresh,exists) && !fs::exists(path) && identity(fresh)==before,"publication");
+    cleanup.owned=false;
+    std::string oldBytes,newBytes;
+    std::ifstream{fs::path(target)}>>oldBytes;
+    std::ifstream{fs::path(fresh)}>>newBytes;
+    require(oldBytes=="prior" && newBytes=="verified","old or new content changed");
+}
+#endif
 int main(int argc,char** argv) {
     try {
+#ifdef _WIN32
+        if (argc==3 && std::string(argv[2])=="stage") {
+            stageRepair(fs::absolute(argv[1]));
+            return 0;
+        }
+#endif
         if (argc==3 && std::string(argv[2])=="damage") repairs(fs::absolute(argv[1]));
         else {require(argc==2,"Test directory");check(fs::absolute(argv[1]));}
     }

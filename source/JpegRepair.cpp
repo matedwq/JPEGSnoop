@@ -339,6 +339,9 @@ bool RepairExistingJpeg(const std::wstring& source,
             salvaged ? modernrepair::Coverage(result.after.verifiedPrefixRows, result.before.height) :
             modernrepair::Grade::unverified;
         preferred = destination(preferred, grade);
+#ifdef _WIN32
+        safeexport::detail::StageClosedRepair(candidate, preferred);
+#endif
     }
 	if (!PublishCandidate(candidate, preferred, result.outputPath)) {
 		RemoveOwnFile(candidate);

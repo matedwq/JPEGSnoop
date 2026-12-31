@@ -157,5 +157,7 @@ if __name__=='__main__':
         root=Path(temp)
         damage(build/('N43MediaTest'+('' if lane=='portable' else '.exe')),root,{**png,**jpg})
         if lane!='portable':
+            subprocess.run([build/'N43MediaTest.exe',root,'stage'],check=True,timeout=30)
+            assert not any('.jpegsnoop.writing.' in p.name for p in root.rglob('*'))
             for kind,cases in [('JPEG',jpg),('PNG',png)]:
                 batch(build/'NativeApplicationBatchCli.exe',root,kind,cases)

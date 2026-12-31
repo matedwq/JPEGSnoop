@@ -104,7 +104,10 @@ void speed(const fs::path& root) {
 #endif
     const auto packets = load(root);
     for (bool complete : {false,true}) {
-        const unsigned passes = complete ? 32u : 384u;
+        // A single dispatched color position was only 271 ms on x64.
+        // Triplicate the work in every color position on both architectures.
+        // Keep the full decoder series, ordering and all 64 blocks unchanged.
+        const unsigned passes = complete ? 32u : 3u * 384u;
         const auto measure = [&](bool dispatch,unsigned repeats) {
             using Clock = std::chrono::steady_clock;
             std::uint64_t proof = 0;
@@ -121,7 +124,7 @@ void speed(const fs::path& root) {
             const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
             if (repeats==passes)
                 std::cout << (complete?"decode":"color") << ' ' << (dispatch?"candidate":"reference")
-                          << ' ' << ns << ' ' << proof << '\n';
+                          << ' ' << repeats << ' ' << ns << ' ' << proof << '\n';
             return proof;
         };
         require(measure(false,passes/2)==measure(true,passes/2));
