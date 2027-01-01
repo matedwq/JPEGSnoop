@@ -16,11 +16,28 @@ ROOTS = {
 }
 
 
+# Ordinary Windows user folders below Home and Gallery. Resolve through
+# Known Folders in the real desktop apartment without serializing any path.
+KNOWN = {
+    'desktop': 'b4bfcc3a-db2c-424c-b029-7fe99a87c641',
+    'downloads': '374de290-123f-4565-9164-39c4925e467b',
+    'documents': 'fdd39ad0-238f-46af-adb4-6c85480369c7',
+    'pictures': '33e28130-4e1e-4676-835a-98395c3bc3bb',
+    'music': '4bd8d571-6d19-48d3-be97-422220080e43',
+    'videos': '18989b1d-99b5-455b-841c-ab7c74e4ddfc',
+}
+
+
+def namespaces(arch):
+    assert arch in ('x64','ARM64')
+    return ROOTS | KNOWN if arch=='ARM64' else ROOTS
+
+
 def identity():
     return info(Path(__file__))
 
 
-def hold(roots, icons, operation):
+def hold(roots, icons, arch, operation):
     """Resolve shell items and bind their IShellFolder objects in this STA."""
     import ctypes as c
     from ctypes import wintypes as w
@@ -62,12 +79,20 @@ def hold(roots, icons, operation):
         c.WINFUNCTYPE(w.ULONG, ptr)(table[2])(folder)
 
     with ExitStack() as stack:
-        for key, clsid in ROOTS.items():
+        known = api('shell32', 'SHGetKnownFolderPath', c.c_long, ptr, w.DWORD, w.HANDLE, c.POINTER(ptr))
+        for key, clsid in namespaces(arch).items():
             pidl, folder = ptr(), ptr()
             path = '::{' + clsid + '}'
             if key == 'quick_access':
                 # Quick Access is a virtual namespace reached through shell:.
                 path = 'shell:' + path
+            if key in KNOWN:
+                location = ptr()
+                identifier = c.create_string_buffer(uuid.UUID(clsid).bytes_le)
+                result = known(identifier, 0, None, c.byref(location))
+                assert result == 0 and location, (key, 'known folder', result)
+                stack.callback(free, location)
+                path = c.wstring_at(location)
             result = parse(path, None, c.byref(pidl), 0, None)
             assert result == 0 and pidl, (key, 'parse', result)
             stack.callback(free, pidl)
@@ -96,7 +121,7 @@ def prepared(out, arch, phase, operation):
     dest = out / ('desktop-shell-' + phase + '.json')
     assert not dest.exists()
     def run():
-        return hold(receipt['roots'], receipt['root_icons'], operation)
+        return hold(receipt['roots'], receipt['root_icons'], arch, operation)
     name, value = nav.with_icons(run, receipt, out / 'workspace/inputs')
     receipt.update(desktop=name, icons_released=True, folders_released=True)
     save(dest, receipt)
@@ -108,11 +133,11 @@ def check(receipt, arch, phase, name):
     assert re.fullmatch(r'JPEGsnoopNativeUi_[0-9]+_[0-9]+', name)
     verify_icons(receipt)
     assert receipt['folders_released'] is True
-    assert set(receipt['root_icons']) == set(ROOTS)
+    assert set(receipt['root_icons']) == set(namespaces(arch))
     for item in receipt['root_icons'].values():
         assert set(item) == {'index', 'size'} and type(item['index']) is int and item['index'] >= 0
         assert item['size'] == [16, 16]
-    assert receipt == dict(arch=arch, phase=phase, script=identity(), roots=ROOTS,
+    assert receipt == dict(arch=arch, phase=phase, script=identity(), roots=namespaces(arch),
                            root_icons=receipt['root_icons'],
                            desktop=name, icons_released=True, folders_released=True,
                            icon_inputs=receipt['icon_inputs'], system_icons=receipt['system_icons'])
@@ -156,7 +181,22 @@ def preflight(phases):
                         desktop='JPEGsnoopNativeUi_17_' + str(i), icons_released=True, folders_released=True,
                         icon_inputs=icon_inputs, system_icons=icons) for i, phase in enumerate(phases)}
     verify(rows, 'x64', phases)
+    arm = deepcopy(rows)
+    for row in arm.values():
+        row.update(arch='ARM64', roots=namespaces('ARM64'))
+        row['root_icons'].update({k: dict(index=i+10, size=[16, 16]) for i,k in enumerate(KNOWN)})
+    verify(arm, 'ARM64', phases)
     first, second = list(phases)[:2]
+    for missing in namespaces('ARM64'):
+        for section in ('roots','root_icons'):
+            bad = deepcopy(arm)
+            del bad[first][section][missing]
+            try:
+                verify(bad, 'ARM64', phases)
+            except AssertionError:
+                continue
+            raise AssertionError(('accepted missing desktop namespace', missing))
+
     for field, value in [('desktop', 'Default'), ('desktop', rows[second]['desktop']),
                          ('phase', second), ('arch', 'ARM64'), ('script', {}),
                          ('folders_released', 1), ('icons_released', False),

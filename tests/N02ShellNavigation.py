@@ -13,7 +13,7 @@ import N02RetainedUi as ui
 from P7ProductBatch import info, save
 
 KEY = r'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-7'
+POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-8'
 ROOT_ENUMERATION = Path(__file__).with_name('N62ShellRoot.ps1')
 QUICK_ACCESS = 'shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}'
 
@@ -44,11 +44,18 @@ def check_root(arch, root):
         assert root is None
         return None
     assert isinstance(root, dict)
-    assert set(root) == {'namespace', 'count', 'enumerated', 'script_sha256'}
+    assert set(root) == {'namespace', 'count', 'enumerated', 'script_sha256', 'roots'}
     assert root['namespace'] == QUICK_ACCESS
     assert root['script_sha256'] == info(ROOT_ENUMERATION)['sha256']
     assert type(root['count']) is type(root['enumerated']) is int
     assert 0 < root['count'] == root['enumerated']
+    assert isinstance(root['roots'], dict) and set(root['roots']) == {'home', 'gallery'}
+    for key in ('home', 'gallery'):
+        item = root['roots'][key]
+        assert isinstance(item, dict) and set(item) == {'namespace', 'count', 'enumerated'}
+        assert item['namespace'] == 'shell:::{' + desktop.ROOTS[key] + '}'
+        assert type(item['count']) is type(item['enumerated']) is int
+        assert 0 <= item['count'] == item['enumerated']
     return root
 
 
@@ -351,7 +358,9 @@ def preflight():
 
     for arch in ui.ARCHES:
         check_restore(Fake, configuration(arch))
-    root = dict(namespace=QUICK_ACCESS, count=6, enumerated=6,
+    roots = {k: dict(namespace='shell:::{' + desktop.ROOTS[k] + '}', count=n, enumerated=n)
+             for k,n in [('home',6),('gallery',0)]}
+    root = dict(namespace=QUICK_ACCESS, count=6, enumerated=6, roots=roots,
                 script_sha256=info(ROOT_ENUMERATION)['sha256'])
     assert check_root('ARM64', root) == root and check_root('x64', None) is None
     for wrong in (None, {}, dict(root, count=0, enumerated=0), dict(root, count=7),
@@ -363,6 +372,15 @@ def preflight():
             pass
         else:
             raise AssertionError('unbound or incomplete Shell namespace accepted')
+    for k in roots:
+        for change in (dict(count=9), dict(namespace=QUICK_ACCESS), dict(count=False, enumerated=False),
+                       dict(count=-1, enumerated=-1), dict(path='unexpected')):
+            try:
+                check_root('ARM64', dict(root, roots={**roots, k: {**roots[k], **change}}))
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError(('unbound navigation root accepted', k))
     arm = configuration('ARM64')
     for name, value in (('UseCompactMode', 2), ('NavPaneShowAllFolders', 3), ('LaunchTo', True), ('LaunchTo', 4)):
         try:

@@ -77,3 +77,31 @@ Compare primary bytes independently of new !repair entries, record the
 new journal counts locally, and compare wall time and decoder queue
 statistics. The single-worker qualification kit has its own fixed
 settings and cannot establish the timing of a different worker count.
+
+## Windows ARM64 control desktop
+
+[Run 53100689352](https://github.com/matedwq/JPEGSnoop/actions/runs/53100689352)
+is rejected. The first historical control in the PGO group selected Home
+on the first Open and Gallery on the next Open. Exactly 6,193 pixels
+differed at x=58..194, y=212..259. F5 left each selection intact. The
+candidate cannot correct a discrepancy in the reference process.
+
+The ARM64 controller now enumerates Quick Access, Home and Gallery before
+the cohort. On every isolated desktop the same STA resolves and retains
+the six visible Known Folders, their PIDLs, folder interfaces and small
+icons, in addition to the four pre-existing roots. Receipts cover all
+namespace identifiers, counts, icon dimensions, script hashes and cleanup.
+No path from an enumeration goes into the receipt. There are no changes
+to either executable, its input directory, the pane contents or the method
+used to compare observations. All 324 navigation traces, the first stable
+pair, single refresh, control state and complete image checks still apply.
+
+The [namespace-only experiment](https://github.com/matedwq/JPEGSnoop/actions/runs/53111528728)
+still had inconsistent selections. The [six-folder test](https://github.com/matedwq/JPEGSnoop/actions/runs/53111981669)
+and the [additional open-icon test](https://github.com/matedwq/JPEGSnoop/actions/runs/53112374645)
+each recorded the same selected tree index in 96 of 96 controls. Each
+experiment still failed its separate all-process RGB comparison on one
+host. Both Opens or both Saves in the affected process agreed. Preloading
+the additional open icon did not fix that difference and is excluded.
+None of those diagnostics qualifies a product. There is no ARM64 icon
+exception. A new full qualification must pass independently.
