@@ -132,3 +132,22 @@ original shell-cold diagnostic. The 192 readings of the two hot controls
 all agreed. Both preparatory pairs retain their existing requirements.
 This evidence covers startup only. The full qualification still requires
 all eight desktops, ordinary controls, full comparisons and Linux replay.
+
+## ARM64 profile control spread
+
+[Run 53128301940](https://github.com/matedwq/JPEGSnoop/actions/runs/53128301940)
+cannot qualify. The ARM64 JPEG repair profile with four workers had a
+PGO/LTCG median ratio of 0.974950 and a median block ratio of 0.984252.
+The two positions of the same LTCG control had a median spread of
+1.053635, above 1.05. The PGO control spread was 1.028781. In block 5,
+the two four-launch LTCG sums took 14.27 and 16.75 seconds, with 47.5 and
+50.5 seconds of process CPU respectively. Both CPU and elapsed time rose.
+This evidence does not establish which part of the host caused the change.
+
+On native and Linux replay, report all four positions of each block, with
+process CPU, elapsed time and both same-binary ratios. Independently check
+the two median spreads and the existing 5% control verdict. Report warmup
+separately as block -1. The frozen measurement controller, product, inputs,
+timing boundaries, ABBA/BAAB schedule and all 576 invocations on each
+architecture are unchanged. There is no sample deletion, timing adjustment,
+conditional wait or reuse of any measurement in the new run.

@@ -1,8 +1,11 @@
 """Current-run immutable profile inputs for the established full GUI observers."""
 import argparse
+import json
+import math
 import os
 from pathlib import Path
 import shutil
+from statistics import median
 import sys
 
 from N01DependencyCensus import EXES, STABLE
@@ -155,10 +158,42 @@ def bind(out,assets,arch,verifier=None):
     return verify_binding(out,assets,arch,verifier)
 
 
+def profile_controls(report):
+    """Expose the timing controls even when the complete run cannot freeze."""
+    from P6NativeProductPgo import BLOCKS, MODES, ROLES, ordered, profile_position
+    assert BLOCKS == 8 and set(report['performance']) == {m[0] for m in MODES}
+    for name, timing in report['performance'].items():
+        spreads = {role: [] for role in ROLES}
+        assert len(timing['blocks']) == BLOCKS
+        for block, positions in enumerate([timing['warmup'], *timing['blocks']], -1):
+            assert tuple(row['role'] for row in positions) == ordered(block)
+            cells = []
+            for index, row in enumerate(positions):
+                profile_position(name, block, index, row)
+                cpu = [obs['cpu_seconds'] for obs in row['observations']]
+                assert all(math.isfinite(value) and value >= 0 for value in cpu)
+                cells.append(dict(role=row['role'], wall=row['seconds'], cpu=sum(cpu)))
+            ratios = {}
+            for role in ROLES:
+                a, b = [cell['wall'] for cell in cells if cell['role'] == role]
+                ratios[role] = max(a, b) / min(a, b)
+                if block >= 0:
+                    spreads[role].append(ratios[role])
+            print('Profile block', report['arch'], name, block,
+                  json.dumps(dict(positions=cells, same_binary=ratios), allow_nan=False))
+        actual = {role: median(values) for role, values in spreads.items()}
+        assert actual == timing['same_binary_median_spread']
+        assert timing['control_gate_pass'] is (max(actual.values()) <= 1.05)
+        print('Profile controls', report['arch'], name, timing['status'],
+              json.dumps(actual, allow_nan=False), flush=True)
+
+
 def approve(directory,arch):
     result=inspect_profile(directory,arch)
     assert result['commit']==context()['commit']
-    assert load(directory/'report.json')['clean_source_build']
+    report=load(directory/'report.json')
+    assert report['clean_source_build']
+    profile_controls(report)
     return result
 
 
