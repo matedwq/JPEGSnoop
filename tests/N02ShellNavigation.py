@@ -25,6 +25,10 @@ def configuration(arch):
     if arch == 'ARM64':
         config['UseCompactMode'] = 1
         config['LaunchTo'] = 1  # Explorer starts at This PC. File dialogs keep their explicit path.
+    mode=os.environ['SHELL_SETTING']
+    if mode in ('full','both'): config['NavPaneShowAllFolders']=1
+    if mode in ('expand','both'): config['NavPaneExpandToCurrentFolder']=1
+    if mode=='start': config['LaunchTo']=2
     return config
 
 

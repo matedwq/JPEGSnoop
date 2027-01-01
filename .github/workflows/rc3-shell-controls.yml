@@ -1,0 +1,55 @@
+name: RC3 Windows ARM64 initial dialog navigation controls only
+'on':
+  push:
+    branches: [RC3_Shell_Controls]
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+jobs:
+  dialog:
+    strategy:
+      fail-fast: false
+      matrix:
+        setting: [default, expand, full, both, roots, start]
+    runs-on: windows-11-arm
+    env:
+      SHELL_SETTING: ${{ matrix.setting }}
+    timeout-minutes: 13
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+        architecture: arm64
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: arm64
+    - run: python -m pip install Pillow==11.3.0
+    - name: Exercise native controls with the original desktop launcher
+      shell: pwsh
+      run: |
+        cl /nologo /std:c++latest /EHsc /MT /W4 /WX /utf-8 /permissive- tests/NativeUiDesktopRunner.cpp user32.lib /Fecontroller.exe /link /SUBSYSTEM:CONSOLE
+        if ($LASTEXITCODE) { throw 'controller build' }
+        $env:PYTHONPATH="$PWD\tests"
+        python -B tests/N02ShellNavigation.py preflight
+        if ($LASTEXITCODE) { throw "navigation preflight" }
+        if ($env:RUNNER_ARCH -eq 'ARM64') {
+          & ./tests/N62ShellRoot.ps1 -Collect { python -B phase.py }
+        } else {
+          python -B phase.py
+        }
+        if ($LASTEXITCODE) { throw 'desktop phase' }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: desktop-${{ matrix.setting }}
+        path: |
+          captures/*.json
+          captures/*.jsonl
+          captures/*.png
+        if-no-files-found: error
