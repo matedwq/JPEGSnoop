@@ -44,6 +44,7 @@ struct State {
     std::filesystem::path evidence;
     std::vector<std::wstring> paths;
     ComPtr<IDataObject> data;
+    bool positioned = false;
     bool started = false;
     bool cancelled = false;
     bool validRelease = false;
@@ -57,6 +58,7 @@ struct State {
     void save() const {
         std::string text = "{\"method\":\"physical OLE CF_HDROP\",\"target_pid\":" + std::to_string(targetPid)
             + ",\"target_hwnd\":" + std::to_string(reinterpret_cast<std::uintptr_t>(target))
+            + ",\"source_positioned\":" + (positioned ? "true" : "false")
             + ",\"button_down_received\":" + (started ? "true" : "false")
             + ",\"release_on_owned_target\":" + (validRelease ? "true" : "false")
             + ",\"query_continue_calls\":" + std::to_string(callbacks)
@@ -117,9 +119,21 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
     }
     if (state) {
+        // The source has to process the physical move, not just become visible.
+        // Only the helper owns these properties. No product HWND is modified.
+        if (message == WM_MOUSEMOVE && !state->positioned && !(wparam & MK_LBUTTON)) {
+            RECT bounds{};
+            if (GetForegroundWindow() == window && GetClientRect(window, &bounds)
+                && static_cast<short>(LOWORD(lparam)) == bounds.right / 2
+                && static_cast<short>(HIWORD(lparam)) == bounds.bottom / 2) {
+                state->positioned = SetPropW(window, L"P44.SourcePositioned", window) != FALSE;
+            }
+        }
         if (message == WM_LBUTTONDOWN && !state->started) {
             state->started = true; state->startedAt = GetTickCount64();
             try {
+                require(state->positioned && (wparam & MK_LBUTTON)
+                        && SetPropW(window, L"P44.ButtonDown", window), "unprepared physical drag");
                 ComPtr<IDropSource> source;
                 source.Attach(new DropSource(*state));
                 state->result = DoDragDrop(state->data.Get(), source.Get(), DROPEFFECT_COPY, &state->effect);
@@ -132,7 +146,11 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             DestroyWindow(window); return 0;
         }
         if (message == WM_CLOSE) { state->cancelled = true; if (!state->started) DestroyWindow(window); return 0; }
-        if (message == WM_DESTROY) { PostQuitMessage(state->exitCode); return 0; }
+        if (message == WM_DESTROY) {
+            RemovePropW(window, L"P44.SourcePositioned");
+            RemovePropW(window, L"P44.ButtonDown");
+            PostQuitMessage(state->exitCode); return 0;
+        }
     }
     return DefWindowProcW(window, message, wparam, lparam);
 }

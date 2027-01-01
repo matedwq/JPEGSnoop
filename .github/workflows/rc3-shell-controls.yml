@@ -1,4 +1,4 @@
-name: RC3 Windows ARM64 Verify real startup pairs with per-desktop enumeration
+name: RC3 Windows ARM64 Check actual OLE handshake and Windows thumbnail provider
 'on':
   push:
     branches: [RC3_Shell_Controls]
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        setting: [enum3, enum4, enum5, enum6]
+        setting: [both1, both2, both3]
     runs-on: windows-11-arm
     env:
       DIAG: C:/jps-uiq-${{ github.run_id }}-${{ github.run_attempt }}-ARM64-pgo
@@ -59,3 +59,38 @@ jobs:
           ${{ env.DIAG }}/_ui_evidence/ui/*/*/shell-preparation/*.png
           ${{ env.DIAG }}/_ui_evidence/ui/*/*/shell-preparation/report.json
         if-no-files-found: warn
+  drag:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - runner: windows-11-arm
+          python: arm64
+          dev: arm64
+        - runner: windows-2025-vs2026
+          python: x64
+          dev: amd64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+        architecture: ${{ matrix.python }}
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: ${{ matrix.dev }}
+    - run: python -m pip install Pillow==11.3.0
+    - name: Verify physical OLE file drops with independent receiver
+      shell: pwsh
+      run: |
+        cl /nologo /std:c++latest /EHsc /MT /W4 /WX /utf-8 /permissive- tests/NativeUiDesktopRunner.cpp user32.lib /Fecontroller.exe /link /SUBSYSTEM:CONSOLE
+        if ($LASTEXITCODE) { throw 'controller build' }
+        cl /nologo /std:c++latest /EHsc /MT /W4 /WX /utf-8 /permissive- /DUNICODE /D_UNICODE tests/P44FileDropSource.cpp user32.lib ole32.lib shell32.lib uuid.lib /Fesource.exe /link /SUBSYSTEM:CONSOLE
+        if ($LASTEXITCODE) { throw 'external source build' }
+        $env:PYTHONPATH="$PWD\tests"
+        ./controller.exe "$PWD\desktop.jsonl" 180 -- (Get-Command python).Source -B "$PWD\drag.py"
+        if ($LASTEXITCODE) { throw 'incorrect drop' }
