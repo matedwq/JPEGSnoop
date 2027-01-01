@@ -105,3 +105,30 @@ host. Both Opens or both Saves in the affected process agreed. Preloading
 the additional open icon did not fix that difference and is excluded.
 None of those diagnostics qualifies a product. There is no ARM64 icon
 exception. A new full qualification must pass independently.
+
+### Per-desktop enumeration of navigation children
+
+[Run 53113490743](https://github.com/matedwq/JPEGSnoop/actions/runs/53113490743)
+remains rejected. The same 6,193 pixels differed in the first reference
+control of ARM64 PGO. Binding folders on the isolated desktop and enumerating
+their children in the parent had left initialization on the active desktop
+incomplete. On each isolated ARM64 desktop, synchronously enumerate Home,
+Gallery and Quick Access in the actual STA using the bound IShellFolder
+interfaces. Read IEnumIDList to completion, free each child immediately
+and record only counts. The replay checks all three namespaces, their
+bounds, the script, desktop identity and cleanup. AMD64 keeps its existing
+configuration. Nothing selects or hides a node, adds an Open, changes
+the first stable observations or accepts any additional pixel difference.
+
+The [paired startup diagnostic](https://github.com/matedwq/JPEGSnoop/actions/runs/53125695195)
+used the actual historical build and the same ARM64 PGO image. Both
+single-processor probes failed. Thumbnail requests left the pre-refresh
+layout transition intact. Neither treatment is included. The two desktop
+enumeration cohorts passed, with the same selected index across 160
+readings. Four [fresh C drive cohorts](https://github.com/matedwq/JPEGSnoop/actions/runs/53127005351)
+then used the final scripts. All four passed their complete startup controls
+and restoration. In 320 readings two other selections occurred in the
+original shell-cold diagnostic. The 192 readings of the two hot controls
+all agreed. Both preparatory pairs retain their existing requirements.
+This evidence covers startup only. The full qualification still requires
+all eight desktops, ordinary controls, full comparisons and Linux replay.

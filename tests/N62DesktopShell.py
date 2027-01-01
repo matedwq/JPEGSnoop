@@ -37,7 +37,45 @@ def identity():
     return info(Path(__file__))
 
 
-def hold(roots, icons, arch, operation):
+CHILDREN = ('home', 'gallery', 'quick_access')
+MAX_CHILDREN = 2048
+
+
+def enumerate_folder(folder, release, free):
+    """Synchronously read IShellFolder in the STA that owns this desktop."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    ptr = c.c_void_p
+    table = c.cast(folder, c.POINTER(c.POINTER(ptr)))[0]
+    enumerate_objects = c.WINFUNCTYPE(c.c_long, ptr, w.HWND, w.DWORD, c.POINTER(ptr))(table[4])
+    iterator = ptr()
+    # SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, without asynchronous enumeration.
+    result = enumerate_objects(folder, None, 0x60, c.byref(iterator))
+    if not iterator:
+        assert result == 1, ('empty folder', result)  # S_FALSE
+        return 0
+    try:
+        assert result == 0, ('EnumObjects', result)
+        methods = c.cast(iterator, c.POINTER(c.POINTER(ptr)))[0]
+        take = c.WINFUNCTYPE(c.c_long, ptr, w.ULONG, c.POINTER(ptr), c.POINTER(w.ULONG))(methods[3])
+        for count in range(MAX_CHILDREN + 1):
+            child, fetched = ptr(), w.ULONG()
+            result = take(iterator, 1, c.byref(child), c.byref(fetched))
+            try:
+                if result == 1:
+                    assert not fetched.value and not child
+                    return count
+                assert result == 0 and fetched.value == 1 and child, ('IEnumIDList::Next', result)
+            finally:
+                if child:
+                    free(child)
+        raise RuntimeError('Unexpectedly large hosted Shell namespace')
+    finally:
+        release(iterator)
+
+
+def hold(roots, icons, enumerated, arch, operation):
     """Resolve shell items and bind their IShellFolder objects in this STA."""
     import ctypes as c
     from ctypes import wintypes as w
@@ -99,6 +137,8 @@ def hold(roots, icons, arch, operation):
             result = bind(None, pidl, None, folder_iid, c.byref(folder))
             assert result == 0 and folder, (key, 'bind', result)
             stack.callback(release, folder)
+            if arch == 'ARM64' and key in CHILDREN:
+                enumerated[key] = enumerate_folder(folder, release, free)
             roots[key] = clsid
             # SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_ICON | SHGFI_SMALLICON.
             entry = FileInfo()
@@ -117,11 +157,11 @@ def prepared(out, arch, phase, operation):
     import N02ShellNavigation as nav
     assert os.name == 'nt' and os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted'
     assert os.environ['RUNNER_ARCH'].lower() == arch.lower()
-    receipt = dict(arch=arch, phase=phase, script=identity(), roots={}, root_icons={})
+    receipt = dict(arch=arch, phase=phase, script=identity(), roots={}, root_icons={}, enumerated={})
     dest = out / ('desktop-shell-' + phase + '.json')
     assert not dest.exists()
     def run():
-        return hold(receipt['roots'], receipt['root_icons'], arch, operation)
+        return hold(receipt['roots'], receipt['root_icons'], receipt['enumerated'], arch, operation)
     name, value = nav.with_icons(run, receipt, out / 'workspace/inputs')
     receipt.update(desktop=name, icons_released=True, folders_released=True)
     save(dest, receipt)
@@ -133,12 +173,18 @@ def check(receipt, arch, phase, name):
     assert re.fullmatch(r'JPEGsnoopNativeUi_[0-9]+_[0-9]+', name)
     verify_icons(receipt)
     assert receipt['folders_released'] is True
+    counts = receipt['enumerated']
+    assert isinstance(counts, dict) and set(counts) == (set(CHILDREN) if arch == 'ARM64' else set())
+    for key, count in counts.items():
+        assert type(count) is int and 0 <= count <= MAX_CHILDREN
+        if key == 'quick_access':
+            assert count > 0
     assert set(receipt['root_icons']) == set(namespaces(arch))
     for item in receipt['root_icons'].values():
         assert set(item) == {'index', 'size'} and type(item['index']) is int and item['index'] >= 0
         assert item['size'] == [16, 16]
     assert receipt == dict(arch=arch, phase=phase, script=identity(), roots=namespaces(arch),
-                           root_icons=receipt['root_icons'],
+                           root_icons=receipt['root_icons'], enumerated=counts,
                            desktop=name, icons_released=True, folders_released=True,
                            icon_inputs=receipt['icon_inputs'], system_icons=receipt['system_icons'])
 
@@ -176,17 +222,33 @@ def preflight(phases):
     icons = {name: dict(index=i, size=[16, 16]) for i, name in enumerate(
         ['inputs', 'p44-fixture.jpg', 'p44-concatenated.jpg'])}
     assert len(phases) == 8
-    rows = {phase: dict(arch='x64', phase=phase, script=identity(), roots=dict(ROOTS),
+    rows = {phase: dict(arch='x64', phase=phase, script=identity(), roots=dict(ROOTS), enumerated={},
                         root_icons={k: dict(index=i, size=[16, 16]) for i, k in enumerate(ROOTS)},
                         desktop='JPEGsnoopNativeUi_17_' + str(i), icons_released=True, folders_released=True,
                         icon_inputs=icon_inputs, system_icons=icons) for i, phase in enumerate(phases)}
     verify(rows, 'x64', phases)
     arm = deepcopy(rows)
     for row in arm.values():
-        row.update(arch='ARM64', roots=namespaces('ARM64'))
+        row.update(arch='ARM64', roots=namespaces('ARM64'),
+                   enumerated=dict(home=6, gallery=0, quick_access=6))
         row['root_icons'].update({k: dict(index=i+10, size=[16, 16]) for i,k in enumerate(KNOWN)})
     verify(arm, 'ARM64', phases)
     first, second = list(phases)[:2]
+    for arch, original, changes in (
+        ('ARM64', arm, ({}, {'quick_access': 6}, dict(home=6, gallery=0, quick_access=0),
+                        dict(home=6, gallery=False, quick_access=6), dict(home=-1, gallery=0, quick_access=6),
+                        dict(home=6, gallery=MAX_CHILDREN+1, quick_access=6),
+                        dict(home=6, gallery=0, quick_access=6, extra=1))),
+        ('x64', rows, (dict(home=6, gallery=0, quick_access=6), [])),
+    ):
+        for change in changes:
+            bad = deepcopy(original)
+            bad[first]['enumerated'] = change
+            try:
+                verify(bad, arch, phases)
+            except AssertionError:
+                continue
+            raise AssertionError(('accepted invalid desktop enumeration', arch, change))
     for missing in namespaces('ARM64'):
         for section in ('roots','root_icons'):
             bad = deepcopy(arm)

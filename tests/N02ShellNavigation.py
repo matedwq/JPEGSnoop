@@ -13,7 +13,7 @@ import N02RetainedUi as ui
 from P7ProductBatch import info, save
 
 KEY = r'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-8'
+POLICY = 'N02-NATIVE-SHELL-ENVIRONMENT-9'
 ROOT_ENUMERATION = Path(__file__).with_name('N62ShellRoot.ps1')
 QUICK_ACCESS = 'shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}'
 
