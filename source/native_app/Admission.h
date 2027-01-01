@@ -20,6 +20,7 @@ struct Charge {
 // interactive document must never contribute to that file's measurements.
 struct DecoderMetrics {
     Size waits=0, waitNs=0, profileReads=0, profileBytes=0;
+    Size grants=0,exclusive=0,exclusiveWaitNs=0;
 };
 inline thread_local DecoderMetrics* activeMetrics=nullptr;
 
@@ -128,10 +129,15 @@ Pool& Decoders() noexcept;
 
 // Narrow before multiplication. A job above the concurrent allocation
 // profile needs the entire pool. Individual decoder limits still apply.
-constexpr Charge JpegCost(Size input,Size frame) noexcept {
+constexpr Charge JpegCost(Size input,Size frame,bool sequential=false) noexcept {
     if (!input || !frame || input>codecs::Limits{}.input_bytes ||
         frame>codecs::Limits{}.frame_bytes) return DecodeLimit;
-    const Charge cost{8*MiB+2*input+12*frame,input+frame};
+    // prepareSequential uses at most four byte planes plus BGRA. Both
+    // JPEG paths enforce the 256 MiB combined pixel/plane/coefficient
+    // ceiling before allocating. The older 12x estimate also applies to
+    // small progressive frames. Never increase the decoder's frame limit.
+    const Size estimate=(sequential ? 2 : 12)*frame;
+    const Charge cost{8*MiB+2*input+(estimate<256*MiB ? estimate : 256*MiB),input+frame};
     return cost.bytes>=DecodeLimit.bytes || cost.work>=DecodeLimit.work ? DecodeLimit : cost;
 }
 } // namespace jpegsnoop::app::admission

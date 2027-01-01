@@ -1,8 +1,8 @@
-name: 1.8.7 RC2 P0 qualification AMD64 and ARM64
+name: 1.8.7 RC3 qualification AMD64 and ARM64
 'on':
   push:
     branches:
-    - RC_1_8_7_RC2
+    - RC_1_8_7_RC3
   workflow_dispatch: null
 concurrency:
   group: jpegsnoop-final-qualification-${{ github.sha }}
@@ -33,7 +33,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        test "$GITHUB_REF" = refs/heads/RC_1_8_7_RC2
+        test "$GITHUB_REF" = refs/heads/RC_1_8_7_RC3
         test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
         test "$(git rev-parse --is-shallow-repository)" = false
         gh auth setup-git --hostname github.com
@@ -828,7 +828,7 @@ jobs:
         if-no-files-found: error
     - uses: actions/upload-artifact@v4
       with:
-        name: JPEGsnoop-1.8.7-RC2
+        name: JPEGsnoop-1.8.7-RC3
         path: _candidate/
         if-no-files-found: error
   verify_download:
@@ -851,7 +851,7 @@ jobs:
         path: _join
     - uses: actions/download-artifact@v4
       with:
-        name: JPEGsnoop-1.8.7-RC2
+        name: JPEGsnoop-1.8.7-RC3
         path: _candidate
     - name: Independently reconstruct and compare every downloaded file
       run: |
@@ -874,7 +874,7 @@ jobs:
     steps:
     - uses: actions/download-artifact@v4
       with:
-        name: JPEGsnoop-1.8.7-RC2
+        name: JPEGsnoop-1.8.7-RC3
         path: _candidate
     - name: Check the delivered owner script and native Windows version readback
       shell: pwsh
@@ -892,7 +892,7 @@ jobs:
         $numericProduct = '{0}.{1}.{2}.{3}' -f $version.ProductMajorPart, $version.ProductMinorPart, $version.ProductBuildPart, $version.ProductPrivatePart
         if ($env:RUNNER_ARCH -ine '${{ matrix.arch }}' -or $version.OriginalFilename -cne $file.Name -or
             $version.FileVersion -cne '1.8.7' -or $version.ProductVersion -cne '1.8.7' -or
-            $version.Comments -cne 'JPEGsnoop 1.8.7 RC2 (P0)' -or
+            $version.Comments -cne 'JPEGsnoop 1.8.7 RC3' -or
             $numericFile -cne '1.8.7.0' -or $numericProduct -cne '1.8.7.0' -or
             $file.Length -ne $product.identity.bytes -or (Get-FileHash $file.FullName -Algorithm SHA256).Hash -ine $product.identity.sha256) {
           throw 'Downloaded candidate metadata does not match the approved PE identity'
@@ -938,7 +938,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'runtime download failed' }
       - uses: actions/download-artifact@v4
         with:
-          name: JPEGsnoop-1.8.7-RC2
+          name: JPEGsnoop-1.8.7-RC3
           path: _candidate
       - name: Compile the separate test controller for the frozen EXE
         run: |

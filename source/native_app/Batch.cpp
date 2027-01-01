@@ -25,6 +25,7 @@
 #include "../ExportSizeRange.h"
 #include "../SafeExport.h"
 #include "Admission.h"
+#include "ReviewRecovery.h"
 #include "../LegacyLargeInput.h"
 #include <algorithm>
 #include <atomic>
@@ -230,6 +231,10 @@ struct BatchPool
 	std::atomic<unsigned> extraChecked;
 	std::atomic<unsigned> extraRepaired;
     safeexport::ExactContentIndex jpeg2000Index;
+    review::Index resources;
+    std::atomic<unsigned> webpPartial{0},gifPartial{0},dibCount{0},iconCount{0},resourceDuplicates{0};
+    FILE* resourceJournal=nullptr;
+    bool resourceJournalFailed=false;
     std::atomic<std::uint64_t> jpeg2000Duplicates{0};
     std::atomic<unsigned> unverifiedCopies{0};
     std::atomic<unsigned> salvagedJpeg{0},salvagedPng{0};
@@ -322,6 +327,7 @@ struct BatchPool
 		if (rawReport) std::fclose(rawReport);
 		if (heifReport) std::fclose(heifReport);
 		if (extraReport) std::fclose(extraReport);
+        if (resourceJournal) std::fclose(resourceJournal);
 			if (jpeg2000Journal) std::fclose(jpeg2000Journal);
 			if (issueJournal) std::fclose(issueJournal);
 		if (unifiedReport) std::fclose(unifiedReport);
@@ -546,6 +552,22 @@ bool RecordVideoPart(BatchPool& pool,const std::wstring& source,const modernvide
     return true;
 }
 
+void RecordResource(BatchPool& pool,const std::wstring& source,std::uint64_t offset,
+                    const review::Result& result) {
+    std::lock_guard<std::mutex> guard(pool.auditMutex);
+    if (pool.resourceJournalFailed) return;
+    if (!pool.resourceJournal) pool.resourceJournal=OpenBatchJournal(pool.job.extractDirectory+L"\\!repair",
+        L"dib_occurrences.tsv","source_file\tsource_offset\tsource_bytes\ttype\toutput_path\tdecision\r\n");
+    const auto row=TsvField(source)+"\t"+std::to_string(offset)+"\t"+std::to_string(result.sourceBytes)+
+        (result.icon ? "\tICO\t" : "\tBMP\t")+TsvField(result.path)+
+        (result.state==review::State::reused ? "\tEXACT_DUPLICATE_REUSED\r\n" : "\tSAVED\r\n");
+    if (!pool.resourceJournal || std::fwrite(row.data(),1,row.size(),pool.resourceJournal)!=row.size() ||
+        std::fflush(pool.resourceJournal)) {
+        pool.resourceJournalFailed=true;
+        ++pool.failures;
+    }
+}
+
 void RecordJpeg2000Occurrence(BatchPool& pool, const std::wstring& source,
     std::uint64_t offset, std::uint64_t bytes, const std::wstring& output, bool reused)
 {
@@ -662,6 +684,9 @@ void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
 	pool.extraIntegrityMs += perf.extraIntegrityMs;
 	pool.repairMs += perf.repairMs;
     pool.repairTimes.Add(perf.repairTimes);
+    pool.decoderMetrics.grants+=perf.decoderMetrics.grants;
+    pool.decoderMetrics.exclusive+=perf.decoderMetrics.exclusive;
+    pool.decoderMetrics.exclusiveWaitNs+=perf.decoderMetrics.exclusiveWaitNs;
     pool.decoderMetrics.waits+=perf.decoderMetrics.waits;
     pool.decoderMetrics.waitNs+=perf.decoderMetrics.waitNs;
     pool.decoderMetrics.profileReads+=perf.decoderMetrics.profileReads;
@@ -959,6 +984,25 @@ void InspectAndRepairPng(BatchPool& pool,
 
 // WebP's RIFF container has no CRC field. Decode results and conservative
 // RIFF-size repairs use a separate CSV and never alter existing JPEG/PNG logs.
+template<class Repair>
+void TrackPartial(BatchPool& pool,BatchPerformance& perf,const review::Result& result,
+                  Repair& repair,bool webp) {
+    if (result.state==review::State::ioError) {
+        MarkBatchFileError(perf,L"Review copy",L"Read, verification or publication error");
+        ++pool.failures;
+    } else if (result.state==review::State::outside) {
+        ++pool.repairedSizeSkipped;
+        ++perf.skippedRepair;
+        repair.status="SKIPPED_SIZE_LIMIT";
+    } else if (result.state==review::State::saved) {
+        repair.status="SALVAGED";
+        repair.method=webp ? "CORRECT_MISSING_VP8X_METADATA" : "KEEP_COMPLETE_GIF_PREFIX";
+        repair.detail="Partial copy with "+std::to_string(result.frames)+" fully decoded frames";
+        repair.outputPath=result.path;
+        ++(webp ? pool.webpPartial : pool.gifPartial);
+    }
+}
+
 void RecordWebp(BatchPool& pool, const std::wstring& source,
 	const modernwebp::Recovered& image, const std::string& decode,
 	const modernwebp::RepairResult& repair)
@@ -1021,6 +1065,13 @@ void InspectAndRepairWebp(BatchPool& pool,
 			++pool.webpRepaired; ++perf.recoveredCopies;
 		}
 	}
+    if (decoded!="DECODE_OK" && (repair.status=="UNVERIFIED" || repair.status=="NO_CHANGE") &&
+        image.inspection.containerOk) {
+        ScopedBatchStage timer(perf.repairMs,perf.repairTimes.webp);
+        const auto path=pool.job.extractDirectory+L"\\!repair\\WEBP\\02_partial\\unknown\\"+
+            PathFileName(image.path)+L".flags.webp";
+        TrackPartial(pool,perf,review::Webp(image,path,{ExportMinBytes(pool),ExportLimitBytes(pool)}),repair,true);
+    }
 	if (decoded != "DECODE_OK" && repair.status == "NO_CHANGE")
 		repair.detail = decoded == "CODEC_UNAVAILABLE" ?
 			"WebP codec unavailable; RIFF/frame structural checks performed" :
@@ -1295,6 +1346,13 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 			++pool.extraRepaired; ++perf.recoveredCopies;
 		}
 	}
+    if (decoded!="DECODE_OK" && image.inspection.format=="GIF" &&
+        (repaired.status=="UNVERIFIED" || repaired.status=="NO_CHANGE")) {
+        ScopedBatchStage timer(perf.repairMs,perf.repairTimes.extra);
+        const auto path=pool.job.extractDirectory+L"\\!repair\\GIF\\02_partial\\unknown\\"+
+            PathFileName(image.path)+L".prefix.gif";
+        TrackPartial(pool,perf,review::Gif(image,path,{ExportMinBytes(pool),ExportLimitBytes(pool)}),repaired,false);
+    }
 	if (decoded != "DECODE_OK" && repaired.status == "NO_CHANGE")
 		repaired.detail = decoded == "CODEC_UNAVAILABLE" ?
 			"No compatible Windows pixel codec; structural inspection only" :
@@ -2029,13 +2087,39 @@ unsigned RunBatchChild(void* parameter)
 					BuildBatchDirectoryPath(pool.job.extractDirectory + L"\\" +
 						type + L"\\dummy.export.extra");
 				}
+                modernextra::ResourceVisitor resource;
+                if (pool.job.autoRepair && std::find(pool.extraFormats.begin(),pool.extraFormats.end(),"BMP")!=pool.extraFormats.end()) {
+                    resource=[&](FILE* stream,std::uint64_t at,std::uint64_t remaining) {
+                        const auto name=std::to_wstring(index)+L"_"+std::to_wstring(at);
+                        const auto root=pool.job.extractDirectory+L"\\!repair\\";
+                        const auto result=review::Dib(stream,at,remaining,
+                            root+L"BMP\\01_verified\\"+name+L".dib.bmp",
+                            root+L"ICO\\01_verified\\"+name+L".resource.ico",
+                            {minExportBytes,exportLimitBytes},pool.resources);
+                        if (result.state==review::State::ioError) {
+                            MarkBatchFileError(measure.perf,L"Embedded DIB",L"Resource read or output error");
+                            ++pool.failures;
+                        } else if (result.state==review::State::outside) {
+                            ++pool.repairedSizeSkipped;
+                            ++measure.perf.skippedRepair;
+                        } else if (result.state==review::State::saved || result.state==review::State::reused) {
+                            if (result.state==review::State::reused) ++pool.resourceDuplicates;
+                            else {
+                                ++(result.icon ? pool.iconCount : pool.dibCount);
+                                ++measure.perf.recoveredCopies;
+                            }
+                            RecordResource(pool,file,at,result);
+                        }
+                        return true;
+                    };
+                }
 				modernextra::Statistics extraStats;
 				std::vector<modernextra::Recovered> extraOutputs;
 				{
 				modernjpeg::ScopedMilliseconds timer(measure.perf.extraMs);
 				if (!TryRecoveryCall([&]() { return modernextra::CarveFile(forensic::TextPointer(file), forensic::TextPointer(extraPrefix),
 					std::wstring(), pool.extraFormats, extraStats, &extraOutputs,
-					signatureHints, exportLimitBytes, minExportBytes, &pool.jpeg2000Index); }, extraStats.error)) {
+					signatureHints, exportLimitBytes, minExportBytes, &pool.jpeg2000Index,resource); }, extraStats.error)) {
 					MarkBatchFileError(measure.perf, L"Additional images",
 						Wide(extraStats.error.c_str()));
 					++pool.failures;
@@ -2120,7 +2204,7 @@ void FinishBatchManifest(BatchPool& pool, bool stopped, double wallMs)
 		static_cast<std::uint64_t>(pool.measuredRepaired) +
 		pool.pngRepaired.load() + pool.webpRepaired.load() +
 		pool.tiffRepaired.load() + pool.rawRepaired.load() +
-		pool.heifRepaired.load() + pool.extraRepaired.load();
+		pool.heifRepaired.load() + pool.extraRepaired.load() + pool.dibCount.load() + pool.iconCount.load();
 	const std::string row =
 		"\"__TOTAL__\"," + std::string(stopped ? "STOPPED" :
 			(failures ? "FAILED" : "COMPLETED")) + "," +
@@ -2435,6 +2519,10 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
                 L"Decoder queue: %I64u waits, %.3f worker seconds. Larger profile rereads: %I64u files, %I64u bytes.",
                 static_cast<unsigned long long>(m.waits), static_cast<double>(m.waitNs)/1e9,
                 static_cast<unsigned long long>(m.profileReads), static_cast<unsigned long long>(m.profileBytes)));
+            post(forensic::Format(
+                L"Decoder reservations: %I64u total, %I64u exclusive. Exclusive requests waited %.3f worker seconds.",
+                static_cast<unsigned long long>(m.grants), static_cast<unsigned long long>(m.exclusive),
+                static_cast<double>(m.exclusiveWaitNs)/1e9));
         }
 		if (!job->repairExisting) {
 			std::wstring exportLimitSummary;
@@ -2523,6 +2611,12 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
 			PostBatchProgress(job->observer, completedSummaryFiles, pool.total,
 				summary, false, true);
 		}
+        if (pool.webpPartial || pool.gifPartial || pool.dibCount || pool.iconCount) {
+            PostBatchProgress(job->observer,completedSummaryFiles,pool.total,forensic::Format(
+                L"Review copies: WebP %u, GIF %u. Verified Windows resources: DIB %u, ICO %u, exact duplicates reused %u",
+                pool.webpPartial.load(),pool.gifPartial.load(),pool.dibCount.load(),pool.iconCount.load(),
+                pool.resourceDuplicates.load()),false,true);
+        }
 		if (job->repairExisting || job->autoRepair) {
 			std::wstring summary;
 			summary = forensic::Format(L"%s: inspected %u, verified recovered copies %u, discarded candidates %u",

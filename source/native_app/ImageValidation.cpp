@@ -248,6 +248,25 @@ codecs::Reason TiffStorageBudget(std::span<const std::uint8_t> bytes,
 }
 }
 
+// Look only at marker boundaries. A SOF-like string in an APP payload
+// cannot select the cheaper sequential profile. The prefix must also
+// agree byte-for-byte with the immutable buffer used for the full decode.
+static bool SequentialHeader(std::span<const std::uint8_t> header) noexcept {
+    std::size_t p=2;
+    while (p<header.size() && header[p++]==255) {
+        while (p<header.size() && header[p]==255) ++p;
+        if (header.size()-p<3) return false;
+        const unsigned marker=header[p++];
+        const std::size_t n=unsigned(header[p])*256+header[p+1];
+        if (n<2 || n>header.size()-p) return false;
+        if (marker==0xc0 || marker==0xc1) return true;
+        if (!(marker==0xc4 || marker==0xdb || marker==0xdd || marker==0xfe ||
+              (marker>=0xe0 && marker<=0xef))) return false;
+        p+=n;
+    }
+    return false;
+}
+
 struct JpegVerification {
     static codecs::Result Read(core::RandomAccessReader& input, const codecs::Options& options,
                                unsigned& scans, std::vector<std::uint8_t>* pixels,
@@ -263,13 +282,14 @@ codecs::Result JpegVerification::Read(core::RandomAccessReader& input, const cod
         Diagnostic(r, codecs::Reason::LIMIT_EXCEEDED, "JPEG file admission limit");
         return r;
     }
-    admission::Permit jpeg;
-    if (!jpeg.Wait(admission::Decoders(),admission::JpegCost(input.Size(),options.limits.frame_bytes))) {
-        Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Native JPEG reservation unavailable");
-        return r;
-    }
     try {
-        std::array<std::uint8_t, 2> prefix{};
+        // Read only a fixed stack prefix before the FIFO. Do not hold a
+        // decoder on disk latency, or allocate the input before admission.
+        const auto length=r.coverage.supplied_bytes;
+        std::array<std::uint8_t,4096> header;
+        const auto amount=length>=header.size() && options.limits.frame_bytes>=codecs::MiB ?
+            header.size() : std::size_t{2};
+        const auto prefix=std::span(header).first(amount);
         const auto first = input.ReadAt(0, prefix);
         if (first.error != core::IoError::none || first.bytes != prefix.size() ||
             prefix[0] != 255 || prefix[1] != 216) {
@@ -277,11 +297,20 @@ codecs::Result JpegVerification::Read(core::RandomAccessReader& input, const cod
                        codecs::Reason::RESOURCE_UNAVAILABLE, "JPEG signature unavailable");
             return r;
         }
-        const auto length = r.coverage.supplied_bytes;
+        const bool sequential=SequentialHeader(prefix);
+        admission::Permit jpeg;
+        if (!jpeg.Wait(admission::Decoders(),admission::JpegCost(length,options.limits.frame_bytes,sequential))) {
+            Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Native JPEG reservation unavailable");
+            return r;
+        }
         std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
         const auto read = input.ReadAt(0, bytes);
         if (read.error != core::IoError::none || read.bytes != length || input.Size() != length) {
             Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Incomplete JPEG input");
+            return r;
+        }
+        if (sequential && !std::equal(prefix.begin(),prefix.end(),bytes.begin())) {
+            Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "JPEG header changed during read");
             return r;
         }
         // A document or repair candidate always requests its own pixels.
@@ -614,6 +643,16 @@ bool SmallPng(const MediaRequest& request, std::uint64_t size) noexcept {
         std::uint64_t(request.width)*request.height<=codecs::MiB/4;
 }
 
+// Common static photographs above the 8 MiB primary frame cap need
+// neither a failed first decode nor an exclusive 768 MiB reservation.
+// The decoder still enforces this limit; APNG keeps the old work bounds.
+bool MediumPng(const MediaRequest& request, std::uint64_t size) noexcept {
+    const auto pixels=std::uint64_t(request.width)*request.height;
+    return request.route==R::png && !request.animated && !request.frames &&
+        size<=ImageValidation::InputLimit && pixels>ImageValidation::RasterLimit/4 &&
+        pixels<=8*codecs::MiB;
+}
+
 void CheckRaster(MediaProof& proof,const MediaRequest& request,
                  std::vector<std::uint8_t>& bytes,bool bounded) {
     using namespace codecs;
@@ -624,6 +663,10 @@ void CheckRaster(MediaProof& proof,const MediaRequest& request,
     };
     auto options=bounded ? RasterProfile() : Options{};
     if (bounded && SmallPng(request,bytes.size())) options.limits.frame_bytes=MiB;
+    if (bounded && MediumPng(request,bytes.size())) {
+        options.limits.frame_bytes=32*MiB;
+        options.limits.composited_bytes=32*MiB;
+    }
     switch (route) {
     case R::jpeg: {
         // Abbreviated MJPEG may omit the Annex K tables. Only a complete
@@ -738,7 +781,8 @@ JpegDamage InspectJpegDamage(const std::wstring& path, std::uint64_t size,
             return {};
         // The marker/entropy diagnostic has no frame allocation. If the
         // prefix is re-decoded, charge a full JPEG of the original geometry.
-        const auto cost=checkRows ? admission::JpegCost(size,pixels*4) :
+        // Only recovery::Baseline::scan can re-decode a cropped prefix.
+        const auto cost=checkRows ? admission::JpegCost(size,pixels*4,true) :
             admission::Charge{8*codecs::MiB+2*size,size+pixels*4};
         if (!lease.Wait(admission::Decoders(),cost)) return {};
         recovery::Buffer bytes;
@@ -822,6 +866,7 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
                 // Keep the full work charge and retry budget failures unbounded
                 // by this first-pass profile, under the exclusive permit.
                 if (bounded && SmallPng(request,length)) cost.bytes=96*MiB;
+                else if (bounded && MediumPng(request,length)) cost={320*MiB,128*MiB};
                 else if (bounded) cost.bytes-=ImageValidation::InputLimit-length;
                 if (!lease.Wait(admission::Decoders(),cost)) {
                     Diagnostic(result,Reason::RESOURCE_UNAVAILABLE,"Recovered image admission busy");
@@ -839,7 +884,7 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
                     ++admission::activeMetrics->profileReads;
                     admission::activeMetrics->profileBytes+=read.bytes;
                 }
-                auto* repeated=bounded && !request.animated && !request.frames &&
+                auto* repeated=bounded && !MediumPng(request,length) && !request.animated && !request.frames &&
                     !request.scans && !request.detectIso && !request.sos && request.defaultTables.empty()
                     ? request.repeated : nullptr;
                 if (RasterVerification::Match(repeated,bytes,proof.route,request.width,request.height,result)) break;
@@ -850,8 +895,12 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
                 // and pixel checks. A larger reservation can only resolve a
                 // budget/facility failure. Keep other compatibility paths.
                 const bool png=request.route==R::png || request.route==R::apng;
-                const bool definitive=png && result.reason!=Reason::LIMIT_EXCEEDED &&
-                    result.reason!=Reason::RESOURCE_UNAVAILABLE;
+                // Corrupt BMP/GIF syntax and invalid WebP feature flags
+                // cannot be repaired by allocating another profile.
+                const bool definitive=(png && result.reason!=Reason::LIMIT_EXCEEDED &&
+                    result.reason!=Reason::RESOURCE_UNAVAILABLE) ||
+                    ((request.route==R::gif || request.route==R::bmp || request.route==R::webp) &&
+                     result.reason==Reason::MALFORMED_STRUCTURE && result.status==Status::DECODE_FAILED);
                 if (!bounded || result.complete() || definitive) {
                     // Keep the closed candidate and the same permit. No
                     // status, digest or frame count is upgraded by review.

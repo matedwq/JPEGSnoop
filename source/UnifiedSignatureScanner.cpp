@@ -177,7 +177,8 @@ bool ScanFile(const std::wstring& source, Index& output, Statistics& stats)
                 if (rest >= 24 && std::memcmp(p + 8, "crx ", 4) == 0)
                     Add(output, Family::Raw, at);
             }
-            if ((b == 'G' && Starts(p, rest, "GIF8", 4)) ||
+            if ((b == 40 && DibLead(p,rest)) ||
+                (b == 'G' && Starts(p, rest, "GIF8", 4)) ||
                 (b == 'B' && rest >= 2 && p[1] == 'M') ||
                 (b == '8' && Starts(p, rest, "8BPS", 4)) ||
                 (b == 0 && rest >= 8 && p[3] == 12 &&

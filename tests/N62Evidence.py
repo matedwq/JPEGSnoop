@@ -17,7 +17,7 @@ PUBLIC={'x64':'AMD64','ARM64':'ARM64'}
 ARCHES=tuple(PUBLIC)
 VERSION='1.8.7'
 BASE='0f8795073250e724217042a698ab0d336bcae446'
-REF='refs/heads/RC_1_8_7_RC2'
+REF='refs/heads/RC_1_8_7_RC3'
 SAME=('tests/N02RuntimeQualification.py','tests/N02PerformanceFrozen.py',
       'tests/N02PerformanceIsolation.py','tests/N02FreshRuntime.py',
       'tests/N02MeasurementDiagnostics.py','tests/P7ProductBatch.py',

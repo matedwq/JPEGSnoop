@@ -46,12 +46,12 @@ constexpr std::uint64_t kObjectLimit = 128ULL * 1024 * 1024 * 1024;
 constexpr std::uint64_t kUnknownLimit = 64ULL * 1024 * 1024;
 constexpr unsigned kBoxLimit = 1000000;
 
-// These are the only possible first bytes of GIF, BMP, PSD/PSB, boxed
+// These are the only possible first bytes of DIB, GIF, BMP, PSD/PSB, boxed
 // JP2/JXL, JPEG 2000 codestream and standalone raw JXL. Filtering just the
 // first byte cannot discard a valid candidate, including damaged images.
 bool MayStartExtra(unsigned char byte)
 {
-    return byte == 'G' || byte == 'B' || byte == '8' ||
+    return byte == 40 || byte == 'G' || byte == 'B' || byte == '8' ||
         byte == 0 || byte == 0xff;
 }
 
@@ -72,7 +72,8 @@ std::size_t NextSignatureLead(const unsigned char* data, std::size_t start,
                          _mm_cmpeq_epi8(bytes, bmp)),
             _mm_or_si128(_mm_cmpeq_epi8(bytes, psd),
                 _mm_or_si128(_mm_cmpeq_epi8(bytes, boxed),
-                             _mm_cmpeq_epi8(bytes, raw))));
+                  _mm_or_si128(_mm_cmpeq_epi8(bytes, _mm_set1_epi8(40)),
+                               _mm_cmpeq_epi8(bytes, raw)))));
         const unsigned mask = static_cast<unsigned>(_mm_movemask_epi8(hits));
         if (mask != 0) {
 #ifdef _MSC_VER
@@ -679,7 +680,8 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& formats,
     Statistics& stats, std::vector<Recovered>* exported,
     const modernscan::Index* signatures, std::uint64_t maxExportBytes,
-    std::uint64_t minExportBytes, safeexport::ExactContentIndex* exactIndex)
+    std::uint64_t minExportBytes, safeexport::ExactContentIndex* exactIndex,
+    const ResourceVisitor& resource)
 {
     stats = Statistics();
     safeexport::ExactContentIndex localExactIndex;
@@ -734,6 +736,14 @@ bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
             next = i + 1;
             const unsigned char* p = buffer.data() + i;
             const std::size_t remaining = loaded - i;
+            if (p[0]==40) {
+                if (resource && modernscan::DibLead(p,remaining) &&
+                    !resource(probe.get(),base+i,stats.inputBytes-base-i)) {
+                    stats.error="Embedded DIB recovery failed";
+                    return false;
+                }
+                continue;
+            }
             std::string candidate;
             if (p[0] == 'G' && remaining >= 4 && !std::memcmp(p, "GIF8", 4)) candidate = "GIF";
             else if (p[0] == 'B' && remaining >= 2 && p[1] == 'M') candidate = "BMP";

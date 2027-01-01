@@ -70,7 +70,10 @@ bool StoredInput::Save(std::vector<std::uint8_t>&& input) noexcept {
     RemoveLocked(pool);
     const auto needed=input.capacity();
     auto& stats=pool.counters_;
-    if (stats.waiting || needed>8*MiB-pool.retained_ ||
+    // A waiting job can evict these bytes at admission. Disabling the
+    // proof whenever any decoder waits forces duplicate JPEG engines to
+    // decode the same pixels again precisely under maximum contention.
+    if (needed>8*MiB-pool.retained_ ||
         needed>pool.capacity_.bytes-stats.held.bytes-pool.retained_) return false;
     for (auto& slot:pool.saved_) if (!slot.owner) {
         slot.owner=this;
@@ -135,6 +138,8 @@ bool Permit::Acquire(Pool& pool,Charge cost,bool wait,const std::atomic<bool>* s
                 ++activeMetrics->waits;
                 const auto duration=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start);
                 activeMetrics->waitNs+=static_cast<Size>(duration.count());
+                if (cost.bytes==DecodeLimit.bytes || cost.work==DecodeLimit.work)
+                    activeMetrics->exclusiveWaitNs+=static_cast<Size>(duration.count());
             }
             if (cancelled()) {++stats.withdrawn;return false;}
         }
@@ -143,6 +148,11 @@ bool Permit::Acquire(Pool& pool,Charge cost,bool wait,const std::atomic<bool>* s
         stats.held.bytes+=cost.bytes;
         stats.held.work+=cost.work;
         ++stats.granted;
+        if (activeMetrics && &pool==&Decoders()) {
+            ++activeMetrics->grants;
+            if (cost.bytes==DecodeLimit.bytes || cost.work==DecodeLimit.work)
+                ++activeMetrics->exclusive;
+        }
         ++stats.active;
         if (stats.active>stats.maximum) stats.maximum=stats.active;
         const auto total=stats.held.bytes+pool.retained_;

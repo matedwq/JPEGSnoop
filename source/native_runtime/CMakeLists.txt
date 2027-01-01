@@ -67,7 +67,7 @@ if(JPEGSNOOP_RUNTIME_TESTS)
     target_compile_options(N33AvifProbe PRIVATE -Wall -Wextra -Werror)
   endif()
   if(JPEGSNOOP_NATIVE_VERIFICATION)
-    set(native_probe N43MediaTest N51AdmissionTest)
+    set(native_probe N43MediaTest N51AdmissionTest RC3RecoveryTest)
   endif()
   foreach(probe IN ITEMS ${native_probe} N11IndexedBmpTest N11GifTest N11PngTest N11ApngTest N12JpegTest N12ProductTest N13WebpTest N14Vp8Test N21TiffTest N22RawTest N23PsdTest N31IsoTest N41StillTest)
     add_executable(${probe} ../../tests/${probe}.cpp)
@@ -131,7 +131,7 @@ if(WIN32 AND NOT JPEGSNOOP_NATIVE_VERIFICATION)
 endif()
 
 add_library(JpegsnoopNativeRuntime STATIC
-  ../native_app/Document.cpp ../native_app/BatchCatalog.cpp
+  ../native_app/ReviewRecovery.cpp ../native_app/Document.cpp ../native_app/BatchCatalog.cpp
   ../native_app/LegacyBatchDecoder.cpp ../native_app/Batch.cpp
   ../native_app/SignatureStore.cpp ../native_app/CommandLine.cpp
   ../native_app/ThreadRuntime.cpp ../native_app/FileDiagnostics.cpp)

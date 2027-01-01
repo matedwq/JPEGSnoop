@@ -1,5 +1,7 @@
 # JPEGsnoop Modern 1.8.7 development
 
+[1.8.7 RC3](docs/RC3_RECOVERY.md) updates decoder reservations, WebP and GIF review copies, and extraction of Windows bitmap and icon resources.
+
 N1.1 includes [native BMP validation for CORE, Windows and OS/2 DIB headers](docs/N1_1_INDEXED_BMP.md),
 [frame-by-frame GIF decoding and compositing](docs/N1_1_GIF.md),
 [static PNG across all legal sample depths, transparency and Adam7](docs/N1_1_PNG.md)

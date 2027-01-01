@@ -1,0 +1,178 @@
+"""Synthetic RC3 fixtures. The independent decoder is used by tests only."""
+import csv
+import io
+import random
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+from struct import pack
+from tempfile import TemporaryDirectory
+from PIL import Image, ImageSequence
+
+
+def pictures(data):
+    with Image.open(io.BytesIO(data)) as im:
+        return [(f.size, f.convert('RGBA').tobytes(), f.info.get('duration'))
+                for f in ImageSequence.Iterator(im)]
+
+
+def webp():
+    w,h=128,96
+    buf=io.BytesIO()
+    Image.frombytes('RGB',(w,h),random.Random(1).randbytes(w*h*3)).save(buf,'WEBP',quality=82)
+    original=buf.getvalue()
+    vp8=original[12:]
+    assert vp8[:4]==b'VP8 '
+    canvas=(w-1).to_bytes(3,'little')+(h-1).to_bytes(3,'little')
+
+    def wrap(flags,extra,chunks):
+        body=b'WEBPVP8X'+pack('<II',10,flags)+canvas+chunks
+        return b'RIFF'+pack('<I',len(body)+extra)+body
+
+    anim=b'ANIM'+pack('<IIH',6,0,0)+b'ANMF'+pack('<I',16+len(vp8))+bytes(6)+canvas+pack('<I',60+(2<<24))+vp8
+    still=wrap(0,0,vp8)
+    motion=wrap(2,0,anim)
+    for data in (still,motion):
+        assert pictures(data)[0][:2]==pictures(original)[0][:2]
+    return {'missing.bin':(wrap(8,64,vp8),still), 'motion.bin':(wrap(26,0,anim),motion),
+            'missinganim.bin':(wrap(10,0,vp8),None), 'reserved.bin':(wrap(9,0,vp8),None),
+            'badvp8.bin':(wrap(8,0,vp8[:8]+bytes(len(vp8)-8)),None),
+            'original.bin':(original,None)}
+
+
+def gif():
+    w,h=76,56
+    frames=[]
+    for i in range(3):
+        frame=Image.frombytes('P',(w,h),random.Random(20+i).randbytes(w*h))
+        frame.putpalette(bytes(range(256))*3)
+        frames.append(frame)
+    buf=io.BytesIO()
+    frames[0].save(buf,'GIF',save_all=True,append_images=frames[1:],duration=[50,80,90],loop=3,
+                   optimize=False,disposal=2)
+    raw=buf.getvalue()
+
+    def table(f):
+        return (6<<(f&7)) if f&128 else 0
+
+    p=13+table(raw[10])
+    blocks=[]
+    while raw[p]!=59:
+        image=raw[p]==44
+        assert image or raw[p]==33
+        p+=11+table(raw[p+9]) if image else 2
+        start=p
+        while raw[p]:
+            p+=1+raw[p]
+        if image:
+            blocks.append((start,p))
+        p+=1
+    (a,b),(_,c),(d,e)=blocks
+    good=raw[:c+1]+b';'
+    bad=raw[:d]+b'\x01\x00'+raw[e:]
+    assert pictures(good)==pictures(raw)[:2]
+    return {'frames.bin':(bad[:b]+b'\x01\x00'+bad[b:-1],good),
+            'first.bin':(raw[:a]+b'\x01\x00'+raw[b:],None),
+            'junk.bin':(raw[:b]+b'\x01\x01'+raw[b:],None),
+            'intact.bin':(raw,None)}
+
+
+def resources():
+    def dib(w,h,depth,size,compression=0):
+        return pack('<IiiHHIIiiII',40,w,h,1,depth,compression,size,0,0,0,0)
+
+    def bmp(data,colors=0):
+        return pack('<2sIHHI',b'BM',14+len(data),0,0,54+4*colors)+data
+
+    def ico(data,w,depth):
+        return pack('<HHHBBBBHHII',0,1,1,w,w,0,0,1,depth,len(data),22)+data
+
+    w=32
+    pixels=bytes([40,120,160,255])*w*w
+    mask=bytes(4*w)
+    icon=dib(w,w*2,32,len(pixels)+len(mask))+pixels+mask
+    rgb=bytes([100,110,120])*w*w
+    raw=dib(w,-w,24,len(rgb))+rgb
+    palette=b''.join(bytes((i,255-i,3,0)) for i in range(256))
+    indexed=dib(w,w*2,8,w*w)+palette+bytes(range(256))*4+mask
+    repeats=bytes([107,10,1,0,0,0])*86+b'\x00\x01'
+    rle=dib(107,86,8,len(repeats),1)+palette+repeats
+    plain=dib(107,86,8,108*86)+palette+(bytes([10])*107+b'\0')*86
+    expected=ico(icon,w,32)
+    assert pictures(expected)[0][1]==bytes([160,120,40,255])*w*w
+    assert pictures(bmp(raw))[0][1]==bytes([120,110,100,255])*w*w
+    assert pictures(bmp(plain,256))[0][1]==bytes([3,245,10,255])*107*86
+    return {'edge.bin':(b'x'*(2**20-3)+raw,bmp(raw)), 'duplicate.bin':(raw,None),
+            'bmp.bin':(bmp(raw),None), 'icon.bin':(b'prefix'+icon,expected),
+            'indexed.bin':(indexed,ico(indexed,w,8)), 'short.bin':(icon[:-1],None),
+            'shortdib.bin':(raw[:-1],None), 'size.bin':(dib(w,w,24,len(rgb)-1)+rgb,None),
+            'palette.bin':(indexed[:43]+b'\1'+indexed[44:],None),
+            'aligned.bin':(rle,bmp(plain,256)), 'badpad.bin':(rle[:-5]+b'\1'+rle[-4:],None)}
+
+
+def admission(root):
+    frame=Image.linear_gradient('L').resize((3072,2048)).convert('RGB')
+    for name,progressive in [('sequential',False),('progressive',True)]:
+        buf=io.BytesIO()
+        frame.save(buf,'JPEG',progressive=progressive)
+        # A fake SOF inside APP2 must never reduce progressive admission.
+        b=buf.getvalue()
+        (root/(name+'.jpg')).write_bytes(b[:2]+b'\xff\xe2\0\x06\xff\xc0\0\x11'+b[2:])
+
+
+def batch(exe,root,inputs,expected):
+    from WindowsNativeBatchRegression import invoke
+    previous={}
+    for workers in (4,1):
+        files,_,status=invoke(exe,inputs,root/'batch',formats='BMP,GIF,WEBP',workers=workers,auto_repair=True)
+        assert 'Decoder reservations:' in status,status
+        assert 'Review copies: WebP 2, GIF 1. Verified Windows resources: DIB 2, ICO 2, exact duplicates reused 1' in status,status
+        tree={p.relative_to(files):p.read_bytes() for p in files.rglob('*') if p.is_file()}
+        assert previous.items()<=tree.items()
+        added=[p for p in tree.keys()-previous.keys() if p.parts[0]=='!repair']
+        journal,=[p for p in added if p.suffix=='.tsv']
+        entries=list(csv.DictReader(io.StringIO(tree[journal].decode('utf-8-sig')),delimiter='\t'))
+        assert Counter(x['decision'] for x in entries)=={'SAVED':4,'EXACT_DUPLICATE_REUSED':1}
+        assert sorted(int(x['source_offset']) for x in entries)==[0,0,0,6,2**20-3]
+        outputs=[p for p in added if p!=journal]
+        assert Counter(tree[p] for p in outputs)==Counter(expected),outputs
+        for p in outputs:
+            kind=p.suffix[1:].upper()
+            group='02_partial/unknown' if kind in ('GIF','WEBP') else '01_verified'
+            assert p.parent.as_posix()==f'!repair/{kind}/{group}',p
+        previous=tree
+    files,_,_=invoke(exe,inputs,root/'off',formats='BMP,GIF,WEBP',workers=2,auto_repair=False)
+    assert not any((files/'!repair').rglob('*'))
+
+
+def run(build,lane,root):
+    inputs=root/'inputs'
+    inputs.mkdir()
+    cases={**gif(),**webp(),**resources()}
+    for name,(data,_) in cases.items():
+        (inputs/name).write_bytes(data)
+    expected=[v for _,v in cases.values() if v]
+    assert len(expected)==7 and min(map(len,expected))>=2048
+    for data in expected:
+        assert pictures(data)
+    admission(inputs)
+    exe=build/('RC3RecoveryTest'+('' if lane=='portable' else '.exe'))
+    for mode,low,high in [('index',0,0),('direct',0,0),('index',4096,8400)]:
+        out=root/f'{mode}-{low}'
+        text=subprocess.check_output([exe,inputs,out,str(low),str(high),mode],timeout=120,text=True)
+        counts=list(map(int,text.split()))
+        wanted=[v for v in expected if low<=len(v) and (not high or len(v)<=high)]
+        saved={p.name:p.read_bytes() for p in (out/'review').rglob('*') if p.is_file()}
+        assert Counter(saved.values())==Counter(wanted),(list(saved),list(map(len,wanted)),counts)
+        assert counts[:2]==[len(wanted),int(low==0)] and (counts[2]>0)==bool(low),counts
+    if lane!='portable':
+        batch(build/'NativeApplicationBatchCli.exe',root,inputs,expected)
+    assert all((inputs/k).read_bytes()==v for k,(v,_) in cases.items())
+    assert not any('.jpegsnoop.writing.' in p.name for p in root.rglob('*'))
+    print('RC3',lane,len(cases),'cases, exact bytes, independent pixels, limits, JPEG pressure OK')
+
+
+if __name__=='__main__':
+    with TemporaryDirectory() as temp:
+        run(Path(sys.argv[1]).resolve(),sys.argv[2],Path(temp))

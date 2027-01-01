@@ -184,7 +184,9 @@ struct Baseline {
         endpoint.close(data);
         data[heightField]=static_cast<std::uint8_t>(prefix>>8);
         data[heightField+1]=static_cast<std::uint8_t>(prefix);
-        const auto cropped=codecs::decode_jpeg(data);
+        codecs::Options options;
+        options.limits.frame_bytes=std::uint64_t(w)*prefix*4;
+        const auto cropped=codecs::decode_jpeg(data,options);
         const auto& r=cropped.evidence;
         if (HasCompletePixelEvidence(r) && r.format==codecs::Format::JPEG &&
             r.width==w && r.height==prefix && cropped.scans==1 && r.coverage.container_extent_known &&

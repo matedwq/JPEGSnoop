@@ -27,6 +27,14 @@ inline bool RawTiffHeader(const unsigned char* p) noexcept {
     return false;
 }
 
+// A shared lead for unboxed Windows BITMAPINFOHEADER resources.
+// The index and the direct scanner use identical lookahead at block edges.
+inline bool DibLead(const unsigned char* p,std::size_t n) noexcept {
+    return n>=16 && p[0]==40 && !p[1] && !p[2] && !p[3] &&
+        !p[6] && !p[7] && (p[4] || p[5]) && p[12]==1 && !p[13] && !p[15] &&
+        (p[14]==1 || p[14]==4 || p[14]==8 || p[14]==16 || p[14]==24 || p[14]==32);
+}
+
 enum class Family : unsigned {
     Jpeg, Png, Webp, Tiff, Raw, Heif, Extra, Count
 };

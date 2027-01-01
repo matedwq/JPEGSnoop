@@ -5,6 +5,8 @@
 #include "UnifiedSignatureScanner.h"
 
 #include <cstdint>
+#include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -53,12 +55,15 @@ struct RepairResult {
     std::wstring outputPath;
 };
 
+using ResourceVisitor = std::function<bool(std::FILE*,std::uint64_t,std::uint64_t)>;
+
 bool CarveFile(const std::wstring& input, const std::wstring& outputPrefix,
     const std::wstring& reportFile, const std::vector<std::string>& formats,
     Statistics& stats, std::vector<Recovered>* exported,
     const modernscan::Index* signatures = nullptr,
     std::uint64_t maxExportBytes = 0, std::uint64_t minExportBytes = 0,
-    safeexport::ExactContentIndex* exactIndex = nullptr);
+    safeexport::ExactContentIndex* exactIndex = nullptr,
+    const ResourceVisitor& resource = {});
 
 // Identify the actual family and validate the recovered image.
 std::string VerifyImage(const std::wstring& path,
