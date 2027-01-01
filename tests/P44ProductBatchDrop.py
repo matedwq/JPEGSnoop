@@ -384,6 +384,7 @@ def verify_batch_drop(folder, report, helper, check_capture=None):
     assert fingerprint(evidence) == event['raw']
     actual = json.loads(evidence)
     assert actual['method'] == 'physical OLE CF_HDROP'
+    assert event['source_positioned'] is event['press_acknowledged'] is actual['source_positioned'] is True
     assert actual['files'] == event['files'] and actual['button_down_received'] and actual['release_on_owned_target']
     assert actual['hresult'] == 0x40100 and actual['effect'] == 1 and actual['query_continue_calls'] > 0
     contracts = report['application_results']['document_contracts']

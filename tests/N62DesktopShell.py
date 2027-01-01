@@ -37,6 +37,46 @@ def identity():
     return info(Path(__file__))
 
 
+def prepare_thumbnails(inputs):
+    """Ask the system thumbnail provider for the two real fixture images."""
+    import ctypes as c
+    from ctypes import wintypes as w
+    ptr = c.c_void_p
+    shell = c.WinDLL('shell32')
+    item = shell.SHCreateItemFromParsingName
+    item.argtypes, item.restype = [w.LPCWSTR, ptr, ptr, c.POINTER(ptr)], c.c_long
+    iid = c.create_string_buffer(uuid.UUID('bcc18b79-ba16-442f-80c4-8a59c30c463b').bytes_le)
+    delete = c.WinDLL('gdi32').DeleteObject
+    delete.argtypes, delete.restype = [w.HANDLE], w.BOOL
+    class Bitmap(c.Structure):
+        _fields_ = [('kind',w.LONG),('width',w.LONG),('height',w.LONG),('stride',w.LONG),
+                    ('planes',w.WORD),('bits',w.WORD),('data',ptr)]
+    measure = c.WinDLL('gdi32').GetObjectW
+    measure.argtypes, measure.restype = [w.HANDLE,c.c_int,ptr], c.c_int
+    sizes = {}
+    for filename in ('p44-fixture.jpg','p44-concatenated.jpg'):
+        ref = ptr()
+        hr = item(str(inputs/filename),None,iid,c.byref(ref))
+        assert hr == 0 and ref, ('image factory',hr)
+        table = c.cast(ref,c.POINTER(c.POINTER(ptr)))[0]
+        image = w.HANDLE()
+        try:
+            extract = c.WINFUNCTYPE(c.c_long,ptr,w.SIZE,w.UINT,c.POINTER(w.HANDLE))(table[3])
+            # SIIGBF_THUMBNAILONLY. Never accept an icon instead.
+            hr = extract(ref,w.SIZE(64,64),8,c.byref(image))
+            assert hr == 0 and image, ('thumbnail',hr)
+            descriptor = Bitmap()
+            assert measure(image,c.sizeof(descriptor),c.byref(descriptor)) == c.sizeof(descriptor)
+            assert descriptor.width == 64 and descriptor.height == 48
+            sizes[filename] = [descriptor.width, descriptor.height]
+        finally:
+            try:
+                if image: assert delete(image)
+            finally:
+                c.WINFUNCTYPE(w.ULONG,ptr)(table[2])(ref)
+    return sizes
+
+
 CHILDREN = ('home', 'gallery', 'quick_access')
 MAX_CHILDREN = 2048
 
@@ -157,10 +197,12 @@ def prepared(out, arch, phase, operation):
     import N02ShellNavigation as nav
     assert os.name == 'nt' and os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted'
     assert os.environ['RUNNER_ARCH'].lower() == arch.lower()
-    receipt = dict(arch=arch, phase=phase, script=identity(), roots={}, root_icons={}, enumerated={})
+    receipt = dict(arch=arch, phase=phase, script=identity(), roots={}, root_icons={}, enumerated={}, thumbnails={})
     dest = out / ('desktop-shell-' + phase + '.json')
     assert not dest.exists()
     def run():
+        if arch == 'ARM64':
+            receipt['thumbnails'] = prepare_thumbnails(out / 'workspace/inputs')
         return hold(receipt['roots'], receipt['root_icons'], receipt['enumerated'], arch, operation)
     name, value = nav.with_icons(run, receipt, out / 'workspace/inputs')
     receipt.update(desktop=name, icons_released=True, folders_released=True)
@@ -173,6 +215,9 @@ def check(receipt, arch, phase, name):
     assert re.fullmatch(r'JPEGsnoopNativeUi_[0-9]+_[0-9]+', name)
     verify_icons(receipt)
     assert receipt['folders_released'] is True
+    thumbnails = {k: [64, 48] for k in ('p44-fixture.jpg', 'p44-concatenated.jpg')} if arch == 'ARM64' else {}
+    assert receipt['thumbnails'] == thumbnails
+    assert all(type(n) is int for dimensions in receipt['thumbnails'].values() for n in dimensions)
     counts = receipt['enumerated']
     assert isinstance(counts, dict) and set(counts) == (set(CHILDREN) if arch == 'ARM64' else set())
     for key, count in counts.items():
@@ -184,7 +229,7 @@ def check(receipt, arch, phase, name):
         assert set(item) == {'index', 'size'} and type(item['index']) is int and item['index'] >= 0
         assert item['size'] == [16, 16]
     assert receipt == dict(arch=arch, phase=phase, script=identity(), roots=namespaces(arch),
-                           root_icons=receipt['root_icons'], enumerated=counts,
+                           root_icons=receipt['root_icons'], enumerated=counts, thumbnails=thumbnails,
                            desktop=name, icons_released=True, folders_released=True,
                            icon_inputs=receipt['icon_inputs'], system_icons=receipt['system_icons'])
 
@@ -222,7 +267,7 @@ def preflight(phases):
     icons = {name: dict(index=i, size=[16, 16]) for i, name in enumerate(
         ['inputs', 'p44-fixture.jpg', 'p44-concatenated.jpg'])}
     assert len(phases) == 8
-    rows = {phase: dict(arch='x64', phase=phase, script=identity(), roots=dict(ROOTS), enumerated={},
+    rows = {phase: dict(arch='x64', phase=phase, script=identity(), roots=dict(ROOTS), enumerated={}, thumbnails={},
                         root_icons={k: dict(index=i, size=[16, 16]) for i, k in enumerate(ROOTS)},
                         desktop='JPEGsnoopNativeUi_17_' + str(i), icons_released=True, folders_released=True,
                         icon_inputs=icon_inputs, system_icons=icons) for i, phase in enumerate(phases)}
@@ -230,6 +275,7 @@ def preflight(phases):
     arm = deepcopy(rows)
     for row in arm.values():
         row.update(arch='ARM64', roots=namespaces('ARM64'),
+                   thumbnails={'p44-fixture.jpg': [64, 48], 'p44-concatenated.jpg': [64, 48]},
                    enumerated=dict(home=6, gallery=0, quick_access=6))
         row['root_icons'].update({k: dict(index=i+10, size=[16, 16]) for i,k in enumerate(KNOWN)})
     verify(arm, 'ARM64', phases)
@@ -249,6 +295,15 @@ def preflight(phases):
             except AssertionError:
                 continue
             raise AssertionError(('accepted invalid desktop enumeration', arch, change))
+    for broken_image in ({}, {'p44-fixture.jpg': [64, 48]},
+                         {'p44-fixture.jpg': [64, 48], 'p44-concatenated.jpg': [16, 16]}):
+        bad = deepcopy(arm)
+        bad[first]['thumbnails'] = broken_image
+        try:
+            verify(bad, 'ARM64', phases)
+        except AssertionError:
+            continue
+        raise AssertionError('accepted unmeasured or icon-only desktop images')
     for missing in namespaces('ARM64'):
         for section in ('roots','root_icons'):
             bad = deepcopy(arm)

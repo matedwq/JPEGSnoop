@@ -151,3 +151,39 @@ separately as block -1. The frozen measurement controller, product, inputs,
 timing boundaries, ABBA/BAAB schedule and all 576 invocations on each
 architecture are unchanged. There is no sample deletion, timing adjustment,
 conditional wait or reuse of any measurement in the new run.
+
+## Real pointer readiness and desktop thumbnail providers
+
+[Run 53137711762](https://github.com/matedwq/JPEGSnoop/actions/runs/53137711762)
+remains rejected. On ARM64 PGO the historical reference had processed
+6 of 512 files before the physical drag. Its Batch completion window
+was visible after the external drag source timed out. The candidate
+completed the same interaction, with 7 files before and 53 after. A
+visible external source alone could not establish that it had handled
+the pointer move or the press. The old record cannot establish which
+message was outstanding.
+
+The controller now requires a receipt from its own external drag source
+after the real pointer reaches the client center on the foreground window,
+inside the original 15-second readiness budget. Require a second receipt
+for the physical press within the existing 200 ms hold, before moving the
+pointer away. Check both acknowledgments again during editing and Batch
+replay. This adds no product hook, extra input, retry or pause after the
+hold. The path, destination, single release, 20-second exit timeout, real
+OLE data, active worker and document checks remain intact.
+
+On ARM64 LTCG, the two preparation Opens differed in the familiar 6,193
+navigation pixels in failed-open and batch-drop-complete. The 305 retained
+PGO traces up to the independent drag failure had no selection drift.
+The ARM64 test STA now also requests the two actual input thumbnails
+through IShellItemImageFactory before either role. Require both 64 by 48
+results and release them. This initializes the thumbnail provider for the
+actual input folder. No thumbnail is supplied to a dialog or used as
+comparison data. Keep all original captures before and after the sole F5,
+both complete startup controls and every subsequent RGB gate.
+
+The [independent diagnostic](https://github.com/matedwq/JPEGSnoop/actions/runs/53152190579)
+confirmed all twelve real drops of one or two files on each Windows
+architecture with a separate receiving window. Three fresh ARM64 hosts
+passed the paired startup controls and restoration. Only the full workflow
+can qualify the ordinary product with active Batch and Stop.

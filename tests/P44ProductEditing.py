@@ -164,6 +164,7 @@ def physical_file_drop(p, frame, log, paths, helper, name):
                 return next((window for window in g.owned(process.pid) if g.visible(window)
                              and g.txt(g.klass, window) == 'P44.Owned.FileDrop.Source'), None)
 
+            ready_by = time.monotonic() + 15
             source = g.wait(source_window, 'ordinary external file-drag source', 15)
             event['source_window'] = {'class': g.txt(g.klass, source), 'title': g.txt(g.title, source)}
             g.activate(source, event)
@@ -175,10 +176,19 @@ def physical_file_drop(p, frame, log, paths, helper, name):
             rectangle = g.coords(g.rect, log)
             target = ((rectangle[0] + rectangle[2]) // 2, (rectangle[1] + rectangle[3]) // 2)
             assert g.setcursor(*start) and g.window_at(W.POINT(*start)) == source
+            prop = g.api(g.U, 'GetPropW', W.HANDLE, W.HWND, W.LPCWSTR)
+            while prop(source, 'P44.SourcePositioned') != source:
+                assert process.poll() is None and time.monotonic() < ready_by, 'drag source did not process pointer'
+                time.sleep(.005)
+            assert time.monotonic() < ready_by and g.window_at(W.POINT(*start)) == source
+            assert not prop(source, 'P44.ButtonDown')
+            event['source_positioned'] = True
             buttons((2,)); down = True
             # The source begins DoDragDrop only upon its real WM_LBUTTONDOWN.
             # A fixed physical path and held-button interval produce one drag.
             time.sleep(.2)
+            assert prop(source, 'P44.ButtonDown') == source, 'source did not accept the physical press'
+            event['press_acknowledged'] = True
             for fraction in (.25, .5, .75, 1):
                 assert g.setcursor(round(start[0] + (target[0] - start[0]) * fraction),
                                    round(start[1] + (target[1] - start[1]) * fraction))
@@ -190,6 +200,7 @@ def physical_file_drop(p, frame, log, paths, helper, name):
             assert event['exit_code'] == 0, ('ordinary OLE source rejected or failed drop', event)
         observed = json.loads(evidence.read_text())
         assert observed['method'] == 'physical OLE CF_HDROP'
+        assert observed['source_positioned'] is True
         assert observed['target_pid'] == p.process.pid and observed['target_hwnd'] == log
         assert observed['button_down_received'] and observed['release_on_owned_target']
         assert observed['query_continue_calls'] > 0 and observed['hresult'] == 0x40100 and observed['effect'] == 1
@@ -579,6 +590,7 @@ def verify_editing(folder, report, helper):
         assert digest(raw) == event['raw']
         source = json.loads(raw)
         assert source['method'] == 'physical OLE CF_HDROP' and source['files'] == event['files']
+        assert event['source_positioned'] is event['press_acknowledged'] is source['source_positioned'] is True
         assert source['button_down_received'] and source['release_on_owned_target']
         assert source['query_continue_calls'] > 0 and source['hresult'] == 0x40100 and source['effect'] == 1
     if report['mode'] == 'edit-save-as':
