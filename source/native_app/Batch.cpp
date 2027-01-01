@@ -1069,7 +1069,7 @@ void InspectAndRepairWebp(BatchPool& pool,
         image.inspection.containerOk) {
         ScopedBatchStage timer(perf.repairMs,perf.repairTimes.webp);
         const auto path=pool.job.extractDirectory+L"\\!repair\\WEBP\\02_partial\\unknown\\"+
-            PathFileName(image.path)+L".flags.webp";
+            PathFileName(image.path)+L".recovered.export.flags.webp";
         TrackPartial(pool,perf,review::Webp(image,path,{ExportMinBytes(pool),ExportLimitBytes(pool)}),repair,true);
     }
 	if (decoded != "DECODE_OK" && repair.status == "NO_CHANGE")
@@ -1350,7 +1350,7 @@ void InspectAndRepairExtraImage(BatchPool& pool,
         (repaired.status=="UNVERIFIED" || repaired.status=="NO_CHANGE")) {
         ScopedBatchStage timer(perf.repairMs,perf.repairTimes.extra);
         const auto path=pool.job.extractDirectory+L"\\!repair\\GIF\\02_partial\\unknown\\"+
-            PathFileName(image.path)+L".prefix.gif";
+            PathFileName(image.path)+L".recovered.export.prefix.gif";
         TrackPartial(pool,perf,review::Gif(image,path,{ExportMinBytes(pool),ExportLimitBytes(pool)}),repaired,false);
     }
 	if (decoded != "DECODE_OK" && repaired.status == "NO_CHANGE")
@@ -2093,8 +2093,8 @@ unsigned RunBatchChild(void* parameter)
                         const auto name=std::to_wstring(index)+L"_"+std::to_wstring(at);
                         const auto root=pool.job.extractDirectory+L"\\!repair\\";
                         const auto result=review::Dib(stream,at,remaining,
-                            root+L"BMP\\01_verified\\"+name+L".dib.bmp",
-                            root+L"ICO\\01_verified\\"+name+L".resource.ico",
+                            root+L"BMP\\01_verified\\"+name+L".recovered.export.dib.bmp",
+                            root+L"ICO\\01_verified\\"+name+L".recovered.export.resource.ico",
                             {minExportBytes,exportLimitBytes},pool.resources);
                         if (result.state==review::State::ioError) {
                             MarkBatchFileError(measure.perf,L"Embedded DIB",L"Resource read or output error");

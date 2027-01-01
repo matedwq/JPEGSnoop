@@ -121,8 +121,47 @@ def admission(root):
         (root/(name+'.jpg')).write_bytes(b[:2]+b'\xff\xe2\0\x06\xff\xc0\0\x11'+b[2:])
 
 
+def journal_checks(root,inputs,cases):
+    from owner.inventory import journal
+    exports=root/'local'
+    rows=['source_file\tsource_offset\tsource_bytes\ttype\toutput_path\tdecision']
+    targets={}
+    for name,start in [('edge.bin',2**20-3),('aligned.bin',0),('icon.bin',6),('indexed.bin',0),('duplicate.bin',0)]:
+        data,expected=cases[name]
+        if expected:
+            kind='BMP' if expected[:2]==b'BM' else 'ICO'
+            path=exports/'!repair'/kind/'01_verified'/(name+'.recovered.export.'+kind.lower())
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(expected)
+            targets[name]=path
+        else:
+            kind,path='BMP',targets['edge.bin']
+        flag='SAVED' if expected else 'EXACT_DUPLICATE_REUSED'
+        rows.append(f'{inputs/name}\t{start}\t{len(data)-start}\t{kind}\t{path}\t{flag}'.replace('\\','\\\\'))
+    log=exports/'!repair/dib_occurrences.tsv'
+    log.write_text('\n'.join(rows)+'\n',encoding='utf-8')
+    journal(log,inputs,exports)
+
+    def reject():
+        try:
+            journal(log,inputs,exports)
+        except AssertionError:
+            return
+        raise AssertionError('accepted a modified resource journal or payload')
+
+    for name,p in targets.items():
+        data=cases[name][1]
+        for at in (1,len(data)-1):
+            p.write_bytes(data[:at]+bytes([data[at]^1])+data[at+1:])
+            reject()
+        p.write_bytes(data)
+    log.write_text('\n'.join(rows[:-1]+[rows[-1].replace('EXACT_DUPLICATE_REUSED','SAVED')]),encoding='utf-8')
+    reject()
+
+
 def batch(exe,root,inputs,expected):
     from WindowsNativeBatchRegression import invoke
+    from owner.inventory import comparison_name, journal as verify_journal
     previous={}
     for workers in (4,1):
         files,_,status=invoke(exe,inputs,root/'batch',formats='BMP,GIF,WEBP',workers=workers,auto_repair=True)
@@ -132,12 +171,14 @@ def batch(exe,root,inputs,expected):
         assert previous.items()<=tree.items()
         added=[p for p in tree.keys()-previous.keys() if p.parts[0]=='!repair']
         journal,=[p for p in added if p.suffix=='.tsv']
+        verify_journal(files/journal,inputs,files)
         entries=list(csv.DictReader(io.StringIO(tree[journal].decode('utf-8-sig')),delimiter='\t'))
         assert Counter(x['decision'] for x in entries)=={'SAVED':4,'EXACT_DUPLICATE_REUSED':1}
         assert sorted(int(x['source_offset']) for x in entries)==[0,0,0,6,2**20-3]
         outputs=[p for p in added if p!=journal]
         assert Counter(tree[p] for p in outputs)==Counter(expected),outputs
         for p in outputs:
+            assert comparison_name(p.as_posix())
             kind=p.suffix[1:].upper()
             group='02_partial/unknown' if kind in ('GIF','WEBP') else '01_verified'
             assert p.parent.as_posix()==f'!repair/{kind}/{group}',p
@@ -156,6 +197,7 @@ def run(build,lane,root):
     assert len(expected)==7 and min(map(len,expected))>=2048
     for data in expected:
         assert pictures(data)
+    journal_checks(root,inputs,cases)
     admission(inputs)
     exe=build/('RC3RecoveryTest'+('' if lane=='portable' else '.exe'))
     for mode,low,high in [('index',0,0),('direct',0,0),('index',4096,8400)]:

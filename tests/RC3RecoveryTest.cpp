@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Native recovery, independent of Windows shell services.
 #include "../source/native_app/ReviewRecovery.h"
 #include "../source/native_app/Admission.h"
+#include "../source/native_app/ImageValidation.h"
 #include "../source/native_app/RecoveredMedia.h"
 #include "../source/native_app/ValidationEvidence.h"
 #include <filesystem>
@@ -74,7 +75,16 @@ int main(int argc,char** argv) {
             modernwebp::Statistics ws;
             std::vector<modernwebp::Recovered> web;
             require(modernwebp::CarveFile(p.wstring(),stem,L"",true,ws,&web,hits));
-            for (const auto& image:web) observe(rv::Webp(image,path+L".webp",range));
+            for (const auto& image:web) {
+                const auto& x=image.inspection;
+                const auto decoded=modernwebp::VerifyImage(image.path,x.width,x.height,x.animated,x.frames);
+                modernwebp::RepairResult repair;
+                if (x.riffLengthMismatch && x.containerOk)
+                    require(modernwebp::AttemptRepair(image,stem+L".standard",repair,0,0,{},
+                        app::ImageValidation::VerifyWebpCandidate));
+                if (decoded!="DECODE_OK" && (repair.status=="UNVERIFIED" || repair.status=="NO_CHANGE"))
+                    observe(rv::Webp(image,path+L".webp",range));
+            }
             modernextra::Statistics es;
             std::vector<modernextra::Recovered> extra;
             const auto visitor=[&](FILE* input,rv::Size off,rv::Size left) {
@@ -84,8 +94,15 @@ int main(int argc,char** argv) {
             };
             require(modernextra::CarveFile(p.wstring(),stem,L"",{"BMP","GIF"},es,&extra,
                 hits,0,0,nullptr,visitor));
-            for (const auto& image:extra)
-                if (image.inspection.format=="GIF") observe(rv::Gif(image,path+L".gif",range));
+            for (const auto& image:extra) {
+                if (image.inspection.format!="GIF") continue;
+                const auto decoded=modernextra::VerifyImage(image.path);
+                modernextra::RepairResult repair;
+                if (image.inspection.repairable)
+                    require(modernextra::AttemptRepair(image,stem+L".standard",repair));
+                if (decoded!="DECODE_OK" && (repair.status=="UNVERIFIED" || repair.status=="NO_CHANGE"))
+                    observe(rv::Gif(image,path+L".gif",range));
+            }
         }
         const auto s=ad::Decoders().Snapshot();
         require(!s.active && !s.waiting && !s.held.bytes && !s.held.work &&

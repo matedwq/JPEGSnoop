@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+from struct import pack, unpack_from
 
 CHUNK = 1024*1024
 ROLES = ('historical','stable','candidate')
@@ -95,11 +96,92 @@ def relative(value,root):
     return name.as_posix()
 
 
+def expand_rle_rows(raw,first,w,h):
+    """Independent reconstruction of the one encoded alignment pixel per row."""
+    assert w%4==3 and 0<h and (w+1)*h<=16*CHUNK
+    out=bytearray(pack('<II',0,(w+1)*h))
+    pixels=bytearray()
+    pos=first
+    for row in range(h):
+        target=(row+1)*(w+1)
+        while len(pixels)<target:
+            assert pos+2<=len(raw)
+            count,value=raw[pos:pos+2]
+            pos+=2
+            if count:
+                pixels.extend(bytes([value])*count)
+            else:
+                assert value>=3 and pos+value+(value&1)<=len(raw)
+                pixels.extend(raw[pos:pos+value])
+                pos+=value+(value&1)
+        assert len(pixels)==target and pixels[-1]==0
+        if row+1<h or raw[pos:pos+2]==b'\0\0':
+            assert raw[pos:pos+2]==b'\0\0'
+            pos+=2
+    assert raw[pos:]==b'\0\1'
+    return raw[:16]+out+raw[24:first]+pixels
+
+
+def resource_journal(reader,source,exports):
+    assert reader.fieldnames==['source_file','source_offset','source_bytes','type','output_path','decision']
+    saved,reused=set(),set()
+    for row in reader:
+        assert None not in row and row['type'] in ('BMP','ICO')
+        original=source/relative(row['source_file'],source)
+        start,size=int(row['source_offset']),int(row['source_bytes'])
+        assert start>=0 and 40<=size<=16*CHUNK and start+size<=original.stat().st_size
+        with original.open('rb') as stream:
+            stream.seek(start)
+            raw=stream.read(size)
+        assert len(raw)==size
+        header,w,h,planes,depth,compression,n,_,_,used,important=unpack_from('<IiiHHIIiiII',raw)
+        assert header==40 and planes==1 and 0<w<=65535 and 0<abs(h)<=65535 and w*abs(h)<=8*CHUNK
+        assert depth in (1,4,8,16,24,32)
+        capacity=1<<depth if depth<=8 else 0
+        colors=used or capacity
+        assert important<=colors<=capacity
+        first=40+4*colors
+        assert first<size and not any(raw[43:first:4])
+        stride=(w*depth+31)//32*4
+        kind=row['type']
+        target=exports/relative(row['output_path'],exports)
+        assert target.parent==exports/'!repair'/kind/'01_verified'
+        assert comparison_name(target.relative_to(exports).as_posix()).endswith('.'+kind.lower())
+        if kind=='ICO':
+            mask=(w+31)//32*4
+            assert not compression and depth!=16 and w<=256 and h==2*w
+            assert n in (w*stride,w*(stride+mask)) and size==first+w*(stride+mask)
+            expected=pack('<HHHBBBBHHII',0,1,1,w%256,w%256,colors%256,0,1,depth,size,22)+raw
+        else:
+            if compression==1:
+                assert depth==8 and h>0 and size==first+n
+                with target.open('rb') as stream:
+                    stream.seek(30)
+                    if stream.read(4)==bytes(4):
+                        raw=expand_rle_rows(raw,first,w,h)
+            else:
+                assert compression==0 and size==first+stride*abs(h)
+                assert n==size-first or (not n and not start)
+            expected=pack('<2sIHHI',b'BM',len(raw)+14,0,0,first+14)+raw
+        assert target.stat().st_size==len(expected) and target.read_bytes()==expected
+        if row['decision']=='SAVED':
+            assert target not in saved
+            saved.add(target)
+        else:
+            assert row['decision']=='EXACT_DUPLICATE_REUSED'
+            reused.add(target)
+    # Concurrent workers may journal a duplicate before the publishing worker.
+    assert saved and reused<=saved
+
+
 def journal(path,source,exports):
     """Verify every saved or reused part at the declared source position."""
     groups = {}
     with path.open(encoding='utf-8-sig',newline='') as stream:
-        for row in csv.DictReader(stream,delimiter='\t',quoting=csv.QUOTE_NONE):
+        reader=csv.DictReader(stream,delimiter='\t',quoting=csv.QUOTE_NONE)
+        if path.parent==exports/'!repair' and path.name.startswith('dib_occurrences'):
+            return resource_journal(reader,source,exports)
+        for row in reader:
             name = relative(row['source_file'],source)
             if 'output_path' not in row:
                 assert (source/name).is_file()
