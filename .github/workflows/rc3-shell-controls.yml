@@ -1,4 +1,4 @@
-name: RC3 Windows ARM64 Diagnose the actual historical and PGO startup pairs
+name: RC3 Windows ARM64 Verify real startup pairs with per-desktop enumeration
 'on':
   push:
     branches: [RC3_Shell_Controls]
@@ -14,10 +14,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        setting: [enum1, enum2, thumb1, thumb2, cpu1, cpu2]
+        setting: [enum3, enum4, enum5, enum6]
     runs-on: windows-11-arm
     env:
-      SHELL_SETTING: ${{ matrix.setting }}
+      DIAG: C:/jps-uiq-${{ github.run_id }}-${{ github.run_attempt }}-ARM64-pgo
     timeout-minutes: 13
     steps:
     - uses: actions/checkout@v4
@@ -37,13 +37,14 @@ jobs:
         name: retained-qualification-assets-ARM64
         github-token: ${{ github.token }}
         run-id: 53113490743
-        path: _assets
+        path: ${{ env.DIAG }}/_assets
     - name: Run every real startup phase control under the fixed treatment
       shell: pwsh
       run: |
         $env:PYTHONPATH="$PWD\tests"
-        & ./tests/N62ShellRoot.ps1 -Collect {
-          python -B startup.py
+        Set-Location -LiteralPath $env:DIAG
+        & "$env:GITHUB_WORKSPACE/tests/N62ShellRoot.ps1" -Collect {
+          python -B "$env:GITHUB_WORKSPACE/startup.py"
         }
         if ($LASTEXITCODE) { throw 'Failed startup diagnostic' }
     - uses: actions/upload-artifact@v4
@@ -51,10 +52,10 @@ jobs:
       with:
         name: startup-${{ matrix.setting }}
         path: |
-          _ui_evidence/ui/*.json
-          _ui_evidence/ui/*.jsonl
-          _ui_evidence/ui/*.log
-          _ui_evidence/ui/*/*/report.json
-          _ui_evidence/ui/*/*/shell-preparation/*.png
-          _ui_evidence/ui/*/*/shell-preparation/report.json
+          ${{ env.DIAG }}/_ui_evidence/ui/*.json
+          ${{ env.DIAG }}/_ui_evidence/ui/*.jsonl
+          ${{ env.DIAG }}/_ui_evidence/ui/*.log
+          ${{ env.DIAG }}/_ui_evidence/ui/*/*/report.json
+          ${{ env.DIAG }}/_ui_evidence/ui/*/*/shell-preparation/*.png
+          ${{ env.DIAG }}/_ui_evidence/ui/*/*/shell-preparation/report.json
         if-no-files-found: warn
