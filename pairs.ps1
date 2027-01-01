@@ -88,7 +88,19 @@ function Inspect-Dialog($phase) {
       $last=$sample
       Start-Sleep -Milliseconds 40
     }
-    Write-Host "FINAL $index $last"
+    Write-Host "BEFORE $index $last"
+    $bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp=[Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
+    $g=[Drawing.Graphics]::FromImage($bmp)
+    try {
+      $g.CopyFromScreen(0,0,0,0,$bounds.Size)
+      $bmp.Save("$PWD\captures\pre-$index.png",[Drawing.Imaging.ImageFormat]::Png)
+    } finally { $g.Dispose();$bmp.Dispose() }
+    [Windows.Forms.SendKeys]::SendWait('{F5}')
+    Start-Sleep -Milliseconds 1300
+    $post=[WindowReadback]::Tree($h)
+    if ($post -ne $last) { throw 'Tree drift across F5' }
+    Write-Host "FINAL $index $post"
     $bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bmp=[Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
     $g=[Drawing.Graphics]::FromImage($bmp)

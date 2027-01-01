@@ -1,4 +1,4 @@
-name: RC3 Windows ARM64 initial dialog navigation controls only
+name: RC3 Windows ARM64 Home and Gallery readiness before fixed F5
 'on':
   push:
     branches: [RC3_Shell_Controls]
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        setting: [default, expand, full, both, roots, start]
+        setting: [group1, group2, group3, group4]
     runs-on: windows-11-arm
     env:
       SHELL_SETTING: ${{ matrix.setting }}
@@ -39,7 +39,11 @@ jobs:
         python -B tests/N02ShellNavigation.py preflight
         if ($LASTEXITCODE) { throw "navigation preflight" }
         if ($env:RUNNER_ARCH -eq 'ARM64') {
-          & ./tests/N62ShellRoot.ps1 -Collect { python -B phase.py }
+          & ./tests/N62ShellRoot.ps1 -Collect {
+            python -B tests/N02ShellNavigation.py preflight
+            if ($LASTEXITCODE) { throw 'Incomplete root configuration' }
+            python -B phase.py
+          }
         } else {
           python -B phase.py
         }
