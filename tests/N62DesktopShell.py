@@ -29,15 +29,17 @@ KNOWN = {
 
 
 def namespaces(arch):
-    assert arch in ('x64','ARM64')
-    return ROOTS | KNOWN if arch=='ARM64' else ROOTS
+    assert arch in ('x64', 'ARM64')
+    if arch == 'ARM64':
+        return ROOTS | KNOWN | {'inputs_open': 'workspace/inputs'}
+    return ROOTS
 
 
 def identity():
     return info(Path(__file__))
 
 
-def hold(roots, icons, arch, operation):
+def hold(roots, icons, arch, workspace, operation):
     """Resolve shell items and bind their IShellFolder objects in this STA."""
     import ctypes as c
     from ctypes import wintypes as w
@@ -86,6 +88,10 @@ def hold(roots, icons, arch, operation):
             if key == 'quick_access':
                 # Quick Access is a virtual namespace reached through shell:.
                 path = 'shell:' + path
+            if key == 'inputs_open':
+                # Query the open-folder glyph of the exact fixture folder
+                # via a PIDL as well as the ordinary path icon in with_icons.
+                path = str((workspace / clsid).resolve(strict=True))
             if key in KNOWN:
                 location = ptr()
                 identifier = c.create_string_buffer(uuid.UUID(clsid).bytes_le)
@@ -102,7 +108,10 @@ def hold(roots, icons, arch, operation):
             roots[key] = clsid
             # SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_ICON | SHGFI_SMALLICON.
             entry = FileInfo()
-            image_list = lookup(pidl, 0, c.byref(entry), c.sizeof(entry), 0x4109)
+            flags = 0x4109
+            if key == 'inputs_open':
+                flags |= 0x2  # SHGFI_OPENICON
+            image_list = lookup(pidl, 0, c.byref(entry), c.sizeof(entry), flags)
             if entry.icon:
                 stack.callback(release_icon, entry.icon)
             assert image_list and entry.icon and entry.index >= 0, key
@@ -121,7 +130,7 @@ def prepared(out, arch, phase, operation):
     dest = out / ('desktop-shell-' + phase + '.json')
     assert not dest.exists()
     def run():
-        return hold(receipt['roots'], receipt['root_icons'], arch, operation)
+        return hold(receipt['roots'], receipt['root_icons'], arch, out, operation)
     name, value = nav.with_icons(run, receipt, out / 'workspace/inputs')
     receipt.update(desktop=name, icons_released=True, folders_released=True)
     save(dest, receipt)
@@ -184,7 +193,7 @@ def preflight(phases):
     arm = deepcopy(rows)
     for row in arm.values():
         row.update(arch='ARM64', roots=namespaces('ARM64'))
-        row['root_icons'].update({k: dict(index=i+10, size=[16, 16]) for i,k in enumerate(KNOWN)})
+        row['root_icons'].update({k: dict(index=i + 10, size=[16, 16]) for i, k in enumerate(namespaces('ARM64')) if k not in ROOTS})
     verify(arm, 'ARM64', phases)
     first, second = list(phases)[:2]
     for missing in namespaces('ARM64'):

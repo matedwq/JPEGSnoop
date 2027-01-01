@@ -1,4 +1,4 @@
-name: RC3 Windows ARM64 Known Folder initialization before repeated dialog controls
+name: RC3 Windows ARM64 Verify input folder PIDL and both folder icon states on ARM64
 'on':
   push:
     branches: [RC3_Shell_Controls]
