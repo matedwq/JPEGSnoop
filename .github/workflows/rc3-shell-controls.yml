@@ -1,9 +1,10 @@
-name: RC3 Windows ARM64 Verify input folder PIDL and both folder icon states on ARM64
+name: RC3 Windows ARM64 Diagnose the actual historical and PGO startup pairs
 'on':
   push:
     branches: [RC3_Shell_Controls]
 permissions:
   contents: read
+  actions: read
 env:
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: core.autocrlf
@@ -13,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        setting: [group1, group2, group3, group4]
+        setting: [enum1, enum2, thumb1, thumb2, cpu1, cpu2]
     runs-on: windows-11-arm
     env:
       SHELL_SETTING: ${{ matrix.setting }}
@@ -22,6 +23,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         persist-credentials: false
+        fetch-depth: 0
     - uses: actions/setup-python@v6
       with:
         python-version: '3.13'
@@ -30,30 +32,29 @@ jobs:
       with:
         arch: arm64
     - run: python -m pip install Pillow==11.3.0
-    - name: Exercise native controls with the original desktop launcher
+    - uses: actions/download-artifact@v4
+      with:
+        name: retained-qualification-assets-ARM64
+        github-token: ${{ github.token }}
+        run-id: 53113490743
+        path: _assets
+    - name: Run every real startup phase control under the fixed treatment
       shell: pwsh
       run: |
-        cl /nologo /std:c++latest /EHsc /MT /W4 /WX /utf-8 /permissive- tests/NativeUiDesktopRunner.cpp user32.lib /Fecontroller.exe /link /SUBSYSTEM:CONSOLE
-        if ($LASTEXITCODE) { throw 'controller build' }
         $env:PYTHONPATH="$PWD\tests"
-        python -B tests/N02ShellNavigation.py preflight
-        if ($LASTEXITCODE) { throw "navigation preflight" }
-        if ($env:RUNNER_ARCH -eq 'ARM64') {
-          & ./tests/N62ShellRoot.ps1 -Collect {
-            python -B tests/N02ShellNavigation.py preflight
-            if ($LASTEXITCODE) { throw 'Incomplete root configuration' }
-            python -B phase.py
-          }
-        } else {
-          python -B phase.py
+        & ./tests/N62ShellRoot.ps1 -Collect {
+          python -B startup.py
         }
-        if ($LASTEXITCODE) { throw 'desktop phase' }
+        if ($LASTEXITCODE) { throw 'Failed startup diagnostic' }
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: desktop-${{ matrix.setting }}
+        name: startup-${{ matrix.setting }}
         path: |
-          captures/*.json
-          captures/*.jsonl
-          captures/*.png
-        if-no-files-found: error
+          _ui_evidence/ui/*.json
+          _ui_evidence/ui/*.jsonl
+          _ui_evidence/ui/*.log
+          _ui_evidence/ui/*/*/report.json
+          _ui_evidence/ui/*/*/shell-preparation/*.png
+          _ui_evidence/ui/*/*/shell-preparation/report.json
+        if-no-files-found: warn
