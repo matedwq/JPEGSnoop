@@ -614,7 +614,12 @@ bool jpeg(Bytes b, Result& r, const Limits& l, JpegTarget* target, unsigned& lin
             // Account for stuffed bytes, fill and restart markers; leave the
             // next segment marker for the bounded marker reader above.
             while (p < b.size()) {
-                if (b[p] != 255) { ++p; continue; }
+                // Skip only entropy bytes which cannot start a marker.
+                // Interpret every FF, including fill at the end of the input.
+                const auto* next = static_cast<const std::uint8_t*>(
+                    std::memchr(b.data() + p, 255, b.size() - p));
+                if (!next) { p = b.size(); break; }
+                p = static_cast<std::size_t>(next - b.data());
                 const auto start = p++;
                 while (p < b.size() && b[p] == 255) ++p;
                 require_range(b, p, 1);

@@ -209,6 +209,73 @@ def retained(exe,root):
     assert {p.name:p.read_bytes() for p in inputs.iterdir()}=={k:v[0] for k,v in data.items()}
 
 
+def large_jpeg(exe,root,lane,build):
+    folder=root/'large-jpeg'
+    folder.mkdir()
+    im=Image.frombytes('RGB',(2048,1536),random.Random(43817).randbytes(2048*1536*3))
+
+    def encode(quality,progressive=False):
+        buf=io.BytesIO()
+        im.save(buf,'JPEG',quality=quality,subsampling=2,progressive=progressive)
+        return buf.getvalue()
+
+    b=encode(77)
+    start=b.index(b'\xff\xda')
+    reference=pictures(b)
+    cases={}
+    for key,delta in [('under',-1),('edge',0),('over',1),('large',6*2**20+1)]:
+        # Vary only JPEG comments. Keep every byte of the entropy stream.
+        gap=2**21+delta-len(b)
+        chunks=(gap+64999)//65000
+        assert gap>8192
+        parts=bytearray()
+        for i in range(chunks):
+            amount=(gap-len(parts))//(chunks-i)
+            parts+=b'\xff\xfe'+pack('>H',amount-2)+b't'*(amount-4)
+        data=b[:start]+parts+b[start:]
+        assert len(data)==2**21+delta and pictures(data)==reference
+        cases[key]=data
+    cases['progressive']=encode(93,True)
+    assert 2**21<len(cases['progressive'])<4*2**20
+    changed=bytearray(cases['over'])
+    assert changed[8192]==ord('t')
+    changed[8192]^=1
+    assert pictures(changed)==reference
+    (folder/'changed.jpg').write_bytes(changed)
+    for key,data in cases.items():
+        (folder/(key+'.jpg')).write_bytes(data)
+    log=subprocess.check_output([exe,folder,'large-jpeg'],timeout=120,text=True)
+    assert sorted(log.splitlines())==sorted(
+        f'{key} {len(data)} '+('3 2' if key=='over' else f'{int(len(data)>2**21)} 1')
+        for key,data in cases.items()),log
+    assert all((folder/(key+'.jpg')).read_bytes()==data for key,data in cases.items())
+    print('Large JPEG comparison under pressure PASS',log,flush=True)
+    if lane=='portable':
+        return
+    from WindowsNativeBatchRegression import invoke
+    mixed=root/'large-mixed'
+    mixed.mkdir()
+    large=encode(93)
+    assert len(large)>2**21 and pictures(large)
+    (mixed/'photo.bin').write_bytes(large)
+    damaged=rejected()
+    for name,(broken,_) in damaged.items():
+        (mixed/name).write_bytes(broken)
+    for workers in (1,4):
+        output,_,status=invoke(build/'NativeApplicationBatchCli.exe',mixed,root/f'large-{workers}',
+                              formats='JPG,BMP,GIF,WEBP',workers=workers,auto_repair=True)
+        images=[p for p in (output/'JPG').rglob('*') if p.is_file()]
+        assert len(images)==2 and all(p.read_bytes()==large for p in images),status
+        assert all(any(k in p.name for p in images) for k in ('.carver.export.','.legacy.export.'))
+        assert 'JPEG Integrity Analysis: checked 2, decoder OK 2, review 0' in status,status
+        assert ('JPEG integrity reuse: above 2 MiB 1, exact bytes '+str(len(large))+
+                ', comparison misses 0, full decoder calls 1') in status,status
+        copies=[p.read_bytes() for p in (output/'!repair').rglob('*')
+                if p.is_file() and p.parent.name=='04_unverified']
+        assert Counter(copies)==Counter(fixed for _,fixed in damaged.values())
+        print('Large mixed Batch',workers,'workers, both JPG exports and retained bytes PASS')
+
+
 def batch(exe,root,inputs,expected):
     from WindowsNativeBatchRegression import invoke
     from owner.inventory import comparison_name, journal as verify_journal
@@ -285,12 +352,13 @@ def run(build,lane,root):
         assert Counter(saved.values())==Counter(wanted),(list(saved),list(map(len,wanted)),counts)
         assert counts[:2]==[len(wanted),int(low==0)] and (counts[2]>0)==bool(low),counts
     retained(exe,root)
+    large_jpeg(exe,root,lane,build)
     if lane!='portable':
         (inputs/'rle.bin').write_bytes(rejected()['rle.bin'][0])
         batch(build/'NativeApplicationBatchCli.exe',root,inputs,expected)
     assert all((inputs/k).read_bytes()==v for k,(v,_) in cases.items())
     assert not any('.jpegsnoop.writing.' in p.name for p in root.rglob('*'))
-    print('RC4',lane,len(cases),'cases, exact bytes, independent pixels, limits, JPEG pressure OK')
+    print('RC5',lane,len(cases),'cases, exact bytes, independent pixels, limits, JPEG pressure OK')
 
 
 if __name__=='__main__':

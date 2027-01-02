@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <mutex>
+#include <span>
 #include <vector>
 
 namespace jpegsnoop::app { struct JpegVerification; struct RasterVerification; }
@@ -21,6 +22,7 @@ struct Charge {
 struct DecoderMetrics {
     Size waits=0, waitNs=0, profileReads=0, profileBytes=0;
     Size grants=0,exclusive=0,exclusiveWaitNs=0;
+    Size jpegLargeReuses=0, jpegReusedBytes=0, jpegCompareMisses=0, jpegDecodes=0;
     Size jpegReuses=0, jpegWaitNs=0, pngWaitNs=0, webpWaitNs=0, resourceWaitNs=0;
 };
 inline thread_local DecoderMetrics* activeMetrics=nullptr;
@@ -30,6 +32,10 @@ struct Statistics {
     unsigned active=0,maximum=0,waiting=0;
     Size granted=0,withdrawn=0;
 };
+
+// Small proofs retain their own budget. Larger JPEGs only occupy spare
+// decoder memory and cannot displace the small raster/JPEG allowance.
+inline constexpr Size SmallInput=2*MiB, SmallBudget=8*MiB, LargeJpegBudget=64*MiB;
 
 class Permit;
 class StoredInput;
@@ -44,13 +50,13 @@ class Pool final {
     Statistics counters_;
     // Retained compressed bytes are charged to the same ceiling and are
     // discarded before a decoder would have to wait for them.
-    Size retained_=0;
+    Size retained_=0, large_=0;
     struct Slot {
         const StoredInput* owner=nullptr;
         std::vector<std::uint8_t> bytes;
     };
     // Multiple thumbnails can accompany one photograph. Slot metadata
-    // is fixed. The aggregate compressed-data budget remains 8 MiB.
+    // is fixed. Both compressed-data budgets count against capacity_.
     std::array<Slot,64> saved_{};
     void Discard(Slot& slot) noexcept;
     bool Fits(Charge cost) const noexcept;
@@ -63,7 +69,10 @@ public:
 // A single worker owns each key and proof. Only the compressed bytes
 // live in the shared pool, which can evict them at any admission.
 class StoredInput {
-    bool used_=false;
+    // Only the owner updates this hint. Check ownership under the lock
+    // on every use because admission may already have recycled the slot.
+    static constexpr unsigned none=~0u;
+    unsigned slot_=none;
     unsigned hits_=0;
     void RemoveLocked(Pool& pool) noexcept;
 protected:
@@ -71,8 +80,9 @@ protected:
     StoredInput(const StoredInput&)=delete;
     StoredInput& operator=(const StoredInput&)=delete;
     ~StoredInput();
+    bool Prefix(std::span<const std::uint8_t> prefix,Size length) const noexcept;
     bool Equal(const std::vector<std::uint8_t>& bytes) noexcept;
-    bool Save(std::vector<std::uint8_t>&& bytes) noexcept;
+    bool Save(std::vector<std::uint8_t>&& bytes,bool largeJpeg=false) noexcept;
 public:
     unsigned Hits() const noexcept {return hits_;}
 };
@@ -93,6 +103,7 @@ class JpegMemo final {
     struct Entry final : StoredInput {
         using StoredInput::Save;
         using StoredInput::Equal;
+        using StoredInput::Prefix;
         codecs::Result proof{};
         unsigned scans=0;
         Size frameLimit=0;
@@ -106,6 +117,7 @@ public:
         return sum;
     }
 private:
+    bool Possible(std::span<const std::uint8_t> prefix,Size length,Size limit) const noexcept;
     bool Match(const std::vector<std::uint8_t>& input,Size limit,
                codecs::Result& proof,unsigned& scans) noexcept;
     void Remember(std::vector<std::uint8_t>&& input,Size limit,

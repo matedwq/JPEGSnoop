@@ -695,6 +695,10 @@ void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
     pool.decoderMetrics.waitNs+=perf.decoderMetrics.waitNs;
     pool.decoderMetrics.profileReads+=perf.decoderMetrics.profileReads;
     pool.decoderMetrics.profileBytes+=perf.decoderMetrics.profileBytes;
+    pool.decoderMetrics.jpegLargeReuses+=perf.decoderMetrics.jpegLargeReuses;
+    pool.decoderMetrics.jpegReusedBytes+=perf.decoderMetrics.jpegReusedBytes;
+    pool.decoderMetrics.jpegCompareMisses+=perf.decoderMetrics.jpegCompareMisses;
+    pool.decoderMetrics.jpegDecodes+=perf.decoderMetrics.jpegDecodes;
     pool.decoderMetrics.jpegReuses+=perf.decoderMetrics.jpegReuses;
     pool.decoderMetrics.jpegWaitNs+=perf.decoderMetrics.jpegWaitNs;
     pool.decoderMetrics.pngWaitNs+=perf.decoderMetrics.pngWaitNs;
@@ -2563,6 +2567,10 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
                 static_cast<double>(m.jpegWaitNs)/1e9,static_cast<double>(m.pngWaitNs)/1e9,
                 static_cast<double>(m.webpWaitNs)/1e9,static_cast<double>(m.resourceWaitNs)/1e9,
                 static_cast<unsigned long long>(m.jpegReuses)));
+            post(forensic::Format(
+                L"JPEG integrity reuse: above 2 MiB %I64u, exact bytes %I64u, comparison misses %I64u, full decoder calls %I64u",
+                static_cast<unsigned long long>(m.jpegLargeReuses),static_cast<unsigned long long>(m.jpegReusedBytes),
+                static_cast<unsigned long long>(m.jpegCompareMisses),static_cast<unsigned long long>(m.jpegDecodes)));
         }
 		if (!job->repairExisting) {
 			std::wstring exportLimitSummary;

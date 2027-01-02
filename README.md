@@ -1,5 +1,7 @@
 # JPEGsnoop Modern 1.8.7 development
 
+[1.8.7 RC5](docs/RC5_PERFORMANCE.md) checks repeated large JPEG exports against previously verified bytes and reports decoder work for each batch.
+
 [1.8.7 RC4](docs/RC4_PERFORMANCE.md) speeds up batch verification and resource scans with the same formats, recovery settings and output checks.
 
 [1.8.7 RC3](docs/RC3_RECOVERY.md) updates decoder reservations, WebP and GIF review copies, and extraction of Windows bitmap and icon resources.

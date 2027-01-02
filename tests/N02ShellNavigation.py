@@ -245,7 +245,7 @@ def verify(value, replay):
 def collect(out, arch, product):
     run = evidence.run_identity()
     assert run['commit'] == os.environ['GITHUB_SHA']
-    assert os.environ['GITHUB_REF'] == 'refs/heads/RC_1_8_7_RC4'
+    assert os.environ['GITHUB_REF'] == 'refs/heads/RC_1_8_7_RC5'
     assert os.environ['RUNNER_ARCH'].upper() == arch.upper()
     assert not out.exists()
     receipt = {'policy': POLICY, 'script': info(Path(__file__)), 'key': KEY,

@@ -3,7 +3,7 @@
 param([Parameter(Mandatory)][scriptblock]$Collect)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_ARCH -cne 'ARM64' -or
-    $env:GITHUB_REF -cnotin @('refs/heads/RC_1_8_7_RC4','refs/heads/RC3_Shell_Controls') -or
+    $env:GITHUB_REF -cnotin @('refs/heads/RC_1_8_7_RC5','refs/heads/RC3_Shell_Controls') -or
     $env:JPS_ROOT_ENUMERATION) {
     throw 'Disposable native ARM64 runner and fresh namespace required'
 }

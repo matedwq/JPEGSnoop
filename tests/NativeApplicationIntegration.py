@@ -108,9 +108,9 @@ CODEC_REVISIONS = {
     },
     'source/native_codecs/Validation.cpp': {
         'historical_sha256': 'f42144ad39f5dc387ea67e210dfdfa6cbd5edc056e0ab618f2d0657098bb95ce',
-        'candidate_sha256': '74577dbeeab6853e70b3844c112bfc5f4c23bcabdb3fd04cba8ec8c878b22ccd',
+        'candidate_sha256': 'ba9890f7fb33f4d1c96177842764e7ed5e6db05e6cddd4ce30ebb87a1df582f2',
         'kind': 'application-adapter',
-        'change': 'Streaming WebP, SOF0/1/2 and DNL JPEG admission and raster transfer, PNG and APNG bounds, ordered animations, Windows and OS/2 BMP and shared digest',
+        'change': 'Streaming WebP, SOF0/1/2 and DNL JPEG admission, bounded entropy marker search and raster transfer, PNG and APNG bounds, ordered animations, Windows and OS/2 BMP and shared digest',
     },
     'source/native_codecs/upstream/png.cpp': {
         'historical_sha256': 'd3588aa36735522e5fb5d4fc1151762a7867810159336be405888dcf9c36f865',

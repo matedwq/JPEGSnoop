@@ -319,25 +319,48 @@ codecs::Result JpegVerification::Read(core::RandomAccessReader& input, const cod
         }
         JpegLookahead tail;
         const bool sequential=SequentialHeader(prefix,input,length,tail);
+        const auto limit=options.limits.frame_bytes;
+        const auto readAll=[&](std::vector<std::uint8_t>& bytes) {
+            bytes.resize(static_cast<std::size_t>(length));
+            const auto read=input.ReadAt(0,bytes);
+            if (read.error!=core::IoError::none || read.bytes!=length || input.Size()!=length) {
+                Diagnostic(r,codecs::Reason::RESOURCE_UNAVAILABLE,"Incomplete JPEG input");
+                return false;
+            }
+            if (sequential && (!std::equal(prefix.begin(),prefix.end(),bytes.begin()) ||
+                (tail.count && !std::equal(tail.bytes.data(),tail.bytes.data()+tail.count,bytes.data()+tail.offset)))) {
+                Diagnostic(r,codecs::Reason::RESOURCE_UNAVAILABLE,"JPEG header changed during read");
+                return false;
+            }
+            return true;
+        };
+        // A prefix match only selects a cheaper FIFO reservation for the
+        // immutable input. A hit still requires comparing every byte.
+        // Small frames stay on the single-reservation path.
+        const bool reuse=!pixels && memo;
+        if (reuse && (length>admission::SmallInput || limit>codecs::MiB) &&
+            memo->Possible(prefix,length,limit)) {
+            admission::Permit compare;
+            if (!compare.Wait(admission::Decoders(),{8*codecs::MiB+length,length})) {
+                Diagnostic(r,codecs::Reason::RESOURCE_UNAVAILABLE,"JPEG comparison reservation unavailable");
+                return r;
+            }
+            std::vector<std::uint8_t> candidate;
+            if (!readAll(candidate)) return r;
+            if (memo->Match(candidate,limit,r,scans)) return r;
+            if (admission::activeMetrics) ++admission::activeMetrics->jpegCompareMisses;
+            // Mismatch or eviction. Drop the buffer and reservation before
+            // waiting for the full profile. Recheck the header on reread.
+        }
         admission::Permit jpeg;
-        if (!jpeg.Wait(admission::Decoders(),admission::JpegCost(length,options.limits.frame_bytes,sequential))) {
+        if (!jpeg.Wait(admission::Decoders(),admission::JpegCost(length,limit,sequential))) {
             Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Native JPEG reservation unavailable");
             return r;
         }
-        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
-        const auto read = input.ReadAt(0, bytes);
-        if (read.error != core::IoError::none || read.bytes != length || input.Size() != length) {
-            Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Incomplete JPEG input");
-            return r;
-        }
-        if (sequential && (!std::equal(prefix.begin(),prefix.end(),bytes.begin()) ||
-            (tail.count && !std::equal(tail.bytes.data(),tail.bytes.data()+tail.count,bytes.data()+tail.offset)))) {
-            Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "JPEG header changed during read");
-            return r;
-        }
-        // A document or repair candidate always requests its own pixels.
-        // Only an ordinary export may reuse a proof, after a complete read.
-        if (!pixels && memo && memo->Match(bytes, options.limits.frame_bytes, r, scans)) return r;
+        std::vector<std::uint8_t> bytes;
+        if (!readAll(bytes)) return r;
+        if (reuse && memo->Match(bytes,limit,r,scans)) return r;
+        if (reuse && admission::activeMetrics) ++admission::activeMetrics->jpegDecodes;
         auto result = codecs::decode_jpeg(bytes, options);
         r = result.evidence;
         if (r.complete() && (!HasCompletePixelEvidence(r) || r.format != codecs::Format::JPEG ||

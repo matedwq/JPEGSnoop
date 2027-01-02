@@ -22,7 +22,7 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "Comments", "JPEGsnoop 1.8.7 RC4"
+            VALUE "Comments", "JPEGsnoop 1.8.7 RC5"
             VALUE "CompanyName", "ImpulseAdventure"
 #ifdef JPEGSNOOP_ARM64
             VALUE "FileDescription", "JPEGsnoop Modern ARM64"

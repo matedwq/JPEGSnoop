@@ -6,6 +6,7 @@
 #include "../source/native_app/RecoveredMedia.h"
 #include "../source/native_app/ValidationEvidence.h"
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -95,8 +96,80 @@ void routedRepairs(const fs::path& source,const fs::path& root,const fs::path& o
         record(result);
     }
 }
+// Reuse is per source. The second export must fit with only 28 MiB
+// unreserved, where even the sequential full decode would have to wait.
+void largeJpeg(const fs::path& root) {
+    using ad::MiB;
+    auto& pool=ad::Decoders();
+    for (const auto* stem:{"under","edge","over","progressive","large"}) {
+        const auto file=root/(std::string(stem)+".jpg");
+        const auto size=fs::file_size(file);
+        const auto copy=root/(std::string(stem)+"-copy.jpg");
+        require(fs::copy_file(file,copy));
+        ad::DecoderMetrics m{};
+        ad::activeMetrics=&m;
+        ad::JpegMemo memo;
+        app::MediaRequest request{app::ValidationRoute::jpeg,2048,1536};
+        request.sameInput=&memo;
+        const auto first=app::VerifyMedia(file.wstring(),request).evidence;
+        require(app::HasCompletePixelEvidence(first) && !memo.Hits() && m.jpegDecodes==1);
+        const auto retained=pool.Snapshot();
+        require(!retained.active && retained.held.bytes>=size && retained.held.bytes<=ad::LargeJpegBudget);
+        std::atomic<bool> ready=false,finished=false;
+        std::jthread pressure([&] {
+            ad::Permit spare;
+            require(spare.Try(pool,{740*MiB,1}));
+            ready=true;
+            while (!finished && !pool.Snapshot().waiting)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        });
+        while (!ready) std::this_thread::yield();
+        const auto second=app::VerifyMedia(copy.wstring(),request).evidence;
+        finished=true;
+        pressure.join();
+        require(app::HasCompletePixelEvidence(second) && first.canvas_digest==second.canvas_digest &&
+                memo.Hits()==1 && m.jpegReuses==1 && m.jpegReusedBytes==size &&
+                m.jpegLargeReuses==(size>2*MiB ? 1u : 0u) && !m.waits &&
+                m.grants==2 && m.jpegDecodes==1 && !m.jpegCompareMisses);
+        // Change only the final byte. Neither the identical prefix nor a
+        // previously verified path and size can satisfy this request.
+        {
+            std::fstream out(copy,std::ios::binary|std::ios::in|std::ios::out);
+            out.seekp(-1,std::ios::end);
+            out.put('\0');
+            out.close();
+            require(out.good());
+        }
+        require(!app::VerifyMedia(copy.wstring(),request).evidence.complete() &&
+                memo.Hits()==1 && m.jpegCompareMisses==1 && m.jpegDecodes==2 && m.grants==4);
+        if (file.filename()=="over.jpg") {
+            // Same pixels, same length and header, one different COM byte.
+            const auto different=app::VerifyMedia((root/"changed.jpg").wstring(),request).evidence;
+            require(app::HasCompletePixelEvidence(different) && different.canvas_digest==first.canvas_digest &&
+                    memo.Hits()==1 && m.jpegCompareMisses==2 && m.jpegDecodes==3);
+            require(app::VerifyMedia(file.wstring(),request).evidence.complete() && memo.Hits()==2);
+            require(app::VerifyMedia((root/"changed.jpg").wstring(),request).evidence.complete() &&
+                    memo.Hits()==3 && m.jpegDecodes==3);
+        }
+        {
+            ad::Permit whole;
+            require(whole.Try(pool,ad::DecodeLimit) && pool.Snapshot().held.bytes==ad::DecodeLimit.bytes);
+        }
+        require(!pool.Snapshot().held.bytes);
+        const auto before=m.jpegDecodes;
+        const auto fresh=app::VerifyMedia(file.wstring(),request).evidence;
+        require(fresh.complete() && fresh.canvas_digest==first.canvas_digest && m.jpegDecodes==before+1);
+        ad::activeMetrics=nullptr;
+        std::cout<<stem<<" "<<size<<" "<<m.jpegLargeReuses<<" "<<m.jpegCompareMisses<<"\n";
+    }
+    require(!pool.Snapshot().held.bytes && pool.Snapshot().peak.bytes<=ad::DecodeLimit.bytes);
+}
 int main(int argc,char** argv) {
     try {
+        if (argc==3 && std::string(argv[2])=="large-jpeg") {
+            largeJpeg(argv[1]);
+            return 0;
+        }
         require(argc==6);
         const fs::path inputs=argv[1],out=argv[2],primary=out/"originals",review=out/"review";
         const std::string mode=argv[5];
