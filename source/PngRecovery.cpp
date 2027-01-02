@@ -709,6 +709,8 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		verified = Parse(proof.get(), 0, candidateBytes, true);
 	proof.reset();
 	if (!verified.complete || verified.bytes!=candidateBytes || verified.crcErrors ||
+        candidateBytes!=repairBytes+repairExtra || verified.animated!=initial.animated ||
+        verified.declaredFrames!=initial.declaredFrames ||
 		!verified.apngSequenceOk || verified.width != initial.width ||
 		verified.height != initial.height) {
 		result.status = "UNVERIFIED";
@@ -751,42 +753,29 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
         candidatePath, "STRUCTURE_ONLY");
 #endif
     result.verifyMs=modernjpeg::ElapsedMilliseconds(verifyStart);
-	if (!accepted && !salvaged) {
-		result.status = "UNVERIFIED";
-		result.detail = decode;
-		return true;
-	}
+    const bool unverified = !accepted && !salvaged;
+    if (unverified) {
+        result.status = "UNVERIFIED";
+        result.detail = decode;
+        if (!destination || initial.animated) return true;
+    }
     modernjpeg::ScopedMilliseconds publishTimer(result.publishMs);
     if (destination) {
         const auto grade = accepted ? modernrepair::Grade::verified :
+            unverified ? modernrepair::Grade::unverified :
             modernrepair::Coverage(result.prefixSamples, std::uint64_t(initial.width)*initial.height);
         wanted = destination(wanted, grade);
-#ifdef _WIN32
-        safeexport::detail::StageClosedRepair(candidatePath, wanted);
-#endif
     }
-    std::wstring published;
-    const auto fitted = safeexport::detail::FitComponentName(wanted);
-    for (unsigned attempt = 0; attempt < 1000000; ++attempt) {
-        const std::wstring target = safeexport::detail::CandidateName(fitted, attempt);
-        bool exists = false;
-        if (safeexport::detail::Publish(candidatePath, target, exists)) {
-            cleanup.owned = false;
-            published = target;
-            break;
-        }
-        if (!exists) break;
-    }
-    if (published.empty()) {
+    if (!safeexport::detail::PublishRepair(candidatePath, cleanup, wanted, result.outputPath)) {
         result.status = "IO_ERROR";
-        result.detail = "Unable to publish verified PNG/APNG repair";
+        result.detail = "Unable to publish PNG/APNG repair";
         return false;
     }
-	result.status = salvaged ? "SALVAGED" : "REPAIRED";
 	result.method = fixCrc ? "FIX_CHUNK_CRC" : "APPEND_IEND";
 	if (fixCrc && addIend) result.method = "FIX_CHUNK_CRC+APPEND_IEND";
-	result.outputPath = published;
-	result.defaultImageDecoded = accepted;
+    if (unverified) return true;
+    result.status = salvaged ? "SALVAGED" : "REPAIRED";
+    result.defaultImageDecoded = accepted;
 #ifdef JPEGSNOOP_NATIVE_VERIFICATION
     if (result.prefixSamples) {
         result.detail="Damaged PNG retained for review. Pixels in complete pass rows: "+

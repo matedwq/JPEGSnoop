@@ -338,15 +338,6 @@ Inspection Parse(FILE* file, std::uint64_t start, std::uint64_t size,
 	return r;
 }
 
-bool Remove(const std::wstring& path)
-{
-#ifdef _WIN32
-	return _wremove(path.c_str()) == 0;
-#else
-	return std::remove(std::string(path.begin(), path.end()).c_str()) == 0;
-#endif
-}
-
 } // anonymous namespace
 
 bool CarveFile(const std::wstring& source, const std::wstring& outputPrefix,
@@ -574,7 +565,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes,
 	std::uint64_t minExportBytes, modernrepair::Observer verification,
-    CandidateVerifier verifyPixels)
+    CandidateVerifier verifyPixels, modernrepair::Destination destination)
 {
 	result = RepairResult();
 	const Inspection& info = original.inspection;
@@ -600,31 +591,22 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 		result.status = "IO_ERROR";
 		return false;
 	}
-	std::wstring candidatePath;
-	if (!Copy(source.get(), 0, length,
-		outputPrefix + L".riff_size.export.webp", candidatePath)) {
-		result.status = "IO_ERROR";
-		return false;
-	}
-	File candidate = Open(candidatePath, L"r+b");
-	unsigned char repairedSize[4] = {};
-	const std::uint64_t newLength = length + (info.missingPad ? 1 : 0);
-	Put32(repairedSize, static_cast<std::uint32_t>(newLength - 8));
-	bool wrote = static_cast<bool>(candidate);
-	if (wrote && info.missingPad) {
-		const unsigned char pad = 0;
-		wrote = Seek(candidate.get(), length) &&
-			std::fwrite(&pad, 1, 1, candidate.get()) == 1;
-	}
-	wrote = wrote && Seek(candidate.get(), 4) &&
-		std::fwrite(repairedSize, 1, sizeof(repairedSize), candidate.get()) == sizeof(repairedSize) &&
-		std::fflush(candidate.get()) == 0;
-	candidate.reset();
-	if (!wrote) {
-		Remove(candidatePath);
-		result.status = "IO_ERROR";
-		return false;
-	}
+    const auto wanted = outputPrefix + L".riff_size.export.webp";
+    std::wstring candidatePath;
+    safeexport::detail::TemporaryCleanup cleanup(candidatePath);
+    const auto newLength = length + (info.missingPad ? 1 : 0);
+    const auto patch = [&](FILE* file) {
+        const unsigned char pad = 0;
+        if (info.missingPad && std::fwrite(&pad, 1, 1, file) != 1) return false;
+        unsigned char size[4] = {};
+        Put32(size, static_cast<std::uint32_t>(newLength - 8));
+        return Seek(file, 4) && std::fwrite(size, 1, sizeof(size), file) == sizeof(size);
+    };
+    if (!safeexport::detail::WritePrivateRange(source.get(), 0, length, wanted,
+                                               candidatePath, cleanup, nullptr, patch)) {
+        result.status = "IO_ERROR";
+        return false;
+    }
 	File proof = Open(candidatePath, L"rb");
 	std::uint64_t finalSize = 0;
 	Inspection after;
@@ -634,7 +616,6 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	if (!after.complete || !after.containerOk || after.width != info.width ||
 		after.height != info.height || after.animated != info.animated ||
 		after.frames != info.frames || after.bytes != newLength || finalSize != newLength) {
-		Remove(candidatePath);
 		result.status = "UNVERIFIED";
 		result.detail = "RIFF size fix failed WebP structural revalidation";
 		return true;
@@ -649,16 +630,24 @@ bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
     if (result.pixels == PixelProof::complete && decode == "CODEC_UNAVAILABLE") decode = "DECODE_OK";
 #endif
     verification.Emit("WEBP", modernrepair::Phase::candidate, original.path, candidatePath, decode.c_str());
-	if (decode == "DECODE_FAILED") {
-		Remove(candidatePath);
-		result.status = "UNVERIFIED";
-		result.detail = "Decoder rejected RIFF size repair";
-		return true;
-	}
-	result.status = decode == "DECODE_OK" ? "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";
-	result.method = info.missingPad ? "FIX_RIFF_LENGTH+APPEND_PADDING" :
-		"FIX_RIFF_LENGTH";
-	result.outputPath = candidatePath;
+    const bool rejected = decode == "DECODE_FAILED";
+    result.method = info.missingPad ? "FIX_RIFF_LENGTH+APPEND_PADDING" : "FIX_RIFF_LENGTH";
+    if (rejected) {
+        result.status = "UNVERIFIED";
+        result.detail = "Decoder rejected RIFF size repair";
+        if (!destination) return true;
+    }
+    using G = modernrepair::Grade;
+    const auto grade = rejected ? G::unverified :
+        decode == "DECODE_OK" ? G::verified : G::structureOnly;
+    const auto path = destination ? destination(wanted, grade) : wanted;
+    if (!safeexport::detail::PublishRepair(candidatePath, cleanup, path, result.outputPath)) {
+        result.status = "IO_ERROR";
+        result.detail = "Unable to publish WebP repair";
+        return false;
+    }
+    if (rejected) return true;
+    result.status = decode == "DECODE_OK" ? "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";
 	result.detail = decode == "DECODE_OK" ?
 		"RIFF corrected; decoded image and all animation frames" :
 		"RIFF corrected and structurally validated; pixel decode unavailable or skipped";

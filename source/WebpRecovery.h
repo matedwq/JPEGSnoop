@@ -78,6 +78,7 @@ std::string VerifyImage(const std::wstring& path, unsigned width,
 bool AttemptRepair(const Recovered& original, const std::wstring& outputPrefix,
 	RepairResult& result, std::uint64_t maxExportBytes = 0,
 	std::uint64_t minExportBytes = 0,
-    modernrepair::Observer verification = {}, CandidateVerifier verifyPixels = nullptr);
+    modernrepair::Observer verification = {}, CandidateVerifier verifyPixels = nullptr,
+    modernrepair::Destination destination = nullptr);
 
 }  // namespace modernwebp

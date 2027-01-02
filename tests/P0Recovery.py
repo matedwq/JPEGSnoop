@@ -110,7 +110,13 @@ def batch(exe,root,kind,cases):
     for name,(broken,fixed,status,count) in cases.items():
         (inputs/name).write_bytes(broken)
         if fixed is None:
-            continue
+            # Standalone diagnostics above must still reject these inputs.
+            # Batch keeps only the structurally rechecked bytes in quarantine.
+            assert kind=='PNG' and status=='UNVERIFIED' and not count
+            if name=='stored-crc-only.png':
+                fixed=broken[:-13]+bytes([broken[-13]^1])+chunk(b'IEND')
+            else:
+                fixed=broken+chunk(b'IEND')
         group={'REPAIRED':'01_verified','UNVERIFIED':'04_unverified'}.get(status)
         if status=='SALVAGED':
             total=64 if kind=='JPEG' else 128*64
@@ -126,7 +132,8 @@ def batch(exe,root,kind,cases):
         assert 'Decoder queue:' in text and 'Repair by format (worker seconds):' in text,text
         if kind=='PNG':
             assert 'Integrity by format (worker seconds):' in text,text
-            assert 'partial copies retained 12, total PNG/APNG copies saved 14' in text,text
+            assert 'repaired copies 2, partial copies retained 12, unverified copies retained 7, total PNG/APNG copies saved 21' in text,text
+            assert 'Unverified copies retained: PNG 7, WebP 0, GIF 0, BMP 0.' in text,text
         if kind=='JPEG':
             line='JPEG Repair: inspected 3, verified recovered copies 1, discarded candidates 0'
             assert line+', partial copies retained 1, unverified copies retained 1, total JPEG copies saved 3' in text,text

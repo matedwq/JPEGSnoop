@@ -239,6 +239,7 @@ struct BatchPool
     std::mutex resourceJournalMutex;
     std::atomic<std::uint64_t> jpeg2000Duplicates{0};
     std::atomic<unsigned> unverifiedCopies{0};
+    std::atomic<unsigned> unverifiedPng{0}, unverifiedWebp{0}, unverifiedBmp{0}, unverifiedGif{0};
     std::atomic<unsigned> salvagedJpeg{0},salvagedPng{0};
     std::mutex auditMutex;
     FILE* jpeg2000Journal = nullptr;
@@ -987,6 +988,7 @@ void InspectAndRepairPng(BatchPool& pool,
         perf.repairTimes.verifyPng+=repair.verifyMs;
         perf.repairTimes.publishPng+=repair.publishMs;
         if (repair.status=="SALVAGED") ++pool.salvagedPng;
+        if (repair.status=="UNVERIFIED" && !repair.outputPath.empty()) ++pool.unverifiedPng;
 	}
 	if (!decoded && repair.status == "NO_CHANGE")
 		repair.detail = "Default image decoder rejected this PNG; no safe automatic fix";
@@ -1005,11 +1007,15 @@ void TrackPartial(BatchPool& pool,BatchPerformance& perf,const review::Result& r
     } else if (result.state==review::State::outside) {
         ++pool.repairedSizeSkipped;
         ++perf.skippedRepair;
-        repair.status="SKIPPED_SIZE_LIMIT";
+        if (repair.outputPath.empty()) repair.status="SKIPPED_SIZE_LIMIT";
+        else repair.detail+=". Additional partial copy outside export range";
     } else if (result.state==review::State::saved) {
         repair.status="SALVAGED";
         repair.method=webp ? "CORRECT_MISSING_VP8X_METADATA" : "KEEP_COMPLETE_GIF_PREFIX";
         repair.detail="Partial copy with "+std::to_string(result.frames)+" fully decoded frames";
+        // Both variants are evidence. Keep one report row per source.
+        if (!repair.outputPath.empty())
+            repair.detail+=". Separate UNVERIFIED copy: "+ToUtf8(repair.outputPath);
         repair.outputPath=result.path;
         ++(webp ? pool.webpPartial : pool.gifPartial);
     }
@@ -1064,7 +1070,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 			ScopedBatchStage timer(perf.repairMs, perf.repairTimes.webp, &perf.decoderMetrics.webpWaitNs);
 			if (!modernwebp::AttemptRepair(image, forensic::TextPointer(stem), repair,
 				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification,
-                ImageValidation::VerifyWebpCandidate) || !GroupClosedRepair(repair)) {
+                ImageValidation::VerifyWebpCandidate, RepairDestination)) {
 				MarkBatchFileError(perf, L"WebP repair", Wide(repair.detail.c_str()));
 				++pool.failures;
 			}
@@ -1077,6 +1083,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 			++pool.webpRepaired; ++perf.recoveredCopies;
 		}
 	}
+    if (repair.status=="UNVERIFIED" && !repair.outputPath.empty()) ++pool.unverifiedWebp;
     if (decoded!="DECODE_OK" && (repair.status=="UNVERIFIED" || repair.status=="NO_CHANGE") &&
         image.inspection.containerOk) {
         ScopedBatchStage timer(perf.repairMs,perf.repairTimes.webp, &perf.decoderMetrics.webpWaitNs);
@@ -1345,7 +1352,7 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 		{
 			ScopedBatchStage timer(perf.repairMs, perf.repairTimes.extra);
 			if (!modernextra::AttemptRepair(image, forensic::TextPointer(stem), repaired,
-				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification) || !GroupClosedRepair(repaired)) {
+				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification, RepairDestination)) {
 				MarkBatchFileError(perf, L"Extra image repair", Wide(repaired.detail.c_str()));
 				++pool.failures;
 			}
@@ -1358,6 +1365,8 @@ void InspectAndRepairExtraImage(BatchPool& pool,
 			++pool.extraRepaired; ++perf.recoveredCopies;
 		}
 	}
+    if (repaired.status=="UNVERIFIED" && !repaired.outputPath.empty())
+        ++(image.inspection.format=="GIF" ? pool.unverifiedGif : pool.unverifiedBmp);
     if (decoded!="DECODE_OK" && image.inspection.format=="GIF" &&
         (repaired.status=="UNVERIFIED" || repaired.status=="NO_CHANGE")) {
         ScopedBatchStage timer(perf.repairMs,perf.repairTimes.extra);
@@ -2597,8 +2606,12 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
 				pool.pngExtracted.load(), pool.apngExtracted.load(),
 				pool.pngChecked.load(), pool.pngRepaired.load());
             const unsigned partial=pool.salvagedPng.load();
-            if (partial) summary+=forensic::Format(L", partial copies retained %u, total PNG/APNG copies saved %u",
-                partial, pool.pngRepaired.load()+partial);
+            const unsigned unverified=pool.unverifiedPng.load();
+            if (partial || unverified) {
+                summary+=forensic::Format(L", partial copies retained %u",partial);
+                if (unverified) summary+=forensic::Format(L", unverified copies retained %u",unverified);
+                summary+=forensic::Format(L", total PNG/APNG copies saved %u",pool.pngRepaired.load()+partial+unverified);
+            }
 			PostBatchProgress(job->observer, completedSummaryFiles, pool.total,
 				summary, false, true);
 		}
@@ -2642,6 +2655,12 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
 			PostBatchProgress(job->observer, completedSummaryFiles, pool.total,
 				summary, false, true);
 		}
+        if (pool.unverifiedPng || pool.unverifiedWebp || pool.unverifiedGif || pool.unverifiedBmp) {
+            PostBatchProgress(job->observer,completedSummaryFiles,pool.total,forensic::Format(
+                L"Unverified copies retained: PNG %u, WebP %u, GIF %u, BMP %u. Whole-file verification failed.",
+                pool.unverifiedPng.load(),pool.unverifiedWebp.load(),pool.unverifiedGif.load(),
+                pool.unverifiedBmp.load()),false,true);
+        }
         if (pool.webpPartial || pool.gifPartial || pool.dibCount || pool.iconCount) {
             PostBatchProgress(job->observer,completedSummaryFiles,pool.total,forensic::Format(
                 L"Review copies: WebP %u, GIF %u. Verified Windows resources: DIB %u, ICO %u, exact duplicates reused %u",

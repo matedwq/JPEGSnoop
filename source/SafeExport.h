@@ -475,6 +475,28 @@ inline bool WritePrivateRange(FILE* source, std::uint64_t start, std::uint64_t b
 	}
     return okay;
 }
+
+// The file stayed private until both structural and pixel verification
+// finished. The destination may also be the separate unverified group.
+inline bool PublishRepair(std::wstring& temporary, TemporaryCleanup& cleanup,
+                          const std::wstring& wanted, std::wstring& published)
+{
+#ifdef _WIN32
+    StageClosedRepair(temporary, wanted);
+#endif
+    const auto target = FitComponentName(wanted);
+    for (unsigned n = 0; n < 1000000; ++n) {
+        auto candidate = CandidateName(target, n);
+        bool exists = false;
+        if (Publish(temporary, candidate, exists)) {
+            cleanup.owned = false;
+            published = std::move(candidate);
+            return true;
+        }
+        if (!exists) break;
+    }
+    return false;
+}
 } // namespace detail
 
 inline bool CopyRange(FILE* source, std::uint64_t start, std::uint64_t bytes,

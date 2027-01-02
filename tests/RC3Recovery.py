@@ -168,6 +168,47 @@ def journal_checks(root,inputs,cases):
     reject()
 
 
+def rejected():
+    # Structurally bounded RLE8. The first run crosses the row boundary.
+    palette=bytes(range(256))*4
+    stream=b'\xff\x01'*1024
+    dib=pack('<IiiHHIIiiII',40,32,32,1,8,1,len(stream),0,0,0,0)
+    bmp=b'BM'+bytes(8)+pack('<I',54+len(palette))+dib+palette+stream
+    web=webp()['missing.bin'][0]
+    frames=gif()['frames.bin'][0]
+    return {'rle.bin':(bmp,bmp[:2]+pack('<I',len(bmp))+bmp[6:]),
+            'missing.bin':(web,web[:4]+pack('<I',len(web)-8)+web[8:]),
+            'frames.bin':(frames,frames+b';')}
+
+
+def retained(exe,root):
+    from P0Recovery import fixtures,chunk
+    data=rejected()
+    for name in ('no-row.png','stored-crc-only.png'):
+        broken=fixtures()[name][0]
+        fixed=(broken[:-13]+bytes([broken[-13]^1]) if name.startswith('stored') else broken)+chunk(b'IEND')
+        data[name]=(broken,fixed)
+    inputs=root/'damaged'
+    inputs.mkdir()
+    for name,(broken,_) in data.items():
+        (inputs/name).write_bytes(broken)
+    for mode in ('retain-index','retain-direct'):
+        folder=root/mode
+        for repeat in (1,2):
+            output=subprocess.check_output([exe,inputs,folder,'0','0',mode],text=True,timeout=60)
+            rows=[row.split('\t') for row in output.splitlines() if '\t' in row]
+            assert len(rows)==len(data) and all(r[1]=='UNVERIFIED' for r in rows),output
+            copies=[p for p in (folder/'review').rglob('*') if p.is_file()]
+            assert all(p.parent.name=='04_unverified' for p in copies)
+            assert Counter(p.read_bytes() for p in copies)==Counter({v[1]:repeat for v in data.values()})
+        high=min(len(b) for b,_ in data.values())-1
+        for low,limit in [(0,high),(max(len(v) for _,v in data.values())+1,0)]:
+            out=root/(mode+str(low))
+            subprocess.run([exe,inputs,out,str(low),str(limit),mode],check=True,timeout=60)
+            assert not any((out/'review').rglob('*'))
+    assert {p.name:p.read_bytes() for p in inputs.iterdir()}=={k:v[0] for k,v in data.items()}
+
+
 def batch(exe,root,inputs,expected):
     from WindowsNativeBatchRegression import invoke
     from owner.inventory import comparison_name, journal as verify_journal
@@ -186,6 +227,12 @@ def batch(exe,root,inputs,expected):
         assert Counter(x['decision'] for x in entries)=={'SAVED':4,'EXACT_DUPLICATE_REUSED':1}
         assert sorted(int(x['source_offset']) for x in entries)==[0,0,0,6,2**20-3]
         outputs=[p for p in added if p!=journal]
+        assert 'Unverified copies retained: PNG 0, WebP 1, GIF 1, BMP 1.' in status,status
+        quarantined=[p for p in outputs if p.parent.name=='04_unverified']
+        assert Counter(tree[p] for p in quarantined)==Counter(value[1] for value in rejected().values())
+        for p in quarantined:
+            assert comparison_name(p.as_posix()) and p.parent.parent.name==p.suffix[1:].upper()
+        outputs=[p for p in outputs if p not in quarantined]
         assert Counter(tree[p] for p in outputs)==Counter(expected),outputs
         for p in outputs:
             assert comparison_name(p.as_posix())
@@ -237,7 +284,9 @@ def run(build,lane,root):
         saved={p.name:p.read_bytes() for p in (out/'review').rglob('*') if p.is_file()}
         assert Counter(saved.values())==Counter(wanted),(list(saved),list(map(len,wanted)),counts)
         assert counts[:2]==[len(wanted),int(low==0)] and (counts[2]>0)==bool(low),counts
+    retained(exe,root)
     if lane!='portable':
+        (inputs/'rle.bin').write_bytes(rejected()['rle.bin'][0])
         batch(build/'NativeApplicationBatchCli.exe',root,inputs,expected)
     assert all((inputs/k).read_bytes()==v for k,(v,_) in cases.items())
     assert not any('.jpegsnoop.writing.' in p.name for p in root.rglob('*'))

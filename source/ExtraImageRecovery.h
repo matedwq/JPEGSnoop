@@ -74,6 +74,7 @@ std::string VerifyImage(const std::wstring& path,
 bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
     RepairResult& result, std::uint64_t maxExportBytes = 0,
     std::uint64_t minExportBytes = 0,
-    modernrepair::Observer verification = {});
+    modernrepair::Observer verification = {},
+    modernrepair::Destination destination = nullptr);
 
 } // namespace modernextra

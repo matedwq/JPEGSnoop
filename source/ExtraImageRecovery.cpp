@@ -288,15 +288,6 @@ File OpenUnique(const std::wstring& desired, std::wstring& actual)
     return File(nullptr, &std::fclose);
 }
 
-bool Delete(const std::wstring& path)
-{
-#ifdef _WIN32
-    return _wremove(path.c_str()) == 0;
-#else
-    return std::remove(std::string(path.begin(), path.end()).c_str()) == 0;
-#endif
-}
-
 bool Copy(FILE* source, std::uint64_t offset, std::uint64_t length,
           const std::wstring& wanted, std::wstring& result)
 {
@@ -956,7 +947,8 @@ std::string VerifyImage(const std::wstring& path,
 
 bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
     RepairResult& result, std::uint64_t maxExportBytes,
-    std::uint64_t minExportBytes, modernrepair::Observer verification)
+    std::uint64_t minExportBytes, modernrepair::Observer verification,
+    modernrepair::Destination destination)
 {
     result = RepairResult();
     if (!input.inspection.repairable) return true;
@@ -983,26 +975,21 @@ bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
     const std::wstring wanted = outputPrefix + L".fixed.export." +
         Wide(input.inspection.format);
     std::wstring actual;
-    if (!Copy(source.get(), 0, bytes, wanted, actual)) {
-        result.status = "IO_ERROR";
-        return false;
-    }
-    File edit = Open(actual, L"r+b");
-    bool okay = false;
-    if (edit && input.inspection.appendGifTrailer) {
-        const unsigned char gifEnd = 0x3b;
-        okay = Seek(edit.get(), bytes) &&
-            std::fwrite(&gifEnd, 1, 1, edit.get()) == 1;
-    } else if (edit && input.inspection.patchBytes == 4) {
-        unsigned char patch[4] = {};
-        PutLe(patch, input.inspection.patchValue, 4);
-        okay = Seek(edit.get(), input.inspection.patchAt) &&
-            std::fwrite(patch, 1, 4, edit.get()) == 4;
-    }
-    if (okay) okay = std::fflush(edit.get()) == 0;
-    edit.reset();
-    if (!okay) {
-        Delete(actual);
+    safeexport::detail::TemporaryCleanup cleanup(actual);
+    const auto patch = [&](FILE* file) {
+        if (input.inspection.appendGifTrailer) {
+            const unsigned char gifEnd = 0x3b;
+            return std::fwrite(&gifEnd, 1, 1, file) == 1;
+        }
+        if (input.inspection.patchBytes != 4 || input.inspection.patchAt > bytes ||
+            bytes - input.inspection.patchAt < 4) return false;
+        unsigned char value[4] = {};
+        PutLe(value, input.inspection.patchValue, 4);
+        return Seek(file, input.inspection.patchAt) &&
+            std::fwrite(value, 1, sizeof(value), file) == sizeof(value);
+    };
+    if (!safeexport::detail::WritePrivateRange(source.get(), 0, bytes, wanted,
+                                               actual, cleanup, nullptr, patch)) {
         result.status = "IO_ERROR";
         return false;
     }
@@ -1014,29 +1001,36 @@ bool AttemptRepair(const Recovered& input, const std::wstring& outputPrefix,
         proof = Inspect(reader, input.inspection.format, true);
     }
     check.reset();
-    if (!proof.complete || proof.bytes != newBytes ||
+    if (!proof.complete || proof.bytes != newBytes || newBytes != originalBytes + appendBytes ||
         proof.format != input.inspection.format) {
-        Delete(actual);
         result.status = "UNVERIFIED";
         result.detail = "Corrected image failed structural revalidation";
         return true;
     }
     const std::string decoded = VerifyImage(actual);
     verification.Emit(input.inspection.format.c_str(), modernrepair::Phase::candidate, input.path, actual, decoded.c_str());
-    if (decoded == "DECODE_FAILED") {
-        Delete(actual);
-        result.status = "UNVERIFIED";
-        result.detail = "Pixel decoder rejected corrected image";
-        return true;
-    }
-    result.status = decoded == "DECODE_OK" ? "REPAIRED" :
-        "REPAIRED_STRUCTURE_ONLY";
+    const bool rejected = decoded == "DECODE_FAILED";
     result.method = input.inspection.appendGifTrailer ?
         "APPEND_MISSING_GIF_TRAILER" : "FIX_BMP_FILESIZE";
+    if (rejected) {
+        result.status = "UNVERIFIED";
+        result.detail = "Pixel decoder rejected corrected image";
+        if (!destination) return true;
+    }
+    using G = modernrepair::Grade;
+    const auto grade = rejected ? G::unverified :
+        decoded == "DECODE_OK" ? G::verified : G::structureOnly;
+    const auto path = destination ? destination(wanted, grade) : wanted;
+    if (!safeexport::detail::PublishRepair(actual, cleanup, path, result.outputPath)) {
+        result.status = "IO_ERROR";
+        result.detail = "Unable to publish BMP/GIF repair";
+        return false;
+    }
+    if (rejected) return true;
+    result.status = decoded == "DECODE_OK" ? "REPAIRED" : "REPAIRED_STRUCTURE_ONLY";
     result.detail = decoded == "DECODE_OK" ?
         "Corrected image structurally validated and first frame decoded" :
         "Corrected image structurally validated; pixel decode unavailable";
-    result.outputPath = actual;
     return true;
 }
 

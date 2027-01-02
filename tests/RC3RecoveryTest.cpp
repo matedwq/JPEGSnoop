@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Native recovery, independent of Windows shell services.
 #include "../source/native_app/ReviewRecovery.h"
+#include "../source/PngRecovery.h"
 #include "../source/native_app/Admission.h"
 #include "../source/native_app/ImageValidation.h"
 #include "../source/native_app/RecoveredMedia.h"
@@ -47,12 +48,62 @@ void verifyAdmission(const fs::path& root,const char* baseline,const char* progr
     task.join();
     require(completed==2 && !pool.Snapshot().active && !pool.Snapshot().held.bytes);
 }
+// Exercise the same opt-in routing as Batch. The normal standalone calls
+// below still require the original discard-on-rejection behavior.
+std::wstring routed(const std::wstring& wanted, modernrepair::Grade grade) {
+    const fs::path path(wanted);
+    const auto folder=path.parent_path()/
+        (grade==modernrepair::Grade::unverified ? "04_unverified" : "other");
+    fs::create_directories(folder);
+    return (folder/path.filename()).wstring();
+}
+template<class Repair> void record(const Repair& repair) {
+    if (repair.outputPath.empty()) return;
+    const fs::path path(repair.outputPath);
+    require((repair.status=="UNVERIFIED")==(path.parent_path().filename()=="04_unverified"));
+    std::cout<<path.filename().string()<<"\t"<<repair.status<<"\t"<<repair.method<<"\n";
+}
+void routedRepairs(const fs::path& source,const fs::path& root,const fs::path& output,
+                   const modernscan::Index* hits,std::uint64_t low,std::uint64_t high) {
+    const auto input=source.wstring();
+    const auto primary=(root/source.filename()).wstring();
+    const auto stem=(output/source.filename()).wstring()+L".recovered.export";
+    modernpng::Statistics ps;
+    std::vector<modernpng::Recovered> png;
+    require(modernpng::CarveFile(input,primary,L"",true,true,true,ps,&png,hits,high,low));
+    for (const auto& image:png) {
+        modernpng::RepairResult result;
+        require(modernpng::AttemptRepair(image,stem,result,high,low,{},routed));
+        if (result.status=="UNVERIFIED") require(!result.defaultImageDecoded && !result.prefixSamples);
+        record(result);
+    }
+    modernwebp::Statistics ws;
+    std::vector<modernwebp::Recovered> web;
+    require(modernwebp::CarveFile(input,primary,L"",true,ws,&web,hits,high,low));
+    for (const auto& image:web) {
+        modernwebp::RepairResult result;
+        require(modernwebp::AttemptRepair(image,stem,result,high,low,{},
+            app::ImageValidation::VerifyWebpCandidate,routed));
+        record(result);
+    }
+    modernextra::Statistics es;
+    std::vector<modernextra::Recovered> extra;
+    require(modernextra::CarveFile(input,primary,L"",{"BMP","GIF"},es,&extra,hits,high,low));
+    for (const auto& image:extra) {
+        modernextra::RepairResult result;
+        require(modernextra::AttemptRepair(image,stem,result,high,low,{},routed));
+        record(result);
+    }
+}
 int main(int argc,char** argv) {
     try {
         require(argc==6);
         const fs::path inputs=argv[1],out=argv[2],primary=out/"originals",review=out/"review";
-        const rv::Range range{std::stoull(argv[3]),std::stoull(argv[4])};
-        const bool indexed=std::string(argv[5])=="index";
+        const std::string mode=argv[5];
+        const bool retain=mode=="retain-index" || mode=="retain-direct";
+        const bool indexed=mode=="index" || mode=="retain-index";
+        const auto low=std::stoull(argv[3]),high=std::stoull(argv[4]);
+        const rv::Range range{low,high};
         if (fs::exists(inputs/"sequential.jpg")) verifyAdmission(inputs,"sequential.jpg","progressive.jpg");
         if (fs::exists(inputs/"long-sequential.jpg")) {
             verifyAdmission(inputs,"long-sequential.jpg","long-progressive.jpg");
@@ -87,6 +138,10 @@ int main(int argc,char** argv) {
             modernscan::Statistics stats;
             if (indexed) require(modernscan::ScanFile(p.wstring(),index,stats));
             const auto* hits=indexed ? &index : nullptr;
+            if (retain) {
+                routedRepairs(p,primary,review,hits,low,high);
+                continue;
+            }
             const auto stem=(primary/p.filename()).wstring();
             const auto path=(review/p.filename()).wstring();
             modernwebp::Statistics ws;

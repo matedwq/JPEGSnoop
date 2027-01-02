@@ -6,6 +6,8 @@
 namespace modernrepair {
 // The caller may route a closed candidate only after verification. Diagnostic
 // and standalone codec tools can continue to supply a literal output stem.
+// For PNG, WebP, BMP and GIF a router also opts in to retaining structurally
+// rechecked candidates rejected by the decoder, exclusively as unverified.
 enum class Grade { verified, halfOrMore, underHalf, partial, structureOnly, unverified };
 using Destination = std::wstring (*)(const std::wstring&, Grade);
 constexpr Grade Coverage(std::uint64_t samples, std::uint64_t total) noexcept {

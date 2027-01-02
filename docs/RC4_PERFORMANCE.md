@@ -49,3 +49,26 @@ WebP and resource waits are sums across workers, and can overlap.
 Compare elapsed time on the same collection, storage and worker count
 with fresh destinations and matching size limits. Retain all output
 groups when comparing, including partial repairs, DIB and ICO.
+
+## Compatibility of repair copies
+
+When auto repair is enabled, keep a structurally complete static PNG after
+IEND completion or CRC correction, a WebP after RIFF length or pad repair,
+a GIF after trailer completion and a BMP after size correction even if
+pixel decoding rejects the candidate. This reproduces the container edits
+of 1.8.6.9. The result is UNVERIFIED in !repair/<format>/04_unverified.
+A valid prefix or independently decoded WebP or GIF may coexist with this
+copy. The report records both paths in that case. Neither the unverified
+copy nor the prefix counts as a verified recovery.
+
+Candidates still undergo the size checks, a checked close, a structural
+reparse and the pixel checks. Reject inconsistent lengths and structures.
+Keep the original animation and APNG guards. Use private files for patches,
+then publish without replacing any existing file. Standalone verification
+without a repair directory router still discards rejected candidates.
+No prior TSV is copied. Occurrence journals describe the current run only.
+
+P0Recovery and RC3Recovery check unchanged standalone verdicts and exact
+routed bytes. The tests exercise both scanners, two publications into the
+same destination, the export size limits, disabled repair, and the separate
+counters in the Windows batch. Only synthetic inputs are used in CI.
