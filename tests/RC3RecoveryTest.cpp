@@ -8,6 +8,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <array>
 #include <atomic>
 #include <chrono>
 #ifndef JPEGSNOOP_NATIVE_VERIFICATION
@@ -22,7 +23,7 @@ using State=rv::State;
 void require(bool condition) {
     if (!condition) throw std::runtime_error("RC3 recovery invariant failed");
 }
-void verifyAdmission(const fs::path& root) {
+void verifyAdmission(const fs::path& root,const char* baseline,const char* progressive) {
     // Leave 128 MiB. A sequential 24 MiB frame needs no coefficient planes.
     // A progressive request for the same geometry must still queue.
     auto& pool=ad::Decoders();
@@ -33,7 +34,7 @@ void verifyAdmission(const fs::path& root) {
         ad::Permit pressure;
         require(pressure.Try(pool,{640*MiB,1}));
         task=std::jthread([&] {
-            for (const auto name:{"sequential.jpg","progressive.jpg"}) {
+            for (const auto name:{baseline,progressive}) {
                 const auto x=app::VerifyMedia((root/name).wstring(),{app::ValidationRoute::jpeg,3072,2048});
                 require(app::HasCompletePixelEvidence(x.evidence));
                 ++completed;
@@ -52,7 +53,23 @@ int main(int argc,char** argv) {
         const fs::path inputs=argv[1],out=argv[2],primary=out/"originals",review=out/"review";
         const rv::Range range{std::stoull(argv[3]),std::stoull(argv[4])};
         const bool indexed=std::string(argv[5])=="index";
-        if (fs::exists(inputs/"sequential.jpg")) verifyAdmission(inputs);
+        if (fs::exists(inputs/"sequential.jpg")) verifyAdmission(inputs,"sequential.jpg","progressive.jpg");
+        if (fs::exists(inputs/"long-sequential.jpg")) {
+            verifyAdmission(inputs,"long-sequential.jpg","long-progressive.jpg");
+            ad::JpegMemo same;
+            app::MediaRequest request{app::ValidationRoute::jpeg,93,71};
+            request.sameInput=&same;
+            std::array<std::uint64_t,4> digests{};
+            for (unsigned i : {0u,1u,2u,3u,1u,3u,0u,2u}) {
+                const auto file=inputs/("tile-"+std::to_string(i)+".jpg");
+                const auto x=app::VerifyMedia(file.wstring(),request);
+                require(app::HasCompletePixelEvidence(x.evidence));
+                const auto digest=x.evidence.canvas_digest;
+                if (digests[i]) require(digests[i]==digest);
+                else digests[i]=digest;
+            }
+            require(same.Hits()==4 && digests[0]!=digests[1]);
+        }
         for (const auto* dir:{"GIF","BMP"}) fs::create_directories(primary/dir);
         fs::create_directories(review);
         rv::Index db;

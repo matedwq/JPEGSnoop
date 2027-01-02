@@ -336,7 +336,7 @@ def collect_mode(out, assets, verifier, corpus, arch, mode, drive_root):
             batch.save(out / 'mode-report.json', report)
             print('Retained runtime', arch, mode, row['sequence'], row['phase'], row['role'],
                   row['status'], json.dumps(row['clocks']), flush=True)
-            print('RC3 sample', row['sequence'], row['pre_invocation_gap_ns'],
+            print('RC4 sample', row['sequence'], row['pre_invocation_gap_ns'],
                   json.dumps(row['measurement']), flush=True)
             assert row['status'] == 'PASS', 'fixed runtime plan stopped at the first failed observation'
         assert len(rows) == len(report['plan'])

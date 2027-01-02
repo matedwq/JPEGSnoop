@@ -3,6 +3,7 @@
 #pragma once
 #include "../WebpRecovery.h"
 #include "../ExtraImageRecovery.h"
+#include <array>
 #include <cstdio>
 #include <map>
 #include <mutex>
@@ -19,8 +20,11 @@ struct Result {
     bool icon=false;
 };
 struct Index {
-    std::mutex guard;
-    std::map<std::pair<Size,Size>,std::vector<std::wstring>> entries;
+    struct Shard {
+        std::mutex guard;
+        std::map<std::pair<Size,Size>,std::vector<std::wstring>> entries;
+    };
+    std::array<Shard,32> shards;
 };
 Result Webp(const modernwebp::Recovered&,const std::wstring& target,Range);
 Result Gif(const modernextra::Recovered&,const std::wstring& target,Range);

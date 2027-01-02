@@ -22,6 +22,12 @@ namespace mediaapp=jpegsnoop::app;
 #ifdef _MSC_VER
 #include <intrin.h>
 #endif
+#elif defined(_M_ARM64) || defined(__aarch64__)
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <arm64_neon.h>
+#else
+#include <arm_neon.h>
+#endif
 #endif
 
 #ifdef _WIN32
@@ -46,9 +52,9 @@ constexpr std::uint64_t kObjectLimit = 128ULL * 1024 * 1024 * 1024;
 constexpr std::uint64_t kUnknownLimit = 64ULL * 1024 * 1024;
 constexpr unsigned kBoxLimit = 1000000;
 
-// These are the only possible first bytes of DIB, GIF, BMP, PSD/PSB, boxed
-// JP2/JXL, JPEG 2000 codestream and standalone raw JXL. Filtering just the
-// first byte cannot discard a valid candidate, including damaged images.
+// Preserve the scalar tail, including candidates that need the next
+// block's lookahead. In the vector body test two necessary bytes at
+// each position. Zero and FF runs need no per-byte parser dispatch.
 bool MayStartExtra(unsigned char byte)
 {
     return byte == 40 || byte == 'G' || byte == 'B' || byte == '8' ||
@@ -59,23 +65,22 @@ std::size_t NextSignatureLead(const unsigned char* data, std::size_t start,
                               std::size_t limit)
 {
 #if defined(_M_X64) || defined(__SSE2__)
-    const __m128i gif = _mm_set1_epi8('G');
-    const __m128i bmp = _mm_set1_epi8('B');
-    const __m128i psd = _mm_set1_epi8('8');
-    const __m128i boxed = _mm_setzero_si128();
-    const __m128i raw = _mm_set1_epi8(static_cast<char>(0xff));
-    while (start + 16 <= limit) {
-        const __m128i bytes = _mm_loadu_si128(
-            reinterpret_cast<const __m128i*>(data + start));
-        const __m128i hits = _mm_or_si128(
-            _mm_or_si128(_mm_cmpeq_epi8(bytes, gif),
-                         _mm_cmpeq_epi8(bytes, bmp)),
-            _mm_or_si128(_mm_cmpeq_epi8(bytes, psd),
-                _mm_or_si128(_mm_cmpeq_epi8(bytes, boxed),
-                  _mm_or_si128(_mm_cmpeq_epi8(bytes, _mm_set1_epi8(40)),
-                               _mm_cmpeq_epi8(bytes, raw)))));
-        const unsigned mask = static_cast<unsigned>(_mm_movemask_epi8(hits));
-        if (mask != 0) {
+    while (start + 19 <= limit) {
+        const auto load = [&](unsigned n) {
+            return _mm_loadu_si128(reinterpret_cast<const __m128i*>(data+start+n));
+        };
+        const auto first=load(0), second=load(1);
+        const auto pair=[&](__m128i other, unsigned a, unsigned b) {
+            return _mm_and_si128(_mm_cmpeq_epi8(first,_mm_set1_epi8(static_cast<char>(a))),
+                                 _mm_cmpeq_epi8(other,_mm_set1_epi8(static_cast<char>(b))));
+        };
+        const auto bitmap=_mm_or_si128(pair(second,40,0),pair(second,'B','M'));
+        const auto graphic=_mm_or_si128(pair(second,'G','I'),pair(second,'8','B'));
+        const auto raw=_mm_or_si128(pair(second,255,0x4f),pair(second,255,0x0a));
+        const auto hits=_mm_or_si128(_mm_or_si128(bitmap,graphic),
+                                    _mm_or_si128(raw,pair(load(3),0,12)));
+        const unsigned mask=static_cast<unsigned>(_mm_movemask_epi8(hits));
+        if (mask) {
 #ifdef _MSC_VER
             unsigned long position = 0;
             _BitScanForward(&position, mask);
@@ -84,7 +89,26 @@ std::size_t NextSignatureLead(const unsigned char* data, std::size_t start,
             return start + static_cast<std::size_t>(__builtin_ctz(mask));
 #endif
         }
-        start += 16;
+        start+=16;
+    }
+#elif defined(_M_ARM64) || defined(__aarch64__)
+    while (start + 19 <= limit) {
+        const auto first=vld1q_u8(data+start), second=vld1q_u8(data+start+1);
+        const auto pair=[&](uint8x16_t other, unsigned char a, unsigned char b) {
+            return vandq_u8(vceqq_u8(first,vdupq_n_u8(a)), vceqq_u8(other,vdupq_n_u8(b)));
+        };
+        const auto bitmap=vorrq_u8(pair(second,40,0),pair(second,'B','M'));
+        const auto graphic=vorrq_u8(pair(second,'G','I'),pair(second,'8','B'));
+        const auto raw=vorrq_u8(pair(second,255,0x4f),pair(second,255,0x0a));
+        const auto hits=vorrq_u8(vorrq_u8(bitmap,graphic),
+                                 vorrq_u8(raw,pair(vld1q_u8(data+start+3),0,12)));
+        const auto lanes=vreinterpretq_u64_u8(hits);
+        if (vgetq_lane_u64(lanes,0) || vgetq_lane_u64(lanes,1)) {
+            unsigned char values[16];
+            vst1q_u8(values,hits);
+            for (unsigned i=0;i<16;++i) if (values[i]) return start+i;
+        }
+        start+=16;
     }
 #endif
     while (start < limit && !MayStartExtra(data[start])) ++start;

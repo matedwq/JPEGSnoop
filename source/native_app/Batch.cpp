@@ -235,6 +235,8 @@ struct BatchPool
     std::atomic<unsigned> webpPartial{0},gifPartial{0},dibCount{0},iconCount{0},resourceDuplicates{0};
     FILE* resourceJournal=nullptr;
     bool resourceJournalFailed=false;
+    unsigned pendingResourceRows=0;
+    std::mutex resourceJournalMutex;
     std::atomic<std::uint64_t> jpeg2000Duplicates{0};
     std::atomic<unsigned> unverifiedCopies{0};
     std::atomic<unsigned> salvagedJpeg{0},salvagedPng{0};
@@ -554,18 +556,19 @@ bool RecordVideoPart(BatchPool& pool,const std::wstring& source,const modernvide
 
 void RecordResource(BatchPool& pool,const std::wstring& source,std::uint64_t offset,
                     const review::Result& result) {
-    std::lock_guard<std::mutex> guard(pool.auditMutex);
-    if (pool.resourceJournalFailed) return;
-    if (!pool.resourceJournal) pool.resourceJournal=OpenBatchJournal(pool.job.extractDirectory+L"\\!repair",
-        L"dib_occurrences.tsv","source_file\tsource_offset\tsource_bytes\ttype\toutput_path\tdecision\r\n");
     const auto row=TsvField(source)+"\t"+std::to_string(offset)+"\t"+std::to_string(result.sourceBytes)+
         (result.icon ? "\tICO\t" : "\tBMP\t")+TsvField(result.path)+
         (result.state==review::State::reused ? "\tEXACT_DUPLICATE_REUSED\r\n" : "\tSAVED\r\n");
+    std::lock_guard<std::mutex> guard(pool.resourceJournalMutex);
+    if (pool.resourceJournalFailed) return;
+    if (!pool.resourceJournal) pool.resourceJournal=OpenBatchJournal(pool.job.extractDirectory+L"\\!repair",
+        L"dib_occurrences.tsv","source_file\tsource_offset\tsource_bytes\ttype\toutput_path\tdecision\r\n");
     if (!pool.resourceJournal || std::fwrite(row.data(),1,row.size(),pool.resourceJournal)!=row.size() ||
-        std::fflush(pool.resourceJournal)) {
+        (++pool.pendingResourceRows==32 && std::fflush(pool.resourceJournal))) {
         pool.resourceJournalFailed=true;
         ++pool.failures;
     }
+    if (pool.pendingResourceRows==32) pool.pendingResourceRows=0;
 }
 
 void RecordJpeg2000Occurrence(BatchPool& pool, const std::wstring& source,
@@ -691,6 +694,11 @@ void RecordBatchPerformance(BatchPool& pool, const BatchPerformance& perf)
     pool.decoderMetrics.waitNs+=perf.decoderMetrics.waitNs;
     pool.decoderMetrics.profileReads+=perf.decoderMetrics.profileReads;
     pool.decoderMetrics.profileBytes+=perf.decoderMetrics.profileBytes;
+    pool.decoderMetrics.jpegReuses+=perf.decoderMetrics.jpegReuses;
+    pool.decoderMetrics.jpegWaitNs+=perf.decoderMetrics.jpegWaitNs;
+    pool.decoderMetrics.pngWaitNs+=perf.decoderMetrics.pngWaitNs;
+    pool.decoderMetrics.webpWaitNs+=perf.decoderMetrics.webpWaitNs;
+    pool.decoderMetrics.resourceWaitNs+=perf.decoderMetrics.resourceWaitNs;
 	pool.manifestInputBytes += perf.inputBytes;
 	pool.manifestSkippedPng += perf.skippedPng;
 	pool.manifestSkippedWebp += perf.skippedWebp;
@@ -900,12 +908,16 @@ struct ScopedBatchStage
 	double& total;
 	double& family;
 	modernjpeg::PerfClock::time_point start;
-	ScopedBatchStage(double& totalMs, double& familyMs)
-		: total(totalMs), family(familyMs), start(modernjpeg::PerfClock::now()) {}
+    admission::Size* wait;
+    admission::Size before;
+    ScopedBatchStage(double& totalMs, double& familyMs, admission::Size* familyWait=nullptr)
+        : total(totalMs), family(familyMs), start(modernjpeg::PerfClock::now()),
+          wait(familyWait), before(wait && admission::activeMetrics ? admission::activeMetrics->waitNs : 0) {}
 	~ScopedBatchStage() {
 		const double duration = modernjpeg::ElapsedMilliseconds(start);
 		total += duration;
 		family += duration;
+        if (wait && admission::activeMetrics) *wait+=admission::activeMetrics->waitNs-before;
 	}
 	ScopedBatchStage(const ScopedBatchStage&) = delete;
 	ScopedBatchStage& operator=(const ScopedBatchStage&) = delete;
@@ -940,7 +952,7 @@ void InspectAndRepairPng(BatchPool& pool,
 	std::string decodeDetail;
 	bool decoded = false;
 	{
-		ScopedBatchStage timer(perf.integrityMs, perf.pngIntegrityMs);
+		ScopedBatchStage timer(perf.integrityMs, perf.pngIntegrityMs, &perf.decoderMetrics.pngWaitNs);
 		const auto verified = pool.validation.Verify(image.path, PngRoute(image.inspection.animated), [&] {
             return modernpng::VerifyDefaultImage(image.path, image.inspection.width,
                 image.inspection.height, decodeDetail, &repeated) ? "DECODE_OK" : "DECODE_FAILED";
@@ -957,7 +969,7 @@ void InspectAndRepairPng(BatchPool& pool,
 			forensic::TextPointer(Wide(PathFileName(image.path.c_str()))));
 		EnsureRepairDirectory(stem);
 		{
-			ScopedBatchStage timer(perf.repairMs, perf.repairTimes.png);
+			ScopedBatchStage timer(perf.repairMs, perf.repairTimes.png, &perf.decoderMetrics.pngWaitNs);
 			if (!modernpng::AttemptRepair(image, forensic::TextPointer(stem), repair,
 				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification,
                 RepairDestination, &previousOutput)) {
@@ -1032,7 +1044,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 	++pool.webpChecked;
 	std::string decoded;
 	{
-		ScopedBatchStage timer(perf.integrityMs, perf.webpIntegrityMs);
+		ScopedBatchStage timer(perf.integrityMs, perf.webpIntegrityMs, &perf.decoderMetrics.webpWaitNs);
         auto verified = pool.validation.Verify(image.path, ValidationRoute::webp, [&] {
             return modernwebp::VerifyImage(image.path, image.inspection.width,
                 image.inspection.height, image.inspection.animated, image.inspection.frames, &repeated);
@@ -1049,7 +1061,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 			forensic::TextPointer(Wide(PathFileName(image.path.c_str()))));
 		EnsureRepairDirectory(stem);
 		{
-			ScopedBatchStage timer(perf.repairMs, perf.repairTimes.webp);
+			ScopedBatchStage timer(perf.repairMs, perf.repairTimes.webp, &perf.decoderMetrics.webpWaitNs);
 			if (!modernwebp::AttemptRepair(image, forensic::TextPointer(stem), repair,
 				ExportLimitBytes(pool), ExportMinBytes(pool), pool.job.observer.repairVerification,
                 ImageValidation::VerifyWebpCandidate) || !GroupClosedRepair(repair)) {
@@ -1067,7 +1079,7 @@ void InspectAndRepairWebp(BatchPool& pool,
 	}
     if (decoded!="DECODE_OK" && (repair.status=="UNVERIFIED" || repair.status=="NO_CHANGE") &&
         image.inspection.containerOk) {
-        ScopedBatchStage timer(perf.repairMs,perf.repairTimes.webp);
+        ScopedBatchStage timer(perf.repairMs,perf.repairTimes.webp, &perf.decoderMetrics.webpWaitNs);
         const auto path=pool.job.extractDirectory+L"\\!repair\\WEBP\\02_partial\\unknown\\"+
             PathFileName(image.path)+L".recovered.export.flags.webp";
         TrackPartial(pool,perf,review::Webp(image,path,{ExportMinBytes(pool),ExportLimitBytes(pool)}),repair,true);
@@ -1399,7 +1411,7 @@ void InspectAndRepair(BatchPool& pool,
 {
 	modernjpeg::IntegrityResult inspection;
 	{
-		ScopedBatchStage timer(perf.integrityMs, perf.jpegIntegrityMs);
+		ScopedBatchStage timer(perf.integrityMs, perf.jpegIntegrityMs, &perf.decoderMetrics.jpegWaitNs);
 		inspection = CheckRecoveredJpeg(pool, source, exported, sameInput);
 	}
 	++perf.checked;
@@ -1407,7 +1419,7 @@ void InspectAndRepair(BatchPool& pool,
 	perf.wicMs += inspection.decoderMs;
 	modernjpeg::RepairResult repair;
 	{
-		ScopedBatchStage timer(perf.repairMs, perf.repairTimes.jpeg);
+		ScopedBatchStage timer(perf.repairMs, perf.repairTimes.jpeg, &perf.decoderMetrics.jpegWaitNs);
 		repair = TryAutoRepair(pool, exported, inspection);
 	}
 	perf.repairWriteMs += repair.writeMs;
@@ -1702,7 +1714,7 @@ unsigned RunBatchChild(void* parameter)
 				EnsureRepairDirectory(stem);
 				modernjpeg::RepairResult result;
 				{
-					ScopedBatchStage timer(measure.perf.repairMs, measure.perf.repairTimes.jpeg);
+					ScopedBatchStage timer(measure.perf.repairMs, measure.perf.repairTimes.jpeg, &measure.perf.decoderMetrics.jpegWaitNs);
 					if (!modernjpeg::RepairExistingJpeg(forensic::TextPointer(file), forensic::TextPointer(stem), result,
                         nullptr, 0, 0, pool.job.observer.repairVerification, ImageValidation::VerifyJpegCandidate, RepairDestination)) {
 						MarkBatchFileError(measure.perf, L"Standalone JPEG repair",
@@ -2092,10 +2104,13 @@ unsigned RunBatchChild(void* parameter)
                     resource=[&](FILE* stream,std::uint64_t at,std::uint64_t remaining) {
                         const auto name=std::to_wstring(index)+L"_"+std::to_wstring(at);
                         const auto root=pool.job.extractDirectory+L"\\!repair\\";
+                        auto& metrics=measure.perf.decoderMetrics;
+                        const auto waitStart=metrics.waitNs;
                         const auto result=review::Dib(stream,at,remaining,
                             root+L"BMP\\01_verified\\"+name+L".recovered.export.dib.bmp",
                             root+L"ICO\\01_verified\\"+name+L".recovered.export.resource.ico",
                             {minExportBytes,exportLimitBytes},pool.resources);
+                        metrics.resourceWaitNs+=metrics.waitNs-waitStart;
                         if (result.state==review::State::ioError) {
                             MarkBatchFileError(measure.perf,L"Embedded DIB",L"Resource read or output error");
                             ++pool.failures;
@@ -2463,6 +2478,17 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
         children.Release();
 		RunBatchChild(&pool);
 		children.Join();
+        // All writers have joined, including Stop. Report final write and
+        // close failures before computing the batch verdict.
+        if (pool.resourceJournal) {
+            const int flushed=std::fflush(pool.resourceJournal);
+            const int closed=std::fclose(pool.resourceJournal);
+            pool.resourceJournal=nullptr;
+            if ((flushed || closed) && !pool.resourceJournalFailed) {
+                pool.resourceJournalFailed=true;
+                ++pool.failures;
+            }
+        }
 		const unsigned completedSummaryFiles = pool.finished.load();
         result.inputFiles = pool.total;
         result.completedFiles = completedSummaryFiles;
@@ -2523,6 +2549,11 @@ std::vector<GROUP_AFFINITY> EnumerateActiveProcessorGroups()
                 L"Decoder reservations: %I64u total, %I64u exclusive. Exclusive requests waited %.3f worker seconds.",
                 static_cast<unsigned long long>(m.grants), static_cast<unsigned long long>(m.exclusive),
                 static_cast<double>(m.exclusiveWaitNs)/1e9));
+            post(forensic::Format(
+                L"Decoder waits by format (worker seconds): JPEG %.3f, PNG/APNG %.3f, WebP %.3f, DIB/ICO %.3f. Exact JPEG reuses %I64u",
+                static_cast<double>(m.jpegWaitNs)/1e9,static_cast<double>(m.pngWaitNs)/1e9,
+                static_cast<double>(m.webpWaitNs)/1e9,static_cast<double>(m.resourceWaitNs)/1e9,
+                static_cast<unsigned long long>(m.jpegReuses)));
         }
 		if (!job->repairExisting) {
 			std::wstring exportLimitSummary;

@@ -1,5 +1,5 @@
 1.8.7 AMD64 / ARM64
-1.8.7 RC3 for N6.2 qualification only. Public version 1.8.7, Windows PE version 1.8.7.0.
+1.8.7 RC4 for N6.2 qualification only. Public version 1.8.7, Windows PE version 1.8.7.0.
 
 1.8.6.9.9 AMD64 / ARM64
 

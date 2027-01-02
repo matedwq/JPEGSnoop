@@ -78,9 +78,12 @@ Result publish(const Buffer& data,const std::wstring& requested,Range range,Resu
     if (index) {
         Size hash=14695981039346656037ULL;
         for (auto v:data) hash=(hash^v)*1099511628211ULL;
-        lock=std::unique_lock(index->guard);
-        auto found=index->entries.find({data.size(),hash});
-        if (found!=index->entries.end()) {
+        // Identical candidates always serialize through the same shard,
+        // including disk re-read, validation and no-replace publication.
+        auto& shard=index->shards[(hash^(hash>>32))%index->shards.size()];
+        lock=std::unique_lock(shard.guard);
+        auto found=shard.entries.find({data.size(),hash});
+        if (found!=shard.entries.end()) {
             for (const auto& file:found->second) {
                 if (load(file,data.size(),actual) && actual==data) {
                     r.path=file;
@@ -91,7 +94,7 @@ Result publish(const Buffer& data,const std::wstring& requested,Range range,Resu
         }
         // Do not retain entries for rejected probes.
         if (!check(data)) return r;
-        bucket=&index->entries[{data.size(),hash}];
+        bucket=&shard.entries[{data.size(),hash}];
     }
     const auto target=io::FitComponentName(requested);
     std::error_code ec;
@@ -354,9 +357,24 @@ Result Dib(FILE* f,Size offset,Size remaining,const std::wstring& bmp,
     r.icon=icon;
     r.sourceBytes=pixels+start;
     r.frames=1;
-    admission::Permit permit;
-    if (!permit.Wait(admission::Decoders(),{128*MiB,64*MiB})) return failure();
     const auto prefix=icon ? 22u : 14u;
+    // RLE normalization can change the output length. For fixed-size
+    // resources count the same valid headers and palettes as publish(),
+    // without allocating the raster or entering the pixel decoder queue.
+    if (!codec && modernexport::OutsideRange(prefix+r.sourceBytes,range.minimum,range.maximum)) {
+        std::array<Byte,40+4*256> fields;
+        if (!read(f,offset,std::span(fields).first(start)) ||
+            !std::equal(header.begin(),header.end(),fields.begin())) return failure();
+        for (unsigned i=0;i<colors;++i) if (fields[40+4*i+3]) return {};
+        r.state=State::outside;
+        return r;
+    }
+    admission::Permit permit;
+    // Fixed-size BI_RGB has no RLE scratch. Bound both copies, the icon
+    // wrapper and the BGRA frame, with headroom for headers and palettes.
+    const bool small=!codec && r.sourceBytes<=MiB && Size(w)*h<=MiB/4;
+    if (!permit.Wait(admission::Decoders(),small ? admission::Charge{16*MiB,8*MiB} :
+                                               admission::Charge{128*MiB,64*MiB})) return failure();
     Buffer data(static_cast<std::size_t>(prefix+r.sourceBytes));
     if (!read(f,offset,std::span(data).subspan(prefix)) ||
         !std::equal(header.begin(),header.end(),data.begin()+prefix)) return failure();

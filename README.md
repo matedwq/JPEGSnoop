@@ -1,5 +1,7 @@
 # JPEGsnoop Modern 1.8.7 development
 
+[1.8.7 RC4](docs/RC4_PERFORMANCE.md) speeds up batch verification and resource scans with the same formats, recovery settings and output checks.
+
 [1.8.7 RC3](docs/RC3_RECOVERY.md) updates decoder reservations, WebP and GIF review copies, and extraction of Windows bitmap and icon resources.
 
 N1.1 includes [native BMP validation for CORE, Windows and OS/2 DIB headers](docs/N1_1_INDEXED_BMP.md),

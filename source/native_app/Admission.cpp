@@ -88,18 +88,25 @@ bool StoredInput::Save(std::vector<std::uint8_t>&& input) noexcept {
 }
 bool JpegMemo::Match(const std::vector<std::uint8_t>& input,Size limit,
                      codecs::Result& proof,unsigned& scans) noexcept {
-    if (frameLimit_!=limit || !Equal(input)) return false;
-    proof=proof_;
-    scans=scans_;
-    return true;
+    for (auto& entry:entries_) {
+        if (entry.frameLimit!=limit || entry.proof.coverage.supplied_bytes!=input.size() ||
+            !entry.Equal(input)) continue;
+        proof=entry.proof;
+        scans=entry.scans;
+        if (activeMetrics) ++activeMetrics->jpegReuses;
+        return true;
+    }
+    return false;
 }
 void JpegMemo::Remember(std::vector<std::uint8_t>&& input,Size limit,
                         const codecs::Result& proof,unsigned scans) noexcept {
+    auto& entry=entries_[next_];
     if (proof.complete() && proof.format==codecs::Format::JPEG && scans &&
-        input.size()==proof.coverage.supplied_bytes && Save(std::move(input))) {
-        proof_=proof;
-        scans_=scans;
-        frameLimit_=limit;
+        input.size()==proof.coverage.supplied_bytes && entry.Save(std::move(input))) {
+        entry.proof=proof;
+        entry.scans=scans;
+        entry.frameLimit=limit;
+        next_=(next_+1u)%static_cast<unsigned>(entries_.size());
     }
 }
 
@@ -143,8 +150,13 @@ bool Permit::Acquire(Pool& pool,Charge cost,bool wait,const std::atomic<bool>* s
             }
             if (cancelled()) {++stats.withdrawn;return false;}
         }
-        if (pool.retained_>pool.capacity_.bytes-stats.held.bytes-cost.bytes)
-            for (auto& slot:pool.saved_) if (slot.owner) pool.Discard(slot);
+        const auto spare=pool.capacity_.bytes-stats.held.bytes-cost.bytes;
+        if (pool.retained_>spare) {
+            for (auto& slot:pool.saved_) {
+                if (slot.owner) pool.Discard(slot);
+                if (pool.retained_<=spare) break;
+            }
+        }
         stats.held.bytes+=cost.bytes;
         stats.held.work+=cost.work;
         ++stats.granted;

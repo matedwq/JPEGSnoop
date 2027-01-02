@@ -118,7 +118,16 @@ def admission(root):
         frame.save(buf,'JPEG',progressive=progressive)
         # A fake SOF inside APP2 must never reduce progressive admission.
         b=buf.getvalue()
+        # A large camera APP segment spans the first read. SOF-like
+        # payload bytes never determine the admission cost.
+        segment=bytes.fromhex("ff e1 40 02 ff c0 00 11")+bytes(16384-4)
+        (root/('long-'+name+'.jpg')).write_bytes(b[:2]+segment+b[2:])
         (root/(name+'.jpg')).write_bytes(b[:2]+b'\xff\xe2\0\x06\xff\xc0\0\x11'+b[2:])
+
+
+def thumbnails(root):
+    for n in range(4):
+        Image.new('RGB',(93,71),(n*60,100,27)).save(root/f'tile-{n}.jpg',quality=97)
 
 
 def journal_checks(root,inputs,cases):
@@ -166,6 +175,7 @@ def batch(exe,root,inputs,expected):
     for workers in (4,1):
         files,_,status=invoke(exe,inputs,root/'batch',formats='BMP,GIF,WEBP',workers=workers,auto_repair=True)
         assert 'Decoder reservations:' in status,status
+        assert 'Decoder waits by format (worker seconds):' in status and 'Exact JPEG reuses' in status
         assert 'Review copies: WebP 2, GIF 1. Verified Windows resources: DIB 2, ICO 2, exact duplicates reused 1' in status,status
         tree={p.relative_to(files):p.read_bytes() for p in files.rglob('*') if p.is_file()}
         assert previous.items()<=tree.items()
@@ -186,6 +196,24 @@ def batch(exe,root,inputs,expected):
     files,_,_=invoke(exe,inputs,root/'off',formats='BMP,GIF,WEBP',workers=2,auto_repair=False)
     assert not any((files/'!repair').rglob('*'))
 
+    # Multiple workers race on the same two resources. Exercise two
+    # complete 32-row groups and a partial group at the final join.
+    shared=root/'shared'
+    shared.mkdir()
+    cases=resources()
+    for i in range(35):
+        (shared/f'{i}.bin').write_bytes(cases['duplicate.bin'][0]+cases['icon.bin'][0])
+    files,_,status=invoke(exe,shared,root/'racing',formats='BMP',workers=8,auto_repair=True)
+    assert 'DIB 1, ICO 1, exact duplicates reused 68' in status,status
+    journal,=(files/'!repair').glob('*.tsv')
+    verify_journal(journal,shared,files)
+    with journal.open(encoding='utf-8-sig',newline='') as handle:
+        records=list(csv.DictReader(handle,delimiter='\t'))
+    assert Counter(x['decision'] for x in records)=={'SAVED':2,'EXACT_DUPLICATE_REUSED':68}
+    assert Counter(x['type'] for x in records)=={'BMP':35,'ICO':35}
+    assert Counter(f.read_bytes() for f in (files/'!repair').rglob('*') if f.is_file() and f!=journal)==Counter(
+        (cases['edge.bin'][1],cases['icon.bin'][1]))
+
 
 def run(build,lane,root):
     inputs=root/'inputs'
@@ -199,6 +227,7 @@ def run(build,lane,root):
         assert pictures(data)
     journal_checks(root,inputs,cases)
     admission(inputs)
+    thumbnails(inputs)
     exe=build/('RC3RecoveryTest'+('' if lane=='portable' else '.exe'))
     for mode,low,high in [('index',0,0),('direct',0,0),('index',4096,8400)]:
         out=root/f'{mode}-{low}'
@@ -212,7 +241,7 @@ def run(build,lane,root):
         batch(build/'NativeApplicationBatchCli.exe',root,inputs,expected)
     assert all((inputs/k).read_bytes()==v for k,(v,_) in cases.items())
     assert not any('.jpegsnoop.writing.' in p.name for p in root.rglob('*'))
-    print('RC3',lane,len(cases),'cases, exact bytes, independent pixels, limits, JPEG pressure OK')
+    print('RC4',lane,len(cases),'cases, exact bytes, independent pixels, limits, JPEG pressure OK')
 
 
 if __name__=='__main__':

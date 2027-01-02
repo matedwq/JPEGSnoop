@@ -251,14 +251,34 @@ codecs::Reason TiffStorageBudget(std::span<const std::uint8_t> bytes,
 // Look only at marker boundaries. A SOF-like string in an APP payload
 // cannot select the cheaper sequential profile. The prefix must also
 // agree byte-for-byte with the immutable buffer used for the full decode.
-static bool SequentialHeader(std::span<const std::uint8_t> header) noexcept {
+struct JpegLookahead {
+    std::array<std::uint8_t,4096> bytes;
+    std::size_t offset=0, count=0;
+};
+
+static bool SequentialHeader(std::span<const std::uint8_t> header, core::RandomAccessReader& file,
+                             std::uint64_t length,JpegLookahead& tail) noexcept {
     std::size_t p=2;
     while (p<header.size() && header[p++]==255) {
         while (p<header.size() && header[p]==255) ++p;
         if (header.size()-p<3) return false;
         const unsigned marker=header[p++];
         const std::size_t n=unsigned(header[p])*256+header[p+1];
-        if (n<2 || n>header.size()-p) return false;
+        if (n<2) return false;
+        // An EXIF/ICC block may hide SOF beyond the first 4 KiB.
+        // Jump only to its declared end. One extra fixed-size read
+        // bounds the I/O even on streams with many APP segments.
+        if (n>header.size()-p) {
+            if (tail.count || marker<0xe0 || marker>0xef || p+n>=length) return false;
+            tail.offset=p+n;
+            tail.count=static_cast<std::size_t>((std::min<std::uint64_t>)(length-tail.offset,tail.bytes.size()));
+            auto extra=std::span(tail.bytes).first(tail.count);
+            const auto read=file.ReadAt(tail.offset,extra);
+            if (read.error!=core::IoError::none || read.bytes!=extra.size()) return false;
+            header=extra;
+            p=0;
+            continue;
+        }
         if (marker==0xc0 || marker==0xc1) return true;
         if (!(marker==0xc4 || marker==0xdb || marker==0xdd || marker==0xfe ||
               (marker>=0xe0 && marker<=0xef))) return false;
@@ -297,7 +317,8 @@ codecs::Result JpegVerification::Read(core::RandomAccessReader& input, const cod
                        codecs::Reason::RESOURCE_UNAVAILABLE, "JPEG signature unavailable");
             return r;
         }
-        const bool sequential=SequentialHeader(prefix);
+        JpegLookahead tail;
+        const bool sequential=SequentialHeader(prefix,input,length,tail);
         admission::Permit jpeg;
         if (!jpeg.Wait(admission::Decoders(),admission::JpegCost(length,options.limits.frame_bytes,sequential))) {
             Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Native JPEG reservation unavailable");
@@ -309,7 +330,8 @@ codecs::Result JpegVerification::Read(core::RandomAccessReader& input, const cod
             Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "Incomplete JPEG input");
             return r;
         }
-        if (sequential && !std::equal(prefix.begin(),prefix.end(),bytes.begin())) {
+        if (sequential && (!std::equal(prefix.begin(),prefix.end(),bytes.begin()) ||
+            (tail.count && !std::equal(tail.bytes.data(),tail.bytes.data()+tail.count,bytes.data()+tail.offset)))) {
             Diagnostic(r, codecs::Reason::RESOURCE_UNAVAILABLE, "JPEG header changed during read");
             return r;
         }
@@ -899,7 +921,8 @@ MediaProof VerifyMedia(const std::wstring& path,MediaRequest request) noexcept {
                 // cannot be repaired by allocating another profile.
                 const bool definitive=(png && result.reason!=Reason::LIMIT_EXCEEDED &&
                     result.reason!=Reason::RESOURCE_UNAVAILABLE) ||
-                    ((request.route==R::gif || request.route==R::bmp || request.route==R::webp) &&
+                    ((request.route==R::gif || request.route==R::bmp || request.route==R::webp ||
+                      (request.route==R::excluded && (proof.route==R::gif || proof.route==R::bmp))) &&
                      result.reason==Reason::MALFORMED_STRUCTURE && result.status==Status::DECODE_FAILED);
                 if (!bounded || result.complete() || definitive) {
                     // Keep the closed candidate and the same permit. No

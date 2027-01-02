@@ -21,6 +21,7 @@ struct Charge {
 struct DecoderMetrics {
     Size waits=0, waitNs=0, profileReads=0, profileBytes=0;
     Size grants=0,exclusive=0,exclusiveWaitNs=0;
+    Size jpegReuses=0, jpegWaitNs=0, pngWaitNs=0, webpWaitNs=0, resourceWaitNs=0;
 };
 inline thread_local DecoderMetrics* activeMetrics=nullptr;
 
@@ -48,7 +49,9 @@ class Pool final {
         const StoredInput* owner=nullptr;
         std::vector<std::uint8_t> bytes;
     };
-    std::array<Slot,8> saved_{};
+    // Multiple thumbnails can accompany one photograph. Slot metadata
+    // is fixed. The aggregate compressed-data budget remains 8 MiB.
+    std::array<Slot,64> saved_{};
     void Discard(Slot& slot) noexcept;
     bool Fits(Charge cost) const noexcept;
     void Remove(Waiter& node) noexcept;
@@ -83,15 +86,25 @@ public:
     using StoredInput::Hits;
 };
 
-// One JPEG proof per input. Reuse requires a fresh immutable read,
-// complete byte equality and the same frame budget.
-class JpegMemo final : private StoredInput {
+// The two carvers can emit a photograph and thumbnails in different
+// orders. Retain at most four complete proofs for this one source.
+class JpegMemo final {
     friend struct jpegsnoop::app::JpegVerification;
-    codecs::Result proof_{};
-    unsigned scans_=0;
-    Size frameLimit_=0;
+    struct Entry final : StoredInput {
+        using StoredInput::Save;
+        using StoredInput::Equal;
+        codecs::Result proof{};
+        unsigned scans=0;
+        Size frameLimit=0;
+    };
+    std::array<Entry,4> entries_;
+    unsigned next_=0;
 public:
-    using StoredInput::Hits;
+    unsigned Hits() const noexcept {
+        unsigned sum=0;
+        for (const auto& entry:entries_) sum+=entry.Hits();
+        return sum;
+    }
 private:
     bool Match(const std::vector<std::uint8_t>& input,Size limit,
                codecs::Result& proof,unsigned& scans) noexcept;

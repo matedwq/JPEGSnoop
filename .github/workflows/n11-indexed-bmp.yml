@@ -154,7 +154,7 @@ jobs:
       - run: python tests/owner/test_owner.py
       - name: P0 partial and rejected rasters, exact repair paths and JPEG accounting
         run: python tests/P0Recovery.py _build ${{ matrix.lane }}
-      - name: Verify RC3 recovery, Windows resources and JPEG admission
+      - name: Verify RC3 recovery plus RC4 JPEG reuse, long APP segments and concurrent resources
         run: python tests/RC3Recovery.py _build ${{ matrix.lane }}
       - name: Verify bounded process admission and Stop under pressure
         run: python tests/N51Admission.py run _build ${{ matrix.lane }} _evidence/admission
