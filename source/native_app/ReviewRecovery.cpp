@@ -372,8 +372,8 @@ Result Dib(FILE* f,Size offset,Size remaining,const std::wstring& bmp,
     admission::Permit permit;
     // Fixed-size BI_RGB has no RLE scratch. Bound both copies, the icon
     // wrapper and the BGRA frame, with headroom for headers and palettes.
-    const bool small=!codec && r.sourceBytes<=MiB && Size(w)*h<=MiB/4;
-    if (!permit.Wait(admission::Decoders(),small ? admission::Charge{16*MiB,8*MiB} :
+    const bool compactBitmap=!codec && r.sourceBytes<=MiB && Size(w)*h<=MiB/4;
+    if (!permit.Wait(admission::Decoders(),compactBitmap ? admission::Charge{16*MiB,8*MiB} :
                                                admission::Charge{128*MiB,64*MiB})) return failure();
     Buffer data(static_cast<std::size_t>(prefix+r.sourceBytes));
     if (!read(f,offset,std::span(data).subspan(prefix)) ||
